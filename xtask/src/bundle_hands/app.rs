@@ -16,6 +16,8 @@ pub(crate) const PACKAGE: &str = "opensecond-hands";
 pub(crate) const EXECUTABLE: &str = "opensecond-hands";
 /// The launch agent's label (and its plist's name).
 pub(crate) const LABEL: &str = "ai.opensecond.hands";
+/// The launch agent's label before the rename (Emberhut is now OpenSecond).
+pub(crate) const LEGACY_LABEL: &str = "com.emberhut.hands";
 /// The icon's file name in `Contents/Resources`, without `.icns` (`CFBundleIconFile`).
 pub(crate) const ICON_NAME: &str = "AppIcon";
 /// The helper's icon, a ready `.icns` (made with the brand masters, so no Mac tools are needed),

@@ -10,7 +10,7 @@ use std::process::Command;
 
 use anyhow::{Context as _, bail};
 
-use super::app::{BUNDLE_DIR, BUNDLE_ID, EXECUTABLE, LABEL};
+use super::app::{BUNDLE_DIR, BUNDLE_ID, EXECUTABLE, LABEL, LEGACY_LABEL};
 use super::files::launch_agent;
 use crate::bundle_macos::ownership::read_identifier;
 use crate::bundle_macos::tool;
@@ -69,6 +69,8 @@ pub(crate) struct Places {
     pub(crate) agent: PathBuf,
     /// `~/Library/Logs/OpenSecond Hands.log`.
     pub(crate) log: PathBuf,
+    /// The launch agent from before the rename: `~/Library/LaunchAgents/com.emberhut.hands.plist`.
+    pub(crate) legacy_agent: PathBuf,
 }
 
 impl Places {
@@ -76,18 +78,17 @@ impl Places {
     #[must_use]
     pub(crate) fn under(home: &Path) -> Self {
         let apps = home.join("Applications");
+        let agents = home.join("Library").join("LaunchAgents");
         Self {
             app: apps.join(BUNDLE_DIR),
             new: apps.join(format!(".{BUNDLE_DIR}.new")),
             old: apps.join(format!(".{BUNDLE_DIR}.old")),
-            agent: home
-                .join("Library")
-                .join("LaunchAgents")
-                .join(format!("{LABEL}.plist")),
+            agent: agents.join(format!("{LABEL}.plist")),
             log: home
                 .join("Library")
                 .join("Logs")
                 .join("OpenSecond Hands.log"),
+            legacy_agent: agents.join(format!("{LEGACY_LABEL}.plist")),
         }
     }
 
@@ -107,6 +108,32 @@ pub(crate) fn launchctl(uid: &str, plist: &Path) -> (Command, Command) {
     let mut start = Command::new(LAUNCHCTL);
     start.arg("bootstrap").arg(format!("gui/{uid}")).arg(plist);
     (stop, start)
+}
+
+/// The `launchctl` command that stops the helper installed before the rename (its own app, under
+/// its own label), for the user `uid`.
+#[must_use]
+pub(crate) fn legacy_stop(uid: &str) -> Command {
+    let mut stop = Command::new(LAUNCHCTL);
+    stop.arg("bootout").arg(format!("gui/{uid}/{LEGACY_LABEL}"));
+    stop
+}
+
+/// Stops the helper installed before the rename for good, when its launch agent is there: it
+/// would start again at login beside this one, on the same port. Its app stays where it is.
+fn retire_legacy(places: &Places, uid: &str) -> anyhow::Result<()> {
+    if !places.legacy_agent.is_file() {
+        return Ok(());
+    }
+    // Not loaded is fine: what matters is that it doesn't start again.
+    let _stopped = cmd::capture(&mut legacy_stop(uid))?;
+    fs::remove_file(&places.legacy_agent)
+        .with_context(|| format!("removing {}", places.legacy_agent.display()))?;
+    say(&format!(
+        "Stopped the helper from before the rename and removed its launch agent, {}.",
+        places.legacy_agent.display()
+    ));
+    Ok(())
 }
 
 /// Installs `bundle` and (re)starts its agent with `agent`'s settings: the installed app.
@@ -173,6 +200,8 @@ pub(crate) fn install(bundle: &Path, agent: &Agent) -> anyhow::Result<PathBuf> {
     fs::write(&places.agent, launch_agent(&program, &log, &pairs))
         .with_context(|| format!("writing {}", places.agent.display()))?;
 
+    // The new helper is in place: the one from before the rename stops for good before it starts.
+    retire_legacy(&places, &uid)?;
     bootstrap(&mut start)?;
     say(&format!("Logging to {log}"));
     Ok(places.app)
@@ -216,8 +245,21 @@ fn restart_old(start: &mut Command) {
 mod tests {
     use std::path::Path;
 
-    use super::{Agent, Places, launchctl};
+    use super::{Agent, Places, launchctl, legacy_stop};
     use crate::cmd::describe;
+
+    #[test]
+    fn the_helper_from_before_the_rename_is_stopped_by_its_own_label() {
+        let places = Places::under(Path::new("/Users/example"));
+        assert_eq!(
+            places.legacy_agent,
+            Path::new("/Users/example/Library/LaunchAgents/com.emberhut.hands.plist")
+        );
+        assert_eq!(
+            describe(&legacy_stop("501")),
+            "/bin/launchctl bootout gui/501/com.emberhut.hands"
+        );
+    }
 
     #[test]
     fn everything_sits_under_the_owner_s_home_and_nowhere_else() {

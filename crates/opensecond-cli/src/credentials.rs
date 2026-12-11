@@ -18,6 +18,10 @@ use crate::config::{Dirs, Kept};
 /// The keychain service every item of this CLI is kept under.
 pub(crate) const SERVICE: &str = "ai.opensecond.cli";
 
+/// The service the CLI kept its items under before the rename (Emberhut is now OpenSecond): a
+/// session there is read when there is none under [`SERVICE`], so this computer stays signed in.
+pub(crate) const LEGACY_SERVICE: &str = "com.emberhut.cli";
+
 /// One secret in a keychain: the session for one server.
 pub(crate) trait Item: Send + Sync {
     /// Its bytes; `None` when there is no item.
@@ -53,9 +57,16 @@ impl Keychain {
         }
     }
 
-    /// This computer's keychain, if it has one.
+    /// This computer's keychain, if it has one, with the items from before the rename read
+    /// through ([`WithLegacy`]).
     pub(crate) fn system() -> Self {
-        Self::new(system::item)
+        Self::new(|server| {
+            let current = system::item(SERVICE, server)?;
+            Some(match system::item(LEGACY_SERVICE, server) {
+                Some(legacy) => Box::new(WithLegacy { current, legacy }) as Box<dyn Item>,
+                None => current,
+            })
+        })
     }
 
     /// No keychain at all.
@@ -170,6 +181,34 @@ impl SessionStore for KeychainStore {
     }
 }
 
+/// An item under the current service that falls back to the same server's item from before the
+/// rename: read from the old one while the new one is missing (the next save writes the new
+/// one), and removed from both, so signing out signs out.
+pub(crate) struct WithLegacy {
+    current: Box<dyn Item>,
+    legacy: Box<dyn Item>,
+}
+
+impl Item for WithLegacy {
+    fn read(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        match self.current.read()? {
+            Some(bytes) => Ok(Some(bytes)),
+            // An old item that can't be read (locked, or its owner app asked and was refused)
+            // is as good as none: this computer signs in again.
+            None => Ok(self.legacy.read().ok().flatten()),
+        }
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        self.current.write(bytes)
+    }
+
+    fn delete(&self) -> Result<(), StoreError> {
+        self.current.delete()?;
+        self.legacy.delete()
+    }
+}
+
 /// A keychain error as the store's.
 fn backend(error: keyring_core::Error) -> StoreError {
     StoreError::Backend(Box::new(error))
@@ -182,12 +221,13 @@ mod system {
     use keyring_core::{CredentialStore, Entry, Error};
     use opensecond_client::StoreError;
 
-    use super::{Item, SERVICE, backend};
+    use super::{Item, backend};
 
-    /// The item for `server` in this computer's keychain; `None` where there is none.
-    pub(super) fn item(server: &str) -> Option<Box<dyn Item>> {
+    /// The item for `server` under `service` in this computer's keychain; `None` where there is
+    /// none.
+    pub(super) fn item(service: &str, server: &str) -> Option<Box<dyn Item>> {
         let store = platform_store()?;
-        let entry = Entry::new_in_store(&store, SERVICE, server.trim_end_matches('/')).ok()?;
+        let entry = Entry::new_in_store(&store, service, server.trim_end_matches('/')).ok()?;
         Some(Box::new(SystemItem { entry }))
     }
 
@@ -366,6 +406,44 @@ pub(crate) mod tests {
             Err(StoreError::NewerFormatInStore { version: 99 })
         ));
         assert!(store.save(&Session::new_install().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_session_kept_before_the_rename_is_read_until_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (current, legacy) = (FakeKeychain::default(), FakeKeychain::default());
+        let old_session = Session::new_install().unwrap();
+        legacy
+            .keychain()
+            .item(SERVER)
+            .unwrap()
+            .write(&serde_json::to_vec(&old_session).unwrap())
+            .unwrap();
+        let both = {
+            let (current, legacy) = (current.clone(), legacy.clone());
+            Keychain::new(move |server| {
+                Some(Box::new(WithLegacy {
+                    current: current.keychain().item(server)?,
+                    legacy: legacy.keychain().item(server)?,
+                }) as Box<dyn Item>)
+            })
+        };
+        let store = store(&Dirs::at(dir.path()), &both, SERVER, Kept::Keychain);
+        assert_eq!(store.load().unwrap(), Some(old_session));
+        assert!(!current.holds(SERVER), "reading doesn't write");
+
+        let new_session = Session::new_install().unwrap();
+        store.save(&new_session).unwrap();
+        assert!(current.holds(SERVER) && legacy.holds(SERVER));
+        assert_eq!(store.load().unwrap(), Some(new_session));
+
+        store.clear().unwrap();
+        assert!(
+            !current.holds(SERVER) && !legacy.holds(SERVER),
+            "signed out of both"
+        );
+        assert_eq!(store.load().unwrap(), None);
+        assert_eq!(LEGACY_SERVICE, "com.emberhut.cli");
     }
 
     #[test]

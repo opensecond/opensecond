@@ -24,6 +24,8 @@ opensecond-api.workspace = true
 opensecond-client.workspace = true
 # The pairing link a code may come in, and the machine id it names.
 opensecond-identity.workspace = true
+# Reads EMBERHUT_* variables of installs from before the rename as OPENSECOND_*.
+opensecond-env.workspace = true
 # `huts add`'s install line as a QR code in the terminal.
 qrcode.workspace = true
 # The keychain item's errors and the platform stores below share this crate's API.

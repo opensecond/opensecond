@@ -7,12 +7,15 @@ use std::time::Duration;
 
 use super::{
     HOME_ENV, Host, LOG_FILE, MARK, Removed, ServiceCommand, ServiceError, must, prepare,
-    remove_own, service_path, summary, user_home, write_own,
+    remove_legacy, remove_own, service_path, summary, user_home, write_own, written_before_rename,
 };
 use crate::config::Config;
 
 /// The agent's label.
 pub const LABEL: &str = "ai.opensecond.runner";
+
+/// The agent's label before the rename (Emberhut is now OpenSecond).
+const LEGACY_LABEL: &str = "com.emberhut.runner";
 
 /// The folders after the installing shell's `PATH` in the agent's.
 const SYSTEM_PATH: &[&str] = &[
@@ -85,10 +88,35 @@ pub fn launchd_plist(command: &ServiceCommand, home: &Path, path: &str) -> Strin
 
 /// `~/Library/LaunchAgents/ai.opensecond.runner.plist`.
 fn plist_file(host: &dyn Host) -> Result<PathBuf, ServiceError> {
+    labelled_plist_file(host, LABEL)
+}
+
+/// The agent `label`'s property list.
+fn labelled_plist_file(host: &dyn Host, label: &str) -> Result<PathBuf, ServiceError> {
     Ok(user_home(host)?
         .join("Library")
         .join("LaunchAgents")
-        .join(format!("{LABEL}.plist")))
+        .join(format!("{label}.plist")))
+}
+
+/// Takes the agent the runner installed before the rename off, when its file is there and the
+/// runner wrote it: unloaded and removed, so it never runs the old binary beside this one. Says
+/// what it did.
+fn retire_legacy(host: &dyn Host) -> Result<Option<String>, ServiceError> {
+    let file = labelled_plist_file(host, LEGACY_LABEL)?;
+    if !written_before_rename(&file) {
+        return Ok(None);
+    }
+    // Not loaded is fine: what matters is that it's gone after.
+    host.run(
+        "launchctl",
+        &["bootout", &format!("{}/{LEGACY_LABEL}", domain(host))],
+    )?;
+    remove_legacy(&file)?;
+    Ok(Some(format!(
+        "; the agent from before the rename, {}, unloaded and removed",
+        file.display()
+    )))
 }
 
 /// The user's GUI domain, where agents of their login session live.
@@ -110,6 +138,8 @@ pub(super) fn install(
         SYSTEM_PATH,
     );
     write_own(&file, &launchd_plist(command, &config.home, &path), force)?;
+    // The old one stops first: two runners on one home would take the same work.
+    let retired = retire_legacy(host)?.unwrap_or_default();
     let domain = domain(host);
     let file_text = file.to_string_lossy();
     // Not loaded yet is fine: bootout only clears a previous install.
@@ -121,7 +151,7 @@ pub(super) fn install(
             Err(_) => host.pause(Duration::from_secs(1)),
         }
     }
-    Ok(format!("launchd agent {} loaded", file.display()))
+    Ok(format!("launchd agent {} loaded{retired}", file.display()))
 }
 
 pub(super) fn uninstall(host: &dyn Host, config: &Config) -> Result<String, ServiceError> {
@@ -139,8 +169,9 @@ pub(super) fn uninstall(host: &dyn Host, config: &Config) -> Result<String, Serv
             file.display()
         ),
     };
+    let retired = retire_legacy(host)?.unwrap_or_default();
     Ok(format!(
-        "{what}. The runner's home ({}) stays.",
+        "{what}{retired}. The runner's home ({}) stays.",
         config.home.display()
     ))
 }

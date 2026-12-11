@@ -76,7 +76,9 @@ pub const DENIED_ENV: &[&str] = &[
 ];
 
 /// Prefixes no name may have: the dynamic loaders' (`LD_`, `DYLD_`) and the runner's own.
-pub const DENIED_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "OPENSECOND_"];
+/// `EMBERHUT_` too: the settings' names before the rename, which every binary still reads as
+/// `OPENSECOND_*` (crates/opensecond-env).
+pub const DENIED_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "OPENSECOND_", "EMBERHUT_"];
 
 /// Why an environment variable isn't taken.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -359,6 +361,8 @@ mod tests {
             "NODE_OPTIONS",
             "CLAUDE_CONFIG_DIR",
             "OPENSECOND_MCP_TOKEN",
+            "EMBERHUT_MCP_TOKEN",
+            "emberhut_session",
             "BASH_ENV",
         ] {
             assert!(

@@ -20,6 +20,7 @@ opensecond-api = { path = "crates/opensecond-api" }
 opensecond-client = { path = "crates/opensecond-client" }
 opensecond-core = { path = "crates/opensecond-core" }
 opensecond-db = { path = "crates/opensecond-db" }
+opensecond-env = { path = "crates/opensecond-env" }
 opensecond-identity = { path = "crates/opensecond-identity" }
 opensecond-plugin-beliefs = { path = "crates/opensecond-plugin-beliefs" }
 opensecond-plugin-briefings = { path = "crates/opensecond-plugin-briefings" }

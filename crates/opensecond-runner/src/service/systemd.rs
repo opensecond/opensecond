@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 
 use super::{
     HOME_ENV, Host, LOG_FILE, MARK, Removed, ServiceCommand, ServiceError, must, prepare,
-    remove_own, service_path, summary, user_home, write_own,
+    remove_legacy, remove_own, service_path, summary, user_home, write_own, written_before_rename,
 };
 use crate::config::Config;
 
 /// The unit's name.
 pub const UNIT: &str = "opensecond-runner.service";
+
+/// The unit's name before the rename (Emberhut is now OpenSecond).
+const LEGACY_UNIT: &str = "emberhut-runner.service";
 
 /// The folders after the installing shell's `PATH` in the unit's.
 const SYSTEM_PATH: &[&str] = &["/usr/local/bin", "/usr/bin", "/bin"];
@@ -95,11 +98,32 @@ fn environment(key: &str, value: &str) -> String {
 
 /// `$XDG_CONFIG_HOME/systemd/user/opensecond-runner.service` (`~/.config` without it).
 fn unit_file(host: &dyn Host) -> Result<PathBuf, ServiceError> {
+    named_unit_file(host, UNIT)
+}
+
+/// The user unit `name`'s file.
+fn named_unit_file(host: &dyn Host, name: &str) -> Result<PathBuf, ServiceError> {
     let config = match host.env("XDG_CONFIG_HOME").map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => dir,
         _ => user_home(host)?.join(".config"),
     };
-    Ok(config.join("systemd").join("user").join(UNIT))
+    Ok(config.join("systemd").join("user").join(name))
+}
+
+/// Takes the unit the runner installed before the rename off, when its file is there and the
+/// runner wrote it: stopped, disabled and removed, so it never runs the old binary beside this
+/// one. Says what it did.
+fn retire_legacy(host: &dyn Host) -> Result<Option<String>, ServiceError> {
+    let file = named_unit_file(host, LEGACY_UNIT)?;
+    if !written_before_rename(&file) {
+        return Ok(None);
+    }
+    host.run("systemctl", &["--user", "disable", "--now", LEGACY_UNIT])?;
+    remove_legacy(&file)?;
+    Ok(Some(format!(
+        "; the unit from before the rename, {}, stopped and removed",
+        file.display()
+    )))
 }
 
 pub(super) fn install(
@@ -116,6 +140,8 @@ pub(super) fn install(
         SYSTEM_PATH,
     );
     write_own(&file, &systemd_unit(command, &config.home, &path), force)?;
+    // The old one stops first: two runners on one home would take the same work.
+    let retired = retire_legacy(host)?.unwrap_or_default();
     must(host, "systemctl", &["--user", "daemon-reload"])?;
     must(host, "systemctl", &["--user", "enable", UNIT])?;
     must(host, "systemctl", &["--user", "restart", UNIT])?;
@@ -129,7 +155,7 @@ pub(super) fn install(
         _ => "",
     };
     Ok(format!(
-        "systemd user unit {} enabled and started{note}",
+        "systemd user unit {} enabled and started{retired}{note}",
         file.display()
     ))
 }
@@ -139,6 +165,7 @@ pub(super) fn uninstall(host: &dyn Host, config: &Config) -> Result<String, Serv
     // It may be stopped or unknown already; what matters is that it's gone after.
     host.run("systemctl", &["--user", "disable", "--now", UNIT])?;
     let removed = remove_own(&file)?;
+    let retired = retire_legacy(host)?.unwrap_or_default();
     host.run("systemctl", &["--user", "daemon-reload"])?;
     let what = match removed {
         Removed::Deleted => format!("systemd user unit stopped and {} removed", file.display()),
@@ -149,7 +176,7 @@ pub(super) fn uninstall(host: &dyn Host, config: &Config) -> Result<String, Serv
         ),
     };
     Ok(format!(
-        "{what}. The runner's home ({}) stays.",
+        "{what}{retired}. The runner's home ({}) stays.",
         config.home.display()
     ))
 }

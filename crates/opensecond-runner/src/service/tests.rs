@@ -398,6 +398,63 @@ fn systemd_install_leaves_a_hand_written_unit_and_runs_nothing() {
 }
 
 #[test]
+fn systemd_install_stops_and_removes_the_unit_from_before_the_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path());
+    let units = dir.path().join(".config/systemd/user");
+    let legacy = units.join("emberhut-runner.service");
+    std::fs::create_dir_all(&units).unwrap();
+    std::fs::write(
+        &legacy,
+        "# Written by emberhut-runner, which replaces this file when it installs the service again.\n[Service]\n",
+    )
+    .unwrap();
+    let host = Fake::new(dir.path());
+    let said = systemd::install(&host, &config, &command(), false).unwrap();
+    assert!(!legacy.exists());
+    assert!(units.join("opensecond-runner.service").is_file());
+    assert_eq!(
+        host.calls()[..3],
+        [
+            "systemctl --user disable --now emberhut-runner.service",
+            "systemctl --user daemon-reload",
+            "systemctl --user enable opensecond-runner.service",
+        ]
+    );
+    assert!(said.contains("before the rename"), "{said}");
+
+    // One someone wrote by hand under that name is theirs: neither stopped nor removed.
+    std::fs::write(&legacy, "[Service]\nExecStart=/mine\n").unwrap();
+    let host = Fake::new(dir.path());
+    systemd::install(&host, &config, &command(), false).unwrap();
+    assert!(legacy.is_file());
+    assert!(!host.calls().iter().any(|c| c.contains("emberhut")));
+}
+
+#[test]
+fn systemd_uninstall_removes_the_unit_from_before_the_rename_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path());
+    let legacy = dir
+        .path()
+        .join(".config/systemd/user/emberhut-runner.service");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, "# Written by emberhut-runner\n").unwrap();
+    let host = Fake::new(dir.path());
+    let said = systemd::uninstall(&host, &config).unwrap();
+    assert!(!legacy.exists());
+    assert_eq!(
+        host.calls(),
+        [
+            "systemctl --user disable --now opensecond-runner.service",
+            "systemctl --user disable --now emberhut-runner.service",
+            "systemctl --user daemon-reload",
+        ]
+    );
+    assert!(said.contains("before the rename"), "{said}");
+}
+
+#[test]
 fn a_failing_systemctl_says_what_it_said() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(dir.path());
@@ -496,6 +553,38 @@ fn launchd_install_writes_the_agent_and_bootstraps_it() {
         ]
     );
     assert!(said.contains("loaded"), "{said}");
+}
+
+#[test]
+fn launchd_install_unloads_and_removes_the_agent_from_before_the_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path());
+    let agents = dir.path().join("Library/LaunchAgents");
+    let legacy = agents.join("com.emberhut.runner.plist");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        &legacy,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Written by emberhut-runner, which replaces this file when it installs the service again. -->\n<plist/>\n",
+    )
+    .unwrap();
+    let host = Fake::new(dir.path());
+    let said = launchd::install(&host, &config, &command(), false).unwrap();
+    assert!(!legacy.exists());
+    assert!(agents.join("ai.opensecond.runner.plist").is_file());
+    assert_eq!(
+        host.calls()[..2],
+        [
+            "launchctl bootout gui/501/com.emberhut.runner",
+            "launchctl bootout gui/501/ai.opensecond.runner",
+        ]
+    );
+    assert!(said.contains("before the rename"), "{said}");
+
+    std::fs::write(&legacy, "<plist/>\n").unwrap();
+    let host = Fake::new(dir.path());
+    launchd::uninstall(&host, &config).unwrap();
+    assert!(legacy.is_file(), "a hand-written one stays");
+    assert!(!host.calls().iter().any(|c| c.contains("emberhut")));
 }
 
 #[test]

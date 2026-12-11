@@ -18,6 +18,15 @@ use clap::Parser as _;
 use crate::cli::{Cli, Task};
 
 fn main() -> anyhow::Result<()> {
+    // SAFETY: first thing in `main`, before the task starts any thread or reads a setting.
+    #[expect(
+        unsafe_code,
+        reason = "reads EMBERHUT_* settings from before the rename; sound before any thread starts"
+    )]
+    let legacy = unsafe { opensecond_env::adopt() };
+    if let Some(warning) = opensecond_env::warning(&legacy) {
+        say(&warning);
+    }
     match Cli::parse().task {
         Task::BundleHands(args) => bundle_hands::run(&args),
         Task::Release(args) => release::run(&args),

@@ -41,19 +41,27 @@ impl Dirs {
                 .filter(|home| !home.is_empty())
                 .map(PathBuf::from)
         };
-        let root = if cfg!(target_os = "macos") {
-            home().map(|home| home.join("Library/Application Support/OpenSecond/CLI"))
-        } else if cfg!(windows) {
-            std::env::var_os("APPDATA")
-                .filter(|dir| !dir.is_empty())
-                .map(|dir| PathBuf::from(dir).join("OpenSecond").join("CLI"))
-        } else {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|dir| !dir.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| home().map(|home| home.join(".config")))
-                .map(|dir| dir.join("opensecond"))
+        let place = |app: &str, xdg: &str| {
+            if cfg!(target_os = "macos") {
+                home().map(|home| {
+                    home.join("Library/Application Support")
+                        .join(app)
+                        .join("CLI")
+                })
+            } else if cfg!(windows) {
+                std::env::var_os("APPDATA")
+                    .filter(|dir| !dir.is_empty())
+                    .map(|dir| PathBuf::from(dir).join(app).join("CLI"))
+            } else {
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .filter(|dir| !dir.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| home().map(|home| home.join(".config")))
+                    .map(|dir| dir.join(xdg))
+            }
         };
+        let root = place("OpenSecond", "opensecond")
+            .map(|current| keep_legacy(current, place("Emberhut", "emberhut")));
         root.map(Self::at).ok_or_else(|| {
             CliError::failed("This computer has no home folder to keep the CLI's settings in.")
                 .with_fix(format!("Set {CONFIG_DIR_VAR} to a folder for them."))
@@ -112,6 +120,15 @@ impl Dirs {
         let bytes = serde_json::to_vec_pretty(config)
             .map_err(|error| CliError::failed(format!("couldn't write the settings: {error}")))?;
         write_private(&path, &bytes)
+    }
+}
+
+/// The CLI's folder: `current`, unless only the folder from before the rename (Emberhut is now
+/// OpenSecond) is there, which then stays in use where it is, settings and sessions together.
+fn keep_legacy(current: PathBuf, legacy: Option<PathBuf>) -> PathBuf {
+    match legacy {
+        Some(legacy) if !current.exists() && legacy.is_dir() => legacy,
+        _ => current,
     }
 }
 
@@ -207,6 +224,19 @@ fn io_error(path: &Path, error: &std::io::Error) -> CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_from_before_the_rename_stays_in_use_until_a_new_one_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("opensecond");
+        let legacy = dir.path().join("emberhut");
+        assert_eq!(keep_legacy(current.clone(), Some(legacy.clone())), current);
+        fs::create_dir(&legacy).unwrap();
+        assert_eq!(keep_legacy(current.clone(), Some(legacy.clone())), legacy);
+        assert_eq!(keep_legacy(current.clone(), None), current);
+        fs::create_dir(&current).unwrap();
+        assert_eq!(keep_legacy(current.clone(), Some(legacy)), current);
+    }
 
     #[test]
     fn settings_save_and_load_back() {

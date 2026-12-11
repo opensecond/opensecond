@@ -1,3 +1,5 @@
+// Before anything else: EMBERHUT_* settings from before the rename read as OPENSECOND_* (legacyEnvStartup.ts).
+import "./legacyEnvStartup.ts";
 import {
   app,
   BrowserWindow,
@@ -30,6 +32,7 @@ import {
   fetchLoopbackProber,
   findServerBinary,
   HutSidecar,
+  LEGACY_HUT_NAMES,
   nodeProcessRunner,
   nodeSidecarFs,
   resolveHutPaths,
@@ -39,6 +42,7 @@ import { normalizeExternalUrl, registerIpcHandlers } from "./ipc.ts";
 import { AppLockController, createElectronLockBackend } from "./lock.ts";
 import { SnapshotCacheStore } from "./snapshotCache.ts";
 import { parseReleaseTag, UpdaterManager } from "./updater.ts";
+import { safeStorageNameAfter } from "./safeStorageName.ts";
 import { migrateLegacyUserData } from "./userDataMigration.ts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -154,6 +158,8 @@ function sendMenuAction(action: MenuAction): void {
 }
 
 const hutPaths = resolveHutPaths(process.platform, app.getPath("home"), process.env);
+/** Where the hut kept its data before the rename (Emberhut is now OpenSecond): moved once, on its first start. */
+const legacyHutPaths = resolveHutPaths(process.platform, app.getPath("home"), process.env, LEGACY_HUT_NAMES);
 
 /** Joining a Home is its own chunk (scripts/build-electron.ts), loaded the first time someone joins. */
 let workerJoin: typeof import("./workerJoin.ts") | null = null;
@@ -180,6 +186,7 @@ const serverBinary = findServerBinary({
 const hutSidecar = new HutSidecar({
   platform: process.platform,
   paths: hutPaths,
+  legacyPaths: legacyHutPaths,
   binaryPath: serverBinary,
   runner: nodeProcessRunner,
   prober: fetchLoopbackProber,
@@ -204,16 +211,30 @@ const hutSidecar = new HutSidecar({
 });
 
 // Preserve existing user data and sessions from the legacy package directory on first launch after rename.
-migrateLegacyUserData({
+const userDataDir = app.getPath("userData");
+const userDataMigration = migrateLegacyUserData({
   appDataDir: app.getPath("appData"),
-  currentUserDataDir: app.getPath("userData"),
+  currentUserDataDir: userDataDir,
 });
+// A data folder from before the rename keeps the app name its vaults' key is stored under (safeStorageName.ts). The
+// name is set before the app is ready, when safeStorage takes it; the data folder stays the current one.
+const safeStorageName = process.platform === "win32" ? null : safeStorageNameAfter(userDataMigration, app.getPath("appData"), userDataDir);
+if (safeStorageName !== null) {
+  app.setName(safeStorageName);
+  app.setPath("userData", userDataDir);
+}
 
-const credentials = new CredentialStore(path.join(app.getPath("userData"), "sessions.vault.json"), {
+const credentials = new CredentialStore(path.join(userDataDir, "sessions.vault.json"), {
   isAvailable: () => safeStorage.isEncryptionAvailable(),
   encrypt: (text) => safeStorage.encryptString(text),
   decrypt: (buf) => safeStorage.decryptString(buf),
 });
+try {
+  // Sealed Homes' sessions saved under their address from before the rename move to the current one.
+  credentials.adoptLegacyHomeKeys();
+} catch {
+  // The vault can't be written now: they stay where they are, and are looked for again on the next start
+}
 
 function buildWindowOptions(): BrowserWindowConstructorOptions {
   const preloadPath = path.join(__dirname, "../preload/index.cjs");

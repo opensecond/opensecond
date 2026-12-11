@@ -50,6 +50,8 @@ webpki-roots = { workspace = true }
 yamux = { workspace = true }
 opensecond-api = { workspace = true }
 opensecond-identity = { workspace = true, features = ["serde"] }
+# Reads EMBERHUT_* variables of installs from before the rename as OPENSECOND_*.
+opensecond-env = { workspace = true }
 
 # The listening socket handed over on a planned restart (SCM_RIGHTS), on Unix only.
 [target.'cfg(unix)'.dependencies]
