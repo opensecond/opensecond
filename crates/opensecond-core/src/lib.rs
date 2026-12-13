@@ -39,6 +39,7 @@ pub mod private_network;
 pub mod providers;
 pub mod push;
 mod random;
+pub mod rebac;
 pub mod refs;
 pub mod room;
 pub mod room_context;
