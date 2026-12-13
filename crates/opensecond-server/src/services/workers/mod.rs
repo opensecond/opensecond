@@ -361,7 +361,7 @@ impl WorkerService {
         self.live().claims.renew(claim, now)
     }
 
-    /// Reclaims all expired worker leases via [`bayt_durable::reconcile`], canceling any local
+    /// Reclaims all expired worker leases via [`bayt_durable::reconcile()`], canceling any local
     /// running handles still holding an expired fence.
     ///
     /// # Errors

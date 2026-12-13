@@ -207,7 +207,7 @@ fn normalize_focus_stack_statuses(snap: &mut bunyan_focus::FocusSnapshot) {
 }
 
 /// Prunes terminal (`Done` / `Canceled` / `Completed` / `Archived`) frames from `engine`'s
-/// active and suspended return stack via [`bayt_durable::reconcile`]
+/// active and suspended return stack via [`bayt_durable::reconcile()`]
 /// (`ReconcileAction::PruneTerminalFromFocus`).
 ///
 /// Frame metadata and DAG steps are retained on `snap.frames` for history/rollup, while the

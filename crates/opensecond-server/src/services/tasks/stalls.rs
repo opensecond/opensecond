@@ -2,7 +2,7 @@
 //!
 //! Instead of suppressing pre-existing stalls on the first tick after startup, [`TaskService::wake_stalled`]
 //! maps open candidate tasks into a [`bayt_durable::DurableSnapshot`], evaluates
-//! [`bayt_durable::reconcile`], and surfaces every [`ReconcileAction::SurfaceStall`]
+//! [`bayt_durable::reconcile()`], and surfaces every [`ReconcileAction::SurfaceStall`]
 //! (`StallKind::MissingHandler` and `StallKind::UnclaimedPastSla`) idempotently against the
 //! persistent event history (`stalled:<task_id>:<run_id>`). Already-notified stalls emit zero
 //! duplicate wakes across ticks and restarts, while any un-notified stall (including tasks left
@@ -39,7 +39,7 @@ pub(super) fn stall_key(task: TaskId, last: Option<&live::Run>) -> String {
 }
 
 impl TaskService {
-    /// Evaluates open assistant tasks through [`bayt_durable::reconcile`] and wakes each task's
+    /// Evaluates open assistant tasks through [`bayt_durable::reconcile()`] and wakes each task's
     /// project/agent room once per persistent `(task_id, last_run_id)` stall key.
     ///
     /// Never suppresses pre-existing un-notified stalls across restarts, and never emits duplicate

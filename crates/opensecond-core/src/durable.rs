@@ -529,7 +529,7 @@ pub fn session_to_work_item(
 }
 
 /// Maps a Focus stack item and optional linked task [`Status`] into a [`WorkItem`] suitable for
-/// terminal pruning via [`reconcile`] (`ReconcileAction::PruneTerminalFromFocus`).
+/// terminal pruning via [`reconcile()`] (`ReconcileAction::PruneTerminalFromFocus`).
 ///
 /// # Errors
 ///
@@ -693,7 +693,7 @@ impl TaskClaimRegistry {
     /// Acquires an exclusive fenced lease on `task` for worker `unit` at `now`.
     ///
     /// If an expired lease is currently held on `task`, it is first reclaimed through
-    /// [`reconcile`] + [`apply_plan`] so the new claim advances `FenceToken` strictly by `+1` and
+    /// [`reconcile()`] + [`apply_plan`] so the new claim advances `FenceToken` strictly by `+1` and
     /// rejects the displaced holder.
     ///
     /// # Errors
@@ -926,7 +926,7 @@ impl TaskClaimRegistry {
         release_lease(item, &claim.holder, claim.fence, now_secs, now_secs)
     }
 
-    /// Reclaims all expired leases at `now` using [`reconcile`] + [`apply_plan`], returning the
+    /// Reclaims all expired leases at `now` using [`reconcile()`] + [`apply_plan`], returning the
     /// `(TaskId, expired_fence)` pairs that were reclaimed.
     ///
     /// # Errors
