@@ -30,9 +30,11 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use opensecond_acp::{
-    AuthMethod, Client, Event, Events, IncomingRequest, METHOD_NOT_FOUND, Options, PendingPrompt,
-    PromptAnswer, SessionParams, Spawn, Stderr, permission, text_block,
+    AuthMethod, Client, Event, Events, IncomingRequest, Initialized, METHOD_NOT_FOUND, Options,
+    PendingPrompt, PromptAnswer, SessionAnswer, SessionParams, Spawn, Stderr, permission,
+    text_block,
 };
+use opensecond_core::providers::{AcpModelError, is_not_found_error};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -436,6 +438,22 @@ fn sent(written: Result<(), opensecond_acp::Error>) -> Result<(), String> {
     }
 }
 
+async fn open_new_session(
+    client: &Client,
+    init: &Initialized,
+    params: &SessionParams,
+) -> Result<SessionAnswer, String> {
+    match client.new_session(params).await {
+        Ok(answer) => Ok(answer),
+        Err(e) if e.is_auth_required() && !init.auth_methods.is_empty() => {
+            Err(sign_in_needed(&init.auth_methods, &e))
+        }
+        Err(e) => Err(failed("session/new", &e, |w| {
+            format!("the agent refused a new session: {w}")
+        })),
+    }
+}
+
 /// Starts the agent's session: initialized, taken up again (or new), on its model.
 async fn open(client: Arc<Client>, plan: Plan) -> Result<Opened, String> {
     let init = client.initialize().await.map_err(|e| {
@@ -466,29 +484,36 @@ async fn open(client: Arc<Client>, plan: Plan) -> Result<Opened, String> {
             }
         }
     }
-    let (answer, resumed) = match kept_answer {
+    let (mut answer, mut resumed) = match kept_answer {
         Some(answer) => (answer, true),
-        None => match client.new_session(&plan.params).await {
-            Ok(answer) => (answer, false),
-            Err(e) if e.is_auth_required() && !init.auth_methods.is_empty() => {
-                return Err(sign_in_needed(&init.auth_methods, &e));
-            }
-            Err(e) => {
-                return Err(failed("session/new", &e, |w| {
-                    format!("the agent refused a new session: {w}")
-                }));
-            }
-        },
+        None => (open_new_session(&client, &init, &plan.params).await?, false),
     };
-    let available = answer.available_models();
+    let mut available = answer.available_models();
     let mut model = None;
     if let Some(asked) = &plan.model {
-        let m = model_at(asked, plan.effort.as_deref(), &available);
-        client.set_model(&answer.id, &m).await.map_err(|e| {
-            failed("session/set_model", &e, |w| {
-                format!("the agent has no model {m}: {w}")
-            })
-        })?;
+        let mut m = model_at(asked, plan.effort.as_deref(), &available);
+        if let Err(e) = client.set_model(&answer.id, &m).await {
+            if resumed && !broken(&e) && is_not_found_error(&words(&e)) {
+                tracing::info!(
+                    "the resumed ACP session failed set_model with NOT_FOUND ({}): opening a fresh session",
+                    words(&e)
+                );
+                answer = open_new_session(&client, &init, &plan.params).await?;
+                resumed = false;
+                lost_kept = true;
+                available = answer.available_models();
+                m = model_at(asked, plan.effort.as_deref(), &available);
+                client.set_model(&answer.id, &m).await.map_err(|err| {
+                    failed("session/set_model", &err, |w| {
+                        format!("the agent has no model {m}: {w}")
+                    })
+                })?;
+            } else {
+                return Err(failed("session/set_model", &e, |w| {
+                    format!("the agent has no model {m}: {w}")
+                }));
+            }
+        }
         model = Some(m);
     }
     let model = model.or_else(|| answer.current_model().map(str::to_owned));
@@ -1232,10 +1257,29 @@ impl Translator {
 
     /// The prompt's answer: what is left of the turn's words and thinking, its usage, and its
     /// `result`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "flushes buffered output, checks inline ACP model errors, and builds result payload"
+    )]
     pub fn end(&mut self, answer: &Result<Value, String>) -> Vec<Value> {
         let mut out = Vec::new();
         self.flush_thinking(&mut out);
-        self.flush_text(&mut out);
+        let mut inline_error: Option<AcpModelError> = None;
+        if !self.text.is_empty() {
+            if let Some((err, before)) = AcpModelError::split_from_text(&self.text) {
+                self.text.clear();
+                if !before.is_empty() {
+                    self.last_text.clone_from(&before);
+                    out.push(assistant(&json!({ "type": "text", "text": before })));
+                }
+                inline_error = Some(err);
+            } else {
+                self.flush_text(&mut out);
+            }
+        } else if let Some((err, before)) = AcpModelError::split_from_text(&self.last_text) {
+            self.last_text = before;
+            inline_error = Some(err);
+        }
         let (ok, stop, usage) = match answer {
             Ok(v) => (
                 true,
@@ -1254,14 +1298,6 @@ impl Translator {
                 &json!({ "type": "message_delta", "usage": { "output_tokens": output } }),
             ));
         }
-        let fine = ok && matches!(stop.as_str(), "end_turn" | "cancelled");
-        let result = if !self.last_text.is_empty() {
-            self.last_text.clone()
-        } else if ok {
-            String::new()
-        } else {
-            format!("The agent refused the turn: {stop}")
-        };
         let mut usage_obj = Map::new();
         usage_obj.insert("input_tokens".to_owned(), json!(n("inputTokens")));
         usage_obj.insert(
@@ -1284,7 +1320,45 @@ impl Translator {
         {
             usage_obj.insert("context_window".to_owned(), json!(window));
         }
-        out.push(json!({
+
+        if ok
+            && stop != "cancelled"
+            && let Some(err) = inline_error
+        {
+            let err_text = err.to_string();
+            let result = if self.last_text.is_empty() {
+                err_text.clone()
+            } else {
+                format!("{}\n\n{err_text}", self.last_text)
+            };
+            out.push(json!({
+                "type": "result",
+                "subtype": "error_during_execution",
+                "is_error": true,
+                "result": result,
+                "stop_reason": err.status,
+                "model": self.model,
+                "errors": [err_text],
+                "acp_model_error": {
+                    "status": err.status,
+                    "code": err.code,
+                    "message": err.message,
+                    "not_found": err.is_not_found(),
+                },
+                "usage": Value::Object(usage_obj),
+            }));
+            return out;
+        }
+
+        let fine = ok && matches!(stop.as_str(), "end_turn" | "cancelled");
+        let result = if !self.last_text.is_empty() {
+            self.last_text.clone()
+        } else if ok {
+            String::new()
+        } else {
+            format!("The agent refused the turn: {stop}")
+        };
+        let mut result_msg = json!({
             "type": "result",
             "subtype": if fine { "success" } else { "error_during_execution" },
             "is_error": !fine,
@@ -1293,7 +1367,22 @@ impl Translator {
             "model": self.model,
             "errors": if fine { json!([]) } else { json!([format!("Turn ended: {stop}")]) },
             "usage": Value::Object(usage_obj),
-        }));
+        });
+        if !ok
+            && is_not_found_error(&stop)
+            && let Some(map) = result_msg.as_object_mut()
+        {
+            map.insert(
+                "acp_model_error".to_owned(),
+                json!({
+                    "status": "NOT_FOUND",
+                    "code": 404,
+                    "message": stop,
+                    "not_found": true,
+                }),
+            );
+        }
+        out.push(result_msg);
         out
     }
 }
@@ -1964,5 +2053,98 @@ mod tests {
         let (id, _) = a.expect("session/new").await;
         a.answer(&id, json!({ "sessionId": "s-1" })).await;
         assert_eq!(message(&mut out).await["subtype"], "init");
+    }
+
+    #[test]
+    fn translator_converts_inline_acp_not_found_to_structured_error_without_assistant_leak() {
+        let mut tr = Translator::new(Vec::new());
+        tr.begin();
+        let _ = tr.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" }
+        }));
+        let end = tr.end(&Ok(json!({ "stopReason": "end_turn" })));
+        assert!(
+            !end.iter().any(|m| m["type"] == "assistant"),
+            "raw ⚠ line must not be emitted as assistant text: {end:?}"
+        );
+        let result = end.last().unwrap();
+        assert_eq!(result["type"], "result");
+        assert_eq!(result["subtype"], "error_during_execution");
+        assert_eq!(result["is_error"], true);
+        assert_eq!(result["acp_model_error"]["not_found"], true);
+        assert_eq!(result["acp_model_error"]["code"], 404);
+        assert!(!result["result"].as_str().unwrap().contains('⚠'));
+
+        // Partial prose before the inline error is preserved while stripping the raw warning line.
+        let mut tr_partial = Translator::new(Vec::new());
+        tr_partial.begin();
+        let _ = tr_partial.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "Partial update.\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" }
+        }));
+        let end_partial = tr_partial.end(&Ok(json!({ "stopReason": "end_turn" })));
+        let assistant_msg = end_partial
+            .iter()
+            .find(|m| m["type"] == "assistant")
+            .expect("partial text preserved");
+        assert_eq!(
+            assistant_msg["message"]["content"][0]["text"],
+            "Partial update."
+        );
+        assert_eq!(end_partial.last().unwrap()["is_error"], true);
+
+        // Normal prose mentioning NOT_FOUND without the leading warning marker stays successful.
+        let mut tr_prose = Translator::new(Vec::new());
+        tr_prose.begin();
+        let _ = tr_prose.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "Investigated NOT_FOUND (code 404): Requested entity was not found." }
+        }));
+        let end_prose = tr_prose.end(&Ok(json!({ "stopReason": "end_turn" })));
+        assert_eq!(end_prose.last().unwrap()["is_error"], false);
+        assert_eq!(end_prose.last().unwrap()["subtype"], "success");
+    }
+
+    #[tokio::test]
+    async fn resumed_session_opens_fresh_when_set_model_returns_not_found() {
+        let launch = Launch {
+            session: SessionStart::Resume("stale-id".to_owned()),
+            model: Some("gemini-4-neon".to_owned()),
+            ..Launch::default()
+        };
+        let (agent, mut out, mut a) = launched(&launch);
+        let (id, _) = a.expect("initialize").await;
+        a.answer(&id, json!({ "protocolVersion": 1 })).await;
+        let (id, p) = a.expect("session/resume").await;
+        assert_eq!(p["sessionId"], "stale-id");
+        a.answer(&id, json!({})).await;
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(p["sessionId"], "stale-id");
+        a.fail(
+            &id,
+            -32002,
+            "NOT_FOUND (code 404): Requested entity was not found.",
+        )
+        .await;
+
+        let (id, _) = a.expect("session/new").await;
+        a.answer(&id, json!({ "sessionId": "fresh-1" })).await;
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(p["sessionId"], "fresh-1");
+        a.answer(&id, json!({})).await;
+
+        let init = message(&mut out).await;
+        assert_eq!(init["subtype"], "init");
+        assert_eq!(init["session_id"], "fresh-1");
+        assert_eq!(init["resumed"], false);
+        agent.say("Continue").await.unwrap();
+        let (_, p) = a.expect("session/prompt").await;
+        assert!(
+            p["prompt"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("(This session's earlier conversation couldn't be resumed")
+        );
     }
 }

@@ -87,6 +87,47 @@ pub fn system_append(
     parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
+/// Builds a fresh-session recovery prompt after an ACP `NOT_FOUND (404)` error, carrying prior
+/// turn summaries and any tool steps already started in the current turn.
+#[must_use]
+pub fn acp_not_found_handoff(
+    title: Option<&str>,
+    prior_turns: &[(i64, String, String)],
+    current_turn_tools: &[String],
+    current_prompt: &str,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::from(
+        "(The previous ACP session hit NOT_FOUND (code 404): Requested entity was not found, so \
+         the runner started a fresh ACP session to carry on this turn.",
+    );
+    if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
+        write!(out, "\nSession: {title}").unwrap_or_default();
+    }
+    if !prior_turns.is_empty() {
+        out.push_str("\nRecent completed turns:");
+        for (n, prompt, answer) in prior_turns {
+            write!(out, "\n- Turn {n} ask: {prompt}").unwrap_or_default();
+            if !answer.is_empty() {
+                write!(out, "\n  Turn {n} answer: {answer}").unwrap_or_default();
+            }
+        }
+    }
+    if !current_turn_tools.is_empty() {
+        out.push_str("\nTools already run in this turn before the reset:");
+        for tool in current_turn_tools {
+            write!(out, "\n- {tool}").unwrap_or_default();
+        }
+        out.push_str(
+            "\nCheck current workspace and git state, do not repeat already-applied edits or \
+             completed side-effects, and finish the current request.",
+        );
+    }
+    write!(out, ")\n\n{current_prompt}").unwrap_or_default();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +170,32 @@ mod tests {
         );
         assert!(note.starts_with("This session works in a worktree of /w/app."));
         assert!(note.contains("(/w/app/CLAUDE.md, /w/CLAUDE.md)"));
+    }
+
+    #[test]
+    fn acp_not_found_handoff_includes_prior_turns_and_in_flight_tools() {
+        let with_ctx = acp_not_found_handoff(
+            Some("Rebase PR #365"),
+            &[(
+                1,
+                "Wire bayt-fleet".to_owned(),
+                "PR #365 opened.".to_owned(),
+            )],
+            &["Editing Cargo.toml".to_owned()],
+            "Rebase onto main.",
+        );
+        assert!(with_ctx.contains("NOT_FOUND (code 404)"));
+        assert!(with_ctx.contains("Session: Rebase PR #365"));
+        assert!(with_ctx.contains("Turn 1 ask: Wire bayt-fleet"));
+        assert!(with_ctx.contains("Turn 1 answer: PR #365 opened."));
+        assert!(with_ctx.contains("Tools already run in this turn before the reset:"));
+        assert!(with_ctx.contains("Editing Cargo.toml"));
+        assert!(with_ctx.ends_with(")\n\nRebase onto main."));
+
+        let bare = acp_not_found_handoff(None, &[], &[], "Carry on.");
+        assert!(bare.contains("NOT_FOUND (code 404)"));
+        assert!(!bare.contains("Recent completed turns:"));
+        assert!(!bare.contains("Tools already run"));
+        assert!(bare.ends_with(")\n\nCarry on."));
     }
 }

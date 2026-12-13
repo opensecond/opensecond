@@ -435,3 +435,414 @@ async fn a_kept_acp_session_is_resumed() {
     assert_eq!(lines[1]["method"], "session/resume");
     assert_eq!(lines[1]["params"]["sessionId"], "a-0");
 }
+
+fn scripted_acp_with_sessions(
+    on_prompt: impl Fn(&str, &str) -> Vec<Value> + Send + Sync + 'static,
+) -> Arc<FakeCli> {
+    let next_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let on_prompt = Arc::new(on_prompt);
+    FakeCli::new(move |_, line| {
+        let id = line["id"].clone();
+        let method = line["method"].as_str().unwrap_or_default();
+        let done =
+            |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string();
+        match method {
+            "initialize" => vec![done(json!({ "protocolVersion": 1 }))],
+            "session/new" => {
+                let n = next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                vec![done(json!({ "sessionId": format!("a-{n}") }))]
+            }
+            "session/resume" | "session/set_model" => vec![done(json!({}))],
+            "session/prompt" => {
+                let session_id = line["params"]["sessionId"].as_str().unwrap_or_default();
+                let prompt_text = line["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default();
+                on_prompt(session_id, prompt_text)
+                    .into_iter()
+                    .map(|mut msg| {
+                        if msg.get("id").is_some()
+                            || msg.get("result").is_some()
+                            || msg.get("error").is_some()
+                        {
+                            msg["id"] = id.clone();
+                        }
+                        msg.to_string()
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    })
+}
+
+fn acp_text_update(sid: &str, text: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": sid,
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": text }
+            }
+        }
+    })
+}
+
+fn acp_end_turn() -> Value {
+    json!({ "jsonrpc": "2.0", "id": 0, "result": { "stopReason": "end_turn" } })
+}
+
+#[tokio::test]
+async fn a_room_recovers_from_inline_acp_not_found_with_fresh_session_and_context_handoff() {
+    let (cli, agent) = (
+        cli(),
+        scripted_acp_with_sessions(|session_id, prompt_text| {
+            if session_id == "a-1" && prompt_text.contains("Two") {
+                return vec![
+                    acp_text_update(
+                        session_id,
+                        "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+                    ),
+                    acp_end_turn(),
+                ];
+            }
+            let reply = if prompt_text.contains("Two") {
+                "ACP: Two"
+            } else if prompt_text.contains("Three") {
+                "ACP: Three"
+            } else {
+                "ACP: One"
+            };
+            vec![acp_text_update(session_id, reply), acp_end_turn()]
+        }),
+    );
+    let app = app_on(&cli, &agent).await;
+    let session = app.sign_in().await;
+    choose(
+        &app,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+
+    say(&app, &session, "One").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP: One");
+
+    say(&app, &session, "Two").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP: Two");
+
+    let messages = chat(&app, RoomId::MAIN).await;
+    assert!(
+        messages
+            .iter()
+            .all(|(_, text)| !text.contains("NOT_FOUND") && !text.contains('⚠')),
+        "raw 404 error leaked into room chat: {messages:?}"
+    );
+    assert_eq!(agent.stopped(), [0], "stale agent process was closed");
+    assert_eq!(agent.launches().len(), 2, "fresh process opened once");
+    let launch_1_methods: Vec<String> = agent
+        .lines()
+        .into_iter()
+        .filter(|(launch, _)| *launch == 1)
+        .filter_map(|(_, line)| line["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        launch_1_methods,
+        [
+            "initialize",
+            "session/new",
+            "session/set_model",
+            "session/prompt"
+        ]
+    );
+    let retry_prompt = agent
+        .lines()
+        .into_iter()
+        .filter(|(launch, line)| *launch == 1 && line["method"] == "session/prompt")
+        .map(|(_, line)| {
+            line["params"]["prompt"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .next()
+        .unwrap();
+    assert!(retry_prompt.contains("NOT_FOUND (404)"), "{retry_prompt}");
+    assert!(retry_prompt.contains("One"), "{retry_prompt}");
+    assert!(retry_prompt.contains("ACP: One"), "{retry_prompt}");
+    assert!(retry_prompt.ends_with("Two"), "{retry_prompt}");
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let kept = db
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    assert_eq!(kept.as_deref(), Some("a-2"));
+
+    // Next turn reuses the recovered session a-2 cleanly without launching a third process.
+    say(&app, &session, "Three").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP: Three");
+    assert_eq!(agent.launches().len(), 2);
+    assert_eq!(cli.launches().len(), 0);
+}
+
+#[tokio::test]
+async fn a_room_recovers_from_mid_turn_acp_not_found_after_tool_call() {
+    let (cli, agent) = (
+        cli(),
+        scripted_acp_with_sessions(|session_id, prompt_text| {
+            if session_id == "a-1" && prompt_text.contains("Check") {
+                return vec![
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": "tc-1",
+                                "name": "read_file",
+                                "rawInput": { "Path": "Cargo.toml" },
+                                "status": "completed"
+                            }
+                        }
+                    }),
+                    acp_text_update(
+                        session_id,
+                        "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+                    ),
+                    acp_end_turn(),
+                ];
+            }
+            let reply = if prompt_text.contains("Check") {
+                "Recovered after tool call"
+            } else {
+                "ACP: Ready"
+            };
+            vec![acp_text_update(session_id, reply), acp_end_turn()]
+        }),
+    );
+    let app = app_on(&cli, &agent).await;
+    let session = app.sign_in().await;
+    choose(
+        &app,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+
+    say(&app, &session, "Warmup").await;
+    say(&app, &session, "Check").await;
+    assert_eq!(
+        last_reply(&app, RoomId::MAIN).await,
+        "Recovered after tool call"
+    );
+    let messages = chat(&app, RoomId::MAIN).await;
+    assert!(
+        messages
+            .iter()
+            .all(|(_, text)| !text.contains("NOT_FOUND") && !text.contains('⚠')),
+        "{messages:?}"
+    );
+    let retry_prompt = agent
+        .lines()
+        .into_iter()
+        .filter(|(launch, line)| *launch == 1 && line["method"] == "session/prompt")
+        .map(|(_, line)| {
+            line["params"]["prompt"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .next()
+        .unwrap();
+    assert!(
+        retry_prompt.contains("Reading Cargo.toml"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("Do not repeat side-effecting actions"),
+        "{retry_prompt}"
+    );
+    assert_eq!(cli.launches().len(), 0);
+}
+
+#[tokio::test]
+async fn a_room_recovers_from_rpc_not_found_and_falls_back_when_persistent() {
+    // Part A: RPC NOT_FOUND recovers cleanly in a fresh session.
+    let (cli_a, agent_a) = (
+        cli(),
+        scripted_acp_with_sessions(|sid, _| {
+            if sid == "a-1" {
+                vec![json!({
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "error": {
+                        "code": -32002,
+                        "message": "NOT_FOUND (code 404): Requested entity was not found."
+                    }
+                })]
+            } else {
+                vec![acp_text_update(sid, "Recovered RPC"), acp_end_turn()]
+            }
+        }),
+    );
+    let app_a = app_on(&cli_a, &agent_a).await;
+    let session_a = app_a.sign_in().await;
+    choose(
+        &app_a,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+    say(&app_a, &session_a, "One").await;
+    assert_eq!(last_reply(&app_a, RoomId::MAIN).await, "Recovered RPC");
+    assert_eq!(agent_a.launches().len(), 2);
+    assert_eq!(cli_a.launches().len(), 0);
+
+    // Part B: Persistent NOT_FOUND on both initial and fresh retry caps at 1 retry, clears
+    // kept session id, and falls back cleanly to Claude.
+    let (cli_b, agent_b) = (
+        cli(),
+        scripted_acp_with_sessions(|sid, _| {
+            vec![
+                acp_text_update(
+                    sid,
+                    "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+                ),
+                acp_end_turn(),
+            ]
+        }),
+    );
+    let app_b = app_on(&cli_b, &agent_b).await;
+    let session_b = app_b.sign_in().await;
+    choose(
+        &app_b,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+    say(&app_b, &session_b, "Fallback").await;
+    assert_eq!(last_reply(&app_b, RoomId::MAIN).await, "CLI: Fallback");
+    assert_eq!(
+        agent_b.launches().len(),
+        2,
+        "capped at 1 fresh-session retry"
+    );
+    let told: Vec<String> = chat(&app_b, RoomId::MAIN)
+        .await
+        .into_iter()
+        .filter(|(event, text)| *event && text.contains("isn't available"))
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("Gemini lost its session entity"),
+        "{}",
+        told[0]
+    );
+    let messages = chat(&app_b, RoomId::MAIN).await;
+    assert!(
+        messages.iter().all(|(_, text)| !text.contains('⚠')),
+        "raw ⚠ leaked: {messages:?}"
+    );
+    let db = Database::connect(&app_b.url).await.unwrap();
+    let kept = db
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    assert_eq!(kept, None, "stale session id cleared on persistent 404");
+}
+
+#[tokio::test]
+async fn an_invalid_argument_refusal_restarts_the_agent_without_leaking_raw_warning() {
+    let (cli, agent) = (
+        cli(),
+        scripted_acp_with_sessions(|session_id, prompt_text| {
+            if prompt_text.contains("One") {
+                return vec![
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": "c-1",
+                                "name": "read_file",
+                                "rawInput": {},
+                                "status": "completed"
+                            }
+                        }
+                    }),
+                    acp_text_update(
+                        session_id,
+                        "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n",
+                    ),
+                    acp_end_turn(),
+                ];
+            }
+            vec![acp_text_update(session_id, "ACP: Two"), acp_end_turn()]
+        }),
+    );
+    let app = app_on(&cli, &agent).await;
+    let session = app.sign_in().await;
+    choose(
+        &app,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+
+    say(&app, &session, "One").await;
+    let reply = last_reply(&app, RoomId::MAIN).await;
+    assert!(
+        reply.starts_with(
+            "Gemini refused this request: Request contains an invalid argument \
+             (INVALID_ARGUMENT, HTTP 400)."
+        ),
+        "{reply}"
+    );
+    assert!(!reply.contains('⚠'), "{reply}");
+    assert_eq!(agent.stopped(), [0]);
+
+    say(&app, &session, "Two").await;
+    assert_eq!(last_reply(&app, RoomId::MAIN).await, "ACP: Two");
+    let launch_1_methods: Vec<String> = agent
+        .lines()
+        .into_iter()
+        .filter(|(launch, _)| *launch == 1)
+        .filter_map(|(_, line)| line["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(launch_1_methods[1], "session/resume");
+}

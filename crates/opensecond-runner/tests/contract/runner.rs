@@ -173,6 +173,7 @@ struct ScriptedAcp {
     launches: Mutex<Vec<Launch>>,
     /// Each request's method and params, in order.
     calls: Arc<Mutex<Vec<(String, Value)>>>,
+    next_session: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Engine for ScriptedAcp {
@@ -184,9 +185,11 @@ impl Engine for ScriptedAcp {
         let (runner_in, agent_in) = tokio::io::duplex(1 << 20);
         let (mut agent_out, runner_out) = tokio::io::duplex(1 << 20);
         let calls = Arc::clone(&self.calls);
+        let next_session = Arc::clone(&self.next_session);
         tokio::spawn(async move {
             let mut lines = BufReader::new(agent_in).lines();
             let mut slow: Option<Value> = None;
+            let mut active_session = String::from("acp-1");
             while let Ok(Some(line)) = lines.next_line().await {
                 let m: Value = serde_json::from_str(&line).unwrap();
                 let method = m["method"].as_str().unwrap_or_default().to_owned();
@@ -195,13 +198,17 @@ impl Engine for ScriptedAcp {
                     .unwrap()
                     .push((method.clone(), m["params"].clone()));
                 let id = m["id"].clone();
-                let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "acp-1", "update": u } });
                 let mut say = Vec::new();
                 match method.as_str() {
                     "initialize" => say.push(json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": 1 } })),
-                    "session/new" => say.push(json!({ "jsonrpc": "2.0", "id": id, "result": { "sessionId": "acp-1",
-                        "models": { "currentModelId": "gemini-4-neon-medium", "availableModels": [{ "modelId": "gemini-4-neon-high" }, { "modelId": "gemini-4-neon-medium" }] } } })),
+                    "session/new" => {
+                        let n = next_session.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        active_session = format!("acp-{n}");
+                        say.push(json!({ "jsonrpc": "2.0", "id": id, "result": { "sessionId": active_session,
+                            "models": { "currentModelId": "gemini-4-neon-medium", "availableModels": [{ "modelId": "gemini-4-neon-high" }, { "modelId": "gemini-4-neon-medium" }] } } }));
+                    }
                     "session/resume" if m["params"]["sessionId"] == "acp-1" => {
+                        active_session = String::from("acp-1");
                         say.push(json!({ "jsonrpc": "2.0", "id": id, "result": {} }));
                     }
                     "session/resume" => say.push(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32002, "message": "no such session" } })),
@@ -212,10 +219,39 @@ impl Engine for ScriptedAcp {
                         }
                     }
                     "session/prompt" => {
+                        let sid = m["params"]["sessionId"]
+                            .as_str()
+                            .unwrap_or(&active_session)
+                            .to_owned();
+                        let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": sid, "update": u } });
                         let text = m["params"]["prompt"][0]["text"].as_str().unwrap_or_default().to_owned();
                         if text.contains("SLOW") {
                             say.push(update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Starting." } })));
                             slow = Some(id);
+                        } else if text.contains("NOT_FOUND_ALWAYS")
+                            || (text.contains("NOT_FOUND_ONCE") && sid == "acp-1")
+                        {
+                            if text.contains("NOT_FOUND_ONCE") {
+                                say.push(update(json!({
+                                    "sessionUpdate": "tool_call",
+                                    "toolCallId": "call-nf",
+                                    "name": "edit_file",
+                                    "kind": "edit",
+                                    "status": "completed",
+                                    "title": "Cargo.toml",
+                                    "rawInput": { "TargetFile": "Cargo.toml" }
+                                })));
+                            }
+                            say.extend([
+                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" } })),
+                                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+                            ]);
+                        } else if text.contains("NOT_FOUND_ONCE") {
+                            say.extend([
+                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Recovered cleanly.\n" } })),
+                                update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "STATUS: done" } })),
+                                json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 12, "outputTokens": 7 } } }),
+                            ]);
                         } else {
                             say.extend([
                                 update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Looking at it." } })),
@@ -1518,6 +1554,168 @@ async fn room_session_normalizes_legacy_flat_mcp_for_claude_and_acp() {
     assert!(
         headers.contains(&json!({ "name": "Authorization", "value": format!("Bearer {tok}") }))
     );
+
+    h.close().await;
+}
+
+#[tokio::test]
+async fn acp_resumed_session_recovers_from_not_found_404_with_fresh_session_handoff() {
+    let h = hut(false).await;
+    let (status, opened) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "cwd": h.work,
+                "title": "Rebase PR #365",
+                "prompt": "Wire bayt-fleet",
+                "model": "gemini-4-neon",
+                "effort": "high"
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened}");
+    let id = opened["id"].as_str().unwrap().to_owned();
+    h.until("turn 1 ends", |h| {
+        !events(&h.heard, "turn_finished").is_empty()
+    })
+    .await;
+    assert_eq!(
+        events(&h.heard, "turn_finished")[0]["turn"]["outcome"],
+        "completed"
+    );
+
+    // Force close between turns so turn 2 exercises `SessionStart::Resume("acp-1")` like `thread_send`.
+    let (status, _) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/settings"),
+            Some(json!({ "effort": "medium" })),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let (status, sent) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "NOT_FOUND_ONCE Rebase PR #365" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent}");
+
+    h.until("turn 2 completes after fresh-session recovery", |h| {
+        events(&h.heard, "turn_finished").len() >= 2
+    })
+    .await;
+
+    let finished_turns = events(&h.heard, "turn_finished");
+    assert_eq!(finished_turns.len(), 2, "{finished_turns:?}");
+    let turn2 = &finished_turns[1];
+    assert_eq!(turn2["turn"]["outcome"], "completed", "{turn2}");
+    assert_eq!(turn2["turn"]["last"], "Recovered cleanly.\nSTATUS: done");
+    assert_eq!(turn2["session"]["meta"]["acpSession"], "acp-2");
+
+    let launches = h.acp.launches.lock().unwrap().clone();
+    assert_eq!(launches.len(), 3, "open + resumed + fresh retry");
+    assert!(matches!(&launches[1].session, SessionStart::Resume(k) if k == "acp-1"));
+    assert!(matches!(&launches[2].session, SessionStart::Fresh));
+
+    let calls = h.acp.calls.lock().unwrap().clone();
+    let retry_prompt = calls
+        .iter()
+        .find(|(method, params)| method == "session/prompt" && params["sessionId"] == "acp-2")
+        .map(|(_, params)| params["prompt"][0]["text"].as_str().unwrap().to_owned())
+        .expect("fresh retry prompt on acp-2");
+    assert!(
+        retry_prompt.contains("NOT_FOUND (code 404)"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("Session: Rebase PR #365"),
+        "{retry_prompt}"
+    );
+    assert!(retry_prompt.contains("Wire bayt-fleet"), "{retry_prompt}");
+    assert!(retry_prompt.contains("All green."), "{retry_prompt}");
+    assert!(retry_prompt.contains("Cargo.toml"), "{retry_prompt}");
+    assert!(
+        retry_prompt.contains("do not repeat already-applied edits"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.ends_with("NOT_FOUND_ONCE Rebase PR #365"),
+        "{retry_prompt}"
+    );
+
+    let (_, tr) = h
+        .call("GET", &format!("/sessions/{id}/transcript"), None)
+        .await;
+    let transcript: Transcript = serde_json::from_value(tr).unwrap();
+    assert!(
+        transcript
+            .events
+            .iter()
+            .filter(|s| s.kind == StepKind::Text)
+            .all(|s| !s.text.as_deref().unwrap_or_default().contains('⚠')),
+        "raw ⚠ leaked into transcript steps"
+    );
+
+    h.close().await;
+}
+
+#[tokio::test]
+async fn acp_persistent_not_found_404_fails_cleanly_after_single_fresh_retry() {
+    let h = hut(false).await;
+    let (status, opened) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "cwd": h.work,
+                "title": "Persistent 404",
+                "prompt": "Warmup",
+                "model": "gemini-4-neon"
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened}");
+    let id = opened["id"].as_str().unwrap().to_owned();
+    h.until("turn 1 finishes", |h| {
+        !events(&h.heard, "turn_finished").is_empty()
+    })
+    .await;
+
+    let (status, sent) = h
+        .call(
+            "POST",
+            &format!("/sessions/{id}/send"),
+            Some(json!({ "prompt": "NOT_FOUND_ALWAYS finish" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent}");
+
+    h.until("turn 2 fails cleanly after single fresh retry", |h| {
+        events(&h.heard, "turn_finished").len() >= 2
+    })
+    .await;
+
+    let finished_turns = events(&h.heard, "turn_finished");
+    assert_eq!(finished_turns.len(), 2, "{finished_turns:?}");
+    let turn2 = &finished_turns[1];
+    assert_eq!(turn2["turn"]["outcome"], "failed", "{turn2}");
+    let last = turn2["turn"]["last"].as_str().unwrap_or_default();
+    assert!(!last.contains('⚠'), "{last}");
+    assert!(last.contains("NOT_FOUND, HTTP 404"), "{last}");
+    assert!(
+        turn2["session"]["meta"].get("acpSession").is_none()
+            || turn2["session"]["meta"]["acpSession"].is_null(),
+        "stale acpSession must be cleared: {}",
+        turn2["session"]["meta"]
+    );
+
+    let launches = h.acp.launches.lock().unwrap().clone();
+    assert_eq!(launches.len(), 2, "initial open + at most 1 fresh retry");
+    assert!(matches!(&launches[1].session, SessionStart::Fresh));
 
     h.close().await;
 }

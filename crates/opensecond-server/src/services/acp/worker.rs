@@ -41,6 +41,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use opensecond_acp::{Client, Event, Events, PendingPrompt, PromptAnswer, StopReason, text_block};
+use opensecond_core::providers::{AcpModelError, is_not_found_error};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -484,17 +485,21 @@ impl AcpWorkerSession {
         let (client, events) = wire::connect(&mut pipes);
         let (out, lines) = mpsc::unbounded_channel();
         let stop = CancellationToken::new();
+        let base_brief = run.brief.clone();
         let driver = Driver {
             client,
             events,
             out,
             run,
+            base_brief,
             mcp_url: workers.config.mcp_url.clone(),
             cwd,
             gate,
             session: None,
             text: String::new(),
             answer: String::new(),
+            last_model_error: None,
+            retried_not_found: false,
             open_calls: HashSet::new(),
             held: Vec::new(),
             follow_ups: 0,
@@ -564,6 +569,7 @@ struct Driver {
     /// Where the run's lines go.
     out: mpsc::UnboundedSender<String>,
     run: AcpRun,
+    base_brief: String,
     mcp_url: String,
     cwd: String,
     gate: Arc<dyn WorkerGate>,
@@ -572,6 +578,10 @@ struct Driver {
     text: String,
     /// The last words written: the run's answer.
     answer: String,
+    /// Parsed inline ACP error on the turn's last line, if any.
+    last_model_error: Option<AcpModelError>,
+    /// Whether this run has already retried once after a `NOT_FOUND (404)` failure.
+    retried_not_found: bool,
     /// The tool calls whose end has not been written.
     open_calls: HashSet<String>,
     /// The steps held back in the turn under way: what each was and why.
@@ -595,6 +605,16 @@ impl Driver {
         loop {
             match self.turn(&stop).await {
                 TurnEnd::Answered(Ok(done)) => {
+                    if let Some(err) = self.last_model_error.take() {
+                        if err.is_not_found() && !self.retried_not_found {
+                            self.retried_not_found = true;
+                            if self.recover_not_found(&stop).await {
+                                continue;
+                            }
+                            return;
+                        }
+                        return self.fail(&err.to_string());
+                    }
                     if done.stop_reason == StopReason::EndTurn
                         && !self.held.is_empty()
                         && self.follow_ups < FOLLOW_UPS
@@ -604,8 +624,35 @@ impl Driver {
                         return self.end(&done);
                     }
                 }
-                TurnEnd::Answered(Err(why)) => return self.fail(&why),
+                TurnEnd::Answered(Err(why)) => {
+                    if is_not_found_error(&why) && !self.retried_not_found {
+                        self.retried_not_found = true;
+                        if self.recover_not_found(&stop).await {
+                            continue;
+                        }
+                        return;
+                    }
+                    return self.fail(&why);
+                }
                 TurnEnd::Stopped => return,
+            }
+        }
+    }
+
+    async fn recover_not_found(&mut self, stop: &CancellationToken) -> bool {
+        let reopened = tokio::select! {
+            () = stop.cancelled() => return false,
+            reopened = tokio::time::timeout(START_WITHIN, self.open_fresh()) => reopened,
+        };
+        match reopened {
+            Ok(Ok(())) => true,
+            Ok(Err(why)) => {
+                self.fail(&why);
+                false
+            }
+            Err(_) => {
+                self.fail("it didn't start in time");
+                false
             }
         }
     }
@@ -617,22 +664,75 @@ impl Driver {
         }
     }
 
+    fn worker_session_params(&self) -> opensecond_acp::SessionParams {
+        wire::session_params(
+            &self.cwd,
+            &self.mcp_url,
+            Some(&self.run.token),
+            &format!("{WORKER_RULES}\n\n{ACP_RULES}"),
+        )
+    }
+
+    fn emit_init(&self, id: &str) {
+        self.push(
+            json!({
+                "type": "system",
+                "subtype": "init",
+                "session_id": format!("{SESSION_PREFIX}{id}"),
+                "model": self.run.model,
+                "engine": "acp",
+            })
+            .to_string(),
+        );
+    }
+
+    async fn open_fresh(&mut self) -> Result<(), String> {
+        self.session = None;
+        let params = self.worker_session_params();
+        let id = match self.client.new_session(&params).await {
+            Ok(made) => made.id,
+            Err(opensecond_acp::Error::Protocol(_)) => {
+                return Err("it gave no session id".to_owned());
+            }
+            Err(e) => return Err(said(&e, |w| format!("it couldn't open a session ({w})"))),
+        };
+        if let Some(model) = &self.run.model {
+            self.client
+                .set_model(&id, model)
+                .await
+                .map_err(|e| said(&e, |w| format!("it couldn't run on {model} ({w})")))?;
+        }
+        self.text.clear();
+        self.answer.clear();
+        self.last_model_error = None;
+        self.open_calls.clear();
+        self.held.clear();
+        self.session = Some(id.clone());
+        self.emit_init(&id);
+        self.run.brief = format!(
+            "(Your earlier ACP session hit NOT_FOUND (404) and was reset to a fresh session. \
+             Read your task with the task tool and inspect current workspace state before continuing \
+             so completed edits or side effects are not repeated.)\n\n{}",
+            self.base_brief
+        );
+        Ok(())
+    }
+
     /// Starts the session: initialized, the kept one resumed or a new one, on its model.
     async fn open(&mut self) -> Result<(), String> {
         self.client
             .initialize()
             .await
             .map_err(|e| said(&e, |w| format!("it couldn't start ({w})")))?;
-        let params = wire::session_params(
-            &self.cwd,
-            &self.mcp_url,
-            Some(&self.run.token),
-            &format!("{WORKER_RULES}\n\n{ACP_RULES}"),
-        );
+        let params = self.worker_session_params();
         let mut id = None;
+        let mut resumed = false;
         if let Some(kept) = self.run.resume.clone() {
             match self.client.resume_session(&kept, &params).await {
-                Ok(_) => id = Some(kept),
+                Ok(_) => {
+                    id = Some(kept);
+                    resumed = true;
+                }
                 Err(e) if e.rpc_message().is_some() => {
                     let message = words(&e);
                     tracing::info!(%message, "the ACP worker's session wasn't resumed: a new one");
@@ -645,7 +745,7 @@ impl Driver {
                 Err(e) => return Err(said(&e, |w| format!("it couldn't open a session ({w})"))),
             }
         }
-        let id = match id {
+        let mut id = match id {
             Some(id) => id,
             None => match self.client.new_session(&params).await {
                 Ok(made) => made.id,
@@ -655,28 +755,43 @@ impl Driver {
                 Err(e) => return Err(said(&e, |w| format!("it couldn't open a session ({w})"))),
             },
         };
-        self.push(
-            json!({
-                "type": "system",
-                "subtype": "init",
-                "session_id": format!("{SESSION_PREFIX}{id}"),
-                "model": self.run.model,
-                "engine": "acp",
-            })
-            .to_string(),
-        );
-        if let Some(model) = &self.run.model {
-            self.client
-                .set_model(&id, model)
-                .await
-                .map_err(|e| said(&e, |w| format!("it couldn't run on {model} ({w})")))?;
+        if let Some(model) = &self.run.model
+            && let Err(e) = self.client.set_model(&id, model).await
+        {
+            if resumed && is_not_found_error(&words(&e)) {
+                tracing::info!(
+                    "the resumed ACP worker failed set_model with NOT_FOUND: opening a fresh session"
+                );
+                id = match self.client.new_session(&params).await {
+                    Ok(made) => made.id,
+                    Err(opensecond_acp::Error::Protocol(_)) => {
+                        return Err("it gave no session id".to_owned());
+                    }
+                    Err(err) => {
+                        return Err(said(&err, |w| format!("it couldn't open a session ({w})")));
+                    }
+                };
+                self.client
+                    .set_model(&id, model)
+                    .await
+                    .map_err(|err| said(&err, |w| format!("it couldn't run on {model} ({w})")))?;
+                self.run.brief = format!(
+                    "(Your earlier session couldn't be resumed: read your task with the task \
+                     tool first.)\n\n{}",
+                    self.run.brief
+                );
+            } else {
+                return Err(said(&e, |w| format!("it couldn't run on {model} ({w})")));
+            }
         }
+        self.emit_init(&id);
         self.session = Some(id);
         Ok(())
     }
 
     /// Sends the brief and reads the session until the prompt's end, or until `stop`.
     async fn turn(&mut self, stop: &CancellationToken) -> TurnEnd {
+        self.last_model_error = None;
         let Some(id) = self.session.clone() else {
             return TurnEnd::Answered(Err("it gave no session id".to_owned()));
         };
@@ -867,19 +982,36 @@ impl Driver {
         })
     }
 
-    /// Writes the words since the last tool call as an assistant message.
+    /// Writes the words since the last tool call as an assistant message, intercepting any
+    /// inline ACP model refusal/error on the final line.
     fn flush(&mut self) {
         let words = self.text.trim();
         if !words.is_empty() {
-            self.answer = words.to_owned();
-            self.push(
-                json!({
-                    "type": "assistant",
-                    "message": { "role": "assistant", "content": [{ "type": "text", "text": words }] },
-                    "session_id": self.kept_id(),
-                })
-                .to_string(),
-            );
+            if let Some((err, before)) = AcpModelError::split_from_text(words) {
+                self.last_model_error = Some(err);
+                if !before.is_empty() {
+                    self.answer.clone_from(&before);
+                    self.push(
+                        json!({
+                            "type": "assistant",
+                            "message": { "role": "assistant", "content": [{ "type": "text", "text": before }] },
+                            "session_id": self.kept_id(),
+                        })
+                        .to_string(),
+                    );
+                }
+            } else {
+                self.answer = words.to_owned();
+                self.last_model_error = None;
+                self.push(
+                    json!({
+                        "type": "assistant",
+                        "message": { "role": "assistant", "content": [{ "type": "text", "text": words }] },
+                        "session_id": self.kept_id(),
+                    })
+                    .to_string(),
+                );
+            }
         }
         self.text.clear();
     }

@@ -29,8 +29,8 @@ use opensecond_core::providers::continuation::{
     ContinuationOutcome, ContinuationStrategy, strategy_for,
 };
 use opensecond_core::providers::{
-    CompactionPolicy, DriverKind, IdleCompactionMode, ProviderRecord, compaction,
-    continuation_family,
+    AcpModelError, CompactionPolicy, DriverKind, IdleCompactionMode, ProviderRecord, compaction,
+    continuation_family, is_not_found_error,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
@@ -130,6 +130,7 @@ struct Live {
     reopen: bool,
     asked: bool,
     crashes: u32,
+    acp_not_found_retries: u8,
     last_text: String,
     told_at: Option<Instant>,
     used_at: Instant,
@@ -168,6 +169,7 @@ impl Live {
             reopen: false,
             asked: false,
             crashes: 0,
+            acp_not_found_retries: 0,
             last_text: String::new(),
             told_at: None,
             used_at: Instant::now(),
@@ -221,6 +223,7 @@ impl Live {
         self.limit = None;
         self.interrupting = false;
         self.crashes = 0;
+        self.acp_not_found_retries = 0;
         self.doing.clear();
         self.partial.clear();
         self.asked = false;
@@ -1948,6 +1951,37 @@ impl Sessions {
         {
             return;
         }
+        if m.get("acp_model_error").is_some() {
+            l.reopen = true;
+        }
+        let has_structured_not_found = m
+            .pointer("/acp_model_error/not_found")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let has_inline_not_found =
+            AcpModelError::split_from_text(&answer).is_some_and(|(err, _)| err.is_not_found());
+        let is_acp_not_found = has_structured_not_found
+            || has_inline_not_found
+            || (is_error && is_not_found_error(err_probe));
+        if is_acp_not_found
+            && !l.interrupting
+            && !l.stopping
+            && let Some(session_row) = self.session(&l.id).await
+            && self.session_driver(&session_row) == DriverKind::Acp
+        {
+            if l.acp_not_found_retries == 0 {
+                return Box::pin(self.recover_acp_not_found(l, &session_row, err_probe)).await;
+            }
+            self.close(l, "acp not found (404)").await;
+            self.clear_acp_session_meta(&session_row).await;
+            return self
+                .finish_turn(
+                    l,
+                    "failed",
+                    "Gemini lost its session entity (NOT_FOUND, HTTP 404) even after retrying in a fresh session.",
+                )
+                .await;
+        }
         let outcome = if l.interrupting || l.stopping {
             "interrupted"
         } else if m.get("subtype").and_then(Value::as_str) == Some("success") && !is_error {
@@ -1984,6 +2018,147 @@ impl Sessions {
                     .collect::<Vec<_>>()
                     .join("; ")
             })
+    }
+
+    async fn clear_acp_session_meta(&self, session_row: &session::Model) {
+        let mut meta = meta_of(session_row);
+        if meta.remove(ACP_SESSION).is_some() {
+            self.change(
+                &session_row.id,
+                SessionChange {
+                    meta: Some(Some(Value::Object(meta).to_string())),
+                    ..SessionChange::default()
+                },
+            )
+            .await;
+        }
+    }
+
+    async fn acp_recovery_handoff(
+        &self,
+        l: &Live,
+        session_row: &session::Model,
+        current_prompt: &str,
+    ) -> String {
+        let mut prior_turns = Vec::new();
+        if let Ok(rows) = self.store.turns(&l.id, 8).await {
+            for row in rows {
+                if Some(row.id.as_str()) == l.turn.as_deref() || row.ended.is_none() {
+                    continue;
+                }
+                let ask = row.prompt.as_deref().map_or_default(str::trim);
+                let ans = row.last.as_deref().map_or_default(str::trim);
+                if ask.is_empty() && ans.is_empty() {
+                    continue;
+                }
+                let ans = if AcpModelError::split_from_text(ans)
+                    .is_some_and(|(err, before)| err.is_not_found() && before.is_empty())
+                {
+                    String::new()
+                } else {
+                    clip(ans, 700)
+                };
+                prior_turns.push((row.n, clip(ask, 500), ans));
+                if prior_turns.len() >= 4 {
+                    break;
+                }
+            }
+            prior_turns.reverse();
+        }
+        let mut current_turn_tools = Vec::new();
+        if let Ok(steps) = self.store.events_newest(&l.id, 80).await {
+            for step in steps {
+                if step.turn.as_deref() != l.turn.as_deref() || step.kind.as_deref() != Some("tool")
+                {
+                    continue;
+                }
+                let data: Value = step
+                    .data
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str(raw).ok())
+                    .unwrap_or(Value::Null);
+                let doing_str = data
+                    .get("doing")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let summary_str = data
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let name_str = data
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let entry = match (doing_str, summary_str, name_str) {
+                    (Some(d), Some(s), _) if !d.contains(s) => format!("{d} ({s})"),
+                    (Some(d), _, _) => d.to_owned(),
+                    (_, Some(s), Some(n)) => format!("{n}: {s}"),
+                    (_, _, Some(n)) => n.to_owned(),
+                    _ => continue,
+                };
+                current_turn_tools.push(entry);
+            }
+            if current_turn_tools.len() > 12 {
+                let keep_from = current_turn_tools.len() - 12;
+                current_turn_tools.drain(..keep_from);
+            }
+        }
+        prompts::acp_not_found_handoff(
+            session_row.title.as_deref(),
+            &prior_turns,
+            &current_turn_tools,
+            current_prompt,
+        )
+    }
+
+    async fn recover_acp_not_found(&self, l: &mut Live, session_row: &session::Model, why: &str) {
+        l.acp_not_found_retries = l.acp_not_found_retries.saturating_add(1);
+        tracing::warn!(
+            session = %l.id,
+            turn = ?l.turn,
+            why = %clip(why, 160),
+            "ACP turn hit NOT_FOUND (404); retrying in a fresh ACP session with context handoff"
+        );
+        let turn_id = l.turn.clone();
+        self.note(
+            l,
+            turn_id.as_deref(),
+            "system",
+            json!({ "text": "ACP session hit NOT_FOUND (404); starting a fresh ACP session with recent context and retrying this turn" }),
+        )
+        .await;
+        self.close(l, "acp not found (404)").await;
+        self.clear_acp_session_meta(session_row).await;
+        l.context.clear();
+        l.last_text.clear();
+        l.partial.clear();
+        l.thinking.clear();
+        l.think_at = None;
+        "Starting a fresh ACP session".clone_into(&mut l.doing);
+        self.push_head(l).await;
+        self.watchers.send(
+            &l.id,
+            &json!({ "type": live::DELTA, "turn": l.turn, "start": true, "text": "" }),
+        );
+        let current_prompt = self
+            .turn_row(l.turn.as_deref())
+            .await
+            .and_then(|t| t.prompt)
+            .unwrap_or_default();
+        let handoff = self
+            .acp_recovery_handoff(l, session_row, &current_prompt)
+            .await;
+        match self.open_agent(l).await {
+            Ok(_) => {
+                if let Err(e) = self.say(l, &handoff).await {
+                    self.finish_turn(l, "failed", &e).await;
+                }
+            }
+            Err(e) => self.finish_turn(l, "failed", &e).await,
+        }
     }
 
     async fn try_failover_on_turn_limit(

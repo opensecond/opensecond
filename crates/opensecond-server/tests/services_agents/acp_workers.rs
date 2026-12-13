@@ -632,3 +632,51 @@ async fn a_gemini_task_on_a_server_with_no_acp_agent_says_so() {
     assert_eq!(cli.launches().len(), 0);
     assert!(!app.state.workers().is_running(task));
 }
+
+#[tokio::test]
+async fn an_acp_worker_recovers_from_inline_not_found_with_a_fresh_session() {
+    let cli = answering_cli("Claude did it.");
+    let (driven, mut wires) = Driven::new();
+    let app = app_on(&cli, Some(&driven)).await;
+    let task = task_on(&app, "the 404 recovery", Some(NEON), false).await;
+    app.state.tasks().start_worker(task).await.unwrap();
+
+    let mut wire = next_wire(&mut wires).await;
+    let (_, prompt1) = wire.start("session/new", NEON).await;
+    wire.update(&json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" }
+    }));
+    wire.reply(&prompt1, &json!({ "stopReason": "end_turn" }));
+
+    // The same worker process immediately opens a fresh session/new (g-2) and retries.
+    let new_req = wire.expect("session/new").await;
+    wire.reply(&new_req, &json!({ "sessionId": "g-2" }));
+    let set_model = wire.expect("session/set_model").await;
+    assert_eq!(set_model["params"]["sessionId"], "g-2");
+    assert_eq!(set_model["params"]["modelId"], NEON);
+    wire.reply(&set_model, &json!({}));
+
+    let prompt2 = wire.expect("session/prompt").await;
+    assert_eq!(prompt2["params"]["sessionId"], "g-2");
+    let brief2 = prompt2["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(brief2.contains("NOT_FOUND (404)"), "{brief2}");
+    assert!(brief2.contains("the 404 recovery"), "{brief2}");
+
+    wire.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "g-2",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Recovered cleanly." }
+            }
+        }
+    }));
+    wire.reply(&prompt2, &json!({ "stopReason": "end_turn" }));
+    until_ended(&app, task).await;
+
+    assert_eq!(kept(&app, task).await.as_deref(), Some("acp:g-2"));
+    assert_eq!(cli.launches().len(), 0);
+}
