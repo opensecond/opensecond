@@ -828,3 +828,167 @@ async fn in_report_mode_a_request_without_a_session_reads_the_runners_but_never_
         .await;
     assert_eq!(sent.status, 200, "{}", sent.text);
 }
+
+#[tokio::test]
+pub(crate) async fn machines_api_preserves_schema_and_absorbs_spike_and_cordon() {
+    let app = app().await;
+    let session = app.sign_in().await;
+
+    // Baseline healthy samples on `build` and `laptop`.
+    let build_base = json!({
+        "machine": "build", "host": "build.local", "platform": "linux",
+        "cpu": { "cores": 8, "load1": 0.8, "load5": 0.9, "usage": 0.20 },
+        "memory": { "total": 64.0 * 1024.0 * 1024.0 * 1024.0, "available": 48.0 * 1024.0 * 1024.0 * 1024.0, "pressure": "normal" },
+        "disks": [{ "path": "/", "total": 500.0 * 1024.0 * 1024.0 * 1024.0, "free": 200.0 * 1024.0 * 1024.0 * 1024.0 }],
+    });
+    let answer = app
+        .call(
+            Call::post("/api/runner/machine")
+                .header("authorization", &format!("Bearer {BUILD}"))
+                .json(&build_base),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+
+    // Single transient 99% CPU spike is absorbed by EWMA -> stays `ok` and placeable.
+    let mut build_spike = build_base.clone();
+    build_spike["cpu"]["usage"] = json!(0.99);
+    app.clock.advance(jiff::SignedDuration::from_secs(20));
+    let answer = app
+        .call(
+            Call::post("/api/runner/machine")
+                .header("authorization", &format!("Bearer {BUILD}"))
+                .json(&build_spike),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+
+    let answer = app.call(Call::get("/api/machines").token(&session)).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let raw = answer.json();
+    let top_keys: std::collections::BTreeSet<&str> = raw
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        top_keys,
+        std::collections::BTreeSet::from(["at", "machines", "thresholds"])
+    );
+    let page: MachinesPage = answer.read_as();
+    assert_eq!(page.machines[0].state, MachineState::Ok);
+    assert_eq!(page.machines[0].placeable, Some(true));
+    assert!(page.machines[0].history.is_some());
+
+    let no_hist = app
+        .call(
+            Call::get("/api/machines")
+                .query("history=0")
+                .token(&session),
+        )
+        .await;
+    assert_eq!(no_hist.status, 200);
+    assert!(
+        no_hist.json()["machines"][0].get("history").is_none(),
+        "?history=0 must omit history field"
+    );
+
+    // Cordoning through MachineService marks `build` Low/unplaceable in /api/machines without breaking schema.
+    app.state.machines().fleet_cordon("build").unwrap();
+    let cordoned: MachinesPage = app
+        .call(Call::get("/api/machines").token(&session))
+        .await
+        .read_as();
+    assert_eq!(cordoned.machines[0].state, MachineState::Low);
+    assert_eq!(cordoned.machines[0].placeable, Some(false));
+    assert_eq!(
+        cordoned.machines[0].skip_why.as_deref(),
+        Some("it is cordoned (not accepting new sessions)")
+    );
+
+    app.state.machines().fleet_uncordon("build").unwrap();
+    let uncordoned: MachinesPage = app
+        .call(Call::get("/api/machines").token(&session))
+        .await
+        .read_as();
+    assert_eq!(uncordoned.machines[0].state, MachineState::Ok);
+    assert_eq!(uncordoned.machines[0].placeable, Some(true));
+    assert_eq!(uncordoned.machines[0].skip_why, None);
+}
+
+#[tokio::test]
+pub(crate) async fn machines_api_phi_accrual_detects_offline_and_places_on_ready_runner() {
+    let app = app().await;
+    let session = app.sign_in().await;
+
+    // 4 steady 20s heartbeats on both `build` and `laptop`.
+    for i in 0..4 {
+        if i > 0 {
+            app.clock.advance(jiff::SignedDuration::from_secs(20));
+        }
+        for (machine, token) in [("build", BUILD), ("laptop", LAPTOP)] {
+            let answer = app
+                .call(
+                    Call::post("/api/runner/machine")
+                        .header("authorization", &format!("Bearer {token}"))
+                        .json(&sample(machine, 200.0)),
+                )
+                .await;
+            assert_eq!(answer.status, 200, "{}", answer.text);
+        }
+    }
+    app.state
+        .machines()
+        .fleet_assign_session("build", "r-1a2b")
+        .unwrap();
+
+    // Advance 20s and send a heartbeat ONLY for `laptop`, keeping `build` silent.
+    app.clock.advance(jiff::SignedDuration::from_secs(20));
+    let answer = app
+        .call(
+            Call::post("/api/runner/machine")
+                .header("authorization", &format!("Bearer {LAPTOP}"))
+                .json(&sample("laptop", 200.0)),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+
+    // Advance 6s -> `build` has been silent 26s (Phi Suspect -> Stale), `laptop` only 6s (Ok).
+    app.clock.advance(jiff::SignedDuration::from_secs(6));
+    let page_26: MachinesPage = app
+        .call(Call::get("/api/machines").token(&session))
+        .await
+        .read_as();
+    assert_eq!(page_26.machines[0].state, MachineState::Stale);
+    assert_eq!(page_26.machines[1].state, MachineState::Ok);
+
+    // Advance 1s more -> `build` has been silent 27s (Phi Offline -> Offline), well before 120s fixed timeout.
+    app.clock.advance(jiff::SignedDuration::from_secs(1));
+    let page_27: MachinesPage = app
+        .call(Call::get("/api/machines").token(&session))
+        .await
+        .read_as();
+    assert_eq!(page_27.machines[0].state, MachineState::Offline);
+    assert_eq!(page_27.machines[0].placeable, Some(false));
+    assert_eq!(page_27.machines[1].state, MachineState::Ok);
+    assert_eq!(page_27.machines[1].placeable, Some(true));
+
+    // Deterministic placement chooses `laptop` and records `build` as Offline rejection.
+    let outcome = app
+        .state
+        .machines()
+        .fleet_place(&opensecond_core::fleet::WorkloadRequirements::default())
+        .unwrap();
+    assert_eq!(outcome.chosen.node_id.as_str(), "laptop");
+    assert_eq!(outcome.rejections.len(), 1);
+    assert_eq!(outcome.rejections[0].node_id.as_str(), "build");
+
+    // Reconnect delay stays deterministically within equal-jitter bounds.
+    let delay = app
+        .state
+        .machines()
+        .fleet_reconnect_delay_ms("build", 3)
+        .unwrap();
+    assert!((4_000..=8_000).contains(&delay));
+}

@@ -54,6 +54,14 @@ impl Default for Thresholds {
     }
 }
 
+impl Thresholds {
+    /// Converts these machine limits into [`crate::fleet::HysteresisThresholds`].
+    #[must_use]
+    pub fn to_fleet_hysteresis(&self) -> crate::fleet::HysteresisThresholds {
+        crate::fleet::thresholds_to_hysteresis(self)
+    }
+}
+
 /// The figures of a sample the rules read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
@@ -69,6 +77,15 @@ pub struct Sample {
     pub battery: Option<BatterySample>,
     /// The runner's own figures.
     pub runner: Option<RunnerSample>,
+}
+
+impl Sample {
+    /// Converts this sample into a validated [`crate::fleet::TelemetrySample`] for EWMA and
+    /// hysteresis admission tracking.
+    #[must_use]
+    pub fn to_fleet_telemetry(&self) -> crate::fleet::TelemetrySample {
+        crate::fleet::sample_to_telemetry(self)
+    }
 }
 
 /// Processor figures.
@@ -262,6 +279,12 @@ impl MachineState {
             Self::Offline => "offline",
             Self::Unknown => "unknown",
         }
+    }
+
+    /// Maps a [`crate::fleet::NodeState`] and optional raw sample warnings into a [`MachineState`].
+    #[must_use]
+    pub fn from_fleet(node_state: crate::fleet::NodeState, raw_warnings: &[Warning]) -> Self {
+        crate::fleet::project_node_state(node_state, raw_warnings)
     }
 }
 
@@ -468,6 +491,56 @@ pub fn state_of(
     (state, Some(age))
 }
 
+/// A machine's state at `now`, combining OpenSecond's raw sample rules with [`bayt_fleet`]
+/// Phi accrual liveness, hysteresis admission, and administrative cordon/drain modes.
+#[must_use]
+pub fn state_with_fleet(
+    seen: Option<&Seen<'_>>,
+    fleet: Option<&crate::fleet::FleetNodeSnapshot>,
+    started: Timestamp,
+    now: Timestamp,
+    limits: &Thresholds,
+) -> (MachineState, Option<f64>) {
+    let (base_state, age) = state_of(seen, started, now, limits);
+    let Some(fleet) = fleet else {
+        return (base_state, age);
+    };
+    if fleet.state == crate::fleet::NodeState::Joining {
+        return (base_state, age);
+    }
+    let past_restart_grace = seen.is_none_or(|s| s.at >= started)
+        || seconds(now.duration_since(started)) > limits.offline_seconds;
+
+    if base_state == MachineState::Offline {
+        return (MachineState::Offline, age);
+    }
+    if fleet.state == crate::fleet::NodeState::Offline && fleet.phi_sample_count >= 1 {
+        return (
+            if past_restart_grace {
+                MachineState::Offline
+            } else {
+                MachineState::Stale
+            },
+            age,
+        );
+    }
+    if fleet.state == crate::fleet::NodeState::Suspect && fleet.phi_sample_count >= 1 {
+        return (MachineState::Stale, age);
+    }
+    if base_state == MachineState::Stale {
+        return (MachineState::Stale, age);
+    }
+    if matches!(
+        fleet.state,
+        crate::fleet::NodeState::Cordoned
+            | crate::fleet::NodeState::Draining
+            | crate::fleet::NodeState::Pressured
+    ) {
+        return (MachineState::Low, age);
+    }
+    (base_state, age)
+}
+
 fn seconds(duration: SignedDuration) -> f64 {
     duration.as_secs_f64()
 }
@@ -498,6 +571,43 @@ pub fn can_place(
                 .join("; ")
         })),
         _ => Ok(()),
+    }
+}
+
+/// Whether a new session may start on a machine in `state`, using [`crate::fleet::FleetNodeSnapshot`]
+/// to explain fleet-driven holds (cordon, drain, or latched hysteresis pressure) when raw warnings
+/// alone do not supply a reason.
+///
+/// # Errors
+///
+/// Why not, in words, when it may not.
+pub fn can_place_with_fleet(
+    state: MachineState,
+    age: Option<f64>,
+    sample: Option<&Sample>,
+    fleet: Option<&crate::fleet::FleetNodeSnapshot>,
+    limits: &Thresholds,
+) -> Result<(), String> {
+    match can_place(state, age, sample, limits) {
+        Ok(()) => Ok(()),
+        Err(why) if !why.is_empty() => Err(why),
+        Err(_) => Err(fleet_low_reason(fleet)),
+    }
+}
+
+fn fleet_low_reason(fleet: Option<&crate::fleet::FleetNodeSnapshot>) -> String {
+    match fleet.map(|snapshot| snapshot.state) {
+        Some(crate::fleet::NodeState::Cordoned) => {
+            "it is cordoned (not accepting new sessions)".to_owned()
+        }
+        Some(crate::fleet::NodeState::Draining) => "it is draining active sessions".to_owned(),
+        Some(crate::fleet::NodeState::Pressured) => fleet
+            .and_then(crate::fleet::FleetNodeSnapshot::pressure_summary)
+            .map_or_else(
+                || "resource pressure latched".to_owned(),
+                |reasons| format!("resource pressure latched ({reasons})"),
+            ),
+        _ => "machine is under pressure".to_owned(),
     }
 }
 
