@@ -38,6 +38,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use opensecond_acp::{Client, Event, Events, PendingPrompt, PromptAnswer, StopReason};
 use opensecond_api::live::{LiveStepKind, StepDetail};
+use opensecond_core::message::Author;
+use opensecond_core::providers::{AcpModelError, STARTED_AFRESH_PREFACE, is_not_found_error};
 use opensecond_core::room_context::fallback_context_window;
 use opensecond_core::upload::FileKind;
 use opensecond_core::{Clock, RoomId};
@@ -104,6 +106,9 @@ pub enum AcpError {
     /// The session's id could not be kept.
     #[error("could not keep the session's id")]
     Database(#[from] DbError),
+    /// Its model provider refused or failed the turn's request and surfaced it inline.
+    #[error("{0}")]
+    Model(AcpModelError),
 }
 
 /// How a turn on the ACP agent failed, and whether anything happened before it did: a turn
@@ -146,6 +151,8 @@ struct Session {
     model: Option<String>,
     /// The next turn on this session started a new conversation (`session/new`) rather than resuming.
     fresh_next_turn: bool,
+    /// A kept session could not be resumed on open, so this session started a fresh conversation.
+    lost_kept: bool,
     used_at: Timestamp,
 }
 
@@ -185,6 +192,7 @@ pub struct AcpAssistant {
     clock: Arc<dyn Clock>,
     transcripts_dir: Option<PathBuf>,
     room_context: OnceLock<RoomContextService>,
+    nodes: OnceLock<crate::services::nodes::NodeService>,
     state: Mutex<Rooms>,
 }
 
@@ -210,6 +218,8 @@ struct Reading {
     /// The text it wrote, one piece per stretch between tool calls.
     pieces: Vec<String>,
     acted: bool,
+    /// Human-readable labels of tool calls seen in this turn (capped for handoff).
+    tool_calls_seen: Vec<String>,
     /// What it is doing, said on the room's live value.
     activity: Activity,
     /// What the agent said of each call so far (its `tool_call` and updates merged), by id.
@@ -240,6 +250,7 @@ impl Reading {
         Self {
             pieces: vec![String::new()],
             acted: false,
+            tool_calls_seen: Vec::new(),
             activity,
             calls: HashMap::new(),
             plan_calls: HashSet::new(),
@@ -264,6 +275,21 @@ impl Reading {
             .find(|piece| !piece.is_empty())
             .map(str::to_owned)
     }
+
+    /// Parses an inline ACP model refusal/error on the reply's final line, returning the error,
+    /// any text written before it in the same piece, and whether real work occurred beforehand.
+    fn model_error(&self) -> Option<(AcpModelError, String, bool)> {
+        let non_empty = self
+            .pieces
+            .iter()
+            .map(|piece| piece.trim())
+            .filter(|piece| !piece.is_empty());
+        let last = non_empty.clone().next_back()?;
+        let written = non_empty.count();
+        let (error, before) = AcpModelError::split_from_text(last)?;
+        let did = !self.tool_calls_seen.is_empty() || written > 1 || !before.is_empty();
+        Some((error, before, did))
+    }
 }
 
 impl AcpAssistant {
@@ -283,6 +309,7 @@ impl AcpAssistant {
             clock,
             transcripts_dir: default_transcripts_dir(),
             room_context: OnceLock::new(),
+            nodes: OnceLock::new(),
             state: Mutex::default(),
         }
     }
@@ -290,6 +317,12 @@ impl AcpAssistant {
     /// Binds [`RoomContextService`] to persist and broadcast real per-room context usage.
     pub fn use_room_context(&self, context: RoomContextService) {
         drop(self.room_context.set(context));
+    }
+
+    /// Binds [`NodeService`](crate::services::nodes::NodeService) to assemble recent room context
+    /// when recovering an unresumable or `NOT_FOUND (404)` ACP session.
+    pub fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {
+        drop(self.nodes.set(nodes));
     }
 
     /// Drops any open in-memory ACP session for `room` so its next turn starts fresh.
@@ -315,6 +348,10 @@ impl AcpAssistant {
     ///
     /// [`Failed`] when the agent could not start or answer; [`Failed::acted`] says whether it
     /// did something first.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates session open/resume, model selection, turn read, and bounded NOT_FOUND (404) fresh-session recovery"
+    )]
     pub async fn respond(
         &self,
         turn: &Turn,
@@ -350,14 +387,9 @@ impl AcpAssistant {
                     old.close().await;
                 }
                 if turn.fresh_session {
-                    if let Err(error) = self.settings.remove(&kept_key(room)).await {
-                        return Err(Failed::before(AcpError::Database(error)));
-                    }
-                    if let Some(ctx) = self.room_context.get()
-                        && let Err(error) = ctx.clear(room).await
-                    {
-                        tracing::warn!(%room, %error, "failed clearing ACP room context before fresh session");
-                    }
+                    self.reset_kept_session_state(room)
+                        .await
+                        .map_err(Failed::before)?;
                 }
                 self.make_room().await;
                 self.start(room, prompt, token.as_deref(), made_with)
@@ -365,41 +397,264 @@ impl AcpAssistant {
                     .map_err(Failed::before)?
             }
         };
+        let mut prompt_text = if !turn.fresh_session && session.lost_kept {
+            session.lost_kept = false;
+            let ctx = self.room_handoff_context(turn).await;
+            if ctx.is_empty() {
+                turn.prompt.clone()
+            } else {
+                format!("{STARTED_AFRESH_PREFACE}\n{ctx}\n\n{}", turn.prompt)
+            }
+        } else {
+            turn.prompt.clone()
+        };
         let wanted = model
             .map(str::to_owned)
             .or_else(|| self.config.model.clone());
-        if session.model != wanted
-            && let Some(model) = &wanted
-        {
-            if let Err(error) = session.client.set_model(&session.id, model).await {
-                session.close().await;
-                return Err(Failed::before(wire::acp_error("session/set_model", &error)));
-            }
-            session.model = wanted;
-        }
-        let blocks = prompt_blocks(turn).await;
-        let read = self.read_turn(&mut session, turn, live, blocks).await;
-        match read {
-            Ok(Some(reading)) => {
-                session.used_at = self.clock.now();
-                self.state().open.insert(room, session);
-                Ok(reading.reply())
-            }
-            // Stopped: the turn ends without a reply.
-            Ok(None) => {
-                if session.pipes.exited.is_cancelled() {
+        let mut retried_not_found = false;
+        let mut acted_before_retry = false;
+        loop {
+            let cancelled = turn.interrupt.is_cancelled() || turn.stopping.is_cancelled();
+            if session.model != wanted
+                && let Some(model_name) = &wanted
+            {
+                if let Err(error) = session.client.set_model(&session.id, model_name).await {
+                    let err = wire::acp_error("session/set_model", &error);
+                    if !retried_not_found && !cancelled && is_not_found_acp_error(&err) {
+                        tracing::warn!(
+                            %room,
+                            session = %session.id,
+                            error = %err,
+                            "ACP session/set_model hit NOT_FOUND (404); retrying in a fresh session"
+                        );
+                        retried_not_found = true;
+                        session.close().await;
+                        session = self
+                            .restart_fresh_session(room, live, prompt, token.as_deref(), made_with)
+                            .await
+                            .map_err(|e| Failed {
+                                error: e,
+                                acted: acted_before_retry,
+                            })?;
+                        prompt_text = self.build_not_found_handoff(turn, &[], "").await;
+                        continue;
+                    }
+                    if is_not_found_acp_error(&err) {
+                        self.clear_kept_session_best_effort(room).await;
+                    }
                     session.close().await;
-                } else {
+                    return Err(Failed {
+                        error: err,
+                        acted: acted_before_retry,
+                    });
+                }
+                session.model.clone_from(&wanted);
+            }
+            let blocks = prompt_blocks_for_text(turn, &prompt_text).await;
+            match self.read_turn(&mut session, turn, live, blocks).await {
+                Ok(Some(reading)) => {
+                    if let Some((refusal, before, did)) = reading.model_error() {
+                        let cancelled =
+                            turn.interrupt.is_cancelled() || turn.stopping.is_cancelled();
+                        if refusal.is_not_found() && !retried_not_found && !cancelled {
+                            tracing::warn!(
+                                %room,
+                                session = %session.id,
+                                status = %refusal.status,
+                                code = refusal.code,
+                                message = %refusal.message,
+                                acted = did,
+                                "ACP turn hit NOT_FOUND (404); resetting to a fresh session with context handoff"
+                            );
+                            retried_not_found = true;
+                            acted_before_retry |= did;
+                            let prior_tools = reading.tool_calls_seen.clone();
+                            session.close().await;
+                            session = self
+                                .restart_fresh_session(
+                                    room,
+                                    live,
+                                    prompt,
+                                    token.as_deref(),
+                                    made_with,
+                                )
+                                .await
+                                .map_err(|e| Failed {
+                                    error: e,
+                                    acted: acted_before_retry,
+                                })?;
+                            prompt_text = self
+                                .build_not_found_handoff(turn, &prior_tools, &before)
+                                .await;
+                            continue;
+                        }
+                        tracing::warn!(
+                            %room,
+                            session = %session.id,
+                            status = %refusal.status,
+                            code = refusal.code,
+                            message = %refusal.message,
+                            "the ACP agent's model refused the turn"
+                        );
+                        session.close().await;
+                        if refusal.is_not_found() {
+                            self.clear_kept_session_best_effort(room).await;
+                        }
+                        let total_acted = acted_before_retry || did;
+                        if !total_acted {
+                            live.clear_trace();
+                            live.text_start();
+                            return Err(Failed::before(AcpError::Model(refusal)));
+                        }
+                        return Ok(Some(format_refusal_reply(&refusal, &before)));
+                    }
                     session.used_at = self.clock.now();
                     self.state().open.insert(room, session);
+                    return Ok(reading.reply());
                 }
-                Ok(None)
-            }
-            Err(failed) => {
-                session.close().await;
-                Err(failed)
+                // Stopped: the turn ends without a reply.
+                Ok(None) => {
+                    if session.pipes.exited.is_cancelled() {
+                        session.close().await;
+                    } else {
+                        session.used_at = self.clock.now();
+                        self.state().open.insert(room, session);
+                    }
+                    return Ok(None);
+                }
+                Err(mut failure) => {
+                    let cancelled = turn.interrupt.is_cancelled() || turn.stopping.is_cancelled();
+                    if !retried_not_found
+                        && !cancelled
+                        && is_not_found_acp_error(&failure.failed.error)
+                    {
+                        tracing::warn!(
+                            %room,
+                            session = %session.id,
+                            error = %failure.failed.error,
+                            acted = failure.failed.acted,
+                            "ACP session/prompt returned NOT_FOUND (404); resetting to a fresh session with context handoff"
+                        );
+                        retried_not_found = true;
+                        acted_before_retry |= failure.failed.acted;
+                        session.close().await;
+                        session = self
+                            .restart_fresh_session(room, live, prompt, token.as_deref(), made_with)
+                            .await
+                            .map_err(|e| Failed {
+                                error: e,
+                                acted: acted_before_retry,
+                            })?;
+                        prompt_text = self
+                            .build_not_found_handoff(
+                                turn,
+                                &failure.prior_tools,
+                                &failure.prior_text,
+                            )
+                            .await;
+                        continue;
+                    }
+                    if is_not_found_acp_error(&failure.failed.error) {
+                        self.clear_kept_session_best_effort(room).await;
+                    }
+                    session.close().await;
+                    failure.failed.acted |= acted_before_retry;
+                    if !failure.failed.acted {
+                        live.clear_trace();
+                        live.text_start();
+                    }
+                    return Err(failure.failed);
+                }
             }
         }
+    }
+
+    async fn reset_kept_session_state(&self, room: RoomId) -> Result<(), AcpError> {
+        self.settings.remove(&kept_key(room)).await?;
+        if let Some(ctx) = self.room_context.get()
+            && let Err(error) = ctx.clear(room).await
+        {
+            tracing::warn!(%room, %error, "failed clearing ACP room context before fresh session");
+        }
+        Ok(())
+    }
+
+    async fn clear_kept_session_best_effort(&self, room: RoomId) {
+        if let Err(error) = self.reset_kept_session_state(room).await {
+            tracing::warn!(%room, %error, "failed clearing stale ACP session setting");
+        }
+    }
+
+    async fn restart_fresh_session(
+        &self,
+        room: RoomId,
+        live: &LiveSink,
+        prompt: &str,
+        token: Option<&str>,
+        made_with: u64,
+    ) -> Result<Session, AcpError> {
+        self.reset_kept_session_state(room).await?;
+        live.clear_trace();
+        live.text_start();
+        live.doing("Starting a fresh Gemini session");
+        self.make_room().await;
+        let mut session = self.start(room, prompt, token, made_with).await?;
+        session.lost_kept = false;
+        Ok(session)
+    }
+
+    async fn room_handoff_context(&self, turn: &Turn) -> String {
+        if let Some(nodes) = self.nodes.get() {
+            match nodes
+                .assemble_start_context(turn.room, opensecond_core::tree::Budget::default())
+                .await
+            {
+                Ok(ctx) if !ctx.text.trim().is_empty() => return ctx.text,
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(room = %turn.room, %error, "failed assembling room context for ACP recovery");
+                }
+            }
+        }
+        room_history_fallback(turn)
+    }
+
+    async fn build_not_found_handoff(
+        &self,
+        turn: &Turn,
+        prior_tools: &[String],
+        prior_text: &str,
+    ) -> String {
+        use std::fmt::Write as _;
+        let ctx = self.room_handoff_context(turn).await;
+        let mut out = String::from(
+            "(Your earlier Gemini session hit a NOT_FOUND (404) error and was reset to a fresh \
+             session.",
+        );
+        if !ctx.is_empty() {
+            write!(out, "\nRecent conversation in this room:\n{ctx}").unwrap_or_default();
+        }
+        let clean_prior = prior_text.trim();
+        if !prior_tools.is_empty() || !clean_prior.is_empty() {
+            out.push_str("\nWork already attempted in this turn before the reset:");
+            for step in prior_tools {
+                write!(out, "\n- {step}").unwrap_or_default();
+            }
+            if !clean_prior.is_empty() {
+                write!(
+                    out,
+                    "\n- Partial reply written: {}",
+                    clip_chars(clean_prior, 500)
+                )
+                .unwrap_or_default();
+            }
+            out.push_str(
+                "\nDo not repeat side-effecting actions that already completed; verify current \
+                 state if needed and finish answering the request.",
+            );
+        }
+        write!(out, ")\n\n{}", turn.prompt).unwrap_or_default();
+        out
     }
 
     /// Starts `room`'s session: the agent, then the conversation kept for the room resumed
@@ -424,7 +679,7 @@ impl AcpAssistant {
         let (client, events) = wire::connect(&mut pipes);
         let started =
             tokio::time::timeout(START_WITHIN, self.open(&client, room, prompt, token)).await;
-        let (id, current_model, fresh_next_turn) = match started {
+        let opened = match started {
             Ok(Ok(found)) => found,
             Ok(Err(error)) => {
                 drop((client, events));
@@ -437,29 +692,30 @@ impl AcpAssistant {
                 return Err(AcpError::Ended);
             }
         };
-        tracing::info!(%room, session = %id, "the room's ACP session started");
+        tracing::info!(%room, session = %opened.id, "the room's ACP session started");
         Ok(Session {
             client,
             events,
             pipes,
-            id,
+            id: opened.id,
             made_with,
-            model: current_model,
-            fresh_next_turn,
+            model: opened.model,
+            fresh_next_turn: opened.fresh,
+            lost_kept: opened.lost_kept,
             used_at: self.clock.now(),
         })
     }
 
     /// Opens `room`'s session on `client`: initialized, then the conversation kept for the
     /// room resumed (or a new one, kept), with `prompt` and the server's MCP endpoint on
-    /// `token`. Its id and the model it says it runs on.
+    /// `token`.
     async fn open(
         &self,
         client: &Client,
         room: RoomId,
         prompt: &str,
         token: Option<&str>,
-    ) -> Result<(String, Option<String>, bool), AcpError> {
+    ) -> Result<OpenedRoomSession, AcpError> {
         client
             .initialize()
             .await
@@ -479,7 +735,14 @@ impl AcpAssistant {
         let mut replaced_kept = false;
         if let Some(kept) = self.settings.get(&kept_key(room)).await? {
             match client.resume_session(&kept, &params).await {
-                Ok(resumed) => return Ok((kept, named(resumed.current_model()), false)),
+                Ok(resumed) => {
+                    return Ok(OpenedRoomSession {
+                        id: kept,
+                        model: named(resumed.current_model()),
+                        fresh: false,
+                        lost_kept: false,
+                    });
+                }
                 Err(error) if error.rpc_message().is_some() => {
                     replaced_kept = true;
                     let message = error.rpc_message().unwrap_or_default();
@@ -500,7 +763,12 @@ impl AcpAssistant {
             tracing::warn!(%room, %error, "failed clearing stale ACP room context");
         }
         let model = named(made.current_model());
-        Ok((made.id, model, true))
+        Ok(OpenedRoomSession {
+            id: made.id,
+            model,
+            fresh: true,
+            lost_kept: replaced_kept,
+        })
     }
 
     /// Sends the turn's prompt and reads the session until its end: what it wrote, or none
@@ -511,11 +779,17 @@ impl AcpAssistant {
         turn: &Turn,
         live: &LiveSink,
         blocks: Vec<Value>,
-    ) -> Result<Option<Reading>, Failed> {
+    ) -> Result<Option<Reading>, Box<ReadFailure>> {
         let mut answer: PendingPrompt = match session.client.send_prompt(&session.id, blocks).await
         {
             Ok(answer) => answer,
-            Err(error) => return Err(Failed::before(wire::acp_error("session/prompt", &error))),
+            Err(error) => {
+                return Err(Box::new(ReadFailure {
+                    failed: Failed::before(wire::acp_error("session/prompt", &error)),
+                    prior_tools: Vec::new(),
+                    prior_text: String::new(),
+                }));
+            }
         };
         let stop_watcher = CancellationToken::new();
         let watcher = SubagentWatcher::prepare(
@@ -617,7 +891,7 @@ impl AcpAssistant {
         result: Result<PromptAnswer, opensecond_acp::Error>,
         cancelled: bool,
         mut reading: Reading,
-    ) -> Result<Option<Reading>, Failed> {
+    ) -> Result<Option<Reading>, Box<ReadFailure>> {
         match result {
             Ok(done) => {
                 self.on_prompt_usage(room, &done.raw, &reading).await;
@@ -628,10 +902,22 @@ impl AcpAssistant {
                     Ok(Some(reading))
                 }
             }
-            Err(error) => Err(Failed {
-                error: wire::acp_error("session/prompt", &error),
-                acted: reading.acted,
-            }),
+            Err(error) => {
+                let prior_text = reading
+                    .reply()
+                    .filter(|r| AcpModelError::split_from_text(r).is_none())
+                    .unwrap_or_default();
+                let acted = !reading.tool_calls_seen.is_empty() || !prior_text.is_empty();
+                let prior_tools = reading.tool_calls_seen;
+                Err(Box::new(ReadFailure {
+                    failed: Failed {
+                        error: wire::acp_error("session/prompt", &error),
+                        acted,
+                    },
+                    prior_tools,
+                    prior_text,
+                }))
+            }
         }
     }
 
@@ -974,9 +1260,9 @@ fn fingerprint(prompt: &str, token: Option<&str>) -> u64 {
     hasher.finish()
 }
 
-/// The turn's prompt as content blocks: its text, then the pictures attached to it.
-async fn prompt_blocks(turn: &Turn) -> Vec<Value> {
-    let mut blocks = vec![json!({ "type": "text", "text": turn.prompt })];
+/// The turn's prompt as content blocks: `text`, then the pictures attached to `turn`.
+async fn prompt_blocks_for_text(turn: &Turn, text: &str) -> Vec<Value> {
+    let mut blocks = vec![json!({ "type": "text", "text": text })];
     for file in &turn.files {
         if file.file.kind != FileKind::Image || file.file.size > IMAGE_BYTES {
             continue;
@@ -996,6 +1282,95 @@ async fn prompt_blocks(turn: &Turn) -> Vec<Value> {
         }
     }
     blocks
+}
+
+struct OpenedRoomSession {
+    id: String,
+    model: Option<String>,
+    fresh: bool,
+    lost_kept: bool,
+}
+
+struct ReadFailure {
+    failed: Failed,
+    prior_tools: Vec<String>,
+    prior_text: String,
+}
+
+fn is_not_found_acp_error(error: &AcpError) -> bool {
+    match error {
+        AcpError::Refused { message, .. } => is_not_found_error(message),
+        AcpError::Model(refusal) => refusal.is_not_found(),
+        _ => false,
+    }
+}
+
+fn refusal_note(refusal: &AcpModelError) -> String {
+    if refusal.is_limit() {
+        format!("{refusal}. Switch this room to Claude from the model in its header to keep going.")
+    } else if refusal.is_not_found() {
+        format!(
+            "{refusal}. Google didn't say more. The next message starts Gemini again on a fresh \
+             session; if it's refused again, switch this room to Claude from the model in its \
+             header."
+        )
+    } else {
+        format!(
+            "{refusal}. Google didn't say more. The next message starts Gemini again on this \
+             conversation; if it's refused again, switch this room to Claude from the model in \
+             its header."
+        )
+    }
+}
+
+fn format_refusal_reply(refusal: &AcpModelError, before: &str) -> String {
+    let note = refusal_note(refusal);
+    if before.is_empty() {
+        note
+    } else {
+        format!("{before}\n\n{note}")
+    }
+}
+
+fn clip_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((idx, _)) => format!("{}...", &text[..idx]),
+        None => text.to_owned(),
+    }
+}
+
+fn room_history_fallback(turn: &Turn) -> String {
+    let mut selected = Vec::new();
+    let mut total_chars = 0usize;
+    for msg in turn.history.iter().rev() {
+        if msg.id == turn.said.id {
+            continue;
+        }
+        let trimmed = msg.text.trim();
+        if trimmed.is_empty()
+            || AcpModelError::split_from_text(trimmed)
+                .is_some_and(|(err, before)| err.is_not_found() && before.is_empty())
+        {
+            continue;
+        }
+        let speaker = match msg.author {
+            Author::User => "User",
+            Author::Assistant => "Assistant",
+            Author::Event => "Event",
+        };
+        let line = format!("[{speaker}] {}", clip_chars(trimmed, 500));
+        let line_chars = line.chars().count() + 1;
+        if !selected.is_empty() && total_chars + line_chars > 4000 {
+            break;
+        }
+        total_chars += line_chars;
+        selected.push(line);
+        if selected.len() >= 12 {
+            break;
+        }
+    }
+    selected.reverse();
+    selected.join("\n")
 }
 
 /// The type of a picture called `name`, when the agent takes it.
@@ -1130,12 +1505,19 @@ fn maybe_track_subagent_end(call: &Call, failed: bool, reading: &mut Reading) {
 fn on_tool_call(update: &Value, reading: &mut Reading) {
     reading.in_thinking = false;
     reading.acted = true;
+    let was_known = update
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| reading.calls.contains_key(id));
     let Some(call) = Reading::read_call(&mut reading.calls, reading.activity.private(), update)
     else {
         return;
     };
     if handle_plan_tool(&call, reading) {
         return;
+    }
+    if !was_known && reading.tool_calls_seen.len() < 12 {
+        reading.tool_calls_seen.push(call.line.clone());
     }
     if call.private_hit {
         reading.activity.mark_private(&call.id);
@@ -1164,12 +1546,22 @@ fn on_tool_call(update: &Value, reading: &mut Reading) {
 }
 
 fn on_tool_call_update(update: &Value, reading: &mut Reading) {
+    let was_known = update
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| reading.calls.contains_key(id));
     let Some(call) = Reading::read_call(&mut reading.calls, reading.activity.private(), update)
     else {
         return;
     };
     if handle_plan_tool(&call, reading) {
         return;
+    }
+    if !was_known {
+        reading.acted = true;
+        if reading.tool_calls_seen.len() < 12 {
+            reading.tool_calls_seen.push(call.line.clone());
+        }
     }
     if call.private_hit {
         reading.activity.mark_private(&call.id);
@@ -1681,5 +2073,47 @@ mod tests {
         let held = context.take_turn(room).expect("hook copy held");
         assert_eq!(held.cache_read_tokens, 9_000);
         assert_eq!(held.tool_outputs.len(), 1);
+    }
+
+    #[test]
+    fn reading_model_error_tracks_acted_before_not_found() {
+        let text = |s: &str| {
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": s }
+            })
+        };
+        let not_found = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
+
+        let (_, alone, _) = shown(&[text(not_found)]);
+        let (err, before, did) = alone.model_error().unwrap();
+        assert!(err.is_not_found());
+        assert_eq!((before.as_str(), did), ("", false));
+
+        let (_, after_tool, _) = shown(&[
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c-1",
+                "name": "read_file",
+                "rawInput": { "Path": "src/lib.rs" },
+                "status": "completed"
+            }),
+            text("\n"),
+            text(not_found),
+        ]);
+        let (err, before, did) = after_tool.model_error().unwrap();
+        assert!(err.is_not_found());
+        assert_eq!((before.as_str(), did), ("", true));
+        assert_eq!(after_tool.tool_calls_seen.len(), 1);
+
+        let (_, with_prose, _) = shown(&[text("Half an answer.\n"), text(not_found)]);
+        let (err, before, did) = with_prose.model_error().unwrap();
+        assert!(err.is_not_found());
+        assert_eq!((before.as_str(), did), ("Half an answer.", true));
+
+        let (_, mention, _) = shown(&[text(
+            "All done. NOT_FOUND (code 404): Requested entity was not found.",
+        )]);
+        assert!(mention.model_error().is_none());
     }
 }

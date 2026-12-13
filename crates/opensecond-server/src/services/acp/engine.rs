@@ -204,6 +204,8 @@ fn why(error: &AcpError) -> String {
         AcpError::Spawn(_) => "it couldn't start on this server".to_owned(),
         AcpError::Ended => "it stopped answering".to_owned(),
         AcpError::Database(_) => "its session couldn't be kept".to_owned(),
+        AcpError::Model(refusal) if refusal.is_auth() => "its sign-in expired".to_owned(),
+        AcpError::Model(refusal) => refusal.to_string(),
         AcpError::Refused { message, .. } => {
             let lower = message.to_lowercase();
             if [
@@ -316,7 +318,10 @@ impl Assistant for EngineSwitch {
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {
-        self.cli.use_nodes(nodes);
+        self.cli.use_nodes(nodes.clone());
+        if let Some(acp) = &self.acp {
+            acp.use_nodes(nodes);
+        }
     }
 
     fn use_room_context(&self, context: crate::services::room_context::RoomContextService) {

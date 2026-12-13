@@ -18,6 +18,7 @@ use std::fmt;
 
 use jiff::Timestamp;
 
+pub mod acp_error;
 pub mod compaction;
 pub mod continuation;
 pub mod models;
@@ -28,6 +29,7 @@ pub mod schema;
 pub mod secrets;
 pub mod write;
 
+pub use acp_error::{AcpModelError, is_not_found_error};
 pub use compaction::{CompactionPolicy, IdleCompactionMode};
 pub use continuation::{
     ContinuationOutcome, ContinuationStrategy, STARTED_AFRESH_PREFACE, claude_project_slug,
