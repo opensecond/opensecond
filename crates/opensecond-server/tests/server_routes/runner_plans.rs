@@ -541,3 +541,65 @@ pub(crate) async fn the_runner_sessions_endpoint_reads_its_messages_as_the_room_
         SERVER_NAME
     );
 }
+
+#[tokio::test]
+async fn legacy_runner_session_header_and_room_path_are_accepted_inbound() {
+    let app = app(true).await;
+    let token = listed_token(&app).await;
+    let mine = task(&app, "legacy session task").await;
+    start_turn(&app, mine, "r-1e9").await;
+
+    // A runner calling `/mcp/runner` with `x-emberhut-session` resolves the linked task.
+    let legacy_session = opensecond_api::wire::mcp::SESSION_HEADERS[1];
+    let answer = app
+        .call(
+            Call::post(paths::MCP_RUNNER)
+                .header("authorization", &format!("Bearer {token}"))
+                .header(legacy_session, "r-1e9")
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": { "name": "plan_set", "arguments": { "steps": [{ "title": "Legacy", "state": "doing" }] } }
+                })),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let result: CallToolResult =
+        serde_json::from_value(answer.read_as::<RpcResponse>().result.unwrap()).unwrap();
+    assert!(ok(&result).starts_with(&format!("Plan of {}", mine.key())));
+
+    // An operator `runner-mcp.json` entry pointing at `/mcp/emberhut` gets the session header,
+    // and an entry that already sets `x-emberhut-session` is kept as-is.
+    std::fs::write(
+        app.dir().join("runner-mcp.json"),
+        json!({ "mcpServers": {
+            "legacy_room": {
+                "type": "http",
+                "url": "https://hut.example.com/mcp/emberhut",
+                "headers": { "Authorization": "Bearer x" }
+            },
+            "legacy_session": {
+                "type": "http",
+                "url": "https://hut.example.com/mcp/opensecond",
+                "headers": { "Authorization": "Bearer y", legacy_session: "${EMBERHUT_SESSION}" }
+            }
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let servers = shared_list(&app).await;
+    assert_eq!(
+        servers["legacy_room"]["headers"][SESSION_HEADER],
+        SESSION_HEADER_VALUE
+    );
+    assert!(
+        servers["legacy_session"]["headers"]
+            .get(SESSION_HEADER)
+            .is_none()
+    );
+    assert_eq!(
+        servers["legacy_session"]["headers"][legacy_session],
+        "${EMBERHUT_SESSION}"
+    );
+}

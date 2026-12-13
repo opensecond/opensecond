@@ -28,7 +28,7 @@ const FIRST_RESEND: Duration = Duration::from_secs(10);
 const RESEND: Duration = Duration::from_secs(300);
 
 /// Runs the helper until it is stopped.
-pub(crate) fn run() -> anyhow::Result<()> {
+pub(crate) fn run(legacy: &[opensecond_env::Adopted]) -> anyhow::Result<()> {
     let config = Config::parse();
     config.check()?;
     tracing_subscriber::fmt()
@@ -36,6 +36,9 @@ pub(crate) fn run() -> anyhow::Result<()> {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
+    if let Some(warning) = opensecond_env::warning(legacy) {
+        tracing::warn!("{warning}");
+    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .context("HOME is not set")?;

@@ -562,6 +562,9 @@ pub const CHROME_PAIR: &str = "/chrome/pair";
 pub const CHROME_PAIR_STATUS: &str = "/chrome/pair/status";
 /// `GET`: the browser extension as a zip, to load unpacked (the pairing page links to it).
 pub const CHROME_EXTENSION_ZIP: &str = "/chrome/opensecond-extension.zip";
+/// [`CHROME_EXTENSION_ZIP`] and its pre-rename alias: the server serves both.
+pub const CHROME_EXTENSION_ZIPS: crate::wire::Renamed =
+    [CHROME_EXTENSION_ZIP, "/chrome/emberhut-extension.zip"];
 /// `GET`: every agent ([`crate::agents::AgentsPage`]); `POST`: a new one
 /// ([`crate::agents::NewAgent`]).
 pub const AGENTS: &str = "/api/agents";

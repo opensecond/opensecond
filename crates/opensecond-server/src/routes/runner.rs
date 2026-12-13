@@ -345,24 +345,23 @@ async fn listed_mcp(path: &std::path::Path) -> Map<String, Value> {
 }
 
 /// Which of the server's own MCP endpoints `entry` of the shared list points at, by its URL's
-/// path: the room's ([`opensecond_api::wire::mcp::ROOM_PATH`]) or the runner sessions'
-/// ([`opensecond_api::wire::mcp::RUNNER_PATH`]).
+/// path: the room's ([`opensecond_api::wire::mcp::ROOM_PATH`], or its pre-rename alias) or the
+/// runner sessions' ([`opensecond_api::wire::mcp::RUNNER_PATH`]).
 fn ours(entry: &Value) -> Option<&'static str> {
     let url = entry.get("url").and_then(Value::as_str)?;
     let url = url.split(['?', '#']).next().unwrap_or_default();
     let url = url.trim_end_matches('/');
-    [
-        opensecond_api::wire::mcp::ROOM_PATH,
-        opensecond_api::wire::mcp::RUNNER_PATH,
-    ]
-    .into_iter()
-    .find(|path| url.ends_with(path))
+    let [room, legacy_room] = opensecond_api::wire::mcp::ROOM_PATHS;
+    [room, legacy_room, opensecond_api::wire::mcp::RUNNER_PATH]
+        .into_iter()
+        .find(|path| url.ends_with(path))
 }
 
 /// `entry` of the shared MCP list, with the session header
 /// ([`opensecond_api::wire::mcp::SESSION_HEADER`], the session's id from the variable the runner
 /// sets) when its URL is one of this server's MCP endpoints and it doesn't set that header
-/// itself; pointing at the runner sessions' endpoint with no `Authorization`, with `bearer`.
+/// itself (under the current or pre-rename name); pointing at the runner sessions' endpoint with
+/// no `Authorization`, with `bearer`.
 fn with_session(mut entry: Value, bearer: Option<&str>) -> Value {
     let Some(path) = ours(&entry) else {
         return entry;
@@ -375,7 +374,8 @@ fn with_session(mut entry: Value, bearer: Option<&str>) -> Value {
             let has = |headers: &Map<String, Value>, wanted: &str| {
                 headers.keys().any(|name| name.eq_ignore_ascii_case(wanted))
             };
-            if !has(headers, opensecond_api::wire::mcp::SESSION_HEADER) {
+            let [session, legacy_session] = opensecond_api::wire::mcp::SESSION_HEADERS;
+            if !has(headers, session) && !has(headers, legacy_session) {
                 headers.insert(
                     opensecond_api::wire::mcp::SESSION_HEADER.to_owned(),
                     Value::from(opensecond_api::wire::mcp::SESSION_HEADER_VALUE),

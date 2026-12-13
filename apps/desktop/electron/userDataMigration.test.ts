@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CURRENT_USER_DATA_DIR, LEGACY_USER_DATA_DIR, migrateLegacyUserData, type UserDataMigrationFs } from "./userDataMigration.ts";
+import {
+  CURRENT_USER_DATA_DIR,
+  LEGACY_USER_DATA_DIR,
+  migrateLegacyUserData,
+  OLDER_USER_DATA_DIR,
+  type UserDataMigrationFs,
+} from "./userDataMigration.ts";
 
 const tempDirs: string[] = [];
 
@@ -239,5 +245,39 @@ describe("migrateLegacyUserData", () => {
     expect(fs.existsSync(capturedStaging)).toBe(false);
     expect(fs.existsSync(targetDir)).toBe(false);
     expect(fs.existsSync(path.join(legacyDir, "sessions.vault.json"))).toBe(true);
+  });
+
+  it("names the folders the app used before the rename", () => {
+    expect(LEGACY_USER_DATA_DIR).toBe("@emberhut/desktop");
+    expect(OLDER_USER_DATA_DIR).toBe("@emberhut/desktop-electron");
+    expect(CURRENT_USER_DATA_DIR).toBe("@opensecond/desktop");
+  });
+
+  it("moves the older @emberhut/desktop-electron folder when it is the only one there", () => {
+    const appDataDir = makeTempAppData();
+    const olderDir = path.join(appDataDir, OLDER_USER_DATA_DIR);
+    const targetDir = path.join(appDataDir, CURRENT_USER_DATA_DIR);
+    seedLegacyUserData(olderDir);
+
+    const result = migrateLegacyUserData({ appDataDir, currentUserDataDir: targetDir });
+
+    expect(result).toEqual({ status: "migrated", method: "rename", from: olderDir, to: targetDir });
+    expect(fs.readFileSync(path.join(targetDir, "window-prefs.json"), "utf8")).toBe('{"closeToTray":true}');
+  });
+
+  it("prefers @emberhut/desktop over the older folder and leaves the older one alone", () => {
+    const appDataDir = makeTempAppData();
+    const legacyDir = path.join(appDataDir, LEGACY_USER_DATA_DIR);
+    const olderDir = path.join(appDataDir, OLDER_USER_DATA_DIR);
+    const targetDir = path.join(appDataDir, CURRENT_USER_DATA_DIR);
+    seedLegacyUserData(legacyDir);
+    fs.mkdirSync(olderDir, { recursive: true });
+    fs.writeFileSync(path.join(olderDir, "window-prefs.json"), '{"closeToTray":false}', "utf8");
+
+    const result = migrateLegacyUserData({ appDataDir, currentUserDataDir: targetDir });
+
+    expect(result).toEqual({ status: "migrated", method: "rename", from: legacyDir, to: targetDir });
+    expect(fs.readFileSync(path.join(targetDir, "window-prefs.json"), "utf8")).toBe('{"closeToTray":true}');
+    expect(fs.readFileSync(path.join(olderDir, "window-prefs.json"), "utf8")).toBe('{"closeToTray":false}');
   });
 });

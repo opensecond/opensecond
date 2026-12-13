@@ -367,19 +367,32 @@ pub fn untilde(p: &str, home: &Path) -> PathBuf {
 }
 
 /// The runner's home when `OPENSECOND_RUNNER_HOME` doesn't say: the platform's usual place for an
-/// app's own data.
+/// app's own data. A runner set up before the rename (Emberhut is now OpenSecond) keeps its home
+/// (`Emberhut Runner`, `emberhut-runner`), with its pairing, accounts and log, where it is while
+/// no new one has been made.
 #[must_use]
 pub fn default_home(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    let current = home_named(home, env, "OpenSecond Runner", "opensecond-runner");
+    let legacy = home_named(home, env, "Emberhut Runner", "emberhut-runner");
+    if !current.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        current
+    }
+}
+
+/// The platform's place for an app's own data, named `app` (macOS, Windows) or `xdg`.
+fn home_named(home: &Path, env: &dyn Fn(&str) -> Option<String>, app: &str, xdg: &str) -> PathBuf {
     if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/OpenSecond Runner")
+        home.join("Library/Application Support").join(app)
     } else if cfg!(windows) {
         env("LOCALAPPDATA")
             .map_or_else(|| home.join("AppData").join("Local"), PathBuf::from)
-            .join("OpenSecond Runner")
+            .join(app)
     } else {
         env("XDG_DATA_HOME")
             .map_or_else(|| home.join(".local/share"), PathBuf::from)
-            .join("opensecond-runner")
+            .join(xdg)
     }
 }
 
@@ -698,6 +711,23 @@ fn read_file(home: &Path) -> Result<Stored, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_home_from_before_the_rename_stays_in_use_until_a_new_one_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let env = env_of(&[
+            ("XDG_DATA_HOME", data.to_str().unwrap()),
+            ("LOCALAPPDATA", data.to_str().unwrap()),
+        ]);
+        let current = default_home(dir.path(), &env);
+        let legacy = home_named(dir.path(), &env, "Emberhut Runner", "emberhut-runner");
+        assert!(!current.to_string_lossy().contains("mberhut"));
+        std::fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(default_home(dir.path(), &env), legacy);
+        std::fs::create_dir_all(&current).unwrap();
+        assert_eq!(default_home(dir.path(), &env), current);
+    }
 
     fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
         let map: BTreeMap<String, String> = pairs

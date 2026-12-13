@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HutKeepLit, HutPairResult, HutStatusSnapshot } from "../src/shared/ipc.ts";
 import { buildClaudeSearchPath, detectLocalClaudeBinary, resolveUserShellPath } from "./claudeCli.ts";
+import { hutHoldsData, migrateLegacyHutData, nodeHutMigrationFs, type HutMigrationFs, type HutMigrationResult } from "./hutMigration.ts";
 
 export const DEFAULT_HUT_PORT = 18990;
 export const EXTRA_HUT_PORTS = 20;
@@ -65,8 +66,41 @@ export interface SidecarFs {
   removeFile?: (filePath: string) => void;
 }
 
-/** Resolves ADR 0030 data, database, secrets, state, and log paths for the host OS. */
-export function resolveHutPaths(platform: NodeJS.Platform, homeDir: string, env: Record<string, string | undefined>): HutPaths {
+/** The names the local hut's folders, database and Keep Lit services go by. */
+export interface HutNames {
+  /** The folder under Application Support / LOCALAPPDATA. */
+  appDir: string;
+  /** The folder under the XDG data and state folders. */
+  xdgDir: string;
+  database: string;
+  launchLabel: string;
+  systemdUnit: string;
+}
+
+export const HUT_NAMES: HutNames = {
+  appDir: "OpenSecond",
+  xdgDir: "opensecond",
+  database: "opensecond.db",
+  launchLabel: "ai.opensecond.hut",
+  systemdUnit: "opensecond-hut.service",
+};
+
+/** The names before the rename (Emberhut is now OpenSecond): where an existing install's hut keeps its data. */
+export const LEGACY_HUT_NAMES: HutNames = {
+  appDir: "Emberhut",
+  xdgDir: "emberhut",
+  database: "emberhut.db",
+  launchLabel: "com.emberhut.hut",
+  systemdUnit: "emberhut-hut.service",
+};
+
+/** Resolves ADR 0030 data, database, secrets, state, and log paths for the host OS (`names`: the current ones by default). */
+export function resolveHutPaths(
+  platform: NodeJS.Platform,
+  homeDir: string,
+  env: Record<string, string | undefined>,
+  names: HutNames = HUT_NAMES,
+): HutPaths {
   const xdg = (name: string, fallbackParts: string[]): string => {
     const val = env[name];
     if (val && path.isAbsolute(val)) return val;
@@ -80,23 +114,23 @@ export function resolveHutPaths(platform: NodeJS.Platform, homeDir: string, env:
   let systemdUnitPath: string | undefined;
 
   if (platform === "darwin") {
-    dataDir = path.join(homeDir, "Library", "Application Support", "OpenSecond", "Hut");
-    logPath = path.join(homeDir, "Library", "Logs", "OpenSecond", "hut.log");
-    launchAgentPath = path.join(homeDir, "Library", "LaunchAgents", "ai.opensecond.hut.plist");
+    dataDir = path.join(homeDir, "Library", "Application Support", names.appDir, "Hut");
+    logPath = path.join(homeDir, "Library", "Logs", names.appDir, "hut.log");
+    launchAgentPath = path.join(homeDir, "Library", "LaunchAgents", `${names.launchLabel}.plist`);
   } else if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA && path.isAbsolute(env.LOCALAPPDATA) ? env.LOCALAPPDATA : path.join(homeDir, "AppData", "Local");
-    const root = path.join(localAppData, "OpenSecond");
+    const root = path.join(localAppData, names.appDir);
     dataDir = path.join(root, "Hut");
     logPath = path.join(root, "Logs", "hut.log");
   } else {
-    dataDir = path.join(xdg("XDG_DATA_HOME", [".local", "share"]), "opensecond", "hut");
-    logPath = path.join(xdg("XDG_STATE_HOME", [".local", "state"]), "opensecond", "hut.log");
-    systemdUnitPath = path.join(xdg("XDG_CONFIG_HOME", [".config"]), "systemd", "user", "opensecond-hut.service");
+    dataDir = path.join(xdg("XDG_DATA_HOME", [".local", "share"]), names.xdgDir, "hut");
+    logPath = path.join(xdg("XDG_STATE_HOME", [".local", "state"]), names.xdgDir, "hut.log");
+    systemdUnitPath = path.join(xdg("XDG_CONFIG_HOME", [".config"]), "systemd", "user", names.systemdUnit);
   }
 
   return {
     dataDir,
-    databasePath: path.join(dataDir, "opensecond.db"),
+    databasePath: path.join(dataDir, names.database),
     machineKeyPath: path.join(dataDir, "machine.key"),
     secretsDir: path.join(dataDir, "secrets"),
     statePath: path.join(dataDir, "hut.json"),
@@ -446,6 +480,9 @@ export interface HutSidecarOptions {
   onLoginItemChange?: (openAtLogin: boolean) => void;
   resolveShellPath?: () => string | null;
   resolveAgentCommand?: (pathEnv: string) => string;
+  /** Where the hut kept its data before the rename (`resolveHutPaths(..., LEGACY_HUT_NAMES)`): moved once on first start. */
+  legacyPaths?: HutPaths;
+  migrationFs?: HutMigrationFs;
 }
 
 /** Manages the local `opensecond-server` sidecar lifecycle per ADR 0030 and ADR 0036. */
@@ -454,8 +491,99 @@ export class HutSidecar {
   private activePort: number | null = null;
   private lastError: string | null = null;
   private opLock: Promise<void> = Promise.resolve();
+  private legacyDone = false;
+  private restoreKeepLit = false;
+  /** What the one-time move from the pre-rename folder did, for logs and tests. */
+  lastMigration: HutMigrationResult | null = null;
 
   constructor(private readonly options: HutSidecarOptions) {}
+
+  private readStateAt(statePath: string): HutStateFile {
+    const raw = this.options.fs.readText(statePath);
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw) as HutStateFile;
+    } catch {
+      return {};
+    }
+  }
+
+  /** Whether a hut (anything answering `/health` and the connect probe) is on `port`. */
+  private async hutAnswers(port: number): Promise<boolean> {
+    if (!(await this.options.prober.checkHealth(port))) return false;
+    return (await this.options.prober.probeMachineId(port)) !== null;
+  }
+
+  private async waitUntil(done: () => boolean | Promise<boolean>): Promise<boolean> {
+    const deadline = Date.now() + (this.options.stopTimeoutMs ?? 15_000);
+    const pollMs = this.options.pollIntervalMs ?? 200;
+    while (Date.now() < deadline) {
+      if (await done()) return true;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+    return done();
+  }
+
+  /** Takes the pre-rename Keep Lit service down and off (its launch agent or unit points at the old app and folder). */
+  private retireLegacyService(legacy: HutPaths): void {
+    if (this.options.platform === "darwin" && legacy.launchAgentPath && this.options.fs.exists(legacy.launchAgentPath)) {
+      const uid = typeof process.getuid === "function" ? process.getuid() : 501;
+      const label = path.basename(legacy.launchAgentPath, ".plist");
+      this.options.runner.runSync("/bin/launchctl", ["bootout", `gui/${uid}/${label}`]);
+      this.options.fs.removeFile?.(legacy.launchAgentPath);
+      return;
+    }
+    if (this.options.platform === "linux" && legacy.systemdUnitPath && this.options.fs.exists(legacy.systemdUnitPath)) {
+      const unit = path.basename(legacy.systemdUnitPath);
+      this.options.runner.runSync("systemctl", ["--user", "disable", "--now", unit]);
+      this.options.fs.removeFile?.(legacy.systemdUnitPath);
+      this.options.runner.runSync("systemctl", ["--user", "daemon-reload"]);
+    }
+  }
+
+  /**
+   * Once per app run, before the first start: when the hut's folder from before the rename holds a machine and the
+   * current one doesn't, stops the old hut (its Keep Lit service, or the process the old app left running) and copies
+   * its data across (hutMigration.ts). Returns why the hut must not start yet, or null. The machine's key moves with
+   * its data, so the machine keeps its id and its paired devices.
+   */
+  private async moveLegacyHut(): Promise<string | null> {
+    const legacy = this.options.legacyPaths;
+    if (!legacy || this.legacyDone) return null;
+    const fsOps = this.options.migrationFs ?? nodeHutMigrationFs;
+    if (!hutHoldsData(legacy, fsOps) || hutHoldsData(this.options.paths, fsOps)) {
+      this.legacyDone = true;
+      return null;
+    }
+
+    this.retireLegacyService(legacy);
+    const legacyState = this.readStateAt(legacy.statePath);
+    const port = legacyState.port ?? this.options.basePort ?? DEFAULT_HUT_PORT;
+    if (await this.hutAnswers(port)) {
+      const pid = legacyState.pid;
+      // Only a process the old state file names, while a hut answers on the old port, is the old hut.
+      if (pid && pid > 0 && this.options.runner.isPidAlive(pid)) {
+        this.options.runner.terminatePid(pid);
+      }
+      const stopped = await this.waitUntil(async () => !(await this.hutAnswers(port)));
+      if (!stopped) {
+        return `The local server from before the rename is still running on port ${port}. Quit it, then start again: its data in ${legacy.dataDir} moves once it has stopped.`;
+      }
+    }
+
+    const result = migrateLegacyHutData({ legacy, current: this.options.paths, fsImpl: fsOps });
+    this.lastMigration = result;
+    if (result.status === "failed") {
+      return `Could not move the local server's data from ${result.from} to ${result.to}: ${result.error}`;
+    }
+    this.legacyDone = true;
+    if (result.status === "migrated") {
+      this.writeState({ pid: undefined });
+      const keep = this.readState().keep;
+      this.restoreKeepLit = Boolean(keep?.whenClosed || keep?.atLogin);
+    }
+    return null;
+  }
 
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.opLock.then(fn, fn);
@@ -467,13 +595,7 @@ export class HutSidecar {
   }
 
   private readState(): HutStateFile {
-    const raw = this.options.fs.readText(this.options.paths.statePath);
-    if (!raw) return {};
-    try {
-      return JSON.parse(raw) as HutStateFile;
-    } catch {
-      return {};
-    }
+    return this.readStateAt(this.options.paths.statePath);
   }
 
   private writeState(patch: HutStateFile): void {
@@ -527,6 +649,12 @@ export class HutSidecar {
       const binary = this.options.binaryPath;
       if (!binary) {
         this.lastError = "opensecond-server binary was not found beside the app or via OPENSECOND_SERVER_BIN.";
+        return this.status();
+      }
+
+      const notYet = await this.moveLegacyHut();
+      if (notYet) {
+        this.lastError = notYet;
         return this.status();
       }
 
@@ -594,6 +722,12 @@ export class HutSidecar {
       const pollMs = this.options.pollIntervalMs ?? 200;
       while (Date.now() < deadline) {
         if (await this.options.prober.checkHealth(chosenPort)) {
+          if (this.restoreKeepLit) {
+            // The data moved with its Keep Lit choice; the service it had was the old one, taken off before the move.
+            this.restoreKeepLit = false;
+            const keep = this.readState().keep;
+            this.syncServiceManager({ whenClosed: Boolean(keep?.whenClosed), atLogin: Boolean(keep?.atLogin) });
+          }
           return this.status();
         }
         if (spawned.hasExited()) {

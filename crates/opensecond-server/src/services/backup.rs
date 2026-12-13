@@ -56,6 +56,10 @@ pub const DATABASE_MEMBER: &str = "opensecond.db";
 /// How the private folders for a snapshot start, in the data folder.
 pub const STAGING_PREFIX: &str = ".opensecond-backup-";
 
+/// How they started before the rename (Emberhut is now OpenSecond): a crash's leftovers by that
+/// name are removed too.
+const LEGACY_STAGING_PREFIX: &str = ".emberhut-backup-";
+
 /// How many bytes go to the client at a time.
 const CHUNK: usize = 64 * 1024;
 
@@ -171,10 +175,11 @@ impl BackupService {
 fn staging_folder(data_dir: &Path) -> io::Result<tempfile::TempDir> {
     for entry in fs::read_dir(data_dir)? {
         let entry = entry?;
-        let leftover = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGING_PREFIX)
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let leftover = [STAGING_PREFIX, LEGACY_STAGING_PREFIX]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
             && entry.file_type()?.is_dir();
         if leftover {
             match fs::remove_dir_all(entry.path()) {

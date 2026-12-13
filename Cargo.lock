@@ -3290,6 +3290,7 @@ dependencies = [
  "keyring-core",
  "opensecond-api",
  "opensecond-client",
+ "opensecond-env",
  "opensecond-identity",
  "qrcode",
  "rustix",
@@ -3370,6 +3371,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-env"
+version = "0.1.0"
+
+[[package]]
 name = "opensecond-hands"
 version = "0.1.0"
 dependencies = [
@@ -3394,6 +3399,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "opensecond-api",
  "opensecond-core",
+ "opensecond-env",
  "rustix",
  "serde_json",
  "sha2 0.11.3",
@@ -3661,6 +3667,7 @@ dependencies = [
  "jsonwebtoken",
  "log",
  "opensecond-api",
+ "opensecond-env",
  "opensecond-identity",
  "rcgen",
  "reqwest",
@@ -3702,6 +3709,7 @@ dependencies = [
  "opensecond-client",
  "opensecond-core",
  "opensecond-db",
+ "opensecond-env",
  "opensecond-identity",
  "opensecond-server",
  "rcgen",
@@ -3768,6 +3776,7 @@ dependencies = [
  "opensecond-client",
  "opensecond-core",
  "opensecond-db",
+ "opensecond-env",
  "opensecond-identity",
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
@@ -6577,6 +6586,7 @@ dependencies = [
  "minisign-verify",
  "opensecond-api",
  "opensecond-core",
+ "opensecond-env",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",

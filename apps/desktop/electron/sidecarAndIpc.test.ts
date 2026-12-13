@@ -313,6 +313,46 @@ describe("CredentialStore and external URL security", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("keeps the sealed Homes' sessions saved under their address from before the rename", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "eh-vault-"));
+    const vaultPath = path.join(tmpDir, "vault.json");
+    const store = new CredentialStore(vaultPath, {
+      isAvailable: () => true,
+      encrypt: (plain) => Buffer.from(`enc:${plain}`, "utf8"),
+      decrypt: (buf) => buf.toString("utf8").replace(/^enc:/, ""),
+    });
+    const home = "a".repeat(32);
+    const other = "b".repeat(32);
+    const seal = (value: object | string) => ({
+      encrypted: true,
+      data: Buffer.from(`enc:${typeof value === "string" ? value : JSON.stringify(value)}`).toString("base64"),
+    });
+    fs.writeFileSync(
+      vaultPath,
+      JSON.stringify({
+        [`emberhut-home://${home}`]: seal({ serverUrl: `emberhut-home://${home}`, accessToken: "old-home", deviceId: 3 }),
+        [`emberhut-home://${other}`]: seal({ serverUrl: `emberhut-home://${other}`, accessToken: "stale", deviceId: 4 }),
+        [`opensecond-home://${other}`]: seal({ serverUrl: `opensecond-home://${other}`, accessToken: "current", deviceId: 5 }),
+        "http://127.0.0.1:18990": seal({ serverUrl: "http://127.0.0.1:18990", accessToken: "local", deviceId: 1 }),
+        "app:lastServer": seal(`emberhut-home://${home}`),
+        "secret:opensecond.device.identity.v1": seal("seed"),
+      }),
+    );
+
+    expect(store.adoptLegacyHomeKeys()).toBe(2);
+
+    expect(store.listServers().sort()).toEqual(["http://127.0.0.1:18990", `opensecond-home://${home}`, `opensecond-home://${other}`]);
+    expect(store.getSession(`opensecond-home://${home}`)).toMatchObject({
+      accessToken: "old-home",
+      serverUrl: `opensecond-home://${home}`,
+    });
+    expect(store.getSession(`opensecond-home://${other}`)?.accessToken).toBe("current");
+    expect(store.getLastServer()).toBe(`opensecond-home://${home}`);
+    expect(store.getSecret("opensecond.device.identity.v1")).toBe("seed");
+    expect(store.adoptLegacyHomeKeys()).toBe(0);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
   it("allows only https, http, and mailto URLs for shell.openExternal", () => {
     expect(isSafeExternalUrl("https://opensecond.ai/docs")).toBe(true);
     expect(isSafeExternalUrl("http://127.0.0.1:18990")).toBe(true);

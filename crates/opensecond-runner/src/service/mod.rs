@@ -281,7 +281,33 @@ fn make_home(home: &Path) -> Result<(), ServiceError> {
 
 /// Whether a file's text is one this module wrote: the mark is on one of its first lines.
 fn is_ours(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).is_ok_and(|t| t.lines().take(3).any(|l| l.contains(MARK)))
+    is_marked(bytes, MARK)
+}
+
+/// Whether `mark` is on one of the first lines of a file's text.
+fn is_marked(bytes: &[u8], mark: &str) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|t| t.lines().take(3).any(|l| l.contains(mark)))
+}
+
+/// The mark of the service files the runner wrote before the rename (Emberhut is now OpenSecond).
+const LEGACY_MARK: &str = "Written by emberhut-runner";
+
+/// Whether `path` is a service file the runner wrote before the rename: a service that, left in
+/// place, would run the old binary beside the new one, on the same home.
+fn written_before_rename(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| is_marked(&bytes, LEGACY_MARK))
+}
+
+/// Removes `path`, a service file from before the rename ([`written_before_rename`]).
+fn remove_legacy(path: &Path) -> Result<(), ServiceError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ServiceError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
 }
 
 /// Writes `text` to `path`, unless a file the runner didn't write is there (and `force` is off).

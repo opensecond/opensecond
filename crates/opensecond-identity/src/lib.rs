@@ -71,6 +71,27 @@ impl ProtocolDomain for OpenSecond {
     const PAIRING_BASE: &'static str = "https://opensecond.ai/pair";
 }
 
+/// Pre-rename protocol domain, kept solely to recognize databases served before the rename.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum LegacyEmberhut {}
+
+impl ProtocolDomain for LegacyEmberhut {
+    const NAMESPACE: Namespace = Namespace::from_static("emberhut");
+    const PAIRING_BASE: &'static str = "https://emberhut.com/pair";
+}
+
+/// The machine id `key` produced before the rename (under the `"emberhut"` namespace).
+///
+/// Exists solely so the server can recognize a pre-rename database carrying the same machine
+/// key and take it over under [`OpenSecond`] without requiring `--new-machine-key`.
+#[must_use]
+pub fn legacy_machine_id(key: &SecretKey) -> String {
+    let seed = key.to_bytes();
+    scoped::SecretKey::<LegacyEmberhut>::from_bytes(&seed)
+        .machine_id()
+        .to_string()
+}
+
 /// A machine's (or a device's) secret Ed25519 key.
 pub type SecretKey = scoped::SecretKey<OpenSecond>;
 /// An Ed25519 public key: the machine's, or a device's.
@@ -160,5 +181,20 @@ pub mod statement {
         /// A sealed pairing slot's confirmation input: role, slot, handshake hash. Keyed, never
         /// signed.
         pub const SEALED_CONFIRM: &str = Prefixes::<OpenSecond>::SEALED_CONFIRM;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_machine_id_matches_pre_rename_vector() {
+        let key = SecretKey::from_bytes(&[0x42; 32]);
+        assert_eq!(legacy_machine_id(&key), "7sp6343zv2ybfduwtrl735tsv7ovj4yb");
+        assert_eq!(
+            key.machine_id().to_string(),
+            "fiijqavmolzotjpojuywawepyvzaxzmo"
+        );
     }
 }

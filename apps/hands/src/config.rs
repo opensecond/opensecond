@@ -94,15 +94,20 @@ pub struct Places {
 }
 
 impl Places {
-    /// The places under `home`.
+    /// The places under `home`. A helper set up before the rename (Emberhut is now OpenSecond)
+    /// keeps its folder, `~/Library/Application Support/Emberhut` (its token, the calls not sent
+    /// yet, and the extension Chrome loads from there), while no `OpenSecond/Hands` has been made.
     #[must_use]
     pub fn under(home: &std::path::Path) -> Self {
-        Self {
-            opensecond: home
-                .join("Library")
-                .join("Application Support")
-                .join("OpenSecond"),
-        }
+        let support = home.join("Library").join("Application Support");
+        let current = support.join("OpenSecond");
+        let legacy = support.join("Emberhut");
+        let opensecond = if !current.join("Hands").exists() && legacy.join("Hands").is_dir() {
+            legacy
+        } else {
+            current
+        };
+        Self { opensecond }
     }
 
     /// The helper's own folder.
@@ -192,6 +197,24 @@ mod tests {
         assert_eq!(
             places.calls(),
             Path::new("/Users/example/Library/Application Support/OpenSecond/Hands/calls")
+        );
+    }
+
+    #[test]
+    fn a_helper_from_before_the_rename_keeps_its_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library").join("Application Support");
+        std::fs::create_dir_all(support.join("Emberhut").join("Hands")).unwrap();
+        // The hut's folder under OpenSecond doesn't count: only the helper's own does.
+        std::fs::create_dir_all(support.join("OpenSecond").join("Hut")).unwrap();
+        assert_eq!(
+            Places::under(home.path()).token(),
+            support.join("Emberhut").join("Hands").join("token")
+        );
+        std::fs::create_dir_all(support.join("OpenSecond").join("Hands")).unwrap();
+        assert_eq!(
+            Places::under(home.path()).token(),
+            support.join("OpenSecond").join("Hands").join("token")
         );
     }
 }

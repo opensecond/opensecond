@@ -1,6 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { SessionTokens } from "../src/shared/ipc.ts";
+import { SEALED_HOME_SCHEME } from "../src/shared/sealedHome.ts";
+
+/** A sealed Home's address before the rename (Emberhut is now OpenSecond), and now. */
+const LEGACY_HOME_PREFIX = "emberhut-home://";
+const HOME_PREFIX = `${SEALED_HOME_SCHEME}://`;
+
+/** `url` with a sealed Home's address from before the rename read as the current one. */
+function currentHomeUrl(url: string): string {
+  return url.startsWith(LEGACY_HOME_PREFIX) ? HOME_PREFIX + url.slice(LEGACY_HOME_PREFIX.length) : url;
+}
 
 export interface CipherBackend {
   isAvailable: () => boolean;
@@ -90,7 +100,7 @@ export class CredentialStore {
     try {
       const parsed = JSON.parse(json) as Partial<SessionTokens>;
       if (typeof parsed.accessToken !== "string" || typeof parsed.serverUrl !== "string") return null;
-      return parsed as SessionTokens;
+      return { ...(parsed as SessionTokens), serverUrl: currentHomeUrl(parsed.serverUrl) };
     } catch {
       return null;
     }
@@ -120,7 +130,28 @@ export class CredentialStore {
 
   /** The server the person last opened, which the app opens first on its next start. */
   getLastServer(): string | null {
-    return this.open(this.readMap()[LAST_SERVER_KEY]);
+    const last = this.open(this.readMap()[LAST_SERVER_KEY]);
+    return last === null ? null : currentHomeUrl(last);
+  }
+
+  /**
+   * Once at start: the sessions of sealed Homes kept under their address from before the rename
+   * (`emberhut-home://<machine id>`) move to the current one, so the app still finds them. A session already under the
+   * current address wins and the old one is dropped. Entries move as they are, nothing decrypted: the address inside
+   * is read as the current one (`getSession`, `getLastServer`). Returns how many moved or were dropped.
+   */
+  adoptLegacyHomeKeys(): number {
+    const map = this.readMap();
+    let changed = 0;
+    for (const key of Object.keys(map)) {
+      const current = currentHomeUrl(key);
+      if (current === key) continue;
+      if (!(current in map)) map[current] = map[key]!;
+      delete map[key];
+      changed += 1;
+    }
+    if (changed > 0) this.writeMap(map);
+    return changed;
   }
 
   setLastServer(serverUrl: string | null): void {

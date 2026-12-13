@@ -72,6 +72,19 @@ impl AcpAgent {
     }
 }
 
+/// A sandboxed agent's own home in its working folder: `.opensecond-sandbox-home`, or the one made
+/// before the rename (`.emberhut-sandbox-home`, with the agent's sign-in and settings) while only
+/// that one is there.
+fn sandbox_home_in(cwd: &std::path::Path) -> PathBuf {
+    let current = cwd.join(".opensecond-sandbox-home");
+    let legacy = cwd.join(".emberhut-sandbox-home");
+    if !current.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        current
+    }
+}
+
 /// The client's name and version, and the longest line it reads.
 fn options() -> Options {
     Options::new("opensecond-runner", crate::version()).max_line(MAX_LINE)
@@ -88,7 +101,7 @@ impl Engine for AcpAgent {
             let isolated_home = launch
                 .sandbox_home
                 .clone()
-                .unwrap_or_else(|| launch.cwd.join(".opensecond-sandbox-home"));
+                .unwrap_or_else(|| sandbox_home_in(&launch.cwd));
             let spec = super::sandbox::SandboxSpec {
                 program: base_command.clone(),
                 args: base_args,
@@ -1288,6 +1301,25 @@ impl Translator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_home_from_before_the_rename_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            sandbox_home_in(dir.path()),
+            dir.path().join(".opensecond-sandbox-home")
+        );
+        std::fs::create_dir(dir.path().join(".emberhut-sandbox-home")).unwrap();
+        assert_eq!(
+            sandbox_home_in(dir.path()),
+            dir.path().join(".emberhut-sandbox-home")
+        );
+        std::fs::create_dir(dir.path().join(".opensecond-sandbox-home")).unwrap();
+        assert_eq!(
+            sandbox_home_in(dir.path()),
+            dir.path().join(".opensecond-sandbox-home")
+        );
+    }
 
     fn kinds(ms: &[Value]) -> Vec<String> {
         ms.iter()

@@ -209,6 +209,10 @@ fn api() -> OpenApiRouter<AppState> {
             (schemas, paths, method.fallback(mcp::post_only))
         })
         .routes({
+            let (schemas, paths, method) = routes!(mcp::mcp_room_legacy);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes({
             let (schemas, paths, method) = routes!(mcp::mcp_hut);
             (schemas, paths, method.fallback(mcp::post_only))
         })
@@ -334,6 +338,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(browser::pair_page))
         .routes(routes!(browser::pair_status))
         .routes(routes!(browser::opensecond_extension_zip))
+        .routes(routes!(browser::emberhut_extension_zip))
         .routes(routes!(dark::page, dark::say, dark::clear))
         .routes(routes!(agents::list, agents::create))
         .routes(routes!(agents::page, agents::change, agents::delete))

@@ -471,6 +471,20 @@ const COVERED: &[Covered] = &[
     },
     Covered {
         method: "GET",
+        path: paths::CHROME_EXTENSION_ZIPS[1],
+        status: 200,
+        name: "the_pairing_page_the_socket_without_an_upgrade_and_the_extension_s_zip",
+        test: crate::chrome::the_pairing_page_the_socket_without_an_upgrade_and_the_extension_s_zip,
+    },
+    Covered {
+        method: "GET",
+        path: paths::CHROME_EXTENSION_ZIPS[1],
+        status: 404,
+        name: "the_pairing_page_the_socket_without_an_upgrade_and_the_extension_s_zip",
+        test: crate::chrome::the_pairing_page_the_socket_without_an_upgrade_and_the_extension_s_zip,
+    },
+    Covered {
+        method: "GET",
         path: "/api/agents",
         status: 200,
         name: "agents_are_made_changed_and_deleted",

@@ -22,6 +22,8 @@ url.workspace = true
 opensecond-core.workspace = true
 # The release feed's types and the update signature's trusted comment (`release feed`).
 opensecond-api.workspace = true
+# Reads EMBERHUT_* variables from before the rename as OPENSECOND_*.
+opensecond-env.workspace = true
 # The feed's date and publication time.
 jiff = { workspace = true, features = ["std"] }
 # Signs release payloads with the update key; `release verify-feed` checks them as the app does.

@@ -24,6 +24,12 @@ export interface KeyValueStorage {
 /** The storage key of a device's Ed25519 identity seed. */
 export const DEVICE_IDENTITY_KEY = "opensecond.device.identity.v1";
 
+/**
+ * Its key before the rename (Emberhut is now OpenSecond). A seed kept there is the device's identity still: it is read
+ * when there is none under the current key and copied there, so the Homes that pinned it keep knowing the device.
+ */
+export const LEGACY_DEVICE_IDENTITY_KEY = "emberhut.device.identity.v1";
+
 export interface DeviceKeyProof {
   publicKey: string;
   keySignature: string;
@@ -55,6 +61,15 @@ export function createDeviceKeyStore(
     if (raw !== null) {
       const decoded = decodeBase64Url(raw, 32);
       if (decoded.ok) {
+        cachedSeed = decoded.bytes;
+        return cachedSeed;
+      }
+    } else {
+      const legacy = await storage.getItem(LEGACY_DEVICE_IDENTITY_KEY);
+      const decoded = legacy === null ? null : decodeBase64Url(legacy, 32);
+      if (decoded?.ok) {
+        // Copied, not moved: the old key stays until nothing from before the rename needs it.
+        await storage.setItem(DEVICE_IDENTITY_KEY, encodeBase64Url(decoded.bytes));
         cachedSeed = decoded.bytes;
         return cachedSeed;
       }

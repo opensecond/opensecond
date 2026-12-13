@@ -6,7 +6,13 @@ mod serve;
 
 #[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {
-    serve::run()
+    // SAFETY: first thing in `main`, before the helper starts any thread or reads a setting.
+    #[expect(
+        unsafe_code,
+        reason = "reads EMBERHUT_* settings from before the rename; sound before any thread starts"
+    )]
+    let legacy = unsafe { opensecond_env::adopt() };
+    serve::run(&legacy)
 }
 
 #[cfg(not(target_os = "macos"))]

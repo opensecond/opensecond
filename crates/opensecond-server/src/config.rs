@@ -1161,13 +1161,82 @@ pub struct InvalidPublicUrl;
 /// Where the database is.
 #[derive(Clone, Debug, Args)]
 pub struct DatabaseConfig {
-    /// The SQLite database, made if it is not there.
+    /// The SQLite database, made if it is not there. A database named `opensecond.db` that isn't
+    /// there yet, beside an `emberhut.db` (its name before the rename), is that one.
     #[arg(
         long = "database-url",
         env = "OPENSECOND_DATABASE_URL",
-        default_value = "sqlite://opensecond.db"
+        default_value = DEFAULT_DATABASE_URL,
+        value_parser = parse_database_url
     )]
     pub url: DatabaseUrl,
+}
+
+/// The database a server makes when none is named, in its working directory.
+pub const DEFAULT_DATABASE_URL: &str = "sqlite://opensecond.db";
+
+/// The database file's name.
+pub const DATABASE_FILE: &str = "opensecond.db";
+
+/// Its name before the rename (Emberhut is now OpenSecond).
+pub const LEGACY_DATABASE_FILE: &str = "emberhut.db";
+
+/// Pre-rename database filenames checked in preference order when `opensecond.db` is missing.
+pub const LEGACY_DATABASE_FILES: [&str; 2] = [LEGACY_DATABASE_FILE, "otto.db"];
+
+/// The database URL `text` names, read as [`legacy_database`] says.
+fn parse_database_url(text: &str) -> Result<DatabaseUrl, opensecond_db::InvalidDatabaseUrl> {
+    let url: DatabaseUrl = text.parse()?;
+    Ok(legacy_database(&url).unwrap_or(url))
+}
+
+/// The database from before the rename that `url` stands for, if any: when `url` names an
+/// `opensecond.db` that isn't there and an `emberhut.db` or `otto.db` is beside it, that one,
+/// with the same options.
+///
+/// An install from before the rename keeps its database where it is, under its old name, rather
+/// than having it moved: a file renamed while another process (an old server, a backup) still has
+/// it open, or renamed without its `-wal` and `-shm` files, loses data, and a file left in place
+/// can't. No new `opensecond.db` is made beside it, so the choice holds on every start.
+#[must_use]
+pub fn legacy_database(url: &DatabaseUrl) -> Option<DatabaseUrl> {
+    let path = url.path();
+    if path.file_name()? != DATABASE_FILE || path.exists() {
+        return None;
+    }
+    let legacy = LEGACY_DATABASE_FILES
+        .iter()
+        .map(|name| path.with_file_name(name))
+        .find(|candidate| candidate.is_file())?;
+    let found = DatabaseUrl::from_path(&legacy).ok()?;
+    match url.as_str().split_once('?') {
+        Some((_, query)) => format!("{found}?{query}").parse().ok(),
+        None => Some(found),
+    }
+}
+
+/// Logs, once at start, that the server uses its database under its name from before the
+/// rename, and how to move it.
+pub fn warn_legacy_database(database: &DatabaseConfig) {
+    let path = database.url.path();
+    let Some(legacy_name) = path.file_name().and_then(|name| {
+        let name = name.to_str()?;
+        LEGACY_DATABASE_FILES
+            .iter()
+            .copied()
+            .find(|candidate| *candidate == name)
+    }) else {
+        return;
+    };
+    if !path.with_file_name(DATABASE_FILE).exists() {
+        tracing::warn!(
+            "using {}, the database's name from before the rename; to rename it, stop the server, \
+             rename {legacy_name}, {legacy_name}-wal and {legacy_name}-shm to opensecond.db, \
+             opensecond.db-wal and opensecond.db-shm together, and name opensecond.db wherever \
+             the database URL is set",
+            path.display()
+        );
+    }
 }
 
 /// Where the machine's key is (ADR 0007): the one secret the server keeps that isn't a hash.
@@ -1457,6 +1526,76 @@ mod tests {
         assert!(
             !config.tasks.task_plans,
             "tasks carry no plans until turned on"
+        );
+    }
+
+    #[test]
+    fn a_database_from_before_the_rename_is_used_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("opensecond.db");
+        let legacy = dir.path().join("emberhut.db");
+        let oldest = dir.path().join("otto.db");
+        let named = |path: &std::path::Path, query: &str| {
+            let url = DatabaseUrl::from_path(path).unwrap();
+            format!("{url}{query}")
+        };
+        let Command::Serve(config) = parse(&["--database-url", &named(&current, "")])
+            .unwrap()
+            .into_command()
+        else {
+            panic!("serve is the default command");
+        };
+        assert_eq!(config.database.url.path(), current, "nothing there yet");
+
+        std::fs::write(&oldest, b"").unwrap();
+        let Command::Serve(otto_cfg) = parse(&["--database-url", &named(&current, "?mode=rwc")])
+            .unwrap()
+            .into_command()
+        else {
+            panic!("serve is the default command");
+        };
+        assert_eq!(
+            otto_cfg.database.url.path(),
+            oldest,
+            "otto.db is picked up when neither opensecond.db nor emberhut.db exists"
+        );
+
+        std::fs::write(&legacy, b"").unwrap();
+        let Command::Pair(words) =
+            parse(&["pair", "--database-url", &named(&current, "?mode=rwc")])
+                .unwrap()
+                .into_command()
+        else {
+            panic!("not pair");
+        };
+        assert_eq!(
+            words.database.url.path(),
+            legacy,
+            "emberhut.db takes precedence over otto.db"
+        );
+        assert!(
+            words
+                .database
+                .url
+                .as_str()
+                .ends_with("emberhut.db?mode=rwc")
+        );
+        assert!(!current.exists(), "nothing is made or moved");
+
+        let other = dir.path().join("other.db");
+        let url = DatabaseUrl::from_path(&other).unwrap();
+        assert_eq!(
+            legacy_database(&url),
+            None,
+            "only opensecond.db stands for it"
+        );
+
+        std::fs::write(&current, b"").unwrap();
+        let url = DatabaseUrl::from_path(&current).unwrap();
+        assert_eq!(
+            legacy_database(&url),
+            None,
+            "the new name wins once it is there"
         );
     }
 

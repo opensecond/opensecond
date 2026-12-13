@@ -1,3 +1,5 @@
+// Before anything else: settings saved before the rename read under their new keys (legacyStorageStartup.ts).
+import "./state/legacyStorageStartup.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./design-system/theme/tokens.css";

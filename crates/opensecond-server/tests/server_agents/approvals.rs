@@ -1434,3 +1434,36 @@ pub(crate) async fn undelivered_slack_requests_retry_with_backoff_and_never_dupl
     assert_eq!(approvals.deliver_pending_slack().await.unwrap(), 0);
     assert_eq!(*desk.slack.failed_attempts.lock().unwrap(), 10);
 }
+
+#[tokio::test]
+async fn legacy_webhook_signature_headers_are_accepted_inbound() {
+    let desk = Desk::new().await;
+    let asked = ask(&desk, &post("Hello", Vec::new())).await;
+    let id = asked.request.id.get();
+    let path = format!("/api/approvals/{id}/webhook");
+    let now = desk.app.clock_now().as_second();
+    let body = json!({
+        "decision": "approve",
+        "payloadHash": asked.request.payload_hash.to_hex(),
+        "by": "lead@example",
+    })
+    .to_string();
+    let signature = webhook::sign(
+        WEBHOOK_SECRET.as_bytes(),
+        now,
+        "POST",
+        &path,
+        body.as_bytes(),
+    );
+    let decided = desk
+        .app
+        .call(
+            Call::post(&path)
+                .header(webhook::TIMESTAMP_HEADERS[1], &now.to_string())
+                .header(webhook::SIGNATURE_HEADERS[1], &signature)
+                .raw(&body),
+        )
+        .await;
+    assert_eq!(decided.status, 200, "{}", decided.text);
+    assert_eq!(decided.json()["approval"]["decidedVia"], "webhook");
+}

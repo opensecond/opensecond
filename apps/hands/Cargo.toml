@@ -36,6 +36,8 @@ opensecond-core.workspace = true
 zip = { workspace = true, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Reads EMBERHUT_* variables of installs from before the rename (a launch agent's) as OPENSECOND_*.
+opensecond-env.workspace = true
 # The system frameworks the helper drives, through objc2's bindings (ADR 0024): AppKit for the
 # apps and the bar with Stop, ApplicationServices for Accessibility, Core Graphics for input
 # events, the window list and the lock state, ScreenCaptureKit, AVFoundation and Core Media for

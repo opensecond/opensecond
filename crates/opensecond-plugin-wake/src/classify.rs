@@ -15,8 +15,10 @@ use bunyan_wake::{
 };
 use opensecond_core::RoomId;
 
-/// The `bunyan-wake` scope OpenSecond's signals live in.
-pub const SCOPE: &str = "opensecond";
+/// The `bunyan-wake` scope OpenSecond's signals live in. It is the name the saved calibration and
+/// source stats are kept under, so it stays `emberhut` (its name before the rename): a stored
+/// identifier, not branding. Changing it orphans every learned stat.
+pub const SCOPE: &str = "emberhut";
 
 /// What a gate can know of an event kind before reading it.
 #[derive(Clone, Copy, Debug, PartialEq)]

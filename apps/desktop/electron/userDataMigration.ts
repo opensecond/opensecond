@@ -1,8 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** Legacy Electron userData directory name prior to renaming the desktop package. */
-export const LEGACY_USER_DATA_DIR = "@opensecond/desktop-electron";
+/**
+ * Electron userData directory name before the rename (Emberhut is now OpenSecond): the package was `@emberhut/desktop`,
+ * so every existing install keeps its sessions, vaults and settings here.
+ */
+export const LEGACY_USER_DATA_DIR = "@emberhut/desktop";
+/** The name before that, when the desktop package was `@emberhut/desktop-electron`. */
+export const OLDER_USER_DATA_DIR = "@emberhut/desktop-electron";
+/** Every earlier userData directory name, the one to prefer first. */
+export const LEGACY_USER_DATA_DIRS: readonly string[] = [LEGACY_USER_DATA_DIR, OLDER_USER_DATA_DIR];
 /** Current Electron userData directory name for `@opensecond/desktop`. */
 export const CURRENT_USER_DATA_DIR = "@opensecond/desktop";
 
@@ -45,12 +52,23 @@ function safeLstat(fsOps: UserDataMigrationFs, targetPath: string): fs.Stats | n
   }
 }
 
+/** The first earlier userData directory that holds something, else the preferred one (to report on). */
+function pickLegacyDir(fsOps: UserDataMigrationFs, appDataDir: string): string {
+  for (const name of LEGACY_USER_DATA_DIRS) {
+    const candidate = path.join(appDataDir, name);
+    const stat = safeLstat(fsOps, candidate);
+    if (stat?.isDirectory() && fsOps.readdirSync(candidate).length > 0) return candidate;
+  }
+  return path.join(appDataDir, LEGACY_USER_DATA_DIR);
+}
+
 /**
- * Migrates saved Electron userData from the pre-rename package directory to `@opensecond/desktop`
- * when the target does not already hold data. Never throws on startup.
+ * Migrates saved Electron userData from the pre-rename package directory (`@emberhut/desktop`, or the older
+ * `@emberhut/desktop-electron`) to `@opensecond/desktop` when the target does not already hold data. Never throws on
+ * startup.
  */
 export function migrateLegacyUserData(options: UserDataMigrationOptions): UserDataMigrationResult {
-  const from = path.join(options.appDataDir, LEGACY_USER_DATA_DIR);
+  let from = path.join(options.appDataDir, LEGACY_USER_DATA_DIR);
   const to = path.join(options.appDataDir, CURRENT_USER_DATA_DIR);
   const fsOps: UserDataMigrationFs = options.fsImpl ?? fs;
 
@@ -59,6 +77,7 @@ export function migrateLegacyUserData(options: UserDataMigrationOptions): UserDa
   }
 
   try {
+    from = pickLegacyDir(fsOps, options.appDataDir);
     const legacyStat = safeLstat(fsOps, from);
     if (!legacyStat || !legacyStat.isDirectory()) {
       return { status: "skipped", reason: "legacy-missing", from, to };

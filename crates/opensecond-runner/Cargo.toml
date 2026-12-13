@@ -51,6 +51,8 @@ opensecond-api = { workspace = true }
 opensecond-core = { workspace = true, features = ["serde"] }
 opensecond-client = { workspace = true }
 opensecond-identity = { workspace = true }
+# Reads EMBERHUT_* variables of installs from before the rename as OPENSECOND_*.
+opensecond-env = { workspace = true }
 
 # statfs for the free disk, uname for the host name, the launchd domain (`gui/<uid>`) and stopping
 # a run, without unsafe code.
