@@ -1,50 +1,49 @@
-//! Stalled tasks wake their assistant, once per stall. A task is stalled when it is marked
-//! working with nothing run on it for the server's stall time (its last turn ended saying it
-//! works on, or nothing at all is going on): `opensecond-core`'s [`live::stall_began`] says when
-//! the stall began. The tasks' tick tells whoever the task is for (the owner's assistant in
-//! Main, an agent in its own room) with the task, how long nothing has run, its last turn's
-//! session and status line, and what can be done ([`live::stall_news`]).
+//! Level-triggered reconciliation of stalled assistant tasks via [`bayt_durable`].
 //!
-//! Only the assistant's own work wakes it ([`live::wakes_on_stall`]): not the person's to do,
-//! a finding, or work a unit or a watch does; tracked work only once a runner session's turn
-//! ended on it (the safety net for a session's end whose wake was missed, a restart between
-//! them: the task is not left open for good).
-//!
-//! Once per stall: the event's key is the task and its last ended run, so it is told again only
-//! after something has run on the task and stalled once more. The stall clock starts at the
-//! later of that run's end and the assistant's last change to the task (its own or its
-//! sessions', not the server's bookkeeping): a change runs the clock again, but the key stays,
-//! so it doesn't wake the assistant twice. At this process's first look (its first tick, at
-//! start-up), the stalls there are are recorded as already told (`stalled-told`, an event kept
-//! but read), so a restart, or the server's first start with plans, doesn't wake the assistant
-//! for every task that stalled while the server was down or had been told already; any stall
-//! after that first look wakes it, however long ago its clock started (a parked task back, an
-//! ask answered with nothing run).
+//! Instead of suppressing pre-existing stalls on the first tick after startup, [`TaskService::wake_stalled`]
+//! maps open candidate tasks into a [`bayt_durable::DurableSnapshot`], evaluates
+//! [`bayt_durable::reconcile`], and surfaces every [`ReconcileAction::SurfaceStall`]
+//! (`StallKind::MissingHandler` and `StallKind::UnclaimedPastSla`) idempotently against the
+//! persistent event history (`stalled:<task_id>:<run_id>`). Already-notified stalls emit zero
+//! duplicate wakes across ticks and restarts, while any un-notified stall (including tasks left
+//! open across a crash/restart or approved `Todo` tasks with no brief and no live runner) wakes
+//! its project room (or agent room / Main fallback) cleanly.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use bayt_durable::{
+    DurableSnapshot, IdempotencyKey, ReconcileAction, ReconcilePolicy, StallKind, WorkId, reconcile,
+};
+use opensecond_core::RoomId;
+use opensecond_core::durable::{
+    DEFAULT_WORKER_LEASE_TTL_SECS, TaskDurableView, stall_idempotency_key, task_has_brief,
+    task_to_work_item, timestamp_secs,
+};
 use opensecond_core::task::live::{self, RunKind};
-use opensecond_core::task::{Status, Task, TaskId};
+use opensecond_core::task::{RunId, Status, Task, TaskId};
+
+use crate::services::agents::scope::{self, TaskOwner};
 
 use super::{TaskError, TaskService};
 
 /// The kind of the event that wakes the assistant for a stalled task.
 pub(super) const STALLED: &str = "stalled";
 
-/// The kind of a stall recorded as told at the first look, waking no one.
-const STALLED_TOLD: &str = "stalled-told";
-
 /// The key of the stall of `task` whose last ended run is `last`: one per stall.
 pub(super) fn stall_key(task: TaskId, last: Option<&live::Run>) -> String {
-    format!(
-        "{STALLED}:{}:{}",
-        task.get(),
-        last.map_or(0, |run| run.id.get())
+    let run_id = last.map(|run| run.id);
+    stall_idempotency_key(task, run_id).map_or_else(
+        |_| format!("{STALLED}:{}:{}", task.get(), run_id.map_or(0, RunId::get)),
+        |key| key.to_string(),
     )
 }
 
 impl TaskService {
-    /// Wakes the assistant for each task whose stall began, once per stall, on a server that
-    /// keeps plans (the tasks' tick); at this process's first look, records the stalls there
-    /// are as told, without waking anyone. How many were told now.
+    /// Evaluates open assistant tasks through [`bayt_durable::reconcile`] and wakes each task's
+    /// project/agent room once per persistent `(task_id, last_run_id)` stall key.
+    ///
+    /// Never suppresses pre-existing un-notified stalls across restarts, and never emits duplicate
+    /// wakes for already-recorded stall keys. Returns the number of rooms woken in this tick.
     ///
     /// # Errors
     ///
@@ -54,70 +53,202 @@ impl TaskService {
             return Ok(0);
         };
         let now = self.now();
-        let first = !self
-            .looked_at_stalls
-            .load(std::sync::atomic::Ordering::Acquire);
-        let working: Vec<Task> = self
+        let candidates: Vec<Task> = self
             .tasks
             .open()
             .await?
             .into_iter()
-            // Whether it wakes is known only with its last run: pass every task that may.
-            .filter(|task| {
-                task.status == Status::Working && (live::wakes_on_stall(task, None) || task.tracked)
+            .filter(|task| match task.status {
+                Status::Working => live::wakes_on_stall(task, None) || task.tracked,
+                Status::Todo => {
+                    live::wakes_on_stall(task, None)
+                        && !task_has_brief(task)
+                        && (task.next.is_some() || task.requested.is_some())
+                }
+                _ => false,
             })
             .collect();
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+
         let family = self.tasks.family().await?;
-        let lives = self.lives(&working, &family).await?;
+        let lives = self.lives(&candidates, &family).await?;
+
+        let (snapshot, by_work) = project_stall_snapshot(&candidates, &lives, now);
+        let claim_sla_secs = u64::try_from(after.as_secs()).unwrap_or(1).max(1);
+        let policy = ReconcilePolicy {
+            claim_sla_secs,
+            suspend_sla_secs: u64::MAX,
+            ..ReconcilePolicy::default()
+        };
+        let plan = match reconcile(&snapshot, &policy, timestamp_secs(now)) {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::warn!(%error, "bayt-durable stall reconciliation failed");
+                return Ok(0);
+            }
+        };
+
+        let mut emitted = BTreeSet::new();
         let mut told = 0;
-        for task in &working {
-            let Some((live, last)) = lives.get(&task.id) else {
+        for action in &plan.actions {
+            let ReconcileAction::SurfaceStall { work_id, kind, .. } = action else {
                 continue;
             };
-            if !live::wakes_on_stall(task, last.as_ref()) {
+            if !matches!(
+                kind,
+                StallKind::MissingHandler | StallKind::UnclaimedPastSla
+            ) {
                 continue;
             }
-            let Some(began) = live::stall_began(live, after) else {
+            let Some(&(task, live, last)) = by_work.get(work_id) else {
                 continue;
             };
-            if began > now {
+            if !emitted.insert(task.id) {
                 continue;
             }
-            let key = stall_key(task.id, last.as_ref());
-            if self.events.exists(&key).await? {
-                continue;
-            }
-            let session_title = match last {
-                Some(run) if run.kind == RunKind::Thread => self
-                    .threads
-                    .get(&run.machine, &run.thread)
-                    .await?
-                    .map(|record| record.title),
-                _ => None,
+            let key = match stall_idempotency_key(task.id, last.map(|run| run.id)) {
+                Ok(key) => key,
+                Err(error) => {
+                    tracing::warn!(%error, task = task.id.get(), "invalid stall idempotency key");
+                    continue;
+                }
             };
-            let idle = now.duration_since(live.since.unwrap_or(now));
-            let text = live::stall_news(task, last.as_ref(), session_title.as_deref(), idle);
-            let minutes = idle.as_mins();
-            let now_told = self
-                .tell_about_as(
-                    task,
-                    if first { STALLED_TOLD } else { STALLED },
-                    text,
-                    &format!(
-                        "is stalled: nothing has run on it for {minutes} minutes (carry it on, \
-                         or close it)"
-                    ),
-                    Some(key),
-                    first,
-                )
-                .await?;
-            if now_told && !first {
-                tracing::info!(task = %task.key(), minutes, "a stalled task woke its assistant");
+            if self.events.exists(key.as_str()).await? {
+                continue;
+            }
+            let (text, agent_news) = self.format_stall_wake(task, live, last, *kind, now).await?;
+            let now_told = self.tell_stall(task, text, &agent_news, key).await?;
+            if now_told {
+                tracing::info!(task = %task.key(), ?kind, "a stalled task woke its assistant");
                 told += 1;
             }
         }
-        self.looked_at_stalls
-            .store(true, std::sync::atomic::Ordering::Release);
         Ok(told)
     }
+
+    async fn format_stall_wake(
+        &self,
+        task: &Task,
+        live: &live::Live,
+        last: Option<&live::Run>,
+        kind: StallKind,
+        now: jiff::Timestamp,
+    ) -> Result<(String, String), TaskError> {
+        match kind {
+            StallKind::MissingHandler => {
+                let text = format!(
+                    "{} \"{}\" is stalled (missing handler): marked {}, has no brief (body) and \
+                     no active thread, worker, or unit to run it. Give it a brief (task_update \
+                     body), start a session (thread_start with task_id {}), ask the person \
+                     (task_ask), or close it (task_update). You hear of this stall once.",
+                    task.key(),
+                    task.title,
+                    task.status.as_str(),
+                    task.id.get()
+                );
+                let agent_news = "is stalled (missing handler): it has no brief and no live \
+                                  runner or unit (add a brief, start it, or close it)"
+                    .to_owned();
+                Ok((text, agent_news))
+            }
+            StallKind::UnclaimedPastSla | StallKind::SuspendedPastSla => {
+                let session_title = match last {
+                    Some(run) if run.kind == RunKind::Thread => self
+                        .threads
+                        .get(&run.machine, &run.thread)
+                        .await?
+                        .map(|record| record.title),
+                    _ => None,
+                };
+                let idle = now.duration_since(live.since.unwrap_or(now));
+                let text = live::stall_news(task, last, session_title.as_deref(), idle);
+                let minutes = idle.as_mins();
+                let agent_news = format!(
+                    "is stalled: nothing has run on it for {minutes} minutes (carry it on, \
+                     or close it)"
+                );
+                Ok((text, agent_news))
+            }
+        }
+    }
+
+    async fn tell_stall(
+        &self,
+        task: &Task,
+        text: String,
+        agent_news: &str,
+        key: IdempotencyKey,
+    ) -> Result<bool, TaskError> {
+        match scope::task_owner(&self.tasks, &self.agents, task.id).await? {
+            TaskOwner::Owner => {
+                let room = match task.pid {
+                    Some(project) => self.project_room(project).await?,
+                    None => RoomId::MAIN,
+                };
+                self.tell_in_as(room, STALLED, text, Some(key.as_str().to_owned()), false)
+                    .await
+            }
+            TaskOwner::Agent(agent) => {
+                let news = format!(
+                    "Your task {} \"{}\" {agent_news}. Read it with tasks (its id) if you need to.",
+                    task.key(),
+                    task.title
+                );
+                self.tell_in_as(
+                    agent.room,
+                    STALLED,
+                    news,
+                    Some(key.as_str().to_owned()),
+                    false,
+                )
+                .await
+            }
+            TaskOwner::Orphaned => {
+                tracing::info!(task = %task.key(), "a task no one owns: nobody is told");
+                Ok(false)
+            }
+        }
+    }
+}
+
+type ProjectedStallMap<'a> = BTreeMap<WorkId, (&'a Task, &'a live::Live, Option<&'a live::Run>)>;
+
+fn project_stall_snapshot<'a>(
+    candidates: &'a [Task],
+    lives: &'a BTreeMap<TaskId, (live::Live, Option<live::Run>)>,
+    now: jiff::Timestamp,
+) -> (DurableSnapshot, ProjectedStallMap<'a>) {
+    let mut snapshot = DurableSnapshot::new();
+    let mut by_work: ProjectedStallMap<'a> = BTreeMap::new();
+    for task in candidates {
+        let Some((live, last)) = lives.get(&task.id) else {
+            continue;
+        };
+        if !live::wakes_on_stall(task, last.as_ref()) {
+            continue;
+        }
+        let view = TaskDurableView {
+            task,
+            live,
+            last_run: last.as_ref(),
+            active_lease: None,
+            lease_ttl_secs: DEFAULT_WORKER_LEASE_TTL_SECS,
+        };
+        let item = match task_to_work_item(&view, now) {
+            Ok(item) => item,
+            Err(error) => {
+                tracing::warn!(%error, task = task.id.get(), "failed to project task for stall reconciliation");
+                continue;
+            }
+        };
+        let work_id = item.id.clone();
+        if let Err(error) = snapshot.upsert_work(item) {
+            tracing::warn!(%error, task = task.id.get(), "failed to insert task into durable snapshot");
+            continue;
+        }
+        by_work.insert(work_id, (task, live, last.as_ref()));
+    }
+    (snapshot, by_work)
 }

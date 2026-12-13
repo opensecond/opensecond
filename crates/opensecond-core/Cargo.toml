@@ -17,6 +17,7 @@ serde = ["dep:serde"]
 [dependencies]
 base64 = { workspace = true }
 bayt-capability = { workspace = true }
+bayt-durable = { workspace = true }
 data-encoding = { workspace = true }
 getrandom = { workspace = true, features = ["std"] }
 hmac = { workspace = true }

@@ -32,7 +32,10 @@ use crate::dto::{
     FocusSignalView, FocusStackEntryView, FocusStepMutationRequest, FocusStepView,
     FocusSummaryResponse, FocusSweepResponse, FocusTaskFrontier,
 };
-use crate::hygiene::{CandidateMeta, FocusSweepReport, SEMANTIC_FRAME_PREFIX, sweep_engine};
+use crate::hygiene::{
+    CandidateMeta, FocusSweepReport, SEMANTIC_FRAME_PREFIX, prune_terminal_focus_stack,
+    sweep_engine,
+};
 use crate::semantic::{
     ExtractionInput, ExtractionMode, ExtractionOutcome, FocusExtraction, MAX_STEPS,
     MIN_ROUTE_CONFIDENCE, PROMOTE_CONFIDENCE, SemanticCandidateExtractor, SemanticTurnScorer,
@@ -442,16 +445,41 @@ impl FocusService {
         let stored = persistence.candidate_meta(scope).await?;
         let report = sweep_engine(&mut engine, &stored, now)
             .map_err(|err| PluginError::Storage(err.to_string()))?;
-        if report.changed() {
+        let mut task_statuses = HashMap::new();
+        if let Ok(ctx) = self.context()
+            && let Ok(reader) = ctx.task_reader()
+        {
+            let stack_task_ids: BTreeSet<i64> = engine
+                .focus_stack()
+                .iter()
+                .filter_map(parse_task_id_from_frame)
+                .collect();
+            for id in stack_task_ids {
+                if let Some(summary) = reader.get_task(TaskId::new(id)).await? {
+                    task_statuses.insert(summary.id, summary.status);
+                }
+            }
+        }
+        let pruned = prune_terminal_focus_stack(&mut engine, &task_statuses, now)
+            .map_err(|err| PluginError::Storage(err.to_string()))?;
+        if report.changed() || !pruned.is_empty() {
             persistence
                 .save_engine(Some(room), &engine, now.as_secs())
                 .await?;
+            let summary = if pruned.is_empty() {
+                "Swept stale focus candidates and placeholder frames"
+            } else {
+                "Swept stale focus entries and pruned terminal tasks from focus stack"
+            };
             persistence
                 .append_event(
                     scope,
                     "swept",
-                    "Swept stale focus candidates and placeholder frames",
-                    &json!(report),
+                    summary,
+                    &json!({
+                        "sweep": report,
+                        "prunedFrameIds": pruned.iter().map(FrameId::as_str).collect::<Vec<_>>(),
+                    }),
                     now.as_secs(),
                 )
                 .await?;
@@ -1727,6 +1755,15 @@ fn sync_task_into_engine(
     sync_plan_steps(engine, event.task_id.get(), &frame_id, plan, ts)
         .map_err(|err| PluginError::HookFailed(err.to_string()))?;
     apply_task_status(engine, &frame_id, effective_status, ts);
+    let mut task_statuses = HashMap::new();
+    if let Some(status) = effective_status {
+        task_statuses.insert(event.task_id, status);
+    }
+    if let Some(parent) = parent_summary {
+        task_statuses.insert(parent.id, parent.status);
+    }
+    prune_terminal_focus_stack(engine, &task_statuses, ts)
+        .map_err(|err| PluginError::HookFailed(err.to_string()))?;
 
     let rollup = engine
         .progress_rollup()

@@ -27,8 +27,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use bayt_durable::{DurableError, FenceToken, Lease, LeaseConfig, LeaseError};
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
+use opensecond_core::durable::{FencedTaskClaim, TaskClaimRegistry, worker_reclaim_policy};
 use opensecond_core::event::NewEvent;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::{Author, NewMessage};
@@ -142,6 +144,7 @@ struct Running {
     session: Option<String>,
     started: Timestamp,
     account: Option<String>,
+    claim: FencedTaskClaim,
 }
 
 /// What a worker's lead did last, as its stream says.
@@ -163,6 +166,8 @@ struct Live {
     /// The unstarted warnings given, by task and when it last changed.
     warned: HashSet<(i64, i64)>,
     leads: HashMap<i64, LeadSeen>,
+    /// Monotonic fenced claim registry guarding active task leases.
+    claims: TaskClaimRegistry,
 }
 
 /// Late-bound dependencies for task-thread target resolution, model inheritance, hut execution,
@@ -198,7 +203,7 @@ struct Inner {
     browser: OnceLock<crate::services::browser::BrowserService>,
 }
 
-/// Why a worker didn't start.
+/// Why a worker didn't start or could not apply a fenced state update.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum WorkerError {
@@ -208,6 +213,9 @@ pub enum WorkerError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
+    /// A stale or expired fencing token attempted to mutate a claimed task.
+    #[error("stale worker fence: {0}")]
+    StaleFence(#[from] LeaseError),
 }
 
 impl From<crate::services::tasks::TaskError> for WorkerError {
@@ -316,6 +324,152 @@ impl WorkerService {
     #[must_use]
     pub fn is_starting(&self, task: TaskId) -> bool {
         self.live().starting.contains(&task.get())
+    }
+
+    /// Configures the lease TTL parameters used by the fenced worker claim registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError`] if `config` fails validation.
+    pub fn set_lease_config(&self, config: LeaseConfig) -> Result<(), LeaseError> {
+        self.live().claims.set_lease_config(config)
+    }
+
+    /// Returns the current monotonic [`FenceToken`] recorded for `task`, if any.
+    #[must_use]
+    pub fn active_fence(&self, task: TaskId) -> Option<FenceToken> {
+        self.live().claims.current_fence(task)
+    }
+
+    /// Acquires (or reclaims if expired) an exclusive fenced lease on `task` for `unit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DurableError`] if `task` already holds an unexpired lease or validation fails.
+    pub fn claim_fence(&self, task: TaskId, unit: &str) -> Result<FencedTaskClaim, DurableError> {
+        let now = self.now();
+        self.live().claims.claim(task, unit, now)
+    }
+
+    /// Renews an active [`FencedTaskClaim`] at the server clock's current timestamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LeaseError::StaleFence`] if superseded or [`LeaseError::Expired`] if expired.
+    pub fn renew_claim(&self, claim: &FencedTaskClaim) -> Result<Lease, LeaseError> {
+        let now = self.now();
+        self.live().claims.renew(claim, now)
+    }
+
+    /// Reclaims all expired worker leases via [`bayt_durable::reconcile`], canceling any local
+    /// running handles still holding an expired fence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DurableError`] if reconciliation fails.
+    pub fn reclaim_expired_claims(&self) -> Result<usize, DurableError> {
+        let now = self.now();
+        let mut live = self.live();
+        let reclaimed = live.claims.reclaim_expired(now, &worker_reclaim_policy())?;
+        for (task, expired_fence) in &reclaimed {
+            if let Some(running) = live.running.get(&task.get())
+                && running.claim.fence == *expired_fence
+            {
+                running.stop.cancel();
+                live.running.remove(&task.get());
+                live.stopping.remove(&task.get());
+                live.leads.remove(&task.get());
+            }
+        }
+        Ok(reclaimed.len())
+    }
+
+    /// Appends a worker note to `claim.task` only if `claim` presents the active, non-expired
+    /// fence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkerError::StaleFence`] if `claim` was superseded, expired, or mismatched.
+    pub async fn apply_fenced_note(
+        &self,
+        claim: &FencedTaskClaim,
+        note: &str,
+    ) -> Result<(), WorkerError> {
+        {
+            let now = self.now();
+            let live = self.live();
+            live.claims.verify(claim, now)?;
+        }
+        self.tasks()
+            .note(claim.task, Who::Worker, note, false)
+            .await?;
+        Ok(())
+    }
+
+    /// Completes a fenced worker claim and records its final note, rejecting stale fences with
+    /// [`WorkerError::StaleFence`] before mutating DB or active running slots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkerError::StaleFence`] if `claim` was superseded, expired, or mismatched.
+    pub async fn complete_fenced(
+        &self,
+        claim: &FencedTaskClaim,
+        said: &str,
+    ) -> Result<(), WorkerError> {
+        {
+            let now = self.now();
+            let mut live = self.live();
+            live.claims.complete(claim, said.as_bytes(), now)?;
+            if live
+                .running
+                .get(&claim.task.get())
+                .is_some_and(|r| r.claim.fence == claim.fence)
+            {
+                live.running.remove(&claim.task.get());
+                live.stopping.remove(&claim.task.get());
+                live.leads.remove(&claim.task.get());
+            }
+        }
+        let line = said.trim();
+        if !line.is_empty() {
+            self.tasks()
+                .note(claim.task, Who::Worker, line, false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    fn claim_for_start(&self, task: TaskId, unit: &str) -> Result<FencedTaskClaim, WorkerError> {
+        let now = self.now();
+        self.live()
+            .claims
+            .supersede_claim(task, unit, now)
+            .map_err(|error| match error {
+                DurableError::Lease(lease_err) => WorkerError::StaleFence(lease_err),
+                other => WorkerError::Refused(other.to_string()),
+            })
+    }
+
+    fn claim_is_current(&self, claim: &FencedTaskClaim) -> bool {
+        let live = self.live();
+        live.claims.current_fence(claim.task) == Some(claim.fence)
+            && live
+                .running
+                .get(&claim.task.get())
+                .is_some_and(|r| r.claim.fence == claim.fence)
+    }
+
+    fn renew_or_detect_superseded(&self, claim: &FencedTaskClaim) -> bool {
+        let now = self.now();
+        let mut live = self.live();
+        if live.claims.current_fence(claim.task) != Some(claim.fence) {
+            return false;
+        }
+        match live.claims.renew(claim, now) {
+            Ok(_) | Err(LeaseError::Expired { .. }) => true,
+            Err(_) => false,
+        }
     }
 
     /// Current live activity summary for a starting or running worker.
@@ -865,6 +1019,7 @@ How you work:
         );
         self.record_started(t, &unit, kept_session.clone(), &asked, &note_line)
             .await?;
+        let claim = self.claim_for_start(id, &unit)?;
         let stop = CancellationToken::new();
         slot.run(Running {
             stop: stop.clone(),
@@ -872,6 +1027,7 @@ How you work:
             session: kept_session,
             started: self.now(),
             account: account.clone(),
+            claim: claim.clone(),
         });
         self.emit_starting(id);
         let me = self.clone();
@@ -882,6 +1038,7 @@ How you work:
                 rt,
                 id,
                 unit,
+                claim,
                 HutWorkerTurn {
                     room: thread_room,
                     machine,
@@ -948,22 +1105,31 @@ How you work:
         Ok((model, account))
     }
 
-    async fn run_hut_turn(&self, rt: ThreadRuntime, id: TaskId, unit: String, turn: HutWorkerTurn) {
+    async fn run_hut_turn(
+        &self,
+        rt: ThreadRuntime,
+        id: TaskId,
+        unit: String,
+        claim: FencedTaskClaim,
+        turn: HutWorkerTurn,
+    ) {
         let room = turn.room;
         let machine = turn.machine.clone();
         let (said, cancelled) = match rt.huts.run_worker_turn(turn).await {
             Ok(res) => {
-                let full_session = format!("hut:{machine}:{}", res.session_id);
-                if let Err(error) = self
-                    .inner
-                    .store
-                    .set_worker(id, Some(unit.clone()), Some(full_session))
-                    .await
-                {
-                    tracing::warn!(%error, "hut worker session id wasn't kept");
-                }
-                if !res.cancelled {
-                    self.mirror_answer(Some(room), &res.answer, res.trace).await;
+                if self.claim_is_current(&claim) {
+                    let full_session = format!("hut:{machine}:{}", res.session_id);
+                    if let Err(error) = self
+                        .inner
+                        .store
+                        .set_worker(id, Some(unit.clone()), Some(full_session))
+                        .await
+                    {
+                        tracing::warn!(%error, "hut worker session id wasn't kept");
+                    }
+                    if !res.cancelled {
+                        self.mirror_answer(Some(room), &res.answer, res.trace).await;
+                    }
                 }
                 (res.answer, res.cancelled)
             }
@@ -972,7 +1138,7 @@ How you work:
                 (err, false)
             }
         };
-        if let Err(error) = self.ended_with(id, &unit, &said, cancelled).await {
+        if let Err(error) = self.ended_with(id, &unit, &claim, &said, cancelled).await {
             tracing::warn!(%error, task = id.get(), "the hut worker's end wasn't wrapped up");
         }
     }
@@ -1165,6 +1331,7 @@ How you work:
             .db
             .set_turn_file(id, Some(&file.display().to_string()))
             .await?;
+        let claim = self.claim_for_start(id, &unit)?;
         let stop = CancellationToken::new();
         slot.run(Running {
             stop: stop.clone(),
@@ -1172,15 +1339,16 @@ How you work:
             session,
             started: self.now(),
             account: kept_account,
+            claim: claim.clone(),
         });
         self.emit_starting(id);
         let me = self.clone();
         tokio::spawn(async move {
-            let (said, trace, cancelled) = me.run(id, cli, file, stop, thread_room).await;
-            if !cancelled {
+            let (said, trace, cancelled) = me.run(id, cli, file, stop, thread_room, &claim).await;
+            if !cancelled && me.claim_is_current(&claim) {
                 me.mirror_answer(thread_room, &said, trace).await;
             }
-            if let Err(error) = me.ended_with(id, &unit, &said, cancelled).await {
+            if let Err(error) = me.ended_with(id, &unit, &claim, &said, cancelled).await {
                 tracing::warn!(%error, task = id.get(), "the worker's end wasn't wrapped up");
             }
         });
@@ -1190,6 +1358,10 @@ How you work:
     /// Reads a worker's stream until its result (or its stop): each line goes to its turn
     /// file, its session's id is kept, an ultra run's sub-agents are seen, and live activity /
     /// trace are streamed to `thread_room` if present.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "stream loop handles CLI events, trace recording, and fenced lease renewals together"
+    )]
     async fn run(
         &self,
         id: TaskId,
@@ -1197,6 +1369,7 @@ How you work:
         file: PathBuf,
         stop: CancellationToken,
         thread_room: Option<RoomId>,
+        claim: &FencedTaskClaim,
     ) -> (String, Option<RecordedTrace>, bool) {
         let mut out = match tokio::fs::OpenOptions::new()
             .create(true)
@@ -1229,6 +1402,11 @@ How you work:
                 line = cli.line() => line,
             };
             let Some(line) = line else { break };
+            if !self.renew_or_detect_superseded(claim) {
+                tracing::warn!(task = id.get(), fence = %claim.fence, "worker lease superseded mid-run; aborting stale stream");
+                cancelled = true;
+                break;
+            }
             if let Some(out) = out.as_mut()
                 && let Err(error) = out.write_all(format!("{line}\n").as_bytes()).await
             {
@@ -1243,12 +1421,18 @@ How you work:
             }
             match parsed {
                 Said::Init { session_id, .. } if !session_id.is_empty() => {
-                    let unit = {
+                    let unit = if self.claim_is_current(claim) {
                         let mut held = self.live();
-                        held.running.get_mut(&id.get()).map(|r| {
-                            r.session = Some(session_id.clone());
-                            r.unit.clone()
+                        held.running.get_mut(&id.get()).and_then(|r| {
+                            if r.claim.fence == claim.fence {
+                                r.session = Some(session_id.clone());
+                                Some(r.unit.clone())
+                            } else {
+                                None
+                            }
                         })
+                    } else {
+                        None
                     };
                     if let Some(unit) = unit
                         && let Err(error) = self
@@ -1259,7 +1443,9 @@ How you work:
                     {
                         tracing::warn!(%error, "a worker's session wasn't kept");
                     }
-                    if let Err(error) = self.lead_session(id, &session_id).await {
+                    if self.claim_is_current(claim)
+                        && let Err(error) = self.lead_session(id, &session_id).await
+                    {
                         tracing::debug!(%error, "an ultra run's session wasn't kept");
                     }
                 }
@@ -1298,23 +1484,52 @@ How you work:
         (said, trace, cancelled)
     }
 
-    /// A worker ended: its run closes, its sub-agents are cleaned up, and any queued follow-up
-    /// message (`next`) starts immediately on the same session once the running slot is free.
+    /// A worker ended: verifies its monotonic [`FenceToken`], closes its run, cleans up its
+    /// sub-agents, and immediately resumes any queued follow-up message (`next`).
     async fn ended_with(
         &self,
         id: TaskId,
         unit: &str,
+        claim: &FencedTaskClaim,
         said: &str,
         cancelled: bool,
     ) -> Result<(), WorkerError> {
-        let resume_next = self.wrap_up(id, unit, said, cancelled).await;
-        {
+        let owns_slot = {
+            let now = self.now();
             let mut live = self.live();
-            live.running.remove(&id.get());
-            live.stopping.remove(&id.get());
-            live.leads.remove(&id.get());
+            let res = if cancelled {
+                live.claims.release(claim, now)
+            } else {
+                live.claims.complete(claim, said.as_bytes(), now)
+            };
+            match res {
+                Ok(()) => true,
+                Err(LeaseError::Expired { .. })
+                    if live.claims.current_fence(id) == Some(claim.fence)
+                        && live
+                            .running
+                            .get(&id.get())
+                            .is_some_and(|r| r.claim.fence == claim.fence) =>
+                {
+                    true
+                }
+                Err(err) => return Err(WorkerError::StaleFence(err)),
+            }
+        };
+        let resume_next = self.wrap_up(id, unit, said, cancelled).await;
+        if owns_slot {
+            let mut live = self.live();
+            if live
+                .running
+                .get(&id.get())
+                .is_some_and(|r| r.claim.fence == claim.fence)
+            {
+                live.running.remove(&id.get());
+                live.stopping.remove(&id.get());
+                live.leads.remove(&id.get());
+            }
         }
-        if let Some(browser) = self.inner.browser.get() {
+        if owns_slot && let Some(browser) = self.inner.browser.get() {
             browser.release_task(id.get());
         }
         self.tasks().emit_task_live_snapshot(id).await;
@@ -1755,6 +1970,9 @@ How you work:
     ///
     /// [`WorkerError::Db`].
     pub async fn tick(&self) -> Result<(), WorkerError> {
+        if let Err(error) = self.reclaim_expired_claims() {
+            tracing::warn!(%error, "expired worker claim reconciliation failed");
+        }
         if let Err(error) = self.sweep().await {
             tracing::warn!(%error, "the sub-agents' sweep failed");
         }

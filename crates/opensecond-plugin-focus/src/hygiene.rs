@@ -5,11 +5,14 @@
 //! Runs on every load of a room's Focus state and on demand (`POST /rooms/{id}/sweep`).
 //! Frames that are pinned, carry steps, or parent other frames are never removed.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use bayt_durable::{DurableSnapshot, ReconcileAction, ReconcilePolicy, apply_plan, reconcile};
 use bunyan_focus::{
     EdgeKind, FocusEngine, FocusError, FocusStatus, FrameId, NodeRef, StepId, Timestamp,
 };
+use opensecond_core::durable::focus_item_to_work_item;
+use opensecond_core::task::{Status as CoreTaskStatus, TaskId};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::dto::FocusSweepReport;
@@ -76,9 +79,15 @@ pub(crate) fn is_ack_title(title: &str) -> bool {
     norm.is_empty() || ACK_TITLES.contains(&norm.as_str())
 }
 
-fn is_task_frame(id: &str) -> bool {
+fn parse_task_id(id: &str) -> Option<TaskId> {
     id.strip_prefix("task-")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|rest| rest.parse::<i64>().ok())
+        .map(TaskId::new)
+}
+
+fn is_task_frame(id: &str) -> bool {
+    parse_task_id(id).is_some()
 }
 
 fn is_legacy_task_step(id: &str) -> bool {
@@ -165,6 +174,7 @@ pub(crate) fn sweep_engine(
     }
 
     if !report.changed() {
+        let _ = prune_terminal_focus_stack(engine, &HashMap::new(), now)?;
         return Ok(report);
     }
 
@@ -178,11 +188,14 @@ pub(crate) fn sweep_engine(
     snap.edges
         .retain(|e| node_live(&e.from) && node_live(&e.to));
     snap.stack.retain(|id| !doomed.contains(id));
-    snap.stack.retain(|id| {
-        snap.frames.iter().any(|f| {
-            &f.id == id && !matches!(f.status, FocusStatus::Completed | FocusStatus::Archived)
-        })
-    });
+    normalize_focus_stack_statuses(&mut snap);
+
+    *engine = FocusEngine::from_snapshot(snap)?;
+    let _ = prune_terminal_focus_stack(engine, &HashMap::new(), now)?;
+    Ok(report)
+}
+
+fn normalize_focus_stack_statuses(snap: &mut bunyan_focus::FocusSnapshot) {
     let top = snap.stack.last().cloned();
     for frame in &mut snap.frames {
         if Some(&frame.id) == top.as_ref() {
@@ -191,14 +204,103 @@ pub(crate) fn sweep_engine(
             frame.status = FocusStatus::Suspended;
         }
     }
+}
 
+/// Prunes terminal (`Done` / `Canceled` / `Completed` / `Archived`) frames from `engine`'s
+/// active and suspended return stack via [`bayt_durable::reconcile`]
+/// (`ReconcileAction::PruneTerminalFromFocus`).
+///
+/// Frame metadata and DAG steps are retained on `snap.frames` for history/rollup, while the
+/// terminal frames are removed from `snap.stack` and updated to `Completed` / `Archived`.
+pub(crate) fn prune_terminal_focus_stack(
+    engine: &mut FocusEngine,
+    task_statuses: &HashMap<TaskId, CoreTaskStatus>,
+    now: Timestamp,
+) -> Result<Vec<FrameId>, FocusError> {
+    if engine.focus_stack().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut durable_snap = DurableSnapshot::new();
+    let mut by_work = BTreeMap::new();
+    for frame_id in engine.focus_stack() {
+        let frame = engine.frame(frame_id);
+        let linked_status =
+            parse_task_id(frame_id.as_str()).and_then(|id| task_statuses.get(&id).copied());
+        let frame_completed = frame.is_some_and(|f| f.status == FocusStatus::Completed);
+        let frame_archived = frame.is_none_or(|f| f.status == FocusStatus::Archived);
+        let created_at = frame.map_or(0, |f| u64::try_from(f.created_at.as_secs()).unwrap_or(0));
+        let updated_at = frame.map_or(0, |f| u64::try_from(f.updated_at.as_secs()).unwrap_or(0));
+        let Ok(item) = focus_item_to_work_item(
+            frame_id.as_str(),
+            linked_status,
+            frame_completed,
+            frame_archived,
+            created_at,
+            updated_at,
+        ) else {
+            continue;
+        };
+        let work_id = item.id.clone();
+        if durable_snap.upsert_work(item).is_ok() {
+            durable_snap.add_focus(work_id.clone());
+            by_work.insert(work_id, frame_id.clone());
+        }
+    }
+
+    let now_secs = u64::try_from(now.as_secs()).unwrap_or(0);
+    let Ok(plan) = reconcile(&durable_snap, &ReconcilePolicy::default(), now_secs) else {
+        return Ok(Vec::new());
+    };
+    if let Err(error) = apply_plan(&mut durable_snap, &plan, now_secs) {
+        tracing::warn!(%error, "bayt-durable focus reconciliation plan failed to apply");
+        return Ok(Vec::new());
+    }
+
+    let doomed: BTreeSet<FrameId> = plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            ReconcileAction::PruneTerminalFromFocus { work_id } => by_work.get(work_id).cloned(),
+            _ => None,
+        })
+        .collect();
+    if doomed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut snap = engine.export_snapshot();
+    let pruned: Vec<FrameId> = snap
+        .stack
+        .iter()
+        .filter(|id| doomed.contains(*id))
+        .cloned()
+        .collect();
+    snap.stack.retain(|id| !doomed.contains(id));
+    for frame in &mut snap.frames {
+        if !doomed.contains(&frame.id) {
+            continue;
+        }
+        match parse_task_id(frame.id.as_str()).and_then(|id| task_statuses.get(&id).copied()) {
+            Some(CoreTaskStatus::Canceled) => {
+                frame.status = FocusStatus::Archived;
+                frame.updated_at = now;
+            }
+            Some(CoreTaskStatus::Done) => {
+                frame.status = FocusStatus::Completed;
+                frame.updated_at = now;
+            }
+            _ => {}
+        }
+    }
+    normalize_focus_stack_statuses(&mut snap);
     *engine = FocusEngine::from_snapshot(snap)?;
-    Ok(report)
+    Ok(pruned)
 }
 
 #[cfg(test)]
 mod tests {
-    use bunyan_focus::{FocusFrame, FocusStep, ScopeId, TurnRecord};
+    use bunyan_focus::{FocusFrame, FocusStep, ScopeId, StepStatus, TurnRecord};
 
     use super::*;
 
@@ -307,6 +409,84 @@ mod tests {
         )?;
         assert_eq!(engine.candidates().count(), 0);
         assert_eq!(report.expired_candidates, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn prune_terminal_focus_stack_removes_done_and_canceled_frames_via_bayt_durable()
+    -> Result<(), FocusError> {
+        let mut engine = FocusEngine::new(scope());
+        let t = Timestamp::new(100);
+
+        engine.create_frame(
+            FocusFrame::new(FrameId::new("task-1"), scope(), "Done suspended task", t),
+            true,
+        )?;
+        engine.add_step(
+            FocusStep::new("task-1-step-1", "task-1", "All done", t).with_status(StepStatus::Done),
+        )?;
+
+        engine.create_frame(
+            FocusFrame::new(
+                FrameId::new("task-2"),
+                scope(),
+                "Canceled suspended task",
+                t,
+            ),
+            true,
+        )?;
+        engine.add_step(FocusStep::new("task-2-step-1", "task-2", "Pending", t))?;
+
+        engine.create_frame(
+            FocusFrame::new(FrameId::new("task-3"), scope(), "Active working task", t),
+            true,
+        )?;
+        engine.add_step(
+            FocusStep::new("task-3-step-1", "task-3", "Doing now", t)
+                .with_status(StepStatus::Doing),
+        )?;
+
+        assert_eq!(
+            engine
+                .focus_stack()
+                .iter()
+                .map(FrameId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["task-1", "task-2", "task-3"]
+        );
+
+        let statuses = HashMap::from([
+            (TaskId::new(1), CoreTaskStatus::Done),
+            (TaskId::new(2), CoreTaskStatus::Canceled),
+            (TaskId::new(3), CoreTaskStatus::Working),
+        ]);
+        let pruned = prune_terminal_focus_stack(&mut engine, &statuses, Timestamp::new(200))?;
+        assert_eq!(pruned, vec![FrameId::new("task-1"), FrameId::new("task-2")]);
+        assert_eq!(
+            engine
+                .focus_stack()
+                .iter()
+                .map(FrameId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["task-3"]
+        );
+        assert_eq!(engine.active_frame().map(|f| f.id.as_str()), Some("task-3"));
+        assert_eq!(
+            engine.frame(&FrameId::new("task-1")).map(|f| f.status),
+            Some(FocusStatus::Completed)
+        );
+        assert_eq!(
+            engine.frame(&FrameId::new("task-2")).map(|f| f.status),
+            Some(FocusStatus::Archived)
+        );
+        assert_eq!(
+            engine.frame(&FrameId::new("task-3")).map(|f| f.status),
+            Some(FocusStatus::Active)
+        );
+
+        // Fixed point: second reconciliation pass produces zero pruning actions.
+        let again = prune_terminal_focus_stack(&mut engine, &statuses, Timestamp::new(210))?;
+        assert_eq!(again, Vec::<FrameId>::new());
         Ok(())
     }
 }

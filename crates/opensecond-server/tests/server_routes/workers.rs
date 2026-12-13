@@ -5,7 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use bayt_durable::{DurableError, FenceToken, LeaseConfig, LeaseError};
 use opensecond_core::task::Status;
+use opensecond_server::services::workers::WorkerError;
 use serde_json::json;
 
 use crate::common::{Call, text};
@@ -364,6 +366,93 @@ async fn a_worker_never_starts_beside_a_runner_session() {
     let history = app.state.tasks().history_of(task).await.unwrap();
     assert!(
         !history.iter().any(|h| h.text.contains("Try again?")),
+        "{history:?}"
+    );
+}
+
+#[tokio::test]
+async fn stale_fence_from_superseded_worker_is_rejected_and_cannot_clobber_reclaimed_task() {
+    let app = worker_app(&answering_cli("done")).await;
+    let task = assistant_task(&app, "fenced deploy", false).await;
+    let workers = app.state.workers();
+
+    workers
+        .set_lease_config(LeaseConfig {
+            ttl_secs: 60,
+            max_ttl_secs: 300,
+        })
+        .unwrap();
+
+    // Worker A acquires fence 1.
+    let claim_a = workers.claim_fence(task, "worker-a").unwrap();
+    assert_eq!(claim_a.fence, FenceToken::new(1));
+    assert_eq!(workers.active_fence(task), Some(FenceToken::new(1)));
+
+    // Concurrent unexpired claim by Worker B is rejected while Worker A's lease is active.
+    assert!(matches!(
+        workers.claim_fence(task, "worker-b"),
+        Err(DurableError::Lease(LeaseError::AlreadyLeased { .. }))
+    ));
+
+    // Advance clock past Worker A's 60s lease TTL and reclaim via bayt_durable::reconcile.
+    app.advance_minutes(2);
+    assert_eq!(workers.reclaim_expired_claims().unwrap(), 1);
+
+    // Worker B acquires fence 2.
+    let claim_b = workers.claim_fence(task, "worker-b").unwrap();
+    assert_eq!(claim_b.fence, FenceToken::new(2));
+    assert_eq!(workers.active_fence(task), Some(FenceToken::new(2)));
+
+    // Superseded Worker A (fence 1) cannot renew, append notes, or complete the task.
+    assert_eq!(
+        workers.renew_claim(&claim_a),
+        Err(LeaseError::StaleFence {
+            presented: FenceToken::new(1),
+            current: FenceToken::new(2),
+        })
+    );
+    assert!(matches!(
+        workers.apply_fenced_note(&claim_a, "zombie overwrite").await,
+        Err(WorkerError::StaleFence(LeaseError::StaleFence {
+            presented,
+            current,
+        })) if presented == FenceToken::new(1) && current == FenceToken::new(2)
+    ));
+    assert!(matches!(
+        workers.complete_fenced(&claim_a, "zombie completion").await,
+        Err(WorkerError::StaleFence(LeaseError::StaleFence {
+            presented,
+            current,
+        })) if presented == FenceToken::new(1) && current == FenceToken::new(2)
+    ));
+
+    let history = app.state.tasks().history_of(task).await.unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|h| h.text.contains("zombie overwrite") || h.text.contains("zombie completion")),
+        "stale worker mutated history: {history:?}"
+    );
+    assert_eq!(workers.active_fence(task), Some(FenceToken::new(2)));
+
+    // Current holder Worker B (fence 2) renews, writes notes, and completes cleanly.
+    workers.renew_claim(&claim_b).unwrap();
+    workers
+        .apply_fenced_note(&claim_b, "legitimate progress")
+        .await
+        .unwrap();
+    workers
+        .complete_fenced(&claim_b, "legitimate done")
+        .await
+        .unwrap();
+
+    let history = app.state.tasks().history_of(task).await.unwrap();
+    assert!(history.iter().any(|h| h.text == "legitimate progress"));
+    assert!(history.iter().any(|h| h.text == "legitimate done"));
+    assert!(
+        !history
+            .iter()
+            .any(|h| h.text.contains("zombie overwrite") || h.text.contains("zombie completion")),
         "{history:?}"
     );
 }

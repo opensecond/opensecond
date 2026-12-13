@@ -665,7 +665,19 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bayt-capability"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=801b6277f0c9e42d83df26a8164403aff2a94ad4#801b6277f0c9e42d83df26a8164403aff2a94ad4"
+source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "bayt-durable"
+version = "0.1.0"
+source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
 dependencies = [
  "data-encoding",
  "serde",
@@ -677,7 +689,7 @@ dependencies = [
 [[package]]
 name = "bayt-identity"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=801b6277f0c9e42d83df26a8164403aff2a94ad4#801b6277f0c9e42d83df26a8164403aff2a94ad4"
+source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -694,7 +706,7 @@ dependencies = [
 [[package]]
 name = "bayt-install"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=801b6277f0c9e42d83df26a8164403aff2a94ad4#801b6277f0c9e42d83df26a8164403aff2a94ad4"
+source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
 dependencies = [
  "serde",
  "serde_json",
@@ -3322,6 +3334,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bayt-capability",
+ "bayt-durable",
  "data-encoding",
  "getrandom 0.2.17",
  "hmac 0.13.0",
@@ -3489,6 +3502,7 @@ name = "opensecond-plugin-focus"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bayt-durable",
  "bunyan-focus",
  "futures-util",
  "garde",
@@ -3740,6 +3754,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "bayt-durable",
  "clap",
  "flate2",
  "form_urlencoded",

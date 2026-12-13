@@ -12,6 +12,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
+bayt-durable = { workspace = true }
 bunyan-focus = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi", "validate"] }
 opensecond-core = { workspace = true }
