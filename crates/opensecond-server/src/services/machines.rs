@@ -6,16 +6,21 @@
 //!
 //! The rules (warnings, states, words, points) are `opensecond-core`'s [`opensecond_core::machine`].
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bayt_fleet::{
+    CapabilityTag, FleetError, FleetEvent, PlacementError, PlacementOutcome, WorkloadId,
+    WorkloadRequirements,
+};
 use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_core::Clock;
+use opensecond_core::fleet::{FleetConfig, FleetNodeSnapshot, FleetTracker, timestamp_ms};
 use opensecond_core::machine::{
     BatterySample, CapSample, CpuSample, DiskSample, GpuSample, KEEP_MS, MachineState,
-    MemorySample, Point, RunnerSample, Sample, Seen, Thresholds, bucket_of, can_place, state_of,
-    status, summary, warnings,
+    MemorySample, Point, RunnerSample, Sample, Seen, Thresholds, bucket_of, can_place_with_fleet,
+    state_with_fleet, status, summary, warnings,
 };
 use opensecond_db::{DbError, MachineStore, StoredSample, ThreadStore, UsageStore};
 use serde::de::DeserializeOwned;
@@ -50,6 +55,7 @@ pub struct MachineService {
     started: Timestamp,
     limits: Thresholds,
     pruned: Arc<std::sync::atomic::AtomicI64>,
+    fleet: Arc<Mutex<FleetTracker>>,
 }
 
 /// A machine's latest sample, read.
@@ -71,6 +77,10 @@ impl MachineService {
         clock: Arc<dyn Clock>,
     ) -> Self {
         let started = clock.now();
+        let limits = Thresholds::default();
+        let mut tracker =
+            FleetTracker::new(FleetConfig::from_machine_thresholds(&limits)).unwrap_or_default();
+        Self::ensure_registered_locked(&mut tracker, &runners.machines());
         Self {
             store,
             threads,
@@ -78,9 +88,233 @@ impl MachineService {
             runners,
             clock,
             started,
-            limits: Thresholds::default(),
+            limits,
             pruned: Arc::default(),
+            fleet: Arc::new(Mutex::new(tracker)),
         }
+    }
+
+    fn lock_fleet(&self) -> MutexGuard<'_, FleetTracker> {
+        self.fleet.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ensure_registered_locked(fleet: &mut FleetTracker, machines: &[String]) {
+        for machine in machines {
+            if let Err(error) = fleet.register_node(machine, BTreeSet::new()) {
+                tracing::debug!(%machine, %error, "could not register runner in fleet tracker");
+            }
+        }
+    }
+
+    fn monotonic_ts(fleet: &FleetTracker, machine: &str, now: Timestamp) -> Timestamp {
+        let now_ms = timestamp_ms(now);
+        let prev_ms = fleet
+            .node(machine)
+            .and_then(|node| node.phi().last_heartbeat_ms());
+        match prev_ms {
+            Some(prev) if now_ms < prev => i64::try_from(prev)
+                .ok()
+                .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+                .unwrap_or(now),
+            _ => now,
+        }
+    }
+
+    fn reconcile_fleet_at(&self, now: Timestamp) -> Vec<FleetEvent> {
+        let machines = self.runners.machines();
+        let events = {
+            let mut fleet = self.lock_fleet();
+            Self::ensure_registered_locked(&mut fleet, &machines);
+            let registered: Vec<String> = fleet
+                .nodes()
+                .keys()
+                .map(|id| id.as_str().to_owned())
+                .collect();
+            let mut events = Vec::new();
+            for machine in registered {
+                let safe_now = Self::monotonic_ts(&fleet, &machine, now);
+                match fleet.reconcile_node(&machine, safe_now) {
+                    Ok(mut node_events) => events.append(&mut node_events),
+                    Err(error) => {
+                        tracing::debug!(%machine, %error, "fleet reconcile skipped");
+                    }
+                }
+            }
+            events
+        };
+        log_fleet_events(&events);
+        events
+    }
+
+    fn fleet_snapshot_at(&self, machine: &str, now: Timestamp) -> Option<FleetNodeSnapshot> {
+        let fleet = self.lock_fleet();
+        let safe_now = Self::monotonic_ts(&fleet, machine, now);
+        fleet.snapshot(machine, safe_now)
+    }
+
+    fn fleet_snapshots_for(
+        &self,
+        machines: &[String],
+        now: Timestamp,
+    ) -> BTreeMap<String, FleetNodeSnapshot> {
+        let fleet = self.lock_fleet();
+        let mut out = BTreeMap::new();
+        for machine in machines {
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            if let Some(snap) = fleet.snapshot(machine, safe_now) {
+                out.insert(machine.clone(), snap);
+            }
+        }
+        out
+    }
+
+    /// Returns the point-in-time `bayt-fleet` snapshot for `machine`, if registered.
+    #[must_use]
+    pub fn fleet_snapshot(&self, machine: &str) -> Option<FleetNodeSnapshot> {
+        let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        self.fleet_snapshot_at(machine, now)
+    }
+
+    /// Returns point-in-time `bayt-fleet` snapshots across all registered runner machines.
+    #[must_use]
+    pub fn fleet_snapshots(&self) -> Vec<FleetNodeSnapshot> {
+        let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        let fleet = self.lock_fleet();
+        fleet
+            .nodes()
+            .keys()
+            .filter_map(|id| {
+                let name = id.as_str();
+                let safe_now = Self::monotonic_ts(&fleet, name, now);
+                fleet.snapshot(name, safe_now)
+            })
+            .collect()
+    }
+
+    /// Drives level-triggered `bayt-fleet` reconciliation at the current clock timestamp.
+    #[must_use]
+    pub fn fleet_reconcile(&self) -> Vec<FleetEvent> {
+        self.reconcile_fleet_at(self.clock.now())
+    }
+
+    /// Evaluates deterministic capability-matched placement across the reconciled fleet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlacementError`] if the fleet is empty or no `Ready` node satisfies `requirements`.
+    pub fn fleet_place(
+        &self,
+        requirements: &WorkloadRequirements,
+    ) -> Result<PlacementOutcome, PlacementError> {
+        let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        let fleet = self.lock_fleet();
+        fleet.place(requirements)
+    }
+
+    /// Computes deterministic SHA-256 equal-jitter reconnect backoff (ms) for `(machine, attempt)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` cannot be normalized to a node id or backoff config is invalid.
+    pub fn fleet_reconnect_delay_ms(&self, machine: &str, attempt: u32) -> Result<u64, FleetError> {
+        self.lock_fleet().reconnect_delay_ms(machine, attempt)
+    }
+
+    /// Merges additional capability tags onto `machine` (registering it if absent).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` cannot be normalized to a node id.
+    pub fn fleet_add_capabilities(
+        &self,
+        machine: &str,
+        capabilities: BTreeSet<CapabilityTag>,
+    ) -> Result<(), FleetError> {
+        self.lock_fleet().add_capabilities(machine, capabilities)
+    }
+
+    /// Administratively cordons `machine` so it refuses new sessions until [`Self::fleet_uncordon`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` cannot be normalized to a node id.
+    pub fn fleet_cordon(&self, machine: &str) -> Result<Vec<FleetEvent>, FleetError> {
+        let now = self.clock.now();
+        let events = {
+            let mut fleet = self.lock_fleet();
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            fleet.cordon(machine, safe_now)?
+        };
+        log_fleet_events(&events);
+        Ok(events)
+    }
+
+    /// Initiates a graceful drain on `machine`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` cannot be normalized to a node id.
+    pub fn fleet_drain(&self, machine: &str) -> Result<Vec<FleetEvent>, FleetError> {
+        let now = self.clock.now();
+        let events = {
+            let mut fleet = self.lock_fleet();
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            fleet.drain(machine, safe_now)?
+        };
+        log_fleet_events(&events);
+        Ok(events)
+    }
+
+    /// Lifts an administrative cordon or drain on `machine`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` is not currently cordoned or draining.
+    pub fn fleet_uncordon(&self, machine: &str) -> Result<Vec<FleetEvent>, FleetError> {
+        let now = self.clock.now();
+        let events = {
+            let mut fleet = self.lock_fleet();
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            fleet.uncordon(machine, safe_now)?
+        };
+        log_fleet_events(&events);
+        Ok(events)
+    }
+
+    /// Tracks an active runner session workload on `machine` in `bayt-fleet`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` is not `Ready` or the session is already active.
+    pub fn fleet_assign_session(
+        &self,
+        machine: &str,
+        session_id: &str,
+    ) -> Result<WorkloadId, FleetError> {
+        self.lock_fleet().assign_session(machine, session_id)
+    }
+
+    /// Marks an active runner session finished or reclaimed on `machine` and reconciles.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if the session is not active on `machine`.
+    pub fn fleet_remove_session(
+        &self,
+        machine: &str,
+        session_id: &str,
+    ) -> Result<Vec<FleetEvent>, FleetError> {
+        let now = self.clock.now();
+        let events = {
+            let mut fleet = self.lock_fleet();
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            fleet.remove_session(machine, session_id, safe_now)?
+        };
+        log_fleet_events(&events);
+        Ok(events)
     }
 
     /// The limits the states and warnings are judged by.
@@ -108,7 +342,8 @@ impl MachineService {
         let now = self.clock.now();
         let at_ms = now.as_millisecond();
         let bucket = bucket_of(at_ms);
-        let point = Point::of(&sample_of(body), at_ms);
+        let sample = sample_of(body);
+        let point = Point::of(&sample, at_ms);
         let prune = (at_ms - self.pruned.load(std::sync::atomic::Ordering::Relaxed) > PRUNE_EVERY)
             .then(|| {
                 self.pruned
@@ -136,6 +371,19 @@ impl MachineService {
                 prune,
             )
             .await?;
+        let events = {
+            let mut fleet = self.lock_fleet();
+            let safe_now = Self::monotonic_ts(&fleet, machine, now);
+            let platform = text(body, "platform");
+            match fleet.record_sample(machine, safe_now, platform.as_deref(), &sample) {
+                Ok(events) => events,
+                Err(error) => {
+                    tracing::warn!(%machine, %error, "failed to update fleet tracker sample");
+                    Vec::new()
+                }
+            }
+        };
+        log_fleet_events(&events);
         Ok(())
     }
 
@@ -175,12 +423,17 @@ impl MachineService {
             .collect())
     }
 
-    fn state(&self, latest: Option<&Latest>) -> (MachineState, Option<f64>) {
+    fn state_with_fleet(
+        &self,
+        latest: Option<&Latest>,
+        fleet: Option<&FleetNodeSnapshot>,
+        now: Timestamp,
+    ) -> (MachineState, Option<f64>) {
         let seen = latest.map(|latest| Seen {
             sample: &latest.sample,
             at: latest.at,
         });
-        state_of(seen.as_ref(), self.started, self.clock.now(), &self.limits)
+        state_with_fleet(seen.as_ref(), fleet, self.started, now, &self.limits)
     }
 
     /// Whether a new session may start on `machine`, and why not.
@@ -190,12 +443,16 @@ impl MachineService {
     /// [`DbError`].
     pub async fn can_place(&self, machine: &str) -> Result<Result<(), String>, DbError> {
         let latest = self.latest().await?;
+        let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        let fleet = self.fleet_snapshot_at(machine, now);
         let latest = latest.get(machine);
-        let (state, age) = self.state(latest);
-        Ok(can_place(
+        let (state, age) = self.state_with_fleet(latest, fleet.as_ref(), now);
+        Ok(can_place_with_fleet(
             state,
             age,
             latest.map(|latest| &latest.sample),
+            fleet.as_ref(),
             &self.limits,
         ))
     }
@@ -207,14 +464,16 @@ impl MachineService {
     /// [`DbError`].
     pub async fn summaries(&self, only: Option<&str>) -> Result<Vec<String>, DbError> {
         let latest = self.latest().await?;
-        Ok(self
-            .runners
-            .machines()
+        let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        let machines = self.runners.machines();
+        let snapshots = self.fleet_snapshots_for(&machines, now);
+        Ok(machines
             .into_iter()
             .filter(|machine| only.is_none_or(|only| only == machine))
             .map(|machine| {
                 let seen = latest.get(&machine);
-                let (state, age) = self.state(seen);
+                let (state, age) = self.state_with_fleet(seen, snapshots.get(&machine), now);
                 summary(
                     &self.runners.place(&machine),
                     &machine,
@@ -241,11 +500,21 @@ impl MachineService {
         let latest = self.latest().await?;
         let accounts = self.usage.all().await?;
         let now = self.clock.now();
+        let _ = self.reconcile_fleet_at(now);
+        let machines_list = self.runners.machines();
+        let fleet_snapshots = self.fleet_snapshots_for(&machines_list, now);
         let mut machines = Vec::new();
-        for machine in self.runners.machines() {
+        for machine in machines_list {
             let seen = latest.get(&machine);
-            let (state, age) = self.state(seen);
-            let placed = can_place(state, age, seen.map(|latest| &latest.sample), &self.limits);
+            let fleet = fleet_snapshots.get(&machine);
+            let (state, age) = self.state_with_fleet(seen, fleet, now);
+            let placed = can_place_with_fleet(
+                state,
+                age,
+                seen.map(|latest| &latest.sample),
+                fleet,
+                &self.limits,
+            );
             let empty = Value::Null;
             let json = seen.map_or(&empty, |latest| &latest.json);
             let threads = self.threads.on_machine(&machine).await?;
@@ -511,5 +780,69 @@ fn point_from_api(point: &api::machines::Point, bucket: i64) -> Point {
         gpu: point.gpu,
         vram: point.vram,
         disk_free: point.disk_free,
+    }
+}
+
+fn log_fleet_events(events: &[FleetEvent]) {
+    for event in events {
+        match event {
+            FleetEvent::StateChanged {
+                node_id,
+                from,
+                to,
+                at_ms,
+            } => {
+                tracing::debug!(
+                    machine = node_id.as_str(),
+                    from = from.as_str(),
+                    to = to.as_str(),
+                    at_ms,
+                    "fleet node state transitioned"
+                );
+            }
+            FleetEvent::NodeSuspect {
+                node_id,
+                phi,
+                at_ms,
+            } => {
+                tracing::warn!(
+                    machine = node_id.as_str(),
+                    phi,
+                    at_ms,
+                    "fleet node crossed phi suspect threshold"
+                );
+            }
+            FleetEvent::NodeOffline {
+                node_id,
+                phi,
+                stranded_workloads,
+            } => {
+                tracing::warn!(
+                    machine = node_id.as_str(),
+                    phi,
+                    stranded = stranded_workloads.len(),
+                    "fleet node crossed phi offline threshold"
+                );
+            }
+            FleetEvent::NodeRecovered {
+                node_id,
+                from,
+                at_ms,
+            } => {
+                tracing::info!(
+                    machine = node_id.as_str(),
+                    from = from.as_str(),
+                    at_ms,
+                    "fleet node recovered"
+                );
+            }
+            FleetEvent::DrainCompleted { node_id, at_ms } => {
+                tracing::info!(
+                    machine = node_id.as_str(),
+                    at_ms,
+                    "fleet node drain completed"
+                );
+            }
+        }
     }
 }

@@ -700,6 +700,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bayt-fleet"
+version = "0.1.0"
+source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
 name = "bayt-identity"
 version = "0.1.0"
 source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
@@ -3390,6 +3402,7 @@ dependencies = [
  "base64 0.23.1",
  "bayt-capability",
  "bayt-durable",
+ "bayt-fleet",
  "bayt-rebac",
  "bayt-vault",
  "data-encoding",
@@ -3819,6 +3832,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bayt-durable",
+ "bayt-fleet",
  "bayt-vault",
  "clap",
  "flate2",
