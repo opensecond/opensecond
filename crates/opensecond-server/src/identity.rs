@@ -179,13 +179,19 @@ pub async fn serving_key(
         );
     }
     let known = settings.get(&MACHINE_ID).await?;
+    let mut took_over_legacy = None;
     let key = match (load(path)?, known) {
         (Some(key), Some(id)) if !new_key && key.machine_id().to_string() != id => {
-            return Err(ServingKeyError::NotThisMachine {
-                path: path.to_owned(),
-                id,
-                found: key.machine_id(),
-            });
+            if opensecond_identity::legacy_machine_id(&key) == id {
+                took_over_legacy = Some(id);
+                key
+            } else {
+                return Err(ServingKeyError::NotThisMachine {
+                    path: path.to_owned(),
+                    id,
+                    found: key.machine_id(),
+                });
+            }
         }
         (Some(key), _) => key,
         (None, Some(id)) if !new_key => {
@@ -199,6 +205,14 @@ pub async fn serving_key(
     let id = key.machine_id().to_string();
     if settings.get(&MACHINE_ID).await?.as_deref() != Some(id.as_str()) {
         settings.set(&MACHINE_ID, &id).await?;
+    }
+    if let Some(old_id) = took_over_legacy {
+        tracing::warn!(
+            path = %path.display(),
+            old_machine = %old_id,
+            new_machine = %id,
+            "pre-rename database takeover: updated stored machineId from legacy emberhut namespace to OpenSecond namespace; devices pair again with this machine"
+        );
     }
     Ok(key)
 }
@@ -703,5 +717,65 @@ mod tests {
         let unlink = machine.sign_unlink(domain.clone(), time);
         assert_eq!(unlink.verify(&machine.id(), &domain), Ok(()));
         assert!(!format!("{machine:?}").contains("key"));
+    }
+
+    #[tokio::test]
+    async fn takes_over_database_served_under_legacy_namespace_with_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let url: opensecond_db::DatabaseUrl =
+            opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = opensecond_db::Database::connect(&url).await.unwrap();
+        let settings = db.settings();
+        let path = dir.path().join("machine.key");
+        let key = SecretKey::from_bytes(&[0x42; 32]);
+        std::fs::write(&path, key.to_bytes().as_slice()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let legacy_id = opensecond_identity::legacy_machine_id(&key);
+        settings.set(&MACHINE_ID, &legacy_id).await.unwrap();
+
+        let served = serving_key(&path, &settings, false).await.unwrap();
+        assert_eq!(served, key);
+        assert_eq!(
+            settings.get(&MACHINE_ID).await.unwrap().as_deref(),
+            Some(key.machine_id().to_string().as_str())
+        );
+        // Subsequent starts succeed idempotently under the new machine id.
+        assert_eq!(serving_key(&path, &settings, false).await.unwrap(), key);
+        db.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_database_served_under_legacy_namespace_with_different_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let url: opensecond_db::DatabaseUrl =
+            opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = opensecond_db::Database::connect(&url).await.unwrap();
+        let settings = db.settings();
+        let path = dir.path().join("machine.key");
+        let expected_key = SecretKey::from_bytes(&[0x42; 32]);
+        let wrong_key = SecretKey::from_bytes(&[0x43; 32]);
+        std::fs::write(&path, wrong_key.to_bytes().as_slice()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let legacy_id = opensecond_identity::legacy_machine_id(&expected_key);
+        settings.set(&MACHINE_ID, &legacy_id).await.unwrap();
+
+        let refused = serving_key(&path, &settings, false).await.unwrap_err();
+        assert!(
+            matches!(refused, ServingKeyError::NotThisMachine { ref id, .. } if id == &legacy_id),
+            "{refused:?}"
+        );
+        assert_eq!(
+            settings.get(&MACHINE_ID).await.unwrap().as_deref(),
+            Some(legacy_id.as_str())
+        );
+        db.close().await.unwrap();
     }
 }

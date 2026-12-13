@@ -106,6 +106,7 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
     paths::CHROME_PAIR,
     paths::CHROME_PAIR_STATUS,
     paths::CHROME_EXTENSION_ZIP,
+    paths::CHROME_EXTENSION_ZIPS[1],
     "/api/whatsapp",
     "/api/whatsapp/in",
     "/wa/{token}",

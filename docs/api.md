@@ -455,7 +455,7 @@ request and fingerprints it:
 
 - The answer has `ETag: "<base64url SHA-1 of the body>"`. A request with `If-None-Match` equal to
   it gets **304** with the `ETag` and no body. An `ETag` is only good for the same room.
-- **`x-opensecond-looking: <room id>`**: send it while that room is on screen and the person is in
+- **`x-opensecond-looking: <room id>`** (and pre-rename alias `x-emberhut-looking` inbound): send it while that room is on screen and the person is in
   front of the device (a phone app in the foreground; a desktop app frontmost with input in the last
   few minutes). The server marks the room looked at; for the next 10 seconds that room's replies
   don't push to the phone, since they are being read. It changes nothing in the answer.
@@ -1377,7 +1377,7 @@ device, `404` when the room or link is not found.
 
 ## The MCP endpoint
 
-### POST /mcp/opensecond
+### POST /mcp/opensecond (and alias POST /mcp/emberhut)
 
 The tools a room's agent session calls, over MCP's Streamable HTTP transport, stateless: each
 request is one JSON-RPC 2.0 message (`RpcRequest`), answered in the same response as
@@ -1419,7 +1419,7 @@ is the runner sessions' token, which only `GET /api/runner/mcp` hands out (one p
 process: after a restart the old one is 401 `{ "error": "unknown caller" }`, as is a missing or
 a room's token). Its tools are `task`, `plan_set`, `plan_step`, `plan_read`, `task_note`,
 `task_ask` and `task_done` (each but `task` takes `task`, a number or key, left out for the
-session's own). A session the `x-opensecond-session` header names that is linked to tasks writes
+session's own). A session the `x-opensecond-session` (or pre-rename `x-emberhut-session` inbound) header names that is linked to tasks writes
 only those tasks; a call naming no such session writes the task it names, as a room token does,
 and leaving the task out is refused with a message naming the header (ADR 0035). The runner sets
 `OPENSECOND_SESSION` to each session's id, which the agent CLI puts in the header.
@@ -1557,7 +1557,9 @@ in `crates/opensecond-api/tests/fixtures/connect/`.
   non-zero trailing bits, so every value has one spelling.
 - **The machine id** is the first 160 bits of
   `SHA-256(statement("opensecond machine id v1", [public key]))`, in RFC 4648 base32, lowercase,
-  without padding: 32 characters from `a-z2-7`.
+  without padding: 32 characters from `a-z2-7`. On first start against a pre-rename database whose
+  stored `machineId` matches the same key under the `"emberhut"` namespace, the server takes it
+  over and updates the stored id (devices pair again).
 - **Times in JSON** are numbers: whole milliseconds since the Unix epoch, from 0 to
   2^53 − 1, so a JavaScript number holds them exactly. A larger one doesn't read.
 - **A host** (`host` in the probe, a route's host) is compared in a normal form:
@@ -1949,12 +1951,13 @@ closes it with 1008). Then the extension's protocol (`opensecond.start`, `opense
 Mac that the extension's folder there holds a newer version (ADR 0023,
 [mac-helper.md](mac-helper.md)). A request that isn't an upgrade is 400.
 
-### GET /chrome/pair, /chrome/pair/status?code=, /chrome/opensecond-extension.zip
+### GET /chrome/pair, /chrome/pair/status?code=, /chrome/opensecond-extension.zip (and alias /chrome/emberhut-extension.zip)
 
 No sign-in (the code is the key). The pairing page (its code after `#`) polls its status:
 `{ state: "waiting" | "paired" | "expired", label?, name?, email?, machine? }`. The zip is the
 extension's build (`OPENSECOND_CHROME_EXTENSION_ZIP`), 404 without one, named
-`opensecond-extension-<version>.zip`.
+`opensecond-extension-<version>.zip`. Inbound extension messages also accept pre-rename `emberhut.*`
+method names alongside `opensecond.*`.
 
 ## Backup
 

@@ -1181,6 +1181,9 @@ pub const DATABASE_FILE: &str = "opensecond.db";
 /// Its name before the rename (Emberhut is now OpenSecond).
 pub const LEGACY_DATABASE_FILE: &str = "emberhut.db";
 
+/// Pre-rename database filenames checked in preference order when `opensecond.db` is missing.
+pub const LEGACY_DATABASE_FILES: [&str; 2] = [LEGACY_DATABASE_FILE, "otto.db"];
+
 /// The database URL `text` names, read as [`legacy_database`] says.
 fn parse_database_url(text: &str) -> Result<DatabaseUrl, opensecond_db::InvalidDatabaseUrl> {
     let url: DatabaseUrl = text.parse()?;
@@ -1188,8 +1191,8 @@ fn parse_database_url(text: &str) -> Result<DatabaseUrl, opensecond_db::InvalidD
 }
 
 /// The database from before the rename that `url` stands for, if any: when `url` names an
-/// `opensecond.db` that isn't there and an `emberhut.db` is beside it, that one, with the same
-/// options.
+/// `opensecond.db` that isn't there and an `emberhut.db` or `otto.db` is beside it, that one,
+/// with the same options.
 ///
 /// An install from before the rename keeps its database where it is, under its old name, rather
 /// than having it moved: a file renamed while another process (an old server, a backup) still has
@@ -1201,10 +1204,10 @@ pub fn legacy_database(url: &DatabaseUrl) -> Option<DatabaseUrl> {
     if path.file_name()? != DATABASE_FILE || path.exists() {
         return None;
     }
-    let legacy = path.with_file_name(LEGACY_DATABASE_FILE);
-    if !legacy.is_file() {
-        return None;
-    }
+    let legacy = LEGACY_DATABASE_FILES
+        .iter()
+        .map(|name| path.with_file_name(name))
+        .find(|candidate| candidate.is_file())?;
     let found = DatabaseUrl::from_path(&legacy).ok()?;
     match url.as_str().split_once('?') {
         Some((_, query)) => format!("{found}?{query}").parse().ok(),
@@ -1216,14 +1219,19 @@ pub fn legacy_database(url: &DatabaseUrl) -> Option<DatabaseUrl> {
 /// rename, and how to move it.
 pub fn warn_legacy_database(database: &DatabaseConfig) {
     let path = database.url.path();
-    if path
-        .file_name()
-        .is_some_and(|name| name == LEGACY_DATABASE_FILE)
-        && !path.with_file_name(DATABASE_FILE).exists()
-    {
+    let Some(legacy_name) = path.file_name().and_then(|name| {
+        let name = name.to_str()?;
+        LEGACY_DATABASE_FILES
+            .iter()
+            .copied()
+            .find(|candidate| *candidate == name)
+    }) else {
+        return;
+    };
+    if !path.with_file_name(DATABASE_FILE).exists() {
         tracing::warn!(
             "using {}, the database's name from before the rename; to rename it, stop the server, \
-             rename emberhut.db, emberhut.db-wal and emberhut.db-shm to opensecond.db, \
+             rename {legacy_name}, {legacy_name}-wal and {legacy_name}-shm to opensecond.db, \
              opensecond.db-wal and opensecond.db-shm together, and name opensecond.db wherever \
              the database URL is set",
             path.display()
@@ -1526,6 +1534,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let current = dir.path().join("opensecond.db");
         let legacy = dir.path().join("emberhut.db");
+        let oldest = dir.path().join("otto.db");
         let named = |path: &std::path::Path, query: &str| {
             let url = DatabaseUrl::from_path(path).unwrap();
             format!("{url}{query}")
@@ -1538,6 +1547,19 @@ mod tests {
         };
         assert_eq!(config.database.url.path(), current, "nothing there yet");
 
+        std::fs::write(&oldest, b"").unwrap();
+        let Command::Serve(otto_cfg) = parse(&["--database-url", &named(&current, "?mode=rwc")])
+            .unwrap()
+            .into_command()
+        else {
+            panic!("serve is the default command");
+        };
+        assert_eq!(
+            otto_cfg.database.url.path(),
+            oldest,
+            "otto.db is picked up when neither opensecond.db nor emberhut.db exists"
+        );
+
         std::fs::write(&legacy, b"").unwrap();
         let Command::Pair(words) =
             parse(&["pair", "--database-url", &named(&current, "?mode=rwc")])
@@ -1546,7 +1568,11 @@ mod tests {
         else {
             panic!("not pair");
         };
-        assert_eq!(words.database.url.path(), legacy, "every command reads it");
+        assert_eq!(
+            words.database.url.path(),
+            legacy,
+            "emberhut.db takes precedence over otto.db"
+        );
         assert!(
             words
                 .database

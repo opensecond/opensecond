@@ -27,8 +27,23 @@ pub const PERSON: &str = "owner";
 /// ([`crate::state::State::assistant_account`]).
 pub const ASSISTANT_ACCOUNT_FIELD: &str = "assistantAccount";
 
+/// A wire name the rename touched, as `[current, legacy]`.
+///
+/// The first is the current OpenSecond spelling, which is always sent outbound. The second is the
+/// pre-rename Emberhut spelling, accepted inbound for lagging local peers. Read a pair with
+/// [`read_either`].
+pub type Renamed = [&'static str; 2];
+
+/// What `get` finds under the first name of `names` that has something.
+pub fn read_either<T>(names: Renamed, get: impl FnMut(&'static str) -> Option<T>) -> Option<T> {
+    names.into_iter().find_map(get)
+}
+
 /// The header that says a room is on screen.
 pub const LOOKING_HEADER: &str = "x-opensecond-looking";
+
+/// [`LOOKING_HEADER`] and its pre-rename spelling accepted inbound.
+pub const LOOKING_HEADERS: Renamed = [LOOKING_HEADER, "x-emberhut-looking"];
 
 /// The Android notification channel push alerts name, which the Android app creates.
 pub const ANDROID_CHANNEL: &str = "opensecond";

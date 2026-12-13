@@ -189,3 +189,18 @@ async fn a_big_state_is_gzipped_for_a_client_that_takes_it() {
         "the same weak tag"
     );
 }
+
+#[tokio::test]
+async fn legacy_looking_header_marks_the_room_on_screen_too() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let looking = app
+        .call(
+            Call::get("/api/state")
+                .token(&session)
+                .header(opensecond_api::wire::LOOKING_HEADERS[1], "1"),
+        )
+        .await;
+    assert_eq!(looking.status, 200);
+    assert!(app.state.presence().is_looked_at(RoomId::MAIN));
+}

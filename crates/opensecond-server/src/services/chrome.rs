@@ -135,10 +135,14 @@ pub mod wire {
             }
         }
 
-        /// The message named `name`.
+        /// The message named `name` (current `opensecond.*` or pre-rename `emberhut.*` inbound).
         #[must_use]
         pub fn read(name: &str) -> Option<Self> {
-            Self::ALL.into_iter().find(|m| m.name() == name)
+            let suffix = name.strip_prefix("emberhut.");
+            Self::ALL.into_iter().find(|m| {
+                m.name() == name
+                    || suffix.is_some_and(|rest| m.name().strip_prefix("opensecond.") == Some(rest))
+            })
         }
     }
 

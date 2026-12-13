@@ -3080,6 +3080,52 @@
         ]
       }
     },
+    "/mcp/emberhut": {
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "[`mcp_room`] at its pre-rename path (`opensecond_api::wire::mcp::ROOM_PATHS`), kept as an\ninbound alias for configs written before the rename.",
+        "operationId": "mcp_room_legacy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RpcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The request's answer, as at `/mcp/opensecond` (which documents its other answers)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RpcResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No agent token, or not one the server issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/mcp/hut": {
       "post": {
         "tags": [
@@ -10888,6 +10934,42 @@
         ],
         "summary": "The browser extension, as a zip to load unpacked (`opensecond-extension-<version>.zip`).",
         "operationId": "opensecond_extension_zip",
+        "responses": {
+          "200": {
+            "description": "The extension",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No extension build is set up on this server",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chrome/emberhut-extension.zip": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "[`opensecond_extension_zip`] at its pre-rename path\n(`opensecond_api::paths::CHROME_EXTENSION_ZIPS`).",
+        "operationId": "emberhut_extension_zip",
         "responses": {
           "200": {
             "description": "The extension",

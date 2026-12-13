@@ -110,10 +110,39 @@ pub(super) async fn mcp_room(
     reply(&body, &tools, &ctx).await
 }
 
-/// Whether the session asked for flat tool schemas ([`mcp::flat::FLAT_HEADER`]).
+/// [`mcp_room`] at its pre-rename path (`opensecond_api::wire::mcp::ROOM_PATHS`), kept as an
+/// inbound alias for configs written before the rename.
+#[utoipa::path(
+    post,
+    path = "/mcp/emberhut",
+    tag = "mcp",
+    security(("bearer" = [])),
+    request_body = RpcRequest,
+    responses(
+        (
+            status = 200,
+            description = "The request's answer, as at `/mcp/opensecond` (which documents its other answers)",
+            body = RpcResponse
+        ),
+        (
+            status = 401,
+            description = "No agent token, or not one the server issued",
+            body = ErrorBody
+        ),
+    )
+)]
+pub(super) async fn mcp_room_legacy(
+    state: State<AppState>,
+    request: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    mcp_room(state, request, body).await
+}
+
+/// Whether the session asked for flat tool schemas ([`mcp::flat::FLAT_HEADER`], or its
+/// pre-rename spelling).
 pub(super) fn wants_flat(request: &HeaderMap) -> bool {
-    request
-        .get(mcp::flat::FLAT_HEADER)
+    opensecond_api::wire::read_either(mcp::flat::FLAT_HEADERS, |name| request.get(name))
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("flat"))
 }
@@ -364,12 +393,14 @@ async fn reply(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> Response {
     }
 }
 
-/// The runner session a call names in its [`opensecond_api::wire::mcp::SESSION_HEADER`]: only a
-/// session id in its checked form (`r-` and hex digits), so a value the agent CLI left
-/// unexpanded, or anything else, names none.
+/// The runner session a call names in its [`opensecond_api::wire::mcp::SESSION_HEADER`] (or its
+/// pre-rename spelling): only a session id in its checked form (`r-` and hex digits), so a value
+/// the agent CLI left unexpanded, or anything else, names none.
 fn calling_session(request: &HeaderMap) -> Option<String> {
-    let value = request
-        .get(opensecond_api::wire::mcp::SESSION_HEADER)?
+    let value =
+        opensecond_api::wire::read_either(opensecond_api::wire::mcp::SESSION_HEADERS, |name| {
+            request.get(name)
+        })?
         .to_str()
         .ok()?;
     SessionId::parse(value.trim())

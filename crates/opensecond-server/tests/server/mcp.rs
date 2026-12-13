@@ -299,3 +299,47 @@ async fn any_other_method_is_405_post_only() {
         );
     }
 }
+
+#[tokio::test]
+pub(crate) async fn legacy_mcp_room_and_schemas_header_are_accepted_inbound() {
+    let app = TestApp::new().await;
+    let legacy_path = opensecond_api::wire::mcp::ROOM_PATHS[1];
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    let refused = app.call(Call::post(legacy_path).json(&ping)).await;
+    assert_eq!(refused.status, 401);
+
+    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let bearer = format!("Bearer {}", token.as_str());
+    let hello = app
+        .call(
+            Call::post(legacy_path)
+                .header("authorization", &bearer)
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "initialize",
+                    "params": { "protocolVersion": "2025-06-18", "capabilities": {} }
+                })),
+        )
+        .await;
+    assert_eq!(hello.status, 200, "{}", hello.text);
+    let init: InitializeResult =
+        serde_json::from_value(hello.read_as::<RpcResponse>().result.unwrap()).unwrap();
+    assert_eq!(init.server_info.name, "opensecond");
+
+    let flat = app
+        .call(
+            Call::post(MCP)
+                .header("authorization", &bearer)
+                .header(opensecond_server::mcp::flat::FLAT_HEADERS[1], "flat")
+                .json(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {} })),
+        )
+        .await;
+    assert_eq!(flat.status, 200, "{}", flat.text);
+    let body = flat.read_as::<RpcResponse>().result.unwrap();
+    assert!(
+        !body.to_string().contains("\"$defs\""),
+        "x-emberhut-schemas: flat should flatten schemas: {body}"
+    );
+}

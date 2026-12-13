@@ -427,6 +427,21 @@ pub(super) async fn opensecond_extension_zip(State(app): State<AppState>) -> Res
     zip_response(app.chrome())
 }
 
+/// [`opensecond_extension_zip`] at its pre-rename path
+/// (`opensecond_api::paths::CHROME_EXTENSION_ZIPS`).
+#[utoipa::path(
+    get,
+    path = "/chrome/emberhut-extension.zip",
+    tag = "browser",
+    responses(
+        (status = 200, description = "The extension", body = Vec<u8>, content_type = "application/zip"),
+        (status = 404, description = "No extension build is set up on this server", body = String, content_type = "text/plain"),
+    )
+)]
+pub(super) async fn emberhut_extension_zip(State(app): State<AppState>) -> Response {
+    zip_response(app.chrome())
+}
+
 /// The zip, with its download name; 404 without one.
 fn zip_response(chrome: &ChromeService) -> Response {
     let Some((bytes, name)) = chrome.extension_zip() else {

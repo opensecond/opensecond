@@ -563,18 +563,22 @@ pub(crate) async fn the_pairing_page_the_socket_without_an_upgrade_and_the_exten
     assert_eq!(socket.status, 400);
     let none = app.call(Call::get(paths::CHROME_EXTENSION_ZIP)).await;
     assert_eq!(none.status, 404);
+    let legacy_none = app.call(Call::get(paths::CHROME_EXTENSION_ZIPS[1])).await;
+    assert_eq!(legacy_none.status, 404);
     std::fs::write(
         app.dir().join("extension.zip"),
         zip_with_manifest(br#"{"version":"0.7.0"}"#),
     )
     .unwrap();
-    let zip = app.call(Call::get(paths::CHROME_EXTENSION_ZIP)).await;
-    assert_eq!(zip.status, 200);
-    assert_eq!(zip.header("content-type"), "application/zip");
-    assert_eq!(
-        zip.header("content-disposition"),
-        "attachment; filename=\"opensecond-extension-0.7.0.zip\""
-    );
+    for path in paths::CHROME_EXTENSION_ZIPS {
+        let zip = app.call(Call::get(path)).await;
+        assert_eq!(zip.status, 200, "{path}");
+        assert_eq!(zip.header("content-type"), "application/zip");
+        assert_eq!(
+            zip.header("content-disposition"),
+            "attachment; filename=\"opensecond-extension-0.7.0.zip\""
+        );
+    }
     let expired = app
         .call(Call::get(paths::CHROME_PAIR_STATUS).query("code=NOPE-NOPE"))
         .await;
@@ -1253,6 +1257,37 @@ async fn the_round_and_a_profile_s_tries_share_one_limit() {
     extension.never_told(native::UPDATE).await;
     stop_folder(round).await;
     assert_eq!(app.mac.installed().len(), 3);
+}
+
+#[tokio::test]
+async fn legacy_chrome_extension_messages_are_accepted_inbound() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let url = served(&app).await;
+    let token = pair_natively(&app, &session, &url, "Work").await;
+    let mut extension = hello_natively(&url, &token, "0.1.0").await;
+
+    let until = jiff::Timestamp::now().as_millisecond() + 180_000;
+    extension.send(json!({
+        "method": "emberhut.stopped",
+        "params": { "why": "paused on legacy extension", "until": until }
+    }));
+    settle_until(&app, &session, |s| {
+        s["chrome"][0]["paused"]["why"] == "paused on legacy extension"
+    })
+    .await;
+    extension.send(json!({ "method": "emberhut.stopped", "params": null }));
+    extension.told(native::RESUME).await;
+    settle_until(&app, &session, |s| s["chrome"][0]["paused"].is_null()).await;
+
+    app.call_tool(
+        "browser_handoff",
+        json!({ "browser": "chrome:work", "reason": "Sign in", "task_id": 21 }),
+    )
+    .await;
+    extension.told(native::HANDOFF).await;
+    extension.send(json!({ "method": "emberhut.handback", "params": {} }));
+    settle_until(&app, &session, |s| s["chrome"][0]["control"] == "agent").await;
 }
 
 /// A zip holding `manifest.json`, stored.

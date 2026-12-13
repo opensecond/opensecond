@@ -12,8 +12,12 @@ use super::mac::{SignatureError, check_hex, fresh, hmac, to_hex};
 
 /// The header carrying the timestamp.
 pub const TIMESTAMP_HEADER: &str = "x-opensecond-timestamp";
+/// [`TIMESTAMP_HEADER`] and its pre-rename spelling accepted inbound.
+pub const TIMESTAMP_HEADERS: [&str; 2] = [TIMESTAMP_HEADER, "x-emberhut-timestamp"];
 /// The header carrying the signature.
 pub const SIGNATURE_HEADER: &str = "x-opensecond-signature";
+/// [`SIGNATURE_HEADER`] and its pre-rename spelling accepted inbound.
+pub const SIGNATURE_HEADERS: [&str; 2] = [SIGNATURE_HEADER, "x-emberhut-signature"];
 /// The signature scheme's version.
 const SCHEME: &str = "v1";
 

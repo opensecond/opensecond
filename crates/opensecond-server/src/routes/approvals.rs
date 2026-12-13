@@ -296,8 +296,12 @@ pub(super) async fn webhook_answer(
     body: Bytes,
 ) -> Result<Json<ApprovalReply>, Failure> {
     let call = InboundCall {
-        timestamp: header(&headers, webhook::TIMESTAMP_HEADER),
-        signature: header(&headers, webhook::SIGNATURE_HEADER),
+        timestamp: opensecond_api::wire::read_either(webhook::TIMESTAMP_HEADERS, |name| {
+            header(&headers, name)
+        }),
+        signature: opensecond_api::wire::read_either(webhook::SIGNATURE_HEADERS, |name| {
+            header(&headers, name)
+        }),
         body: &body,
     };
     let path = format!("{}/{id}/webhook", opensecond_api::paths::APPROVALS);

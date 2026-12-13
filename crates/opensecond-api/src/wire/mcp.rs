@@ -8,6 +8,9 @@ pub const SERVER_NAME: &str = "opensecond";
 /// The path of the MCP endpoint a room's agent session calls, with the room's token.
 pub const ROOM_PATH: &str = "/mcp/opensecond";
 
+/// [`ROOM_PATH`] and its pre-rename alias: the server serves both.
+pub const ROOM_PATHS: crate::wire::Renamed = [ROOM_PATH, "/mcp/emberhut"];
+
 /// The path of the MCP endpoint the runners' sessions call with the token the server lists for
 /// them in the runners' shared MCP list: the task itself, its plan, its notes, its ask and its
 /// end, nothing else.
@@ -29,6 +32,9 @@ pub const TOKEN_HEADER_VALUE: &str = "Bearer ${OPENSECOND_MCP_TOKEN}";
 /// own session id, so the server knows which session (and so which task) a call is from. Runner
 /// sessions share one token; without the header a call names no session.
 pub const SESSION_HEADER: &str = "x-opensecond-session";
+
+/// [`SESSION_HEADER`] and its pre-rename spelling accepted inbound.
+pub const SESSION_HEADERS: crate::wire::Renamed = [SESSION_HEADER, "x-emberhut-session"];
 
 /// The environment variable a runner sets to each session's id in the session's agent CLI.
 pub const SESSION_VAR: &str = "OPENSECOND_SESSION";

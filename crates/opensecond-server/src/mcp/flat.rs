@@ -9,6 +9,9 @@ use serde_json::{Map, Value};
 /// The header (`x-opensecond-schemas: flat`) that asks for flat tool schemas.
 pub const FLAT_HEADER: &str = "x-opensecond-schemas";
 
+/// [`FLAT_HEADER`] and its pre-rename spelling accepted inbound.
+pub const FLAT_HEADERS: opensecond_api::wire::Renamed = [FLAT_HEADER, "x-emberhut-schemas"];
+
 /// How deep references are followed: a schema that refers to itself stops there.
 const DEPTH: usize = 12;
 
