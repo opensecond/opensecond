@@ -316,6 +316,9 @@ pub(crate) struct DoctorArgs {
     /// Path to Plane 3 runtime state directory containing `install-receipt.json`.
     #[arg(long, value_name = "DIR")]
     pub(crate) state_dir: Option<PathBuf>,
+    /// Path to the host secrets directory to audit with `bayt-vault` posture checks.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) secrets_dir: Option<PathBuf>,
 }
 
 /// Browser choices accepted by `--browser`.
@@ -590,13 +593,21 @@ mod tests {
         assert_eq!(migrate_args.from, PathBuf::from("/srv/legacy"));
         assert_eq!(migrate_args.retire_units, ["legacy.service"]);
 
-        let doctor_host =
-            Cli::try_parse_from(["opensecond", "doctor", "--host", "--state-dir", "/srv/s"])
-                .unwrap();
+        let doctor_host = Cli::try_parse_from([
+            "opensecond",
+            "doctor",
+            "--host",
+            "--state-dir",
+            "/srv/s",
+            "--secrets-dir",
+            "/srv/sec",
+        ])
+        .unwrap();
         let Command::Doctor(doctor_args) = doctor_host.command else {
             panic!("doctor")
         };
         assert!(doctor_args.host);
         assert_eq!(doctor_args.state_dir, Some(PathBuf::from("/srv/s")));
+        assert_eq!(doctor_args.secrets_dir, Some(PathBuf::from("/srv/sec")));
     }
 }

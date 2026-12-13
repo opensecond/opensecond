@@ -270,3 +270,103 @@ fn native_messaging_manifest_install_doctor_and_uninstall() {
     cli.json(&["uninstall", "--state-dir", s(&planes.state_dir)], 0);
     assert!(!manifest.exists());
 }
+
+#[test]
+fn doctor_host_reports_vault_posture_for_plaintext_secrets_vs_isolated_boundary() {
+    use std::collections::BTreeSet;
+
+    use bayt_vault::{HostPosture, IsolationBoundary};
+
+    let cli = Cli::new();
+    let planes = Planes::new();
+    let mut install_args = vec!["install"];
+    planes.layout_flags(&mut install_args);
+    cli.json(&install_args, 0);
+
+    // Seed a plaintext secret file in Plane 3 data_dir/secrets.
+    let secrets_dir = planes.data_dir.join("secrets");
+    std::fs::create_dir_all(&secrets_dir).unwrap();
+    let secret_sentinel = "cli-e2e-sentinel-value-do-not-print-54321";
+    let secret_file = secrets_dir.join("slack-bot-token");
+    std::fs::write(&secret_file, secret_sentinel).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&secrets_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let doc_plain = cli.json(
+        &["doctor", "--host", "--state-dir", s(&planes.state_dir)],
+        0,
+    );
+    let doc_plain_str = serde_json::to_string(&doc_plain).unwrap();
+    assert!(!doc_plain_str.contains(secret_sentinel));
+    assert_eq!(doc_plain["ok"], true);
+    assert_eq!(doc_plain["vaultPosture"]["overall_risk"], "Critical");
+    assert_eq!(doc_plain["vaultPosture"]["privilege_separated"], false);
+    assert!(
+        doc_plain["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["area"] == "vault" && c["verdict"] == "warn")
+    );
+
+    // Explicit --secrets-dir also audits arbitrary directories cleanly.
+    let extra_secrets = tempfile::tempdir().unwrap();
+    std::fs::write(extra_secrets.path().join("anthropic-key"), secret_sentinel).unwrap();
+    let doc_explicit = cli.json(
+        &[
+            "doctor",
+            "--host",
+            "--state-dir",
+            s(&planes.state_dir),
+            "--secrets-dir",
+            s(extra_secrets.path()),
+        ],
+        0,
+    );
+    assert!(
+        !serde_json::to_string(&doc_explicit)
+            .unwrap()
+            .contains(secret_sentinel)
+    );
+    assert_eq!(doc_explicit["vaultPosture"]["overall_risk"], "Critical");
+
+    // Once plaintext files are removed and an isolated OS boundary is declared, doctor reports Low risk.
+    std::fs::remove_dir_all(&secrets_dir).unwrap();
+    let isolated = HostPosture {
+        boundary: IsolationBoundary::LinuxSystemdCreds {
+            service_user: "opensecond-vault".to_owned(),
+            socket_path: "/run/opensecond/vault.sock".to_owned(),
+            creds_dir: "/etc/credstore.encrypted".to_owned(),
+        },
+        vault_uid: 991,
+        sibling_agent_uids: BTreeSet::from([1000]),
+        secrets_in_env: false,
+        broker_enforced: true,
+        core_dumps_disabled: true,
+    };
+    std::fs::write(
+        planes.state_dir.join("vault-posture.json"),
+        serde_json::to_vec(&isolated).unwrap(),
+    )
+    .unwrap();
+
+    let doc_iso = cli.json(
+        &["doctor", "--host", "--state-dir", s(&planes.state_dir)],
+        0,
+    );
+    assert_eq!(doc_iso["ok"], true);
+    assert_eq!(doc_iso["warnings"], 0);
+    assert_eq!(doc_iso["vaultPosture"]["overall_risk"], "Low");
+    assert_eq!(doc_iso["vaultPosture"]["privilege_separated"], true);
+    assert!(
+        doc_iso["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["area"] == "vault" && c["verdict"] == "ok")
+    );
+}

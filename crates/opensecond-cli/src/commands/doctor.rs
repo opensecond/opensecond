@@ -3,11 +3,18 @@
 //!
 //! It exits 0 when nothing failed (warnings are fine) and 1 when something did.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use bayt_install::adapters::os::OsHost;
-use bayt_install::{DiagnosticKind, DoctorReport, HostPath, HostView, Platform, Severity};
+use bayt_install::{
+    Diagnostic, DiagnosticKind, DoctorReport, HostPath, HostView, Platform, Severity,
+};
+use bayt_vault::{
+    FindingCode, HostPosture, IsolationBoundary, PostureFinding, PostureReport, RiskLevel,
+    audit_posture,
+};
 use opensecond_api::auth::AuthMode;
 use opensecond_api::ids::RoomId;
 use opensecond_api::machines::{MachineState, WarningLevel};
@@ -17,7 +24,10 @@ use serde::Serialize;
 use crate::args::{DoctorArgs, Global};
 use crate::connect::Connector;
 use crate::exit::{CliError, Exit, looks_like_tls};
-use crate::host_install::{HostEnv, diagnose_host, resolve_receipt_path};
+use crate::host_install::{
+    HostEnv, VAULT_POSTURE_FILENAME, diagnose_host, load_install_receipt, resolve_host_path,
+    resolve_receipt_path,
+};
 use crate::hut::Hut;
 use crate::output::{Out, Tone};
 use crate::when;
@@ -82,13 +92,21 @@ pub(crate) fn run(
     args: &DoctorArgs,
     out: &mut Out,
 ) -> Result<Exit, CliError> {
-    if args.host || args.state_dir.is_some() {
+    if args.host || args.state_dir.is_some() || args.secrets_dir.is_some() {
         let receipt_path = resolve_receipt_path(
             Platform::current(),
             &HostEnv::from_system(),
             args.state_dir.as_deref(),
         )?;
+        let explicit_secrets_dir = args
+            .secrets_dir
+            .as_deref()
+            .map(resolve_host_path)
+            .transpose()?;
         let host = OsHost::new();
+        if let Some(secrets_dir) = explicit_secrets_dir {
+            return run_host_with_options(&receipt_path, Some(&secrets_dir), None, &host, out);
+        }
         return run_host(&receipt_path, &host, out);
     }
 
@@ -133,26 +151,79 @@ pub(crate) fn run(
     )
 }
 
+/// JSON payload emitted by `opensecond doctor --host --json`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostDoctorJson<'a> {
+    ok: bool,
+    failed: usize,
+    warnings: usize,
+    checks: &'a [Check],
+    receipt_path: &'a HostPath,
+    diagnostics: &'a [Diagnostic],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault_posture: Option<&'a PostureReport>,
+}
+
 /// Runs local receipt-driven host lifecycle diagnostics against `host`.
 pub(crate) fn run_host(
     receipt_path: &HostPath,
     host: &impl HostView,
     out: &mut Out,
 ) -> Result<Exit, CliError> {
+    run_host_with_options(receipt_path, None, None, host, out)
+}
+
+/// Runs local receipt-driven host diagnostics with an optional explicit [`HostPosture`] snapshot.
+#[cfg(test)]
+pub(crate) fn run_host_with_posture(
+    receipt_path: &HostPath,
+    host: &impl HostView,
+    posture_override: Option<&HostPosture>,
+    out: &mut Out,
+) -> Result<Exit, CliError> {
+    run_host_with_options(receipt_path, None, posture_override, host, out)
+}
+
+fn run_host_with_options(
+    receipt_path: &HostPath,
+    explicit_secrets_dir: Option<&HostPath>,
+    posture_override: Option<&HostPosture>,
+    host: &impl HostView,
+    out: &mut Out,
+) -> Result<Exit, CliError> {
     let report = diagnose_host(receipt_path, host)?;
-    let checks = checks_from_host_report(receipt_path, &report);
+    let mut checks = checks_from_host_report(receipt_path, &report);
+    let vault_outcome = if let Some(posture) = posture_override {
+        Some(Ok(audit_posture(posture)))
+    } else {
+        inspect_host_vault_posture(receipt_path, explicit_secrets_dir, host)
+    };
+    let vault_posture = match vault_outcome {
+        Some(Ok(posture_report)) => {
+            checks.extend(checks_from_vault_posture(&posture_report));
+            Some(posture_report)
+        }
+        Some(Err(warn_check)) => {
+            checks.push(warn_check);
+            None
+        }
+        None => None,
+    };
 
     if out.json() {
         let fails = checks.iter().filter(|c| c.verdict == Verdict::Fail).count();
         let warns = checks.iter().filter(|c| c.verdict == Verdict::Warn).count();
-        out.value(&serde_json::json!({
-            "ok": fails == 0,
-            "failed": fails,
-            "warnings": warns,
-            "checks": checks,
-            "receiptPath": receipt_path,
-            "diagnostics": report.diagnostics,
-        }))?;
+        let payload = HostDoctorJson {
+            ok: fails == 0,
+            failed: fails,
+            warnings: warns,
+            checks: &checks,
+            receipt_path,
+            diagnostics: &report.diagnostics,
+            vault_posture: vault_posture.as_ref(),
+        };
+        out.value(&payload)?;
     } else {
         show(&checks, out)?;
     }
@@ -162,6 +233,185 @@ pub(crate) fn run_host(
     } else {
         Exit::Failed
     })
+}
+
+/// Audits the host's secrets custody posture via `bayt_vault::audit_posture` without ever reading
+/// secret file contents.
+fn inspect_host_vault_posture(
+    receipt_path: &HostPath,
+    explicit_secrets_dir: Option<&HostPath>,
+    host: &impl HostView,
+) -> Option<Result<PostureReport, Check>> {
+    let receipt = load_install_receipt(receipt_path, host);
+    let mut secret_dirs = Vec::new();
+    if let Some(dir) = explicit_secrets_dir {
+        secret_dirs.push(dir.clone());
+    }
+    if let Some(receipt) = &receipt {
+        if let Ok(data_secrets) = receipt.state_dirs.data_dir.join("secrets") {
+            secret_dirs.push(data_secrets);
+        }
+        if let Ok(state_secrets) = receipt.state_dirs.state_dir.join("secrets") {
+            secret_dirs.push(state_secrets);
+        }
+    }
+
+    let current_uid = current_os_uid();
+    for dir in secret_dirs {
+        if !dir_has_plaintext_secret_files(&dir, host) {
+            continue;
+        }
+        let dir_uid = path_owner_uid(&dir).unwrap_or(current_uid);
+        if dir_uid == current_uid {
+            let posture = HostPosture {
+                boundary: IsolationBoundary::SameUidPlaintextFiles {
+                    dir: dir.as_str().to_owned(),
+                },
+                vault_uid: dir_uid,
+                sibling_agent_uids: BTreeSet::from([current_uid]),
+                secrets_in_env: false,
+                broker_enforced: false,
+                core_dumps_disabled: false,
+            };
+            return Some(Ok(audit_posture(&posture)));
+        }
+    }
+
+    let mut posture_paths = Vec::new();
+    if let Some(receipt) = &receipt {
+        if let Ok(path) = receipt.state_dirs.state_dir.join(VAULT_POSTURE_FILENAME) {
+            posture_paths.push(path);
+        }
+        if let Ok(path) = receipt.state_dirs.config_dir.join(VAULT_POSTURE_FILENAME) {
+            posture_paths.push(path);
+        }
+    } else if let Some(parent) = receipt_path.parent()
+        && let Ok(path) = parent.join(VAULT_POSTURE_FILENAME)
+    {
+        posture_paths.push(path);
+    }
+
+    for path in posture_paths {
+        if let Ok(Some(bytes)) = host.read_file(&path) {
+            match serde_json::from_slice::<HostPosture>(&bytes) {
+                Ok(posture) => return Some(Ok(audit_posture(&posture))),
+                Err(err) => {
+                    return Some(Err(Check::new(
+                        "vault",
+                        Verdict::Warn,
+                        format!("Could not parse vault posture manifest `{path}`: {err}"),
+                    )
+                    .fix(
+                        "Write a valid `bayt_vault::HostPosture` JSON document or remove the corrupt file.",
+                    )));
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn dir_has_plaintext_secret_files(dir: &HostPath, host: &impl HostView) -> bool {
+    if !host.is_dir(dir) {
+        return false;
+    }
+    let Ok(entries) = host.list_dir(dir) else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        let Some(name) = entry.file_name() else {
+            return false;
+        };
+        if name.starts_with('.') || name == VAULT_POSTURE_FILENAME {
+            return false;
+        }
+        !host.is_dir(entry) && host.exists(entry)
+    })
+}
+
+fn current_os_uid() -> u32 {
+    #[cfg(unix)]
+    {
+        rustix::process::getuid().as_raw()
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+fn path_owner_uid(path: &HostPath) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(path.as_str()).ok().map(|meta| meta.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Maps a `bayt_vault::PostureReport` into non-secret CLI `Check` items.
+pub(crate) fn checks_from_vault_posture(report: &PostureReport) -> Vec<Check> {
+    if report.findings.is_empty() {
+        if report.privilege_separated {
+            return vec![Check::new(
+                "vault",
+                Verdict::Ok,
+                "Secret custody is privilege-separated (Low risk; non-exportable broker enforced).",
+            )];
+        }
+        return vec![
+            Check::new(
+                "vault",
+                Verdict::Warn,
+                format!(
+                    "[{}] Host secret custody is not privilege-separated.",
+                    risk_label(report.overall_risk)
+                ),
+            )
+            .fix(
+                "Isolate secret custody behind an OS privilege boundary and enforce non-exportable credential brokering.",
+            ),
+        ];
+    }
+
+    report
+        .findings
+        .iter()
+        .map(|finding| {
+            Check::new(
+                "vault",
+                Verdict::Warn,
+                format!("[{}] {}", risk_label(finding.risk), finding.summary),
+            )
+            .fix(fix_for_vault_finding(finding))
+        })
+        .collect()
+}
+
+const fn risk_label(risk: RiskLevel) -> &'static str {
+    match risk {
+        RiskLevel::Low => "Low",
+        RiskLevel::Medium => "Medium",
+        RiskLevel::High => "High",
+        RiskLevel::Critical => "Critical",
+    }
+}
+
+fn fix_for_vault_finding(finding: &PostureFinding) -> String {
+    match finding.code {
+        FindingCode::SameUidPlaintextExposure => {
+            "Move secrets to an isolated service user with systemd LoadCredentialEncrypted= (Linux), \
+             macOS Keychain ACL / Secure Enclave (macOS), or DPAPI + AppContainer (Windows), and \
+             issue only os_cap_... broker tokens to coding assistants."
+                .to_owned()
+        }
+        _ => finding.remediation.clone(),
+    }
 }
 
 /// Maps a `bayt_install::DoctorReport` into CLI `Check` items.
@@ -833,5 +1083,150 @@ mod tests {
             .collect();
         assert!(drifted_paths.contains(&bin_path.as_str()));
         assert!(drifted_paths.contains(&unit_artifact.path.as_str()));
+    }
+
+    fn install_test_host(root: &std::path::Path) -> (OsHost, bayt_install::AppSpec) {
+        use bayt_install::{FileContent, apply_plan, reconcile};
+
+        use crate::host_install::{AppSpecRequest, HostLayout, LayoutOverrides, build_app_spec};
+
+        let mut host = OsHost::filesystem_only();
+        let layout = HostLayout::resolve(
+            Platform::current(),
+            &HostEnv {
+                home: Some(root.join("home")),
+                ..HostEnv::default()
+            },
+            &LayoutOverrides {
+                bin_dir: Some(root.join("bin")),
+                data_dir: Some(root.join("data")),
+                config_dir: Some(root.join("config")),
+                state_dir: Some(root.join("state")),
+                cache_dir: Some(root.join("cache")),
+                unit_dir: Some(root.join("units")),
+                shim_dir: Some(root.join("shims")),
+                no_shim: !cfg!(unix),
+            },
+        )
+        .unwrap();
+        let spec = build_app_spec(&AppSpecRequest {
+            version: "0.1.0".to_owned(),
+            layout,
+            cli_content: FileContent::inline(b"#!/bin/sh\necho opensecond\n"),
+            server_content: None,
+            include_service: false,
+            native_messaging_origins: Vec::new(),
+            native_messaging_firefox_ids: Vec::new(),
+            native_messaging_browsers: Vec::new(),
+            retire_units: Vec::new(),
+        })
+        .unwrap();
+        let plan = reconcile(&spec, &host, 1_800_000_000).unwrap();
+        apply_plan(&mut host, &plan.actions).unwrap();
+        (host, spec)
+    }
+
+    #[test]
+    fn host_doctor_audits_same_uid_plaintext_secrets_without_leaking_values() {
+        use crate::output::tests::captured;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (host, spec) = install_test_host(dir.path());
+
+        let secrets_dir = dir.path().join("data/secrets");
+        std::fs::create_dir_all(&secrets_dir).unwrap();
+        let sentinel_secret = "sentinel-plaintext-secret-do-not-leak-9988";
+        let secret_file = secrets_dir.join("openai-api-key");
+        std::fs::write(&secret_file, sentinel_secret).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&secrets_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let (mut warn_out, warn_stdout, _) = captured(true);
+        let warn_exit = run_host(&spec.receipt_path, &host, &mut warn_out).unwrap();
+        assert_eq!(warn_exit, Exit::Ok);
+        let warn_raw = warn_stdout.text();
+        assert!(!warn_raw.contains(sentinel_secret));
+        let warn_json: serde_json::Value = serde_json::from_str(&warn_raw).unwrap();
+        assert_eq!(warn_json["ok"], true);
+        assert!(warn_json["warnings"].as_u64().unwrap() >= 1);
+        assert_eq!(warn_json["vaultPosture"]["overall_risk"], "Critical");
+        assert_eq!(warn_json["vaultPosture"]["privilege_separated"], false);
+        assert!(warn_json["checks"].as_array().unwrap().iter().any(|c| {
+            c["area"] == "vault"
+                && c["verdict"] == "warn"
+                && c["fix"]
+                    .as_str()
+                    .unwrap()
+                    .contains("LoadCredentialEncrypted")
+                && c["fix"].as_str().unwrap().contains("macOS Keychain ACL")
+        }));
+
+        let (mut human_out, human_stdout, _) = captured(false);
+        assert_eq!(
+            run_host(&spec.receipt_path, &host, &mut human_out).unwrap(),
+            Exit::Ok
+        );
+        let human_text = human_stdout.text();
+        assert!(!human_text.contains(sentinel_secret));
+        assert!(human_text.contains("vault"));
+        assert!(human_text.contains("LoadCredentialEncrypted"));
+    }
+
+    #[test]
+    fn host_doctor_reports_low_risk_for_isolated_vault_boundary() {
+        use crate::output::tests::captured;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (host, spec) = install_test_host(dir.path());
+        let isolated = HostPosture {
+            boundary: IsolationBoundary::LinuxSystemdCreds {
+                service_user: "opensecond-vault".to_owned(),
+                socket_path: "/run/opensecond/vault.sock".to_owned(),
+                creds_dir: "/etc/credstore.encrypted".to_owned(),
+            },
+            vault_uid: 991,
+            sibling_agent_uids: BTreeSet::from([1000]),
+            secrets_in_env: false,
+            broker_enforced: true,
+            core_dumps_disabled: true,
+        };
+
+        let (mut iso_out, iso_stdout, _) = captured(true);
+        assert_eq!(
+            run_host_with_posture(&spec.receipt_path, &host, Some(&isolated), &mut iso_out)
+                .unwrap(),
+            Exit::Ok
+        );
+        let iso_json: serde_json::Value = serde_json::from_str(&iso_stdout.text()).unwrap();
+        assert_eq!(iso_json["warnings"], 0);
+        assert_eq!(iso_json["vaultPosture"]["overall_risk"], "Low");
+        assert_eq!(iso_json["vaultPosture"]["privilege_separated"], true);
+        let iso_vault = iso_json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["area"] == "vault")
+            .unwrap();
+        assert_eq!(iso_vault["verdict"], "ok");
+
+        std::fs::write(
+            dir.path().join("state/vault-posture.json"),
+            serde_json::to_vec(&isolated).unwrap(),
+        )
+        .unwrap();
+        let (mut manifest_out, manifest_stdout, _) = captured(true);
+        assert_eq!(
+            run_host(&spec.receipt_path, &host, &mut manifest_out).unwrap(),
+            Exit::Ok
+        );
+        let manifest_json: serde_json::Value =
+            serde_json::from_str(&manifest_stdout.text()).unwrap();
+        assert_eq!(manifest_json["warnings"], 0);
+        assert_eq!(manifest_json["vaultPosture"]["overall_risk"], "Low");
+        assert_eq!(manifest_json["vaultPosture"]["privilege_separated"], true);
     }
 }

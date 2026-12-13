@@ -57,6 +57,7 @@ pub mod trace;
 pub mod tree;
 pub mod ultra;
 pub mod upload;
+pub mod vault;
 pub mod wake;
 mod wire;
 

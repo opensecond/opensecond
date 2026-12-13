@@ -13,6 +13,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use bayt_vault::{MaskedHint, SecretBytes, redact_response};
+
 use super::InstanceId;
 
 /// One environment variable of an instance, as its record keeps it: a plain value, or the key
@@ -233,6 +235,39 @@ pub fn hint(secret: &str) -> String {
     }
 }
 
+/// Derives a [`MaskedHint`] for a secret string using [`bayt_vault`], without keeping plaintext in
+/// the hint type.
+#[must_use]
+pub fn masked_hint(secret: &str) -> MaskedHint {
+    crate::vault::masked_hint(secret)
+}
+
+/// Derives a [`MaskedHint`] directly from zeroizing [`SecretBytes`].
+#[must_use]
+pub fn masked_hint_bytes(secret: &SecretBytes) -> MaskedHint {
+    secret.masked_hint()
+}
+
+/// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from an
+/// arbitrary response byte buffer via [`bayt_vault::redact_response`].
+#[must_use]
+pub fn redact_secrets(body: &[u8], secrets: &[&SecretBytes]) -> Vec<u8> {
+    redact_response(body, secrets)
+}
+
+/// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from `text`.
+#[must_use]
+pub fn redact_text(text: &str, secrets: &[&SecretBytes]) -> String {
+    crate::vault::redact_text(text, secrets)
+}
+
+/// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `values` from `text`,
+/// zeroizing temporary secret wrappers on drop.
+#[must_use]
+pub fn redact_provider_values(text: &str, values: &[&str]) -> String {
+    crate::vault::redact_text_values(text, values)
+}
+
 /// A change to a device's secret store, worked out from an owner's change to an instance and
 /// carried out by the device.
 #[derive(Clone, PartialEq, Eq)]
@@ -263,6 +298,14 @@ pub trait SecretStore {
     /// # Errors
     /// It can't be read.
     fn get(&self, key: &str) -> Result<Option<String>, Self::Error>;
+
+    /// Reads the secret under `key` directly into zeroizing [`SecretBytes`].
+    ///
+    /// # Errors
+    /// It can't be read.
+    fn get_secret_bytes(&self, key: &str) -> Result<Option<SecretBytes>, Self::Error> {
+        Ok(self.get(key)?.map(SecretBytes::from_utf8))
+    }
 
     /// Writes `value` under `key`, replacing what was there.
     ///
@@ -408,6 +451,40 @@ mod tests {
             format!("{:?}", SecretOp::Put("k".into(), "v".into())),
             "Put(k, ••••)"
         );
+    }
+
+    #[test]
+    fn bayt_vault_masked_hint_and_redaction_preserve_legacy_hint() {
+        let secret_text = "demo+provider/secret=5678";
+        let secret = SecretBytes::from_utf8(secret_text);
+        assert_eq!(hint(secret_text), "demo••••");
+        assert_eq!(masked_hint(secret_text).as_str(), "dem...5678");
+        assert_eq!(masked_hint_bytes(&secret).as_str(), "dem...5678");
+        assert_eq!(masked_hint("short").as_str(), "<secret:5 bytes>");
+
+        let b64 = data_encoding::BASE64.encode(secret_text.as_bytes());
+        let pct = bayt_vault::percent_encode_rfc3986(secret_text.as_bytes(), true);
+        let log_line = format!("raw={secret_text} b64={b64} pct={pct} ok=1");
+        assert_eq!(
+            redact_text(&log_line, &[&secret]),
+            "raw=[REDACTED] b64=[REDACTED] pct=[REDACTED] ok=1"
+        );
+        assert_eq!(
+            redact_provider_values(&log_line, &[secret_text]),
+            "raw=[REDACTED] b64=[REDACTED] pct=[REDACTED] ok=1"
+        );
+        assert_eq!(
+            String::from_utf8(redact_secrets(log_line.as_bytes(), &[&secret])).unwrap(),
+            "raw=[REDACTED] b64=[REDACTED] pct=[REDACTED] ok=1"
+        );
+
+        let store = MemorySecretStore::default();
+        store.put("provider.demo.apiKey", secret_text).unwrap();
+        let loaded = store
+            .get_secret_bytes("provider.demo.apiKey")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded, secret);
     }
 
     #[test]
