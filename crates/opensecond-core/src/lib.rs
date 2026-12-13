@@ -19,6 +19,7 @@ pub mod chrome;
 mod clock;
 pub mod dark;
 mod device;
+pub mod durable;
 mod etag;
 pub mod event;
 pub mod execution;

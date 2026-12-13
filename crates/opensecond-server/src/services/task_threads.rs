@@ -112,6 +112,7 @@ impl From<WorkerError> for TaskThreadError {
         match error {
             WorkerError::Refused(why) => Self::Refused(why),
             WorkerError::Db(db) => Self::Database(db),
+            WorkerError::StaleFence(err) => Self::Refused(err.to_string()),
         }
     }
 }

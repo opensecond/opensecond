@@ -387,9 +387,6 @@ pub struct TaskService {
     task_plans: bool,
     /// With plans: how long a task sits between turns before it is stalled; none without.
     stall_after: Option<SignedDuration>,
-    /// This process has looked at the stalls once: until then, a stall is recorded as told,
-    /// not woken for ([`Self::wake_stalled`]).
-    looked_at_stalls: Arc<std::sync::atomic::AtomicBool>,
     /// When the assistant or its sessions last changed each task with a tool that writes no
     /// history line (`task_update`, `task_progress`), in this process: the stall clock counts it
     /// ([`Self::worked_on`]).
@@ -464,7 +461,6 @@ impl TaskService {
             workers,
             task_plans,
             stall_after: task_plans.then_some(stall_after),
-            looked_at_stalls: Arc::default(),
             worked: Arc::default(),
             answers: Arc::default(),
             nodes: Arc::default(),

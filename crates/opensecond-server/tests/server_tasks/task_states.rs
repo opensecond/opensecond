@@ -1,9 +1,10 @@
 //! Running, between turns and stalled (`--task-plans`): a task is running only while a turn of
 //! its own runs, and says which session it is; between turns it waits on what its last
 //! `STATUS: working` line said; with nothing run for the stall time it is stalled and wakes its
-//! assistant once, and not for stalls that began before the server's first look; and a session
-//! briefed for another task is not started on this one. Every task at work shows under Running,
-//! a subtask or one with a blocked plan too. With the flag off, none of it.
+//! room once per stall via level-triggered reconciliation (including un-notified stalls across
+//! restarts, with persistent idempotency so repeated ticks/restarts never duplicate wakes); and a
+//! session briefed for another task is not started on this one. Every task at work shows under
+//! Running, a subtask or one with a blocked plan too. With the flag off, none of it.
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failure here fails the test that called them"
@@ -286,27 +287,34 @@ pub(crate) async fn a_restart_records_old_stalls_as_told_and_wakes_only_for_new_
         .read_as::<opensecond_api::task_page::TaskPage>();
     let run = page.runs.unwrap().remove(0);
 
-    // The server was down through the stall: its first look records it, waking no one.
+    // The server was down through the stall: its first look wakes the room once, never swallowing
+    // un-notified pre-existing stalls, and subsequent ticks/checks emit zero duplicates.
     app.advance_minutes(45);
-    assert_eq!(tasks.wake_stalled().await.unwrap(), 0);
-    assert!(stalled_events(&app).await.is_empty(), "nobody woken");
+    assert_eq!(tasks.wake_stalled().await.unwrap(), 1);
+    assert_eq!(
+        stalled_events(&app).await.len(),
+        1,
+        "un-notified stall wakes once on startup"
+    );
     assert!(
         stall_recorded(&app, &format!("stalled:{}:{}", id.get(), run.id.get())).await,
-        "kept as told"
+        "idempotency key recorded in DB"
     );
     tasks.tick().await.unwrap();
-    assert!(
-        stalled_events(&app).await.is_empty(),
-        "nor at its next look"
+    assert_eq!(tasks.wake_stalled().await.unwrap(), 0);
+    assert_eq!(
+        stalled_events(&app).await.len(),
+        1,
+        "zero duplicate wakes on repeated ticks"
     );
 
-    // Something runs on it after the start: its stall wakes the assistant.
+    // Something runs on it after the start: its new stall wakes the assistant again.
     turn_starts(&app, id, "r-2a", 2).await;
     turn_ends(&app, id, "r-2a", 2, "STATUS: working: the review").await;
     app.advance_minutes(30);
     assert_eq!(tasks.wake_stalled().await.unwrap(), 1);
     assert_eq!(tasks.wake_stalled().await.unwrap(), 0);
-    assert_eq!(stalled_events(&app).await.len(), 1);
+    assert_eq!(stalled_events(&app).await.len(), 2);
 }
 
 #[tokio::test]
@@ -482,24 +490,28 @@ pub(crate) async fn after_a_deploy_old_stalls_are_recorded_as_told_and_wake_no_o
     .await;
     app.advance_minutes(3 * 60);
 
-    // The first look at start-up, and two hours of ticks after it: nobody is woken, and
-    // nothing waits to be read.
+    // The first look at start-up wakes each un-notified stalled assistant task once, and two hours
+    // of subsequent ticks emit zero duplicate wakes.
     tasks.tick().await.unwrap();
     for _ in 0..24 {
         app.advance_minutes(5);
         tasks.tick().await.unwrap();
     }
-    assert!(stalled_events(&app).await.is_empty(), "nobody woken");
+    assert_eq!(
+        stalled_events(&app).await.len(),
+        40,
+        "each un-notified pre-existing stall wakes once with zero duplicates"
+    );
     for (n, id) in old.iter().enumerate() {
         if n % 2 == 1 {
             assert!(
                 stall_recorded(&app, &format!("stalled:{}:0", id.get())).await,
-                "kept as told"
+                "idempotency key recorded in DB"
             );
         }
         let live = live(&app, *id).await;
         assert_eq!(live.state, LiveState::Stalled);
-        assert!(!live.alarm, "never woken for: no alarm");
+        assert!(live.alarm, "alarm arms after waking");
     }
     assert!(
         !stall_recorded(&app, &format!("stalled:{}:0", theirs_old.get())).await,
@@ -661,11 +673,12 @@ pub(crate) async fn a_stall_told_once_isnt_told_again_on_a_change_or_a_restart()
         1,
         "not again after a restart"
     );
-    assert!(
-        woken_for(&app, between).await.is_empty(),
-        "a stall while it was down is recorded as told"
+    assert_eq!(
+        woken_for(&app, between).await.len(),
+        1,
+        "an un-notified stall while the server was down wakes once after restart"
     );
-    assert_eq!(stalled_events(&app).await.len(), 1);
+    assert_eq!(stalled_events(&app).await.len(), 2);
 }
 
 /// The time `at` as the API writes it.
@@ -1255,5 +1268,184 @@ pub(crate) async fn a_task_whose_plan_is_all_done_waits_between_turns_then_stall
         live(&app, open).await.state,
         LiveState::Stalled,
         "a plan with steps to go is stalled as before"
+    );
+}
+
+#[tokio::test]
+pub(crate) async fn startup_wake_stalled_wakes_project_room_once_and_never_duplicates_across_restarts()
+ {
+    let app = app(true).await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let project = db
+        .projects()
+        .set(
+            None,
+            opensecond_core::task::board::ProjectChange {
+                name: Some("Bayt".to_owned()),
+                ..Default::default()
+            },
+            jiff::Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let project_room = db
+        .rooms()
+        .create("Bayt", jiff::Timestamp::now())
+        .await
+        .unwrap()
+        .id;
+    assert!(
+        db.rooms()
+            .set_project(project_room, Some(project))
+            .await
+            .unwrap()
+    );
+
+    let id = task_as(
+        &app,
+        NewTask {
+            pid: Some(project),
+            body: Some("Finish durable reconciliation.".to_owned()),
+            ..assistant_task("durable reconciler")
+        },
+        TaskChange::default(),
+    )
+    .await;
+    turn_starts(&app, id, "r-proj1", 1).await;
+    turn_ends(&app, id, "r-proj1", 1, "STATUS: working: waiting on review").await;
+
+    // Advance past the stall SLA without running wake_stalled on the pre-crash instance.
+    app.advance_minutes(45);
+
+    // First startup process after restart: un-notified stall MUST wake the project room.
+    let restarted = opensecond_server::app::AppState::new(
+        &db,
+        Dependencies {
+            clock: std::sync::Arc::clone(&app.clock) as _,
+            task_plans: true,
+            ..Dependencies::default()
+        },
+        AuthMode::Enforce,
+    );
+    assert_eq!(restarted.tasks().wake_stalled().await.unwrap(), 1);
+
+    let room_stalls: Vec<Event> = db
+        .events()
+        .waiting(project_room, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "stalled")
+        .collect();
+    assert_eq!(room_stalls.len(), 1, "{room_stalls:?}");
+    assert!(
+        room_stalls[0].text.contains(&id.key()),
+        "{}",
+        room_stalls[0].text
+    );
+    assert!(
+        stalled_events(&app).await.is_empty(),
+        "project task wakes its project room, not Main"
+    );
+
+    // Repeated ticks and a second restart at the same state emit zero duplicates.
+    assert_eq!(restarted.tasks().wake_stalled().await.unwrap(), 0);
+    let restarted_again = opensecond_server::app::AppState::new(
+        &db,
+        Dependencies {
+            clock: std::sync::Arc::clone(&app.clock) as _,
+            task_plans: true,
+            ..Dependencies::default()
+        },
+        AuthMode::Enforce,
+    );
+    assert_eq!(restarted_again.tasks().wake_stalled().await.unwrap(), 0);
+    let room_stalls_after: Vec<Event> = db
+        .events()
+        .waiting(project_room, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "stalled")
+        .collect();
+    assert_eq!(room_stalls_after.len(), 1);
+}
+
+#[tokio::test]
+pub(crate) async fn missing_handler_stalls_surface_for_working_and_approved_todo_tasks_without_brief()
+ {
+    let app = app(true).await;
+    let tasks = app.state.tasks();
+
+    // Case A: assistant task marked Working with body: None and no runs/units.
+    let working_no_brief = working_task(&app, "orphaned working task").await;
+    assert_eq!(tasks.wake_stalled().await.unwrap(), 1);
+    let wakes = woken_for(&app, working_no_brief).await;
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(
+        wakes[0].contains("missing handler"),
+        "expected MissingHandler wake: {}",
+        wakes[0]
+    );
+    assert_eq!(
+        tasks.wake_stalled().await.unwrap(),
+        0,
+        "idempotent second tick"
+    );
+
+    // Case B: assistant task in Todo after owner approval with body: None (missing-handler pattern),
+    // alongside a plain un-requested Todo backlog task with body: None.
+    let approved_todo = tasks
+        .create(
+            assistant_task("approved todo without brief"),
+            Who::Assistant,
+        )
+        .await
+        .unwrap()
+        .id;
+    tasks
+        .ask(
+            approved_todo,
+            opensecond_server::services::tasks::AskInput {
+                question: "Approve deploying without a brief?".to_owned(),
+                options: vec![
+                    opensecond_core::task::ask::OptionIn::Plain("Yes".to_owned()),
+                    opensecond_core::task::ask::OptionIn::Plain("No".to_owned()),
+                ],
+                ..Default::default()
+            },
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    tasks.decide(approved_todo, "Yes").await.unwrap();
+    let db = Database::connect(&app.url).await.unwrap();
+    let approved_task = db.tasks().get(approved_todo).await.unwrap().unwrap();
+    assert_eq!(approved_task.status, Status::Todo);
+    assert!(approved_task.next.is_some());
+    assert!(approved_task.body.is_none());
+
+    let plain_todo = tasks
+        .create(assistant_task("plain backlog todo"), Who::Assistant)
+        .await
+        .unwrap()
+        .id;
+
+    assert_eq!(tasks.wake_stalled().await.unwrap(), 1);
+    let todo_wakes = woken_for(&app, approved_todo).await;
+    assert_eq!(todo_wakes.len(), 1, "{todo_wakes:?}");
+    assert!(
+        todo_wakes[0].contains("missing handler") && todo_wakes[0].contains("marked todo"),
+        "expected MissingHandler wake for approved Todo: {}",
+        todo_wakes[0]
+    );
+    assert!(
+        woken_for(&app, plain_todo).await.is_empty(),
+        "un-requested backlog Todo must stay quiet"
+    );
+    assert_eq!(
+        tasks.wake_stalled().await.unwrap(),
+        0,
+        "idempotent across repeated ticks"
     );
 }

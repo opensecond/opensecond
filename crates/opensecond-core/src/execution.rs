@@ -11,6 +11,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::RoomId;
+pub use crate::durable::{FencedTaskClaim, TaskClaimRegistry};
 use crate::task::TaskId;
 use crate::task::wire::{RUNNER_SESSION_PREFIX, WORKER_SESSION_PREFIX};
 use crate::tree::RoomTree;

@@ -19,8 +19,8 @@ use jiff::Timestamp;
 use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsList};
 use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginsPage};
-use opensecond_core::task::Who;
 use opensecond_core::task::plan::{NewStep, StepState};
+use opensecond_core::task::{Owner, Status, TaskChange, Who};
 use opensecond_core::{DeviceDetails, ManualClock, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl, NewTask};
 use opensecond_plugin_focus::dto::{
@@ -1807,5 +1807,235 @@ async fn focus_reads_with_ember_lite_by_default_once_an_app_forwards_its_sign_in
     assert_eq!(
         serde_json::from_str::<Value>(&body).unwrap()["signedIn"],
         false
+    );
+}
+
+#[tokio::test]
+async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
+    let (dir, _clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let now = Timestamp::now();
+    let db_url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&db_url).await.unwrap();
+    let project = db
+        .projects()
+        .set(
+            None,
+            opensecond_core::task::board::ProjectChange {
+                name: Some("Reconcile".to_owned()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let project_room = db.rooms().create("Reconcile", now).await.unwrap().id;
+    assert!(
+        db.rooms()
+            .set_project(project_room, Some(project))
+            .await
+            .unwrap()
+    );
+    db.close().await.unwrap();
+
+    let create_working = |title: &str| {
+        let state = state.clone();
+        let title = title.to_owned();
+        async move {
+            let task = state
+                .tasks()
+                .create(
+                    NewTask {
+                        title,
+                        owner: Some(Owner::Assistant),
+                        pid: Some(project),
+                        ..NewTask::default()
+                    },
+                    Who::Assistant,
+                )
+                .await
+                .unwrap();
+            state
+                .tasks()
+                .update(
+                    task.id,
+                    TaskChange::status(Status::Working),
+                    Who::Assistant,
+                    None,
+                )
+                .await
+                .unwrap();
+            task.id
+        }
+    };
+
+    let t1 = create_working("Completed step task").await;
+    let t2 = create_working("Canceled task").await;
+    let t3 = create_working("Active task").await;
+
+    // t1 has 100% done plan steps (ready=0) and sits suspended on return_stack beneath t3.
+    for (task_id, step_title, step_state) in [
+        (t1, "Finish step", StepState::Done),
+        (t2, "Cancel step", StepState::Doing),
+        (t3, "Active step", StepState::Doing),
+    ] {
+        state
+            .tasks()
+            .set_plan(
+                task_id,
+                vec![NewStep {
+                    title: step_title.to_owned(),
+                    state: Some(step_state),
+                    note: None,
+                    link: None,
+                    steps: Vec::new(),
+                }],
+                None,
+                Who::Assistant,
+            )
+            .await
+            .unwrap();
+    }
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
+
+    let state_path = format!("/api/plugins/focus/state?room={}", project_room.get());
+    let (st, body) = get_json(&router, &state_path, &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let before: FocusRoomStateResponse = serde_json::from_str(&body).unwrap();
+    let f1 = format!("task-{}", t1.get());
+    let f2 = format!("task-{}", t2.get());
+    let f3 = format!("task-{}", t3.get());
+    assert_eq!(before.active_frame_id.as_deref(), Some(f3.as_str()));
+    let suspended_t1 = before
+        .return_stack
+        .iter()
+        .find(|entry| entry.frame_id == f1)
+        .expect("t1 sits suspended on return stack before completion");
+    assert!((suspended_t1.progress - 1.0).abs() < 1e-6);
+    assert_eq!(suspended_t1.ready_step_count, 0);
+    assert!(before.return_stack.iter().any(|entry| entry.frame_id == f2));
+
+    // Closing t1 (Done) and canceling t2 (Canceled) prunes both from active & return_stack.
+    state
+        .tasks()
+        .done(t1, "All done", Who::Assistant)
+        .await
+        .unwrap();
+    state
+        .tasks()
+        .update(
+            t2,
+            TaskChange::status(Status::Canceled),
+            Who::Assistant,
+            None,
+        )
+        .await
+        .unwrap();
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
+
+    let (st, body) = get_json(&router, &state_path, &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let after: FocusRoomStateResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(after.active_frame_id.as_deref(), Some(f3.as_str()));
+    assert_eq!(after.stack, vec![f3.clone()]);
+    assert!(
+        after.return_stack.is_empty(),
+        "done and canceled tasks must be pruned from return stack: {:?}",
+        after.return_stack
+    );
+    assert_eq!(
+        after
+            .frames
+            .iter()
+            .find(|f| f.id == f1)
+            .map(|f| f.status.as_str()),
+        Some("completed")
+    );
+    assert_eq!(
+        after
+            .frames
+            .iter()
+            .find(|f| f.id == f2)
+            .map(|f| f.status.as_str()),
+        Some("archived")
+    );
+
+    // Also simulate a pre-fix persisted snapshot where a suspended frame on the stack belongs to
+    // a task already marked `done` in DB (without a live hook firing): load_clean prunes it via
+    // bayt_durable::reconcile.
+    let t4 = create_working("Pre-existing done suspended task").await;
+    state
+        .tasks()
+        .set_plan(
+            t4,
+            vec![NewStep {
+                title: "Wrapped step".to_owned(),
+                state: Some(StepState::Done),
+                note: None,
+                link: None,
+                steps: Vec::new(),
+            }],
+            None,
+            Who::Assistant,
+        )
+        .await
+        .unwrap();
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
+    // Re-activate t3 so t4 sits suspended beneath it on the return stack.
+    let (st, _) = post_json(
+        &router,
+        "/api/plugins/focus/frames",
+        &bearer,
+        json!({
+            "roomId": project_room.get(),
+            "action": "activate",
+            "frameId": f3,
+        }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
+
+    let f4 = format!("task-{}", t4.get());
+    let (_, mid_body) = get_json(&router, &state_path, &bearer).await;
+    let mid: FocusRoomStateResponse = serde_json::from_str(&mid_body).unwrap();
+    assert!(
+        mid.return_stack.iter().any(|entry| entry.frame_id == f4),
+        "expected {f4} in return_stack, got mid={mid:?}"
+    );
+
+    let raw_db = Database::connect(&db_url).await.unwrap();
+    raw_db
+        .tasks()
+        .update(
+            t4,
+            TaskChange::status(Status::Done),
+            Who::Assistant,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    raw_db.close().await.unwrap();
+
+    let (st, reloaded_body) = get_json(&router, &state_path, &bearer).await;
+    assert_eq!(st, 200, "{reloaded_body}");
+    let reloaded: FocusRoomStateResponse = serde_json::from_str(&reloaded_body).unwrap();
+    assert_eq!(reloaded.active_frame_id.as_deref(), Some(f3.as_str()));
+    assert_eq!(reloaded.stack, vec![f3]);
+    assert!(
+        reloaded.return_stack.is_empty(),
+        "stale DB-done frame must be pruned on state reload: {:?}",
+        reloaded.return_stack
+    );
+    assert_eq!(
+        reloaded
+            .frames
+            .iter()
+            .find(|f| f.id == f4)
+            .map(|f| f.status.as_str()),
+        Some("completed")
     );
 }
