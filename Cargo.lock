@@ -143,6 +143,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.1",
+ "password-hash",
+ "zeroize",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -665,7 +678,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bayt-capability"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
+source = "git+https://github.com/aboudzein/bayt?rev=8693462cb9a874f876526c235bd87b0cf156ae03#8693462cb9a874f876526c235bd87b0cf156ae03"
 dependencies = [
  "data-encoding",
  "serde",
@@ -677,7 +690,7 @@ dependencies = [
 [[package]]
 name = "bayt-durable"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
+source = "git+https://github.com/aboudzein/bayt?rev=8693462cb9a874f876526c235bd87b0cf156ae03#8693462cb9a874f876526c235bd87b0cf156ae03"
 dependencies = [
  "data-encoding",
  "serde",
@@ -689,7 +702,7 @@ dependencies = [
 [[package]]
 name = "bayt-identity"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
+source = "git+https://github.com/aboudzein/bayt?rev=8693462cb9a874f876526c235bd87b0cf156ae03#8693462cb9a874f876526c235bd87b0cf156ae03"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -706,12 +719,29 @@ dependencies = [
 [[package]]
 name = "bayt-install"
 version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=7475b1fa0605e3390ef8014973431d596b1c7df5#7475b1fa0605e3390ef8014973431d596b1c7df5"
+source = "git+https://github.com/aboudzein/bayt?rev=8693462cb9a874f876526c235bd87b0cf156ae03#8693462cb9a874f876526c235bd87b0cf156ae03"
 dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
+]
+
+[[package]]
+name = "bayt-vault"
+version = "0.1.0"
+source = "git+https://github.com/aboudzein/bayt?rev=8693462cb9a874f876526c235bd87b0cf156ae03#8693462cb9a874f876526c235bd87b0cf156ae03"
+dependencies = [
+ "argon2",
+ "chacha20poly1305",
+ "data-encoding",
+ "hkdf",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -759,6 +789,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "blake2"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -972,6 +1011,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -984,6 +1024,7 @@ dependencies = [
  "chacha20",
  "cipher 0.5.2",
  "poly1305",
+ "zeroize",
 ]
 
 [[package]]
@@ -3285,6 +3326,7 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "bayt-install",
+ "bayt-vault",
  "clap",
  "clap_complete",
  "keyring-core",
@@ -3335,6 +3377,7 @@ dependencies = [
  "base64 0.23.1",
  "bayt-capability",
  "bayt-durable",
+ "bayt-vault",
  "data-encoding",
  "getrandom 0.2.17",
  "hmac 0.13.0",
@@ -3755,6 +3798,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bayt-durable",
+ "bayt-vault",
  "clap",
  "flate2",
  "form_urlencoded",
@@ -3925,6 +3969,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "password-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
+dependencies = [
+ "phc",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3972,6 +4025,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3673cba5b9a124916096a423b806a9f29620972c6c97b08db5f2053e9428b481"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "phc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
+dependencies = [
+ "base64ct",
+ "ctutils",
 ]
 
 [[package]]
@@ -6546,6 +6609,17 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+dependencies = [
+ "curve25519-dalek",
+ "rand_core 0.10.1",
+ "zeroize",
+]
 
 [[package]]
 name = "x509-parser"

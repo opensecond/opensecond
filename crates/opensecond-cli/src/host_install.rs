@@ -33,6 +33,9 @@ pub(crate) const RECEIPT_FILENAME: &str = "install-receipt.json";
 /// Filename of the idempotent migration phase marker stored inside `state_dir`.
 pub(crate) const MIGRATION_MARKER_FILENAME: &str = "migration-marker.json";
 
+/// Optional non-secret host vault posture manifest filename stored inside `state_dir` or `config_dir`.
+pub(crate) const VAULT_POSTURE_FILENAME: &str = "vault-posture.json";
+
 /// Supervisor unit identifier on Linux and Windows.
 pub(crate) const SERVICE_UNIT_NAME: &str = "opensecond";
 
@@ -609,6 +612,16 @@ pub(crate) fn build_app_spec(req: &AppSpecRequest) -> Result<AppSpec, CliError> 
     spec.validate()
         .map_err(|err| CliError::usage(format!("invalid host install spec: {err}")))?;
     Ok(spec)
+}
+
+/// Reads and parses `install-receipt.json` if present and valid UTF-8/JSON.
+pub(crate) fn load_install_receipt(
+    receipt_path: &HostPath,
+    host: &impl HostView,
+) -> Option<InstallReceipt> {
+    let bytes = host.read_file(receipt_path).ok()??;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    InstallReceipt::from_json(text).ok()
 }
 
 /// Runs receipt-driven local host diagnostics without mutating `host`.

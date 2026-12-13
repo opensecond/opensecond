@@ -379,3 +379,55 @@ async fn a_saved_secret_replaces_a_link_or_a_loose_file_and_is_the_users_only() 
         .collect();
     assert_eq!(left.len(), 2, "no temporary file is left: {left:?}");
 }
+
+#[tokio::test]
+async fn redact_response_scrubs_saved_secrets_in_raw_base64_and_percent_encoded_forms() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use opensecond_core::vault::{SecretBytes, percent_encode_rfc3986};
+    use opensecond_server::services::secret_links::SecretLinkService;
+
+    let app = TestApp::new().await;
+    let secret_value = "demo+saved/secret=7788";
+    let link = app
+        .state
+        .secret_links()
+        .create(&["stripe-webhook"], "To verify webhook signatures")
+        .await
+        .unwrap();
+    let form_body = format!(
+        "stripe-webhook={}",
+        percent_encode_rfc3986(secret_value.as_bytes(), true)
+    );
+    let saved = post_form(&app, &path_of(&link.url), &form_body).await;
+    assert_eq!(saved.status, 200);
+
+    let file = app
+        .state
+        .secret_links()
+        .secrets_dir()
+        .join("stripe-webhook");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), secret_value);
+
+    let b64 = STANDARD.encode(secret_value.as_bytes());
+    let b64url = URL_SAFE_NO_PAD.encode(secret_value.as_bytes());
+    let pct = percent_encode_rfc3986(secret_value.as_bytes(), true);
+    let upstream = format!("raw={secret_value} b64={b64} b64url={b64url} pct={pct} ok=true");
+
+    let scrubbed = app
+        .state
+        .secret_links()
+        .redact_response(upstream.as_bytes())
+        .await;
+    assert_eq!(
+        String::from_utf8(scrubbed).unwrap(),
+        "raw=[REDACTED] b64=[REDACTED] b64url=[REDACTED] pct=[REDACTED] ok=true"
+    );
+
+    let direct_secret = SecretBytes::from_utf8(secret_value);
+    let direct = SecretLinkService::redact_bytes(upstream.as_bytes(), &[&direct_secret]);
+    assert_eq!(
+        String::from_utf8(direct).unwrap(),
+        "raw=[REDACTED] b64=[REDACTED] b64url=[REDACTED] pct=[REDACTED] ok=true"
+    );
+}

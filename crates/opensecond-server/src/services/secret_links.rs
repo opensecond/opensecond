@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bayt_vault::{SecretBytes, redact_response};
 use jiff::Timestamp;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::secret_link::{
@@ -19,6 +20,14 @@ use opensecond_core::secret_link::{
 };
 use opensecond_core::{Clock, RandomError, RandomSource, RoomId, SecretHash};
 use opensecond_db::{DbError, MessageStore, SecretLinkStore};
+use zeroize::Zeroizing;
+
+/// Minimum secret byte length redacted from chat/notes and response payloads so short tokens never
+/// scrub ordinary English words.
+const MIN_REDACT_SECRET_LEN: usize = 8;
+
+/// Maximum secret file size (64 KiB) read into memory for defense-in-depth response scrubbing.
+const MAX_REDACT_SECRET_BYTES: u64 = 64 * 1024;
 
 /// Why a link could not be made or used.
 #[derive(Debug, thiserror::Error)]
@@ -169,6 +178,7 @@ impl SecretLinkService {
             return Ok(Saved::Gone);
         }
         let mut saved = Vec::new();
+        let mut redact_guard = Vec::new();
         for name in &link.names {
             let value = form
                 .iter()
@@ -176,7 +186,11 @@ impl SecretLinkService {
                 .map(|(_, value)| value.trim())
                 .filter(|value| !value.is_empty());
             if let Some(value) = value {
-                write_secret(&self.inner.secrets_dir, name, value)
+                let secret = SecretBytes::from_slice(value.as_bytes());
+                if secret.len() >= MIN_REDACT_SECRET_LEN {
+                    redact_guard.push(SecretBytes::from_slice(secret.expose_secret()));
+                }
+                write_secret(&self.inner.secrets_dir, name, secret)
                     .await
                     .map_err(|source| SecretLinkError::Write {
                         name: name.clone(),
@@ -186,7 +200,14 @@ impl SecretLinkService {
             }
         }
         if !saved.is_empty() {
-            let note = format!("Saved {} on the private page.", joined(&saved));
+            redact_guard.push(SecretBytes::from_slice(token.as_bytes()));
+            let refs: Vec<&SecretBytes> = redact_guard.iter().collect();
+            let raw_note = format!("Saved {} on the private page.", joined(&saved));
+            let scrubbed_note = redact_response(raw_note.as_bytes(), &refs);
+            let note = match String::from_utf8(scrubbed_note) {
+                Ok(text) => text,
+                Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+            };
             tracing::info!(names = %joined(&saved), "secrets saved through a link");
             self.inner
                 .messages
@@ -203,6 +224,71 @@ impl SecretLinkService {
         }
         Ok(Saved::Saved(saved))
     }
+
+    /// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from
+    /// `body` via [`bayt_vault::redact_response`].
+    #[must_use]
+    pub fn redact_bytes(body: &[u8], secrets: &[&SecretBytes]) -> Vec<u8> {
+        redact_response(body, secrets)
+    }
+
+    /// Defense-in-depth scrubbing of `body` against every secret file currently stored under
+    /// [`Self::secrets_dir`], replacing raw, `Base64`, `Base64URL`, and percent-encoded matches
+    /// with `[REDACTED]` while keeping temporary secret buffers zeroized on drop.
+    pub async fn redact_response(&self, body: &[u8]) -> Vec<u8> {
+        if body.is_empty() {
+            return Vec::new();
+        }
+        let Ok(mut entries) = tokio::fs::read_dir(&self.inner.secrets_dir).await else {
+            return body.to_vec();
+        };
+        let mut secrets = Vec::new();
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = entry.metadata().await else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_REDACT_SECRET_BYTES {
+                continue;
+            }
+            let Ok(raw) = tokio::fs::read(entry.path()).await.map(Zeroizing::new) else {
+                continue;
+            };
+            let trimmed = trim_ascii_whitespace(&raw);
+            if trimmed.len() >= MIN_REDACT_SECRET_LEN {
+                secrets.push(SecretBytes::from_slice(trimmed));
+            }
+        }
+        if secrets.is_empty() {
+            return body.to_vec();
+        }
+        let refs: Vec<&SecretBytes> = secrets.iter().collect();
+        redact_response(body, &refs)
+    }
+}
+
+fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
+    while let Some((first, rest)) = bytes.split_first() {
+        if first.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((last, rest)) = bytes.split_last() {
+        if last.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
 }
 
 /// The names, joined with ", ".
@@ -220,7 +306,7 @@ fn joined(names: &[SecretName]) -> String {
 /// user only, whatever was there before), which is synced and then renamed over the name: the
 /// file is replaced whole or not at all, and a link at the name is replaced, not written
 /// through. A temporary name starts with a dot, which no secret's name has.
-async fn write_secret(dir: &Path, name: &SecretName, value: &str) -> std::io::Result<()> {
+async fn write_secret(dir: &Path, name: &SecretName, value: SecretBytes) -> std::io::Result<()> {
     let mut builder = tokio::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -228,7 +314,6 @@ async fn write_secret(dir: &Path, name: &SecretName, value: &str) -> std::io::Re
     builder.create(dir).await?;
     let dir = dir.to_owned();
     let name = name.as_str().to_owned();
-    let value = value.to_owned();
     tokio::task::spawn_blocking(move || {
         let prefix = format!(".{name}.");
         let mut temporary = tempfile::Builder::new();
@@ -239,7 +324,7 @@ async fn write_secret(dir: &Path, name: &SecretName, value: &str) -> std::io::Re
             temporary.permissions(std::fs::Permissions::from_mode(0o600));
         }
         let mut file = temporary.tempfile_in(&dir)?;
-        std::io::Write::write_all(&mut file, value.as_bytes())?;
+        std::io::Write::write_all(&mut file, value.expose_secret())?;
         file.as_file().sync_all()?;
         file.persist(dir.join(&name)).map_err(|error| error.error)?;
         Ok(())

@@ -113,6 +113,26 @@ impl SecretName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Converts this name into a strict [`bayt_vault::SecretName`] for envelope and broker custody.
+    ///
+    /// Legacy `0600` filenames containing dots, underscores, or uppercase letters return an error so
+    /// callers can retain backwards-compatible file fallback.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`bayt_vault::IdError`] if the name does not satisfy strict kebab/alphanumeric rules.
+    pub fn to_vault_name(&self) -> Result<bayt_vault::SecretName, bayt_vault::IdError> {
+        bayt_vault::SecretName::parse(&self.0)
+    }
+}
+
+impl TryFrom<bayt_vault::SecretName> for SecretName {
+    type Error = InvalidSecretName;
+
+    fn try_from(name: bayt_vault::SecretName) -> Result<Self, Self::Error> {
+        Self::parse(name.as_str())
+    }
 }
 
 impl fmt::Display for SecretName {
@@ -165,11 +185,7 @@ pub fn link_names<S: AsRef<str>>(names: &[S]) -> Result<Vec<SecretName>, Invalid
         .enumerate()
         .map(|(index, name)| {
             let name = name.as_ref();
-            let plain = !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-            if !plain {
+            if bayt_vault::SecretName::parse(name).is_err() {
                 return Err(InvalidLinkRequest::Name(index));
             }
             if RESERVED.contains(&name) {
@@ -273,5 +289,22 @@ mod tests {
         };
         assert!(record.works_at(at));
         assert!(!record.works_at(at + SignedDuration::from_millis(1)));
+    }
+
+    #[test]
+    fn secret_names_convert_to_and_from_vault_names() {
+        let strict = SecretName::parse("slack-user-token").unwrap();
+        let vault_name = strict.to_vault_name().unwrap();
+        assert_eq!(vault_name.as_str(), "slack-user-token");
+        assert_eq!(SecretName::try_from(vault_name).unwrap(), strict);
+
+        // Legacy 0600 filenames remain accepted by SecretName::parse for compatibility,
+        // while to_vault_name enforces strict bayt-vault SecretName rules.
+        let legacy = SecretName::parse("apns-key.p8").unwrap();
+        assert!(legacy.to_vault_name().is_err());
+
+        // link_names enforces bayt-vault's no-leading/trailing-dash rule as well.
+        assert_eq!(link_names(&["-bad"]), Err(InvalidLinkRequest::Name(0)));
+        assert_eq!(link_names(&["bad-"]), Err(InvalidLinkRequest::Name(0)));
     }
 }

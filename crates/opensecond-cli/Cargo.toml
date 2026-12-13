@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 # Declarative host lifecycle: three-plane install, doctor, migration, and teardown.
 bayt-install = { workspace = true, features = ["os"] }
+bayt-vault.workspace = true
 clap = { workspace = true, features = ["derive", "env", "wrap_help"] }
 # `opensecond completions`: the scripts for bash, zsh, fish and PowerShell, made from the parser.
 clap_complete = "4.6.12"
@@ -47,8 +48,8 @@ windows-native-keyring-store = "1.1.0"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
 
 [target.'cfg(unix)'.dependencies]
-# The computer's name, for the device's row on the server.
-rustix = { workspace = true, features = ["system"] }
+# The computer's name, for the device's row on the server, and current UID for host posture audits.
+rustix = { workspace = true, features = ["process", "system"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -44,10 +44,11 @@ bunyan-compact = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c
 jisr-core = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
 jisr-github = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
 jisr-runtime = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
-bayt-identity = { git = "https://github.com/aboudzein/bayt", rev = "7475b1fa0605e3390ef8014973431d596b1c7df5", default-features = false }
-bayt-install = { git = "https://github.com/aboudzein/bayt", rev = "7475b1fa0605e3390ef8014973431d596b1c7df5", default-features = false }
-bayt-capability = { git = "https://github.com/aboudzein/bayt", rev = "7475b1fa0605e3390ef8014973431d596b1c7df5", default-features = false }
-bayt-durable = { git = "https://github.com/aboudzein/bayt", rev = "7475b1fa0605e3390ef8014973431d596b1c7df5", default-features = false }
+bayt-identity = { git = "https://github.com/aboudzein/bayt", rev = "8693462cb9a874f876526c235bd87b0cf156ae03", default-features = false }
+bayt-install = { git = "https://github.com/aboudzein/bayt", rev = "8693462cb9a874f876526c235bd87b0cf156ae03", default-features = false }
+bayt-capability = { git = "https://github.com/aboudzein/bayt", rev = "8693462cb9a874f876526c235bd87b0cf156ae03", default-features = false }
+bayt-durable = { git = "https://github.com/aboudzein/bayt", rev = "8693462cb9a874f876526c235bd87b0cf156ae03", default-features = false }
+bayt-vault = { git = "https://github.com/aboudzein/bayt", rev = "8693462cb9a874f876526c235bd87b0cf156ae03", default-features = false }
 anyhow = "1.0.100"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
