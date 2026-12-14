@@ -1,7 +1,10 @@
-import { useMemo, type ReactNode } from "react";
+import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import { DropdownMenu, Icon, type IconName } from "@/design-system/index.ts";
+import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+
+const FirstChatWelcome = lazy(() => import("@/features/onboarding/FirstChatWelcome.tsx").then((m) => ({ default: m.FirstChatWelcome })));
 
 export interface AskSuggestion {
   id: string;
@@ -24,13 +27,15 @@ export interface AskHomeProps {
   composer: ReactNode;
   /** Puts a suggestion into the composer and focuses it. */
   onPrefill: (text: string) => void;
+  /** Puts the cursor in the composer (the First Chat's "Start my first task"). */
+  onFocusComposer?: () => void;
 }
 
 const TRAY_BUTTON =
   "inline-flex h-[36px] max-w-[260px] items-center gap-[8px] rounded-[var(--eh-radius-md)] px-[10px] text-body whitespace-nowrap text-[var(--eh-text-secondary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]";
 
 /** The empty room: a calm greeting at 36svh, the stacked composer, a tucked tray, and suggestion rows. */
-export function AskHome({ roomId, roomName, composer, onPrefill }: AskHomeProps) {
+export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer }: AskHomeProps) {
   const store = useWorkspaceStoreApi();
   const rooms = useWorkspace((s) => s.state?.rooms);
   const agents = useWorkspace((s) => s.state?.agents);
@@ -51,17 +56,31 @@ export function AskHome({ roomId, roomName, composer, onPrefill }: AskHomeProps)
 
   const needsTotal = own ? Math.max(own.room.needs, own.agent.pendingApprovals) : allNeeds;
 
+  // First Chat after onboarding: the main room opens on a conversational welcome instead of the greeting.
+  const [firstChat, setFirstChat] = useState(isFirstChat);
+  const showWelcome = firstChat && roomId === mainId;
+  const endFirstChat = () => {
+    clearFirstChat();
+    setFirstChat(false);
+  };
+
   const greeting = roomId === mainId ? "What should we work on?" : `What should we work on in ${roomName}?`;
 
   return (
     <div data-testid="ask-home" className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)]">
       <div className="mx-auto flex w-full max-w-[calc(var(--container-column)+32px)] flex-col px-[16px] pt-[max(24px,calc(36svh-72px))] pb-[48px]">
-        <h1
-          data-testid="ask-home-greeting"
-          className="mt-[12px] mb-[36px] text-center text-page-title font-normal text-[var(--eh-text-primary)]"
-        >
-          {greeting}
-        </h1>
+        {showWelcome ? (
+          <Suspense fallback={null}>
+            <FirstChatWelcome onDone={endFirstChat} onFocusComposer={() => onFocusComposer?.()} />
+          </Suspense>
+        ) : (
+          <h1
+            data-testid="ask-home-greeting"
+            className="mt-[12px] mb-[36px] text-center text-page-title font-normal text-[var(--eh-text-primary)]"
+          >
+            {greeting}
+          </h1>
+        )}
 
         {composer}
 
@@ -108,7 +127,7 @@ export function AskHome({ roomId, roomName, composer, onPrefill }: AskHomeProps)
           </div>
         </div>
 
-        <div role="list" aria-label="Suggestions" className="mt-[28px] flex w-full flex-col">
+        <div role="list" aria-label="Suggestions" hidden={showWelcome} className="mt-[28px] flex w-full flex-col">
           {ASK_SUGGESTIONS.map((s, i) => (
             <div role="listitem" key={s.id}>
               <button

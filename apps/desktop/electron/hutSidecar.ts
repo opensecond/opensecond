@@ -255,7 +255,11 @@ function isLoopbackUrl(rawUrl: string): boolean {
   }
 }
 
-/** Whether the bundled local server should start silently on Electron app launch. */
+/**
+ * Whether the bundled local server should start silently on Electron app launch: only for someone who already works
+ * on this computer's own server. A first launch starts nothing — onboarding asks where the workspace should live, so
+ * a person joining an existing Home from a second computer never lands in an accidental blank local one.
+ */
 export function shouldAutoStartLocalServer(options: {
   hasBinary: boolean;
   savedServerUrls: readonly string[];
@@ -263,7 +267,6 @@ export function shouldAutoStartLocalServer(options: {
 }): boolean {
   if (!options.hasBinary) return false;
   if (options.env.OPENSECOND_DISABLE_AUTO_START === "1") return false;
-  if (options.savedServerUrls.length === 0) return true;
   return options.savedServerUrls.some(isLoopbackUrl);
 }
 

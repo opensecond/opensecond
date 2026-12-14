@@ -4,6 +4,7 @@ import { useToast, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { clearFirstChat } from "@/features/onboarding/firstChat.ts";
 import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { TaskSplitPane } from "@/features/workStrip/TaskSplitPane.tsx";
 import { useFocusAvailable } from "@/features/workStrip/workStripItems.ts";
@@ -94,6 +95,11 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const hasIsland = useRoomIsland(roomId).visible && !stripOpen;
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // The First Chat welcome ends once the main room has a message.
+  useEffect(() => {
+    if (!isEmptyRoom && roomId === 1) clearFirstChat();
+  }, [isEmptyRoom, roomId]);
+
   // Suggestions, templates and card escapes only ever prefill the composer; sending stays with the user.
   const prefillComposer = useCallback(
     (text: string) => {
@@ -174,6 +180,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                 roomId={roomId}
                 roomName={roomName}
                 onPrefill={prefillComposer}
+                onFocusComposer={() => composerInputRef.current?.focus()}
                 composer={
                   <>
                     <RoomAsks roomId={roomId} onPrefill={prefillComposer} />

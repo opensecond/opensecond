@@ -98,7 +98,6 @@ describe("Devices, Activity, Scheduled & Connection Diagnostics views", () => {
         onStartHut: () => Promise.reject(new Error("unused")),
         onStopHut: () => Promise.reject(new Error("unused")),
         onMintLocalPairCode: () => Promise.reject(new Error("unused")),
-        onSaveSession: () => Promise.resolve(),
         onOpenExternal: vi.fn(),
         onSyncServerTheme: vi.fn(),
       },

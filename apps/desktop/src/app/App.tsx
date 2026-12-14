@@ -19,6 +19,7 @@ const LazyDesignSystemGallery = import.meta.env.DEV
   ? lazy(() => import("@/features/gallery/DesignSystemGallery.tsx").then((m) => ({ default: m.DesignSystemGallery })))
   : null;
 const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => ({ default: m.ConnectScreen })));
+const LazyOnboardingFlow = lazy(() => import("@/features/onboarding/OnboardingFlow.tsx").then((m) => ({ default: m.OnboardingFlow })));
 
 interface StartupParams {
   view: AppRoute;
@@ -468,7 +469,8 @@ function AppInner({ startup }: { startup: StartupParams }) {
     bridge.shell.openExternal(href).catch(() => undefined);
   };
 
-  const isStandaloneRoute = route.kind === "connect" || (route.kind === "gallery" && devToolsEnabled);
+  // Onboarding fills the window: no workspace (or its preview rooms) behind Day-0.
+  const isStandaloneRoute = route.kind === "connect" || route.kind === "onboarding" || (route.kind === "gallery" && devToolsEnabled);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--eh-bg)] text-[var(--eh-text)]">
@@ -504,6 +506,14 @@ function AppInner({ startup }: { startup: StartupParams }) {
           }
         >
           {route.kind === "gallery" && devToolsEnabled && LazyDesignSystemGallery && <LazyDesignSystemGallery />}
+          {route.kind === "onboarding" && (
+            <LazyOnboardingFlow
+              onStartHut={handleStartHut}
+              onMintLocalPairCode={handleMintCode}
+              onSaveSession={handleSaveSession}
+              onSyncServerTheme={applyServerThemePage}
+            />
+          )}
           {route.kind === "connect" && (
             <LazyConnectScreen
               initialServerUrl={hutStatus?.url ?? "http://127.0.0.1:18990"}

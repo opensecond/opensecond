@@ -154,7 +154,7 @@ export function ClaudeSubscriptionCard({
           next = {
             state: "not_installed",
             loggedIn: false,
-            detail: "Connect to your Home device first to probe Claude Code on that host.",
+            detail: "Connect to your OpenSecond server first to check Claude Code on that computer.",
           };
         }
 
@@ -415,7 +415,7 @@ export function ClaudeSubscriptionCard({
             )}
             {!isLocalHost && (
               <p className="pl-6 text-[11.5px] text-[var(--eh-text-faint)]">
-                Run this command on your remote Home device, complete OAuth login, then click Re-check.
+                Run this command on the computer running your OpenSecond server, complete OAuth login, then click Re-check.
               </p>
             )}
           </div>
@@ -467,7 +467,7 @@ export function ClaudeSubscriptionCard({
             <p className="pl-6 text-[12px] text-[var(--eh-text-muted)]">
               {isLocalHost
                 ? "Install Claude Code, sign in with your Claude account, and OpenSecond will detect it automatically."
-                : "Install and sign in to Claude Code on your remote Home device, then click Re-check."}
+                : "Install and sign in to Claude Code on the computer running your OpenSecond server, then click Re-check."}
             </p>
           </div>
           {renderCommandBox(installCommand, "install command", {

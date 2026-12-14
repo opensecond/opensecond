@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cloudAccountApi, isLoopbackServerUrl, linkLocalHutToAccount } from "@/api/account.ts";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import {
@@ -30,6 +30,13 @@ export interface AccountSignInPanelProps {
   onOpenSession?: (session: SessionTokens) => void | Promise<void>;
   onAuthChange?: (state: AccountAuthState) => void;
   onSkip?: () => void;
+  /**
+   * `stack`: a calm single column for onboarding — no card header or Provider toggle, uniform full-width sign-in
+   * buttons, and device-code sign-in in one quiet link row with `links`.
+   */
+  layout?: "card" | "stack";
+  /** Extra quiet links for the stack layout's link row (e.g. Pair with a code). */
+  links?: ReactNode;
 }
 
 // The Provider form's starting values, for an app built without account settings. A build that has them (or a
@@ -94,6 +101,10 @@ function GitHubMark() {
   );
 }
 
+/** A quiet text link for the stack layout's link row. */
+export const QUIET_LINK =
+  "inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-1.5 py-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]";
+
 /** Hosted cloud account OIDC sign-in (Apple, Google, GitHub, Email browser PKCE + RFC 8628 device grant), account switcher, delete account & directory manager. */
 export function AccountSignInPanel({
   variant = "settings",
@@ -102,6 +113,8 @@ export function AccountSignInPanel({
   onOpenSession,
   onAuthChange,
   onSkip,
+  layout = "card",
+  links,
 }: AccountSignInPanelProps) {
   const bridge = useMemo(() => getDesktopBridge(), []);
   const { scheme, applyServerThemePage } = useTheme();
@@ -261,6 +274,7 @@ export function AccountSignInPanel({
   const showSignInControls = !auth || auth.phase === "signed_out" || addingAnother;
   const canLinkLocal = Boolean(active && isLoopbackServerUrl(activeServerUrl) && getClient?.());
   const isOnboarding = variant === "onboarding";
+  const stacked = layout === "stack";
 
   if (variant === "devices") {
     return auth?.phase === "signed_in" && auth.machines?.length ? (
@@ -277,9 +291,9 @@ export function AccountSignInPanel({
     ) : null;
   }
 
-  return (
-    <Card data-testid="cloud-account-panel">
-      <CardBody className="flex flex-col gap-3.5 py-4">
+  const body = (
+    <>
+      {!stacked && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Icon name="cloud" className="h-4 w-4 text-[var(--eh-accent)]" aria-hidden="true" />
@@ -308,192 +322,219 @@ export function AccountSignInPanel({
             </Button>
           </div>
         </div>
+      )}
 
-        {configOpen && (
-          <div className="grid grid-cols-1 gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3 sm:grid-cols-2">
-            <Input
-              label="OIDC Issuer"
-              value={providerDraft.issuer}
-              onChange={(e) => setProviderDraft((p) => ({ ...p, issuer: e.target.value }))}
-              placeholder="https://clerk.opensecond.ai"
-            />
-            <Input
-              label="OAuth Client ID"
-              value={providerDraft.clientId}
-              onChange={(e) => setProviderDraft((p) => ({ ...p, clientId: e.target.value }))}
-              placeholder="opensecond-desktop"
-            />
-            <Input
-              label="Directory URL"
-              value={providerDraft.directoryUrl}
-              onChange={(e) => setProviderDraft((p) => ({ ...p, directoryUrl: e.target.value }))}
-              placeholder="https://relay.opensecond.ai"
-            />
-            <Input
-              label="Relay Domain"
-              value={providerDraft.relayDomain}
-              onChange={(e) => setProviderDraft((p) => ({ ...p, relayDomain: e.target.value }))}
-              placeholder="relay.opensecond.ai"
-            />
-          </div>
-        )}
+      {configOpen && (
+        <div className="grid grid-cols-1 gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3 sm:grid-cols-2">
+          <Input
+            label="OIDC Issuer"
+            value={providerDraft.issuer}
+            onChange={(e) => setProviderDraft((p) => ({ ...p, issuer: e.target.value }))}
+            placeholder="https://clerk.opensecond.ai"
+          />
+          <Input
+            label="OAuth Client ID"
+            value={providerDraft.clientId}
+            onChange={(e) => setProviderDraft((p) => ({ ...p, clientId: e.target.value }))}
+            placeholder="opensecond-desktop"
+          />
+          <Input
+            label="Directory URL"
+            value={providerDraft.directoryUrl}
+            onChange={(e) => setProviderDraft((p) => ({ ...p, directoryUrl: e.target.value }))}
+            placeholder="https://relay.opensecond.ai"
+          />
+          <Input
+            label="Relay Domain"
+            value={providerDraft.relayDomain}
+            onChange={(e) => setProviderDraft((p) => ({ ...p, relayDomain: e.target.value }))}
+            placeholder="relay.opensecond.ai"
+          />
+        </div>
+      )}
 
-        {auth?.error && (
-          <div
-            data-testid="cloud-account-error"
-            className="rounded-[var(--eh-radius-md)] bg-[var(--eh-danger-soft)] px-3 py-2 text-caption text-[var(--eh-danger-text)]"
-          >
-            {auth.error}
-          </div>
-        )}
+      {auth?.error && (
+        <div
+          data-testid="cloud-account-error"
+          className="rounded-[var(--eh-radius-md)] bg-[var(--eh-danger-soft)] px-3 py-2 text-caption text-[var(--eh-danger-text)]"
+        >
+          {auth.error}
+        </div>
+      )}
 
-        {/* Active Sign-In Flow */}
-        {auth?.phase === "signing_in" && auth.signIn && (
-          <div
-            data-testid="cloud-account-signing-in"
-            className="flex flex-col gap-3 rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-3.5"
-          >
-            {auth.signIn.kind === "starting" && (
-              <div className="text-caption text-[var(--eh-text-muted)]">Asking your account provider for a sign-in session…</div>
-            )}
+      {/* Active Sign-In Flow */}
+      {auth?.phase === "signing_in" && auth.signIn && (
+        <div
+          data-testid="cloud-account-signing-in"
+          className="flex flex-col gap-3 rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-3.5"
+        >
+          {auth.signIn.kind === "starting" && (
+            <div className="text-caption text-[var(--eh-text-muted)]">Asking your account provider for a sign-in session…</div>
+          )}
 
-            {auth.signIn.kind === "device_code" && (
-              <div className="flex flex-col gap-2.5">
-                <div className="text-caption text-[var(--eh-text-muted)]">
-                  Open the sign-in page in your browser and confirm this one-time code:
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <code
-                    data-testid="cloud-account-user-code"
-                    className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)] px-3 py-1.5 font-mono text-section-title font-semibold tracking-wider text-[var(--eh-text)]"
-                  >
-                    {auth.signIn.userCode}
-                  </code>
-                  {auth.signIn.userCode && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      iconLeft={
-                        copiedCode ? (
-                          <Icon name="check" className="h-3.5 w-3.5 text-[var(--eh-success)]" />
-                        ) : (
-                          <Icon name="copy" className="h-3.5 w-3.5" />
-                        )
-                      }
-                      onClick={() => copyDeviceCode(auth.signIn?.userCode ?? "")}
-                    >
-                      {copiedCode ? "Copied" : "Copy code"}
-                    </Button>
-                  )}
-                  {auth.signIn.pageUrl && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      iconLeft={<Icon name="external-link" className="h-3.5 w-3.5" />}
-                      onClick={() => {
-                        bridge.shell.openExternal(auth.signIn?.pageUrl ?? "").catch(() => undefined);
-                      }}
-                    >
-                      Open sign-in page
-                    </Button>
-                  )}
-                </div>
+          {auth.signIn.kind === "device_code" && (
+            <div className="flex flex-col gap-2.5">
+              <div className="text-caption text-[var(--eh-text-muted)]">
+                Open the sign-in page in your browser and confirm this one-time code:
               </div>
-            )}
-
-            {auth.signIn.kind === "pkce_window" && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-caption text-[var(--eh-text-muted)]">
-                  {auth.signIn.provider
-                    ? `Finish signing in with ${PROVIDER_LABELS[auth.signIn.provider]} inside the browser window that opened.`
-                    : "Finish signing in inside the browser window that opened."}
-                </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <code
+                  data-testid="cloud-account-user-code"
+                  className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)] px-3 py-1.5 font-mono text-section-title font-semibold tracking-wider text-[var(--eh-text)]"
+                >
+                  {auth.signIn.userCode}
+                </code>
+                {auth.signIn.userCode && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconLeft={
+                      copiedCode ? (
+                        <Icon name="check" className="h-3.5 w-3.5 text-[var(--eh-success)]" />
+                      ) : (
+                        <Icon name="copy" className="h-3.5 w-3.5" />
+                      )
+                    }
+                    onClick={() => copyDeviceCode(auth.signIn?.userCode ?? "")}
+                  >
+                    {copiedCode ? "Copied" : "Copy code"}
+                  </Button>
+                )}
                 {auth.signIn.pageUrl && (
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="primary"
                     iconLeft={<Icon name="external-link" className="h-3.5 w-3.5" />}
                     onClick={() => {
                       bridge.shell.openExternal(auth.signIn?.pageUrl ?? "").catch(() => undefined);
                     }}
                   >
-                    Reopen browser
+                    Open sign-in page
                   </Button>
                 )}
               </div>
-            )}
-
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  cloudAccountApi.cancelSignIn().catch(() => undefined);
-                }}
-              >
-                Cancel sign-in
-              </Button>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Signed Out or Adding Another Account */}
-        {showSignInControls && auth?.phase !== "signing_in" && (
-          <div className="flex flex-col gap-2.5">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <Button
-                size="md"
-                variant="secondary"
-                data-testid="cloud-signin-apple"
-                iconLeft={<AppleMark />}
-                className={cn(
-                  "justify-center font-medium",
-                  scheme === "dark"
+          {auth.signIn.kind === "pkce_window" && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-caption text-[var(--eh-text-muted)]">
+                {auth.signIn.provider
+                  ? `Finish signing in with ${PROVIDER_LABELS[auth.signIn.provider]} inside the browser window that opened.`
+                  : "Finish signing in inside the browser window that opened."}
+              </span>
+              {auth.signIn.pageUrl && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  iconLeft={<Icon name="external-link" className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    bridge.shell.openExternal(auth.signIn?.pageUrl ?? "").catch(() => undefined);
+                  }}
+                >
+                  Reopen browser
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                cloudAccountApi.cancelSignIn().catch(() => undefined);
+              }}
+            >
+              Cancel sign-in
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Signed Out or Adding Another Account */}
+      {showSignInControls && auth?.phase !== "signing_in" && (
+        <div className="flex flex-col gap-2.5">
+          <div data-testid="cloud-signin-buttons" className={stacked ? "flex flex-col gap-2" : "grid grid-cols-1 gap-2 sm:grid-cols-2"}>
+            <Button
+              size="md"
+              variant="secondary"
+              data-testid="cloud-signin-apple"
+              iconLeft={<AppleMark />}
+              className={cn(
+                "justify-center font-medium",
+                stacked
+                  ? "w-full"
+                  : scheme === "dark"
                     ? "border-white bg-white text-black hover:bg-neutral-100"
                     : "border-black bg-black text-white hover:bg-neutral-800",
-                )}
-                onClick={() => {
-                  startPkceSignIn("apple").catch(() => undefined);
-                }}
-              >
-                Continue with Apple
-              </Button>
-              <Button
-                size="md"
-                variant="secondary"
-                data-testid="cloud-signin-google"
-                iconLeft={<GoogleMark />}
-                onClick={() => {
-                  startPkceSignIn("google").catch(() => undefined);
-                }}
-              >
-                Continue with Google
-              </Button>
-              <Button
-                size="md"
-                variant="secondary"
-                data-testid="cloud-signin-github"
-                iconLeft={<GitHubMark />}
-                onClick={() => {
-                  startPkceSignIn("github").catch(() => undefined);
-                }}
-              >
-                Continue with GitHub
-              </Button>
-              <Button
-                size="md"
-                variant="primary"
-                data-testid="cloud-signin-email"
-                iconLeft={<Icon name="mail" className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  startPkceSignIn("email").catch(() => undefined);
-                }}
-              >
-                Continue with Email
-              </Button>
-            </div>
+              )}
+              onClick={() => {
+                startPkceSignIn("apple").catch(() => undefined);
+              }}
+            >
+              Continue with Apple
+            </Button>
+            <Button
+              size="md"
+              variant="secondary"
+              data-testid="cloud-signin-google"
+              className={stacked ? "w-full justify-center" : undefined}
+              iconLeft={<GoogleMark />}
+              onClick={() => {
+                startPkceSignIn("google").catch(() => undefined);
+              }}
+            >
+              Continue with Google
+            </Button>
+            <Button
+              size="md"
+              variant="secondary"
+              data-testid="cloud-signin-github"
+              className={stacked ? "w-full justify-center" : undefined}
+              iconLeft={<GitHubMark />}
+              onClick={() => {
+                startPkceSignIn("github").catch(() => undefined);
+              }}
+            >
+              Continue with GitHub
+            </Button>
+            <Button
+              size="md"
+              variant={stacked ? "secondary" : "primary"}
+              data-testid="cloud-signin-email"
+              className={stacked ? "w-full justify-center" : undefined}
+              iconLeft={<Icon name="mail" className="h-3.5 w-3.5" />}
+              onClick={() => {
+                startPkceSignIn("email").catch(() => undefined);
+              }}
+            >
+              Continue with Email
+            </Button>
+          </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div
+            data-testid="cloud-signin-links"
+            className={cn("flex flex-wrap items-center gap-2 pt-0.5", stacked ? "justify-center" : "justify-between")}
+          >
+            {stacked && links}
+            {stacked && links !== undefined && (
+              <span aria-hidden="true" className="text-caption text-[var(--eh-text-faint)]">
+                ·
+              </span>
+            )}
+            {stacked ? (
+              <button
+                type="button"
+                data-testid="cloud-signin-device"
+                className={QUIET_LINK}
+                onClick={() => {
+                  startDeviceSignIn().catch(() => undefined);
+                }}
+              >
+                Sign in with device code
+              </button>
+            ) : (
               <Button
                 size="sm"
                 variant="ghost"
@@ -505,135 +546,138 @@ export function AccountSignInPanel({
               >
                 Sign in with Device Code
               </Button>
-              {addingAnother && (
-                <Button size="sm" variant="ghost" onClick={() => setAddingAnother(false)}>
-                  Done
-                </Button>
-              )}
-            </div>
+            )}
+            {addingAnother && (
+              <Button size="sm" variant="ghost" onClick={() => setAddingAnother(false)}>
+                Done
+              </Button>
+            )}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Prominent Onboarding Skip Option */}
-        {isOnboarding && onSkip && auth?.phase !== "signed_in" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
-            <span className="text-caption text-[var(--eh-text-muted)]">Skip to set up this computer on its own, with no account.</span>
-            <Button size="md" variant="secondary" data-testid="onboarding-skip-account" onClick={onSkip}>
-              Skip for now
-            </Button>
-          </div>
-        )}
+      {/* Prominent Onboarding Skip Option */}
+      {isOnboarding && onSkip && auth?.phase !== "signed_in" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
+          <span className="text-caption text-[var(--eh-text-muted)]">Skip to set up this computer on its own, with no account.</span>
+          <Button size="md" variant="secondary" data-testid="onboarding-skip-account" onClick={onSkip}>
+            Skip for now
+          </Button>
+        </div>
+      )}
 
-        {/* Signed In: Multi-Account Switcher, the account's computers & Delete Account */}
-        {active && auth?.phase === "signed_in" && (
-          <div className="flex flex-col gap-3">
-            {active.unkeptReason && (
-              <div className="text-caption text-[var(--eh-text-muted)]">Signed in until the app quits: {active.unkeptReason}</div>
+      {/* Signed In: Multi-Account Switcher, the account's computers & Delete Account */}
+      {active && auth?.phase === "signed_in" && (
+        <div className="flex flex-col gap-3">
+          {active.unkeptReason && (
+            <div className="text-caption text-[var(--eh-text-muted)]">Signed in until the app quits: {active.unkeptReason}</div>
+          )}
+
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            {auth.accounts.length > 1 ? (
+              <div className="min-w-[220px] flex-1">
+                <Select
+                  label="Active cloud account"
+                  value={active.key}
+                  onChange={(nextKey) => {
+                    cloudAccountApi.switchAccount(nextKey).catch(() => undefined);
+                  }}
+                  options={auth.accounts.map((acc) => ({
+                    value: acc.key,
+                    label: acc.email ?? acc.name ?? acc.accountId,
+                    description: acc.relayDomain,
+                  }))}
+                />
+              </div>
+            ) : (
+              <div className="text-caption text-[var(--eh-text-muted)]">
+                Signed in as <span className="font-medium text-[var(--eh-text)]">{active.email ?? active.accountId}</span> ·{" "}
+                <span className="font-mono">{active.relayDomain}</span>
+              </div>
             )}
 
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              {auth.accounts.length > 1 ? (
-                <div className="min-w-[220px] flex-1">
-                  <Select
-                    label="Active cloud account"
-                    value={active.key}
-                    onChange={(nextKey) => {
-                      cloudAccountApi.switchAccount(nextKey).catch(() => undefined);
-                    }}
-                    options={auth.accounts.map((acc) => ({
-                      value: acc.key,
-                      label: acc.email ?? acc.name ?? acc.accountId,
-                      description: acc.relayDomain,
-                    }))}
-                  />
-                </div>
-              ) : (
-                <div className="text-caption text-[var(--eh-text-muted)]">
-                  Signed in as <span className="font-medium text-[var(--eh-text)]">{active.email ?? active.accountId}</span> ·{" "}
-                  <span className="font-mono">{active.relayDomain}</span>
-                </div>
-              )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />}
+                onClick={() => setAddingAnother((v) => !v)}
+              >
+                Add account
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                iconLeft={<Icon name="refresh" className="h-3.5 w-3.5" />}
+                loading={auth.fetchingMachines}
+                onClick={() => {
+                  cloudAccountApi.listMachines().catch(() => undefined);
+                }}
+              >
+                Refresh
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                iconLeft={<Icon name="log-out" className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  cloudAccountApi.signOut(active.key).catch(() => undefined);
+                }}
+              >
+                Sign out
+              </Button>
+            </div>
+          </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+          {/* Directory Machines List */}
+          <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-caption font-semibold uppercase tracking-wider text-[var(--eh-text-faint)]">
+                Your computers ({auth.machines?.length ?? 0})
+              </span>
+              {variant === "settings" && (
                 <Button
                   size="sm"
-                  variant="ghost"
-                  iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />}
-                  onClick={() => setAddingAnother((v) => !v)}
-                >
-                  Add account
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconLeft={<Icon name="refresh" className="h-3.5 w-3.5" />}
-                  loading={auth.fetchingMachines}
+                  variant="secondary"
+                  disabled={!canLinkLocal || linking}
+                  loading={linking}
                   onClick={() => {
-                    cloudAccountApi.listMachines().catch(() => undefined);
+                    handleLinkLocalHut().catch(() => undefined);
                   }}
                 >
-                  Refresh
+                  Add this computer
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconLeft={<Icon name="log-out" className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    cloudAccountApi.signOut(active.key).catch(() => undefined);
-                  }}
-                >
-                  Sign out
-                </Button>
-              </div>
+              )}
             </div>
 
-            {/* Directory Machines List */}
-            <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-caption font-semibold uppercase tracking-wider text-[var(--eh-text-faint)]">
-                  Your computers ({auth.machines?.length ?? 0})
-                </span>
-                {variant === "settings" && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={!canLinkLocal || linking}
-                    loading={linking}
-                    onClick={() => {
-                      handleLinkLocalHut().catch(() => undefined);
-                    }}
-                  >
-                    Add this computer
-                  </Button>
-                )}
-              </div>
-
-              {auth.machines === null ? (
-                <div className="text-caption text-[var(--eh-text-muted)]">Fetching your computers…</div>
-              ) : auth.machines.length === 0 ? (
-                <div className="text-caption text-[var(--eh-text-muted)]">No computers in your account yet.</div>
-              ) : (
-                <ComputerList
-                  machines={auth.machines}
-                  {...(canOpenHomes ? { onOpen: homeOpener.open, openingId: homeOpener.openingId } : {})}
-                  onUnlink={(machine) => {
-                    cloudAccountApi.unlinkMachine(machine.id).catch((err) => {
-                      pushToast({
-                        title: "Could not unlink this computer",
-                        description: err instanceof Error ? err.message : "Error",
-                        tone: "danger",
-                      });
+            {auth.machines === null ? (
+              <div className="text-caption text-[var(--eh-text-muted)]">Fetching your computers…</div>
+            ) : auth.machines.length === 0 ? (
+              <div className="text-caption text-[var(--eh-text-muted)]">No computers in your account yet.</div>
+            ) : (
+              <ComputerList
+                machines={auth.machines}
+                {...(variant === "connect" ? { homeLabel: "Server" } : {})}
+                {...(canOpenHomes ? { onOpen: homeOpener.open, openingId: homeOpener.openingId } : {})}
+                onUnlink={(machine) => {
+                  cloudAccountApi.unlinkMachine(machine.id).catch((err) => {
+                    pushToast({
+                      title: "Could not unlink this computer",
+                      description: err instanceof Error ? err.message : "Error",
+                      tone: "danger",
                     });
-                  }}
-                />
-              )}
+                  });
+                }}
+              />
+            )}
 
-              {variant === "settings" && !canLinkLocal && (
-                <div className="text-caption text-[var(--eh-text-faint)]">Needs this computer's own server running.</div>
-              )}
-            </div>
+            {variant === "settings" && !canLinkLocal && (
+              <div className="text-caption text-[var(--eh-text-faint)]">Needs this computer's own server running.</div>
+            )}
+          </div>
 
-            {/* Danger Zone: Self-Service Account Deletion */}
+          {/* Danger Zone: Self-Service Account Deletion (Settings territory, not onboarding's stack) */}
+          {!stacked && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
               <div className="text-caption text-[var(--eh-text-muted)]">
                 Permanently remove your OpenSecond cloud account and clear its local encrypted tokens.
@@ -648,10 +692,14 @@ export function AccountSignInPanel({
                 Delete account
               </Button>
             </div>
-          </div>
-        )}
-      </CardBody>
+          )}
+        </div>
+      )}
+    </>
+  );
 
+  const dialogs = (
+    <>
       {homeOpener.dialog}
 
       <Dialog
@@ -701,6 +749,21 @@ export function AccountSignInPanel({
           </p>
         </div>
       </Dialog>
+    </>
+  );
+
+  if (stacked) {
+    return (
+      <div data-testid="cloud-account-panel" data-layout="stack" className="flex w-full flex-col gap-3">
+        {body}
+        {dialogs}
+      </div>
+    );
+  }
+  return (
+    <Card data-testid="cloud-account-panel">
+      <CardBody className="flex flex-col gap-3.5 py-4">{body}</CardBody>
+      {dialogs}
     </Card>
   );
 }

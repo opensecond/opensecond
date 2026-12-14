@@ -383,8 +383,9 @@ describe("CredentialStore and external URL security", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("auto-starts the bundled local server silently on Day-0 or loopback-paired machines only", () => {
-    expect(shouldAutoStartLocalServer({ hasBinary: true, savedServerUrls: [], env: {} })).toBe(true);
+  it("auto-starts the bundled local server silently on loopback-paired machines only, never on Day-0", () => {
+    // First launch: nothing starts until onboarding's "Start on this computer".
+    expect(shouldAutoStartLocalServer({ hasBinary: true, savedServerUrls: [], env: {} })).toBe(false);
     expect(shouldAutoStartLocalServer({ hasBinary: true, savedServerUrls: ["http://127.0.0.1:18990"], env: {} })).toBe(true);
     expect(shouldAutoStartLocalServer({ hasBinary: true, savedServerUrls: ["https://remote.example.com"], env: {} })).toBe(false);
     expect(

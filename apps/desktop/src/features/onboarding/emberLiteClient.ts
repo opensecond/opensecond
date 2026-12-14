@@ -115,15 +115,15 @@ export function resolveEmberLiteUrls(configuredUrl?: string | null): EmberLiteUr
   try {
     parsed = new URL(candidate);
   } catch {
-    throw new EmberLiteError("Invalid Ember Lite URL.", { status: 0, code: "invalid_url" });
+    throw new EmberLiteError("Invalid OpenSecond Lite URL.", { status: 0, code: "invalid_url" });
   }
   if (parsed.username || parsed.password) {
-    throw new EmberLiteError("Ember Lite URL must not contain embedded credentials.", { status: 0, code: "invalid_url" });
+    throw new EmberLiteError("OpenSecond Lite URL must not contain embedded credentials.", { status: 0, code: "invalid_url" });
   }
   const isHttps = parsed.protocol === "https:";
   const isLoopback = parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
   if (!isHttps && !isLoopback) {
-    throw new EmberLiteError("Ember Lite URL must use HTTPS (or loopback HTTP for local testing).", {
+    throw new EmberLiteError("OpenSecond Lite URL must use HTTPS (or loopback HTTP for local testing).", {
       status: 0,
       code: "insecure_url",
     });
@@ -191,7 +191,8 @@ export function summarizeEmberLiteQuota(quota: EmberLiteQuota): EmberLiteQuotaSu
   if (quota.exhausted) {
     return {
       tone: "danger",
-      headline: quota.limit > 0 ? `Free Ember Lite quota reached (${quota.used}/${quota.limit} used)` : "Free Ember Lite quota reached",
+      headline:
+        quota.limit > 0 ? `Free OpenSecond Lite quota reached (${quota.used}/${quota.limit} used)` : "Free OpenSecond Lite quota reached",
       nudge: "Connect Claude, OpenAI, Gemini, or Ollama to continue without interruption.",
     };
   }
@@ -199,13 +200,15 @@ export function summarizeEmberLiteQuota(quota: EmberLiteQuota): EmberLiteQuotaSu
     return {
       tone: "warn",
       headline:
-        quota.limit > 0 ? `${quota.remaining} of ${quota.limit} free Ember Lite messages remaining` : "Nearing your free Ember Lite limit",
+        quota.limit > 0
+          ? `${quota.remaining} of ${quota.limit} free OpenSecond Lite messages remaining`
+          : "Nearing your free OpenSecond Lite limit",
       nudge: "Getting close to your free allowance — connect Claude, OpenAI, Gemini, or Ollama anytime.",
     };
   }
   return {
     tone: "neutral",
-    headline: quota.limit > 0 ? `${quota.remaining} of ${quota.limit} free Ember Lite messages remaining` : "Ember Lite ready",
+    headline: quota.limit > 0 ? `${quota.remaining} of ${quota.limit} free OpenSecond Lite messages remaining` : "OpenSecond Lite ready",
     nudge: null,
   };
 }
@@ -297,7 +300,7 @@ export class EmberLiteClient {
   private async requireBearerToken(): Promise<string> {
     const token = (await this.getToken())?.trim();
     if (!token) {
-      throw new EmberLiteError("Sign in to your OpenSecond account to use Ember Lite.", {
+      throw new EmberLiteError("Sign in to your OpenSecond account to use OpenSecond Lite.", {
         status: 401,
         code: "missing_token",
         isAuthError: true,
@@ -322,8 +325,8 @@ export class EmberLiteClient {
         (isAuthError
           ? "Your OpenSecond session expired. Sign in again to continue."
           : isQuotaExhausted
-            ? "Free Ember Lite quota reached. Connect Claude, OpenAI, Gemini, or Ollama to continue."
-            : `Ember Lite request failed (${res.status}).`),
+            ? "Free OpenSecond Lite quota reached. Connect Claude, OpenAI, Gemini, or Ollama to continue."
+            : `OpenSecond Lite request failed (${res.status}).`),
       {
         status: res.status,
         code,
@@ -437,7 +440,7 @@ export class EmberLiteClient {
         throw await this.buildHttpError(res);
       }
       if (!res.body) {
-        throw new EmberLiteError("Ember Lite stream response contained no body.", { status: 502, code: "empty_stream" });
+        throw new EmberLiteError("OpenSecond Lite stream response contained no body.", { status: 502, code: "empty_stream" });
       }
 
       const reader = res.body.getReader();
