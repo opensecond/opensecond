@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ModelOptionSpec, PickerPage } from "@/api";
+import type { ModelOptionSpec, PickerInstance, PickerPage } from "@/api";
 import {
   applyChange,
+  defaultChoices,
+  defaultLine,
   applyModelOrder,
   chipText,
   deviceModels,
@@ -303,5 +305,40 @@ describe("synced favourites, model ordering, and hidden models", () => {
       ["model-small", true],
     ]);
     expect(deviceModels(withHidden, "Home (PC)").map((m) => m.id)).toEqual(["model-large", "agent-pro", "agent-lite"]);
+  });
+});
+
+describe("your ember's model", () => {
+  const at = (id: string, device: string, label: string, models: [string, string][], available = true): PickerInstance => ({
+    id,
+    driver: id === "acp" ? "acp" : "claude",
+    device,
+    label,
+    initials: "XX",
+    auth: "authenticated",
+    available,
+    models: models.map(([mid, name]) => ({ id: mid, name, shortName: name, isDefault: false })),
+    modes: [],
+  });
+  const page: PickerPage = {
+    instances: [
+      at("personal", "server", "personal", [["claude-opus-5-5", "Claude Opus 5.5"]]),
+      at("personal", "runner", "personal", [["claude-opus-5-5", "Claude Opus 5.5"]]),
+      at("dev1", "runner", "dev1", [["claude-opus-5-5", "Claude Opus 5.5"]], false),
+      at("acp", "runner", "agy", [["gemini-pro-orchestrator-neon", "Gemini Neon"]]),
+    ],
+    favorites: [],
+    ceiling: "full",
+  };
+
+  it("lists each available account's models once", () => {
+    expect(defaultChoices(page).map((c) => c.label)).toEqual(["Claude Opus 5.5 · personal", "Gemini Neon · agy"]);
+    expect(defaultChoices(undefined)).toEqual([]);
+  });
+
+  it("says the default by name, by id when it isn't listed, or the server's own", () => {
+    expect(defaultLine(page, { instanceId: "acp", model: "gemini-pro-orchestrator-neon" })).toBe("Gemini Neon · agy");
+    expect(defaultLine(page, { instanceId: "gone", model: "claude-haiku-5-5" })).toBe("claude-haiku-5-5");
+    expect(defaultLine(page, null)).toBe("The server's first model");
   });
 });

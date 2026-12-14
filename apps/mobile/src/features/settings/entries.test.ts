@@ -122,7 +122,8 @@ describe("search", () => {
   it("finds a setting by its other names", () => {
     for (const [query, id] of [
       ["MCP", "tools"],
-      ["model", "thinks-with"],
+      ["model", "ember-model"],
+      ["neon", "ember-model"],
       ["failover", "pools"],
       ["pool", "pools"],
       ["gemini", "providers"],

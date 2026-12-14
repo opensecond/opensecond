@@ -65,6 +65,8 @@ export type RootStackParamList = {
   SettingsGroup: { group: SettingsGroupId; focus?: SettingsFocus };
   /** What your ember thinks with: the model provider, its key and model, checked with the provider before it's saved. */
   Credentials: undefined;
+  /** Your ember's model: the one every room answers with unless it has its own (a room's own: the strip under its name). */
+  EmberModel: undefined;
   Agents: undefined;
   AgentDetail: { id: string; name?: string };
   /** Every agent runtime on every device (Claude logins, the ACP agent, API keys): badge, health and switch. */

@@ -121,6 +121,13 @@ function OpensRows({ now }: { now: Now }) {
           onPress={() => navigate("Credentials")}
         />
         <ListRow
+          key="model"
+          icon="sparkles-outline"
+          title="Your ember's model"
+          subtitle={now.model ?? "Claude or Gemini, for every room; a room can have its own"}
+          onPress={() => navigate("EmberModel")}
+        />
+        <ListRow
           key="providers"
           icon="layers-outline"
           title="Providers & Failover pools"
@@ -160,7 +167,7 @@ function OpensRows({ now }: { now: Now }) {
 /** Opens one of the screens a group's rows lead to. */
 function useNavigate() {
   const navigation = useNavigation();
-  return (screen: "Credentials" | "Providers" | "FailoverHistory" | "AboutYou" | "Agents" | "Machines" | "Notifications") =>
+  return (screen: "Credentials" | "EmberModel" | "Providers" | "FailoverHistory" | "AboutYou" | "Agents" | "Machines" | "Notifications") =>
     navigation.navigate(screen);
 }
 
