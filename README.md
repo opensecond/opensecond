@@ -1,8 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/opensecond-lockup-on-dark.svg">
-    <img src="assets/brand/opensecond-lockup-on-light.svg" alt="OpenSecond" width="360">
-  </picture>
+  <img src="assets/brand/opensecond-lockup-on-light.svg#gh-light-mode-only" alt="OpenSecond" width="360">
+  <img src="assets/brand/opensecond-lockup-on-dark.svg#gh-dark-mode-only" alt="OpenSecond" width="360">
 </p>
 
 # OpenSecond
