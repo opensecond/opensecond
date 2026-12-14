@@ -288,7 +288,7 @@ impl TaskService {
     ///
     /// [`TaskError::Refused`] when there is no such task.
     pub async fn alert_room(&self, id: TaskId) -> Result<RoomId, TaskError> {
-        if let Some(thread) = self.rooms.of_task(id).await? {
+        if let Some(thread) = self.rooms.live_thread_of(id).await? {
             return Ok(thread.id);
         }
         if let Some(made_in) = self.tasks.room_of(id).await? {
@@ -532,6 +532,63 @@ impl TaskService {
         )
         .await;
         Ok(to_assistant())
+    }
+
+    /// The person wrote `text` in task `id`'s own Scope, which its room's turn pipeline
+    /// answers (ADR 0045): the task's history notes it, and an ask it was waiting on is
+    /// answered (it carries on: working for the assistant's, to do for the person's).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Refused`] when there is no such task.
+    pub async fn said_in_scope(&self, id: TaskId, text: &str) -> Result<(), TaskError> {
+        let task = self.task(id).await?;
+        let text = text.trim();
+        let line = if text.is_empty() {
+            "(see the attached)"
+        } else {
+            text
+        };
+        self.note(id, Who::Person, line, false).await?;
+        if self.reply_taken(id, text).await || task.status != Status::Waiting {
+            return Ok(());
+        }
+        let status = if task.owner == Owner::Assistant {
+            Status::Working
+        } else {
+            Status::Todo
+        };
+        self.update(
+            id,
+            TaskChange {
+                status: Some(status),
+                action: Some(None),
+                ..TaskChange::default()
+            },
+            Who::Person,
+            None,
+        )
+        .await?;
+        self.emit_plugin_task_event(
+            id,
+            opensecond_plugin_sdk::TaskLifecycleKind::Answered,
+            None,
+            Some(line.to_owned()),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// The bounded Scope of task `id`, made now if it has none.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError::Refused`] when there is no such task.
+    pub async fn scope_of(&self, id: TaskId) -> Result<RoomId, TaskError> {
+        self.tasks
+            .ensure_thread(id, self.now())
+            .await?
+            .ok_or_else(|| TaskError::refused("no such task"))
     }
 
     /// Queues a browser wake message (`text`) onto `id` and resumes its worker when idle.

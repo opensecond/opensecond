@@ -39,6 +39,7 @@ pub(crate) struct Model {
     pub(crate) created_at: i64,
     /// When it last changed.
     pub(crate) updated_at: i64,
+    pub(crate) session_scope: String,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

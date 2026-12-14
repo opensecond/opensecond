@@ -87,6 +87,7 @@ mod runner_links;
 mod runner_pairing;
 mod runner_plans;
 mod runners;
+mod scopes;
 mod session_tasks;
 mod voice_routes;
 mod worker_sessions;

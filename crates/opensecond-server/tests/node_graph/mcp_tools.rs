@@ -1,7 +1,7 @@
 use opensecond_api::paths;
 use opensecond_core::RoomId;
 use opensecond_core::task::{Owner, TaskId, Who};
-use opensecond_db::NewTask;
+use opensecond_db::{Database, NewTask};
 use serde_json::{Value, json};
 
 use crate::common::{Call, text};
@@ -244,14 +244,15 @@ async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main
     .await;
     assert_ne!(ok_link.is_error, Some(true), "{}", text(&ok_link));
 
-    // Legacy task WITHOUT a thread room: card_set/link_set/link_drop must fail cleanly without touching Main.
-    let legacy = app
+    // A task made without a branch still owns its Scope (ADR 0045): its worker's card goes
+    // there, never to Main.
+    let plain = app
         .state
         .tasks()
         .create(
             NewTask {
-                title: "Legacy no-thread task".to_owned(),
-                body: Some("Legacy body".to_owned()),
+                title: "Plain task".to_owned(),
+                body: Some("Plain body".to_owned()),
                 owner: Some(Owner::Assistant),
                 ..NewTask::default()
             },
@@ -259,27 +260,34 @@ async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main
         )
         .await
         .unwrap();
-    app.state.workers().start(legacy.id, None).await.unwrap();
-    crate::fake_cli::until(|| app.state.workers().is_running(legacy.id)).await;
-
-    for (tool, args) in [
-        ("card_set", json!({ "summary": "Should never hit Main" })),
-        (
-            "link_set",
-            json!({ "to": peer.id.get().to_string(), "kind": "relates_to" }),
-        ),
-        (
-            "link_drop",
-            json!({ "to": peer.id.get().to_string(), "kind": "relates_to" }),
-        ),
-    ] {
-        let refused = worker_tool(&app, legacy.id, tool, args).await;
-        assert_eq!(
-            refused.is_error,
-            Some(true),
-            "{tool} must refuse legacy task"
-        );
-    }
+    app.state.workers().start(plain.id, None).await.unwrap();
+    crate::fake_cli::until(|| app.state.workers().is_running(plain.id)).await;
+    let written = worker_tool(
+        &app,
+        plain.id,
+        "card_set",
+        json!({ "summary": "Its own Scope's card" }),
+    )
+    .await;
+    assert_ne!(written.is_error, Some(true), "{}", text(&written));
+    let plain_scope = Database::connect(&app.url)
+        .await
+        .unwrap()
+        .rooms()
+        .of_task(plain.id)
+        .await
+        .unwrap()
+        .expect("every task owns a Scope");
+    assert_eq!(
+        app.state
+            .nodes()
+            .card(plain_scope.id)
+            .await
+            .unwrap()
+            .card
+            .map(|c| c.summary),
+        Some("Its own Scope's card".to_owned())
+    );
     assert!(
         app.state
             .nodes()
@@ -305,7 +313,7 @@ async fn worker_mcp_exposes_node_tools_and_blocks_legacy_task_from_mutating_main
         )
         .await;
     app.state.tasks().stop_worker(threaded_task).await.unwrap();
-    app.state.tasks().stop_worker(legacy.id).await.unwrap();
+    app.state.tasks().stop_worker(plain.id).await.unwrap();
     until_ended(&app, threaded_task).await;
-    until_ended(&app, legacy.id).await;
+    until_ended(&app, plain.id).await;
 }

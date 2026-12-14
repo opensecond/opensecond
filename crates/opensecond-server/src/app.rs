@@ -145,6 +145,8 @@ struct Inner {
     task_threads: TaskThreadService,
     proposals: crate::services::proposals::ProposalService,
     nodes: NodeService,
+    /// Multi-agent turns between the Agents of a Scope (ADR 0045).
+    agent_turns: crate::services::agent_turns::AgentTurns,
     threads: ThreadService,
     live: LiveHub,
     presence: Presence,
@@ -973,6 +975,11 @@ impl AppState {
         talk.use_transfer(transfer.clone());
         talk.use_hooks(plugins.hooks().clone());
         talk.use_browser(browser.clone());
+        let agent_turns = crate::services::agent_turns::AgentTurns::new(db, Arc::clone(&clock));
+        if let Some(feed) = builtin_ai.local_feed() {
+            agent_turns.use_perceive(feed);
+        }
+        talk.use_agent_turns(agent_turns.clone());
         rooms.use_targets(room_targets.clone());
         wake.use_targets(room_targets.clone());
         wake.use_hooks(plugins.hooks().clone());
@@ -1079,6 +1086,7 @@ impl AppState {
                 workers: workers.clone(),
                 browser: browser.clone(),
                 agents: agents.clone(),
+                scopes: crate::services::scopes::ScopeService::new(db, Arc::clone(&clock)),
                 approvals: approvals.clone(),
                 task_threads: task_threads.clone(),
                 nodes: node_service.clone(),
@@ -1240,6 +1248,7 @@ impl AppState {
                 task_threads,
                 proposals,
                 nodes: node_service,
+                agent_turns,
                 threads,
                 live,
                 presence,
@@ -1822,6 +1831,22 @@ impl AppState {
     #[must_use]
     pub fn nodes(&self) -> &NodeService {
         &self.inner.nodes
+    }
+
+    /// Multi-agent turns between the Agents of a Scope, and the Scopes' rosters (ADR 0045).
+    #[must_use]
+    pub fn agent_turns(&self) -> &crate::services::agent_turns::AgentTurns {
+        &self.inner.agent_turns
+    }
+
+    /// What the Scope routes do: Channels, rosters, stars and external connections.
+    #[must_use]
+    pub fn scope_routes(&self) -> crate::services::scopes::ScopeRoutes {
+        crate::services::scopes::ScopeRoutes::new(
+            self.inner.agent_turns.clone(),
+            self.rooms().store().clone(),
+            Arc::clone(&self.inner.clock),
+        )
     }
 
     /// The MCP servers and skills switches.

@@ -52,6 +52,13 @@ pub struct State {
     pub room: RoomId,
     /// Every room's line for the switcher: Main first, then by last activity.
     pub rooms: Vec<RoomRow>,
+    /// The Scopes the person starred, in the order they starred them (ADR 0045).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<Vec<RoomId>>,
+    /// Every standing external connection: people from outside a Space let into one of its
+    /// Scopes (ADR 0045).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_connections: Option<Vec<crate::scopes::ExternalConnection>>,
     /// The assistant is on (not paused).
     pub on: bool,
     /// It is working in this room now.

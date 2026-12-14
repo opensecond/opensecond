@@ -117,6 +117,25 @@ pub const ROOM_TARGET: &str = "/api/rooms/{id}/target";
 /// the room. A signed-in device only.
 pub const ROOM_PICKER: &str = "/api/rooms/{id}/picker";
 
+/// `POST`: a new Channel, `#` public or `🔒` private, with its Agents ([`crate::scopes`]).
+pub const CHANNELS: &str = "/api/channels";
+
+/// `GET`: a room as a Scope: its Space, visibility, Agents, star and external connections
+/// ([`crate::scopes`]). `{id}` is the room.
+pub const ROOM_SCOPE: &str = "/api/rooms/{id}/scope";
+
+/// `PUT`: a Scope's whole roster of Agents and their modes ([`crate::scopes`]).
+pub const ROOM_AGENTS: &str = "/api/rooms/{id}/agents";
+
+/// `PUT`: star a Scope; `DELETE`: unstar it ([`crate::scopes`]).
+pub const ROOM_STAR: &str = "/api/rooms/{id}/star";
+
+/// `POST`: let someone from outside the Space into a Scope ([`crate::scopes`]).
+pub const ROOM_EXTERNAL: &str = "/api/rooms/{id}/external";
+
+/// `DELETE`: take an external connection back ([`crate::scopes`]). `{id}` is the connection.
+pub const EXTERNAL_CONNECTION: &str = "/api/external/{id}";
+
 /// `GET`: a room's notification preferences; `PATCH`: update them
 /// ([`crate::room_notifications`]). `{id}` is the room.
 pub const ROOM_NOTIFICATIONS: &str = "/api/rooms/{id}/notifications";

@@ -13,6 +13,7 @@ use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentError, AgentId, check_delete};
 use opensecond_core::approvals::{ApproverError, ApproverId, ExemptionError, PolicyError};
 use opensecond_core::task::ProjectId;
+use opensecond_core::tree::MAX_TREE_DEPTH;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
@@ -159,6 +160,29 @@ impl AgentStore {
                 .ok_or_else(|| DbErr::RecordNotFound("the default agent".to_owned()))?,
         };
         rows::agent(row)
+    }
+
+    /// The agent a Scope belongs to: the one whose room is `room`'s nearest Channel (a Task's or
+    /// a Thread's Scope belongs to the Channel it was made under), or the default agent.
+    ///
+    /// # Errors
+    ///
+    /// As [`AgentStore::by_room`].
+    pub async fn by_scope(&self, room: RoomId) -> Result<Agent, DbError> {
+        let mut current = room;
+        for _ in 0..=MAX_TREE_DEPTH {
+            let Some(row) = room::Entity::find_by_id(current.get())
+                .one(&self.conn)
+                .await?
+            else {
+                break;
+            };
+            match (row.task, row.parent) {
+                (Some(_), Some(parent)) if parent != row.id => current = RoomId::new(parent),
+                _ => break,
+            }
+        }
+        self.by_room(current).await
     }
 
     /// Stores a new agent.

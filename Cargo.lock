@@ -676,6 +676,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bayt-agent-turn"
+version = "0.1.0"
+source = "git+https://github.com/aboudzein/bayt?rev=663c8f5b96eb3429596199cc6f1e297e3d8c2273#663c8f5b96eb3429596199cc6f1e297e3d8c2273"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "bayt-capability"
 version = "0.1.0"
 source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
@@ -3841,6 +3850,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "bayt-agent-turn",
  "bayt-durable",
  "bayt-fleet",
  "bayt-vault",

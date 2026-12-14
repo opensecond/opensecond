@@ -2246,6 +2246,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
+            lane: crate::services::agent_turns::SessionLane::own(room),
         };
         let reply = huts.respond(turn.clone(), sink.clone()).await.unwrap();
         assert_eq!(reply.as_deref(), Some("All fixed on workstation!"));
@@ -2334,6 +2335,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
+            lane: crate::services::agent_turns::SessionLane::own(room),
         };
         let say = |text: &'static str| {
             let messages = db.messages();
@@ -2452,6 +2454,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
+            lane: crate::services::agent_turns::SessionLane::own(room),
         };
         let reply = huts.respond(turn, LiveSink::new(live, room)).await.unwrap();
         assert_eq!(reply, None);
@@ -2584,6 +2587,7 @@ mod tests {
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
+            lane: crate::services::agent_turns::SessionLane::own(room),
         };
         assert_eq!(
             huts.respond(turn, LiveSink::new(live, room)).await.unwrap(),

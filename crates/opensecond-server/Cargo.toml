@@ -18,6 +18,7 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 axum = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio", "tracing", "ws"] }
 base64 = { workspace = true }
+bayt-agent-turn = { workspace = true }
 bayt-durable = { workspace = true }
 bayt-fleet = { workspace = true }
 bayt-vault = { workspace = true }

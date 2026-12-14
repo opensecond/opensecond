@@ -62,6 +62,7 @@ mod m20261210_000003_room_turn_usage;
 mod m20261211_000001_provider_pools;
 mod m20261215_000001_spaces;
 mod m20261216_000001_prefix_ledger;
+mod m20261217_000001_multi_agent_channels;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -124,6 +125,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261211_000001_provider_pools::Migration),
             Box::new(m20261215_000001_spaces::Migration),
             Box::new(m20261216_000001_prefix_ledger::Migration),
+            Box::new(m20261217_000001_multi_agent_channels::Migration),
         ]
     }
 }
@@ -597,16 +599,20 @@ mod tests {
         );
         assert_eq!(personal.id, opensecond_core::SpaceId::PERSONAL.get());
 
-        // Going down past the spaces migration (and the one after it) drops its table and
+        // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
                 .iter()
                 .map(|m| m.name().to_owned())
                 .collect::<Vec<_>>(),
-            ["m20261215_000001_spaces", "m20261216_000001_prefix_ledger"]
+            [
+                "m20261215_000001_spaces",
+                "m20261216_000001_prefix_ledger",
+                "m20261217_000001_multi_agent_channels"
+            ]
         );
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("spaces").await.unwrap());
@@ -620,5 +626,91 @@ mod tests {
             .unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].home_room_id, Some(1));
+    }
+
+    struct BeforeMultiAgentChannels;
+
+    #[async_trait]
+    impl MigratorTrait for BeforeMultiAgentChannels {
+        fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+            Migrator::migrations()
+                .into_iter()
+                .take_while(|migration| migration.name() != "m20261217_000001_multi_agent_channels")
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_multi_agent_migration_backfills_scopes_and_goes_down_and_up() {
+        use sea_orm::EntityTrait as _;
+
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        BeforeMultiAgentChannels::up(&conn, None).await.unwrap();
+        for sql in [
+            "INSERT INTO rooms (id, name, created_at, parent) VALUES (2, 'api', 10, 1)",
+            "INSERT INTO rooms (id, name, created_at, parent) VALUES (3, 'Scribe', 10, 1)",
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated) VALUES (1, 'Ship', 'assistant', 'todo', 3, 10, 10)",
+            "INSERT INTO rooms (id, name, created_at, parent, task) VALUES (4, 'Ship', 10, 2, 1)",
+            "INSERT INTO configured_agents (id, name, principal, room_id, enabled, worker_shell, made_room, created_at, updated_at) VALUES ('scribe', 'Scribe', 'owner', 3, 1, 0, 1, 10, 10)",
+        ] {
+            conn.execute_unprepared(sql).await.unwrap();
+        }
+
+        Migrator::up(&conn, None).await.unwrap();
+        let rows = crate::entity::room::Entity::find()
+            .all(&conn)
+            .await
+            .unwrap();
+        let by_id = |id: i64| rows.iter().find(|row| row.id == id).unwrap().clone();
+        assert!(
+            rows.iter().all(|row| row.space_id == 1),
+            "every room is Personal"
+        );
+        assert_eq!(by_id(1).visibility, "private", "Main");
+        assert_eq!(by_id(2).visibility, "public");
+        assert_eq!(by_id(3).visibility, "private", "an agent's own room");
+        assert_eq!(by_id(2).kind, "ongoing");
+        assert_eq!(by_id(4).kind, "bounded", "a task's room");
+        let agent = crate::entity::configured_agent::Entity::find_by_id("scribe".to_owned())
+            .one(&conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(agent.session_scope, "per_channel");
+
+        // Down drops exactly what it added, and nothing older.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        for table in [
+            "scope_agents",
+            "agent_cursors",
+            "message_hops",
+            "scope_stars",
+            "external_connections",
+        ] {
+            assert!(!manager.has_table(table).await.unwrap(), "{table}");
+        }
+        for column in ["space_id", "visibility", "kind"] {
+            assert!(
+                !manager.has_column("rooms", column).await.unwrap(),
+                "{column}"
+            );
+        }
+        assert!(
+            !manager
+                .has_column("configured_agents", "session_scope")
+                .await
+                .unwrap()
+        );
+        assert!(manager.has_table("prefix_ledger").await.unwrap());
+
+        // And up again backfills the same.
+        Migrator::up(&conn, None).await.unwrap();
+        let again = crate::entity::room::Entity::find_by_id(4_i64)
+            .one(&conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.kind, "bounded");
     }
 }

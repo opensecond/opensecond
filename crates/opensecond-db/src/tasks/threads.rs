@@ -12,7 +12,7 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
 use super::{NewTask, TaskStore, TaskStoreError, create, find, note};
 use crate::begin_write;
 use crate::entity::{family_room, link, message, room};
-use crate::rooms::{NewThreadRoom, insert_thread, thread_of_task};
+use crate::rooms::{NewThreadRoom, insert_thread, is_empty_thread, move_thread, thread_of_task};
 use crate::time::millis;
 
 /// Specification for creating a task's thread room in the same `BEGIN IMMEDIATE` transaction as
@@ -58,9 +58,10 @@ pub struct TrackedSessionCreated {
 }
 
 impl TaskStore {
-    /// Creates a task and, when `new.thread` is set (or the task is a non-finding subtask of a
-    /// parent task that already has a thread room), creates its task thread room in the same
-    /// `BEGIN IMMEDIATE` transaction.
+    /// Creates a task and its bounded Scope (its task thread room) in the same `BEGIN IMMEDIATE`
+    /// transaction: the thread `new.thread` asks for, else one under its parent task's thread,
+    /// the room it was made in, its project's room, or Main ([`TaskStore::ensure_thread`] has
+    /// the rule). The room is always `Some`.
     ///
     /// # Errors
     ///
@@ -82,22 +83,10 @@ impl TaskStore {
             None => None,
         };
 
-        let thread_spec = if let Some(spec) = requested_thread {
-            Some(spec)
-        } else if !task.finding
-            && let Some(parent_thread) = parent_task_thread
-        {
-            Some(NewTaskThread {
-                parent: parent_thread,
-                anchor: None,
-                name: Some(task.title.clone()),
-            })
-        } else {
-            None
-        };
-
-        let thread_room = match thread_spec {
-            Some(spec) => Some(
+        // Every task owns a bounded Scope (ADR 0045): the one asked for, else one under its
+        // parent task's, the room it was made in, its project's room, or Main.
+        let thread_room = match requested_thread {
+            Some(spec) => {
                 insert_thread(
                     &txn,
                     &NewThreadRoom {
@@ -110,13 +99,13 @@ impl TaskStore {
                     parent_task_thread,
                     now,
                 )
-                .await?,
-            ),
-            None => None,
+                .await?
+            }
+            None => insert_home_thread(&txn, &task, parent_task_thread, now).await?,
         };
 
         txn.commit().await?;
-        Ok((task, thread_room))
+        Ok((task, Some(thread_room)))
     }
 
     /// Atomically creates (or reuses) a tracked task for an existing direct runner session,
@@ -144,15 +133,7 @@ impl TaskStore {
         {
             return Err(TreeRefusal::FamilyRoom(new.room).into());
         }
-        if let Some(existing) = new.existing_task
-            && let Some(existing_room) = thread_of_task(&txn, existing).await?
-        {
-            return Err(TreeRefusal::TaskAlreadyHasThread {
-                task: existing,
-                room: existing_room,
-            }
-            .into());
-        }
+        let rehome = adoptable_thread(&txn, new.existing_task).await?;
 
         let anchor_row = message::ActiveModel {
             room_id: Set(new.room.get()),
@@ -195,19 +176,17 @@ impl TaskStore {
         .exec(&txn)
         .await?;
 
-        let thread_room = insert_thread(
-            &txn,
-            &NewThreadRoom {
-                parent: new.room,
-                task: task.id,
-                anchor: Some(anchor),
-                name: task.title.clone(),
-                project: task.pid,
-            },
-            parent_task_thread,
-            now,
-        )
-        .await?;
+        let thread = NewThreadRoom {
+            parent: new.room,
+            task: task.id,
+            anchor: Some(anchor),
+            name: task.title.clone(),
+            project: task.pid,
+        };
+        let thread_room = match rehome {
+            Some(room_id) => move_thread(&txn, room_id, &target_room, &thread).await?,
+            None => insert_thread(&txn, &thread, parent_task_thread, now).await?,
+        };
 
         txn.commit().await?;
         Ok(TrackedSessionCreated {
@@ -286,4 +265,171 @@ async fn ensure_tracked_session_task(
         .await?
         .ok_or(TaskRefusal::NoTask(created.id))?;
     Ok((updated, false))
+}
+
+impl TaskStore {
+    /// The bounded Scope of task `id`, made now under the room [`insert_home_thread`] picks when
+    /// the task has none (a task made before every task had one). `None` when there is no such
+    /// task.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskStoreError::Tree`] when no room can take the thread, or [`TaskStoreError::Db`].
+    pub async fn ensure_thread(
+        &self,
+        id: TaskId,
+        now: Timestamp,
+    ) -> Result<Option<RoomId>, TaskStoreError> {
+        if let Some(room) = thread_of_task(&self.conn, id).await? {
+            return Ok(Some(room));
+        }
+        let txn = begin_write(&self.conn).await?;
+        let Some(task) = find(&txn, id).await? else {
+            return Ok(None);
+        };
+        if let Some(room) = thread_of_task(&txn, id).await? {
+            return Ok(Some(room));
+        }
+        let parent_task_thread = match task.parent {
+            Some(parent) => thread_of_task(&txn, parent).await?,
+            None => None,
+        };
+        let room = insert_home_thread(&txn, &task, parent_task_thread, now).await?;
+        txn.commit().await?;
+        Ok(Some(room.id))
+    }
+
+    /// Gives every task without a bounded Scope its own, parents before their subtasks; how
+    /// many were made.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskStoreError`] as [`TaskStore::ensure_thread`].
+    pub async fn ensure_all_threads(&self, now: Timestamp) -> Result<usize, TaskStoreError> {
+        use sea_orm::{ColumnTrait as _, QueryFilter as _, QueryOrder as _, QuerySelect as _};
+
+        let threaded: Vec<i64> = room::Entity::find()
+            .select_only()
+            .column(room::Column::Task)
+            .filter(room::Column::Task.is_not_null())
+            .into_tuple::<Option<i64>>()
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
+        let missing: Vec<i64> = crate::entity::issue::Entity::find()
+            .select_only()
+            .column(crate::entity::issue::Column::Id)
+            .filter(crate::entity::issue::Column::Id.is_not_in(threaded))
+            .order_by_asc(crate::entity::issue::Column::Id)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        let mut made = 0;
+        for id in missing {
+            // A subtask's parent is older (a smaller id), so it has its thread by now.
+            if self.ensure_thread(TaskId::new(id), now).await?.is_some() {
+                made += 1;
+            }
+        }
+        Ok(made)
+    }
+}
+
+/// Makes `task`'s bounded Scope under its home: its parent task's thread, else the room it was
+/// made in (`issues.room`), else its project's room (the oldest top-level room of the project
+/// that is not archived, not Main and not an Agent's own room), else Main. A home a tree rule
+/// refuses (a family room, a tree too deep) falls back to Main.
+pub(crate) async fn insert_home_thread<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    task: &Task,
+    parent_task_thread: Option<RoomId>,
+    now: Timestamp,
+) -> Result<Room, TaskStoreError> {
+    let home = match parent_task_thread {
+        Some(thread) => thread,
+        None => home_room(conn, task).await?,
+    };
+    let new = NewThreadRoom {
+        parent: home,
+        task: task.id,
+        anchor: None,
+        name: task.title.clone(),
+        project: task.pid,
+    };
+    match insert_thread(conn, &new, parent_task_thread, now).await {
+        Ok(room) => Ok(room),
+        Err(crate::rooms::RoomStoreError::Tree(_)) if home != RoomId::MAIN => Ok(insert_thread(
+            conn,
+            &NewThreadRoom {
+                parent: RoomId::MAIN,
+                ..new
+            },
+            None,
+            now,
+        )
+        .await?),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn home_room<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    task: &Task,
+) -> Result<RoomId, TaskStoreError> {
+    use sea_orm::QuerySelect as _;
+
+    let made_in = crate::entity::issue::Entity::find_by_id(task.id.get())
+        .one(conn)
+        .await?
+        .and_then(|row| row.room);
+    if let Some(made_in) = made_in
+        && room::Entity::find_by_id(made_in).one(conn).await?.is_some()
+    {
+        return Ok(RoomId::new(made_in));
+    }
+    if let Some(pid) = task.pid {
+        let agent_rooms: Vec<i64> = crate::entity::configured_agent::Entity::find()
+            .select_only()
+            .column(crate::entity::configured_agent::Column::RoomId)
+            .into_tuple()
+            .all(conn)
+            .await?;
+        if let Some(row) = crate::rooms::owners_rows(conn)
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.project_id == Some(pid.get())
+                    && row.archived_at.is_none()
+                    && row.id != RoomId::MAIN.get()
+                    && !agent_rooms.contains(&row.id)
+            })
+        {
+            return Ok(RoomId::new(row.id));
+        }
+    }
+    Ok(RoomId::MAIN)
+}
+
+/// The bounded Scope of `existing` (a task being promoted) that may be moved: one nobody has
+/// written in yet. One with a conversation in it is refused.
+async fn adoptable_thread<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    existing: Option<TaskId>,
+) -> Result<Option<RoomId>, TaskStoreError> {
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    let Some(room) = thread_of_task(conn, existing).await? else {
+        return Ok(None);
+    };
+    if !is_empty_thread(conn, room).await? {
+        return Err(TreeRefusal::TaskAlreadyHasThread {
+            task: existing,
+            room,
+        }
+        .into());
+    }
+    Ok(Some(room))
 }

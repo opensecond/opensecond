@@ -51,6 +51,12 @@ impl EngineSwitch {
 
     async fn answer(&self, turn: Turn, live: LiveSink) -> Result<Option<String>, AssistantError> {
         let room = turn.room;
+        // Another Agent's lane in the room (ADR 0045) runs on the CLI engine, as that Agent:
+        // the room's pinned machine and model pick are its own Agent's.
+        if !turn.lane.is_own() {
+            live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
+            return Assistant::respond(&*self.cli, turn, live).await;
+        }
         if let Some((huts, targets)) = self.huts.get()
             && !targets.take_server_once(room)
             && matches!(

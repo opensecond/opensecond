@@ -135,6 +135,9 @@ pub struct Sections {
     pub browser: BrowserService,
     /// `agents`: the configured agents, when there is one besides the default.
     pub agents: crate::services::agents::AgentService,
+    /// Each room as a Scope (its Space, visibility, Agents, star and external connections),
+    /// and `starred` and `externalConnections` (ADR 0045).
+    pub scopes: crate::services::scopes::ScopeService,
     /// `approvals`: the requests waiting on an answer.
     pub approvals: crate::services::approvals::ApprovalService,
     /// `thread`, `taskThreads`, anchor thread summaries, and unread roll-ups.
@@ -315,6 +318,10 @@ impl StateService {
     }
 
     /// [`Self::state`]'s work.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every section of the state, read in one place in the order it is written"
+    )]
     async fn build(&self, room: RoomId) -> Result<State, StateError> {
         let now = self.clock.now();
         let (snapshot, mut chat) = self.load_chat(room, now).await?;
@@ -337,9 +344,12 @@ impl StateService {
             live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
         let (sessions, my_sessions, executions) =
             Box::pin(self.load_sessions(&plan.issues, now)).await?;
+        let (rows, starred, external_connections) = self.with_scopes(rows).await?;
         Ok(State {
             room: room_to_api(room),
             rooms: rows,
+            starred,
+            external_connections,
             on: self.sections.wake.is_on().await?,
             busy: live_busy,
             live,
@@ -623,7 +633,48 @@ impl StateService {
                 .get(&room.id)
                 .filter(|prefs| !prefs.is_default())
                 .map(prefs_to_api),
+            space: None,
+            visibility: None,
+            kind: None,
+            starred: None,
+            agents: None,
+            external_connections: None,
         }
+    }
+
+    /// The rooms' lines with what they are as Scopes (ADR 0045), the person's starred Scopes,
+    /// and every standing external connection.
+    async fn with_scopes(
+        &self,
+        mut rows: Vec<RoomRow>,
+    ) -> Result<
+        (
+            Vec<RoomRow>,
+            Option<Vec<api::ids::RoomId>>,
+            Option<Vec<api::scopes::ExternalConnection>>,
+        ),
+        StateError,
+    > {
+        let scopes = &self.sections.scopes;
+        let snapshot = scopes.snapshot().await?;
+        let stars = scopes.store().stars(STAR_USER).await?;
+        let names = scopes.agent_names().await?;
+        for row in &mut rows {
+            let id = RoomId::new(row.id.get());
+            let Some(meta) = snapshot.metas.get(&id) else {
+                continue;
+            };
+            row.space = Some(meta.space.get());
+            row.visibility = Some(meta.visibility.as_str().to_owned());
+            row.kind = Some(meta.lifetime.as_str().to_owned());
+            row.starred = Some(stars.iter().any(|(starred, _)| *starred == id));
+            row.agents = Some(scope_agents(&snapshot.roster(id), &names));
+            let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
+            row.external_connections = (!external.is_empty()).then_some(external);
+        }
+        let starred = stars.into_iter().map(|(id, _)| room_to_api(id)).collect();
+        let external = snapshot.external.iter().map(external_to_api).collect();
+        Ok((rows, Some(starred), Some(external)))
     }
 
     /// Sign-in as the state shows it: the mode and the signed-in devices.
@@ -669,6 +720,40 @@ fn sort_rooms(rows: &mut [RoomRow]) {
     });
 }
 
+/// Whose stars the state shows: the owner's (one person per server for now).
+pub(crate) const STAR_USER: &str = opensecond_core::scope::OWNER_USER;
+
+/// A roster on the wire.
+pub(crate) fn scope_agents(
+    roster: &[opensecond_core::scope::RosterEntry],
+    names: &BTreeMap<opensecond_core::agents::AgentId, String>,
+) -> Vec<api::scopes::ScopeAgent> {
+    roster
+        .iter()
+        .map(|entry| api::scopes::ScopeAgent {
+            agent: entry.agent.as_str().to_owned(),
+            name: names.get(&entry.agent).cloned(),
+            mode: entry.mode.as_str().to_owned(),
+            lane_policy: entry.lane_policy.as_str().to_owned(),
+            role: entry.role.as_str().to_owned(),
+        })
+        .collect()
+}
+
+/// An external connection on the wire.
+pub(crate) fn external_to_api(
+    connection: &opensecond_core::scope::ExternalConnection,
+) -> api::scopes::ExternalConnection {
+    api::scopes::ExternalConnection {
+        id: connection.id,
+        room: room_to_api(connection.scope),
+        address: connection.address.clone(),
+        name: connection.name.clone(),
+        role: connection.role.as_str().to_owned(),
+        created_at: timestamp_to_api(connection.created_at),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +780,12 @@ mod tests {
             task: None,
             anchor: None,
             notifications: None,
+            space: None,
+            visibility: None,
+            kind: None,
+            starred: None,
+            agents: None,
+            external_connections: None,
         }
     }
 

@@ -2635,6 +2635,448 @@
         ]
       }
     },
+    "/api/channels": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Makes a Channel: its name, `#` public or `🔒` private (private when left out), and its\nAgents with their modes (the owner's assistant, `active`, when left out).",
+        "operationId": "create_channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChannel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Channel, as a Scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, a name another room has, an unknown visibility, Agent or mode, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: making a Channel needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/scope": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "A room as a Scope: its Space, visibility, Agents and their modes, whether the person\nstarred it, and the people from outside its Space let into it.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The room as a Scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/agents": {
+      "put": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`)\nand lane policy; and, with `visibility`, makes a Channel `#` public or `🔒` private. An Agent\nthat joins starts reading from now on, not the history.",
+        "operationId": "set_agents",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RosterChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Scope with its new roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown Agent, mode, lane policy or visibility, a shared lane in a private Channel, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: changing a roster needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/star": {
+      "put": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Stars a Scope for the person: it is listed under Starred, in the order starred.",
+        "operationId": "star",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Scope, starred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: starring needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Unstars a Scope for the person.",
+        "operationId": "unstar",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Scope, not starred",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: unstarring needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/external": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Lets someone from outside the Space into a Scope: a guest in a Thread or a Task (the\ndefault; they see that one conversation and nothing above it), or a member of a Channel.",
+        "operationId": "invite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExternalConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The connection made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No address, an unknown role, a guest in a Channel, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: inviting needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/external/{id}": {
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Takes an external connection back: the person no longer sees the Scope.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Taken back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: taking an invitation back needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such standing connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/rooms/{id}/card": {
       "get": {
         "tags": [
@@ -23971,6 +24413,47 @@
           }
         }
       },
+      "ExternalConnection": {
+        "type": "object",
+        "description": "A person from outside a Space, let into one of its Scopes.",
+        "required": [
+          "id",
+          "room",
+          "address",
+          "role",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id."
+          },
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The Scope they are in."
+          },
+          "address": {
+            "type": "string",
+            "description": "How to reach them."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, when known."
+          },
+          "role": {
+            "type": "string",
+            "description": "`member` (of a Channel) or `thread_guest` (of one Thread or Task)."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When they were let in."
+          }
+        }
+      },
       "ExternalPluginProxyRequest": {
         "type": "object",
         "description": "Request body of `POST /api/plugins/external/{id}/proxy`.",
@@ -32885,6 +33368,60 @@
           }
         }
       },
+      "NewChannel": {
+        "type": "object",
+        "description": "`POST /api/channels`: a new Channel.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`public` or `private`; private when left out (the Personal Space's default)."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterAgent"
+            },
+            "description": "The Agents to put in it, each with its mode; the owner's assistant (`active`) when\nleft out."
+          }
+        }
+      },
+      "NewExternalConnection": {
+        "type": "object",
+        "description": "`POST /api/rooms/{id}/external`: let someone from outside the Space in.",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "How to reach them (an address or a handle)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their name, when known."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`thread_guest` (the default, for a Thread or a Task) or `member` (of a Channel)."
+          }
+        }
+      },
       "NewRunnerCode": {
         "type": "object",
         "description": "`POST /api/runners/codes`: what the app knows of where a runner reaches this server. The\nbody may be empty.",
@@ -38671,6 +39208,55 @@
                 "type": "null"
               }
             ]
+          },
+          "space": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its Space (ADR 0045; `1`: the Personal Space)."
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`public` (a `#` Channel) or `private` (a `🔒` one)."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ongoing` (a Channel) or `bounded` (a Thread or a Task)."
+          },
+          "starred": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the person starred it."
+          },
+          "agents": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScopeAgent"
+            },
+            "description": "Its Agents and their modes."
+          },
+          "externalConnections": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ExternalConnection"
+            },
+            "description": "The people from outside its Space let into it."
           }
         }
       },
@@ -38808,6 +39394,56 @@
           "at": {
             "$ref": "#/components/schemas/Timestamp",
             "description": "When the change occurred."
+          }
+        }
+      },
+      "RosterAgent": {
+        "type": "object",
+        "description": "One Agent to put in a roster, with its mode.",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The Agent's id."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`active`, `listen` or `mention`; `active` when left out."
+          },
+          "lanePolicy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`per_channel` or `per_agent`; `per_channel` when left out."
+          }
+        }
+      },
+      "RosterChange": {
+        "type": "object",
+        "description": "`PUT /api/rooms/{id}/agents`: the whole roster, replacing the one there.",
+        "required": [
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterAgent"
+            },
+            "description": "The Agents, each with its mode."
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`public` or `private`, to change the Channel's too."
           }
         }
       },
@@ -39590,6 +40226,118 @@
           "status": {
             "$ref": "#/components/schemas/TaskStatus",
             "description": "Where it is."
+          }
+        }
+      },
+      "ScopeAgent": {
+        "type": "object",
+        "description": "One Agent in a Scope's roster.",
+        "required": [
+          "agent",
+          "mode",
+          "lanePolicy",
+          "role"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The Agent's id (`main` for the owner's assistant)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name, as the apps show it."
+          },
+          "mode": {
+            "type": "string",
+            "description": "When it answers: `active`, `listen` or `mention`."
+          },
+          "lanePolicy": {
+            "type": "string",
+            "description": "Its session: `per_channel`, or `per_agent` (one across the Space's public Channels)."
+          },
+          "role": {
+            "type": "string",
+            "description": "`member`, or `thread_guest` (in this one Thread or Task only)."
+          }
+        }
+      },
+      "ScopeView": {
+        "type": "object",
+        "description": "A room as a Scope (`GET /api/rooms/{id}/scope`).",
+        "required": [
+          "room",
+          "name",
+          "space",
+          "visibility",
+          "kind",
+          "starred",
+          "agents",
+          "externalConnections"
+        ],
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The room."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "space": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its Space (`1`: the Personal Space)."
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` (`#`) or `private` (`🔒`)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ongoing` (a Channel) or `bounded` (a Thread or a Task)."
+          },
+          "task": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "The task whose Scope it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Its parent room (a Channel's is Main in storage; a Thread's or Task's is its Scope)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "Whether the person starred it."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeAgent"
+            },
+            "description": "Its Agents and their modes."
+          },
+          "externalConnections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalConnection"
+            },
+            "description": "The people from outside its Space let into it."
           }
         }
       },
@@ -40665,6 +41413,26 @@
               "$ref": "#/components/schemas/RoomRow"
             },
             "description": "Every room's line for the switcher: Main first, then by last activity."
+          },
+          "starred": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoomId"
+            },
+            "description": "The Scopes the person starred, in the order they starred them (ADR 0045)."
+          },
+          "externalConnections": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ExternalConnection"
+            },
+            "description": "Every standing external connection: people from outside a Space let into one of its\nScopes (ADR 0045)."
           },
           "on": {
             "type": "boolean",

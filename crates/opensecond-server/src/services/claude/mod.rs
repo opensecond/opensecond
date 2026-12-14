@@ -55,6 +55,7 @@ pub mod judge;
 mod stream;
 pub mod worker;
 
+use crate::services::agent_turns::SessionLane;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
@@ -242,6 +243,14 @@ pub(crate) fn kept_key(room: RoomId) -> SettingKey<KeptSession> {
     opensecond_db::agent_session_key(room)
 }
 
+/// Where the session on `lane` is kept: a room's own lane keeps its room's key.
+pub(crate) fn lane_kept_key(lane: &SessionLane) -> SettingKey<KeptSession> {
+    match lane.kept_suffix() {
+        Some(suffix) => SettingKey::named(format!("agentSession:{suffix}")),
+        None => kept_key(lane.room().unwrap_or(RoomId::MAIN)),
+    }
+}
+
 /// The model and account chosen for a room's turns.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoomChoice {
@@ -291,16 +300,17 @@ impl Session {
 
 #[derive(Debug, Default)]
 struct Rooms {
-    /// Each room's session while no turn runs in it (a turn holds its own).
-    open: HashMap<RoomId, Session>,
+    /// Each lane's session while no turn runs on it (a turn holds its own): a room's own, or
+    /// another Agent's in a Scope (ADR 0045).
+    open: HashMap<SessionLane, Session>,
     /// The model and account each room's next turn is to run on, when chosen for it (see
     /// [`ClaudeAssistant::choose_for`]); a room left out runs on the configuration's.
     chosen: HashMap<RoomId, RoomChoice>,
     /// What each room's turn runs with beyond its model (the picker's effort and mode), as its
     /// turn read it.
     runtime: HashMap<RoomId, crate::services::picker::RoomRuntime>,
-    /// Rooms in a turn: their sessions are open too, held by the turn.
-    busy: HashSet<RoomId>,
+    /// Lanes in a turn: their sessions are open too, held by the turn.
+    busy: HashSet<SessionLane>,
     /// Rooms whose next answer is a pretend limit.
     test_limit: Vec<RoomId>,
     /// Standalone fallback account pool when [`PoolService`] is not bound (unit tests).
@@ -512,7 +522,7 @@ impl ClaudeAssistant {
 
     /// Closes any open in-memory CLI session for `room` so its next turn starts fresh.
     pub fn reset_room_session(&self, room: RoomId) {
-        self.state().open.remove(&room);
+        self.state().open.remove(&SessionLane::own(room));
     }
 
     fn with_pool<R>(&self, f: impl FnOnce(&AccountPool) -> R) -> R {
@@ -606,6 +616,21 @@ impl ClaudeAssistant {
     pub fn with_agents(mut self, agents: AgentRooms) -> Self {
         self.agents = Some(agents);
         self
+    }
+
+    /// Who runs on a lane of `agent`'s (another Agent's than the room's own, ADR 0045).
+    async fn lane_agent(
+        &self,
+        agent: &opensecond_core::agents::AgentId,
+    ) -> Result<agent_room::RoomAgent, DbError> {
+        match &self.agents {
+            Some(agents) => {
+                agents
+                    .of_agent(agent, opensecond_api::mcp::SERVER_NAME)
+                    .await
+            }
+            None => Ok(agent_room::RoomAgent::Default),
+        }
     }
 
     /// Whose `room`'s session is.
@@ -819,12 +844,12 @@ impl ClaudeAssistant {
 
     /// `room`'s open session, when it runs on the model chosen for the room (one on another
     /// is closed, so the turn starts it again on the new one, the conversation going on).
-    fn take_open(&self, room: RoomId, chosen: &RoomChoice) -> Option<Session> {
-        let open = self.state().open.remove(&room)?;
+    fn take_open(&self, lane: &SessionLane, chosen: &RoomChoice) -> Option<Session> {
+        let open = self.state().open.remove(lane)?;
         if open.model == chosen.model {
             return Some(open);
         }
-        tracing::info!(%room, "the room's model changed: restarting its session on it");
+        tracing::info!(%lane, "the room's model changed: restarting its session on it");
         None
     }
 
@@ -877,7 +902,15 @@ impl ClaudeAssistant {
     /// Rooms whose session is open now (between turns).
     #[must_use]
     pub fn open_rooms(&self) -> Vec<RoomId> {
-        let mut rooms: Vec<RoomId> = self.state().open.keys().copied().collect();
+        let mut rooms: Vec<RoomId> = self
+            .state()
+            .open
+            .keys()
+            .filter_map(|lane| match lane {
+                SessionLane::Own(room) => Some(*room),
+                _ => None,
+            })
+            .collect();
         rooms.sort_unstable();
         rooms
     }
@@ -912,21 +945,22 @@ impl ClaudeAssistant {
         agent: &agent_room::RoomAgent,
     ) -> Result<Option<String>, ClaudeError> {
         let room = turn.room;
-        self.state().busy.insert(room);
+        let lane = turn.lane.clone();
+        self.state().busy.insert(lane.clone());
         let _busy = InTurn {
             assistant: self,
-            room,
+            lane: lane.clone(),
         };
-        self.close_idle_but(Some(room));
-        let mut kept = self.kept(room).await?;
+        self.close_idle_but(Some(&lane));
+        let mut kept = self.kept(&lane).await?;
         let envelope = self.envelope();
         // What the turn's boot envelope hands over, when the session lost its conversation.
         let mut handover: Option<&str> = None;
         if turn.fresh_session {
-            self.state().open.remove(&room);
+            self.state().open.remove(&lane);
             if let Some(old) = kept.id.take() {
                 envelope.forget(&old).await;
-                self.settings.set(&kept_key(room), &kept).await?;
+                self.settings.set(&lane_kept_key(&lane), &kept).await?;
             }
             self.clear_room_context(room).await;
         } else if let Some(old) = kept.id.clone()
@@ -939,10 +973,10 @@ impl ClaudeAssistant {
                 session = old,
                 "retiring a session made under an older prefix epoch"
             );
-            self.state().open.remove(&room);
+            self.state().open.remove(&lane);
             kept.id = None;
             envelope.forget(&old).await;
-            self.settings.set(&kept_key(room), &kept).await?;
+            self.settings.set(&lane_kept_key(&lane), &kept).await?;
             self.clear_room_context(room).await;
             handover = Some(RETIRED_PREFACE);
         }
@@ -966,7 +1000,7 @@ impl ClaudeAssistant {
             .await?
             .map(|effective| with_mode(effective, runtime.mode));
         let effort = self.effort_of(room, permissions.as_ref());
-        let taken = self.take_open(room, &chosen);
+        let taken = self.take_open(&lane, &chosen);
         let name = self.ember_name(agent).await?;
         let taken = reusable(
             room,
@@ -1082,10 +1116,10 @@ impl ClaudeAssistant {
                         })
                         .await;
                     }
-                    self.delivered(&envelope, room, &kept, &session, &delivery)
+                    self.delivered(&envelope, &lane, &kept, &session, &delivery)
                         .await;
                     session.used_at = self.clock.now();
-                    self.state().open.insert(room, session);
+                    self.state().open.insert(lane.clone(), session);
                     if answered {
                         self.hear(Heard::Answered).await?;
                     }
@@ -1098,7 +1132,7 @@ impl ClaudeAssistant {
                     answer,
                     stepped,
                 }) => {
-                    self.delivered(&envelope, room, &kept, &session, &delivery)
+                    self.delivered(&envelope, &lane, &kept, &session, &delivery)
                         .await;
                     if let Some(pending) = pending_failover.take() {
                         let (outcome, detail) = if pending.started_afresh {
@@ -1160,7 +1194,7 @@ impl ClaudeAssistant {
                         })
                         .await;
                         session.used_at = self.clock.now();
-                        self.state().open.insert(room, session);
+                        self.state().open.insert(lane.clone(), session);
                         return Ok(Some(answer));
                     };
                     tracing::info!(
@@ -1180,7 +1214,7 @@ impl ClaudeAssistant {
                     let (relinked, started_afresh) = if !relink_on_failover {
                         if kept.id.take().is_some() {
                             self.clear_room_context_and_emit(room).await;
-                            self.settings.set(&kept_key(room), &kept).await?;
+                            self.settings.set(&lane_kept_key(&lane), &kept).await?;
                         }
                         (false, true)
                     } else if let (Some(session_id), Some(to_dir)) =
@@ -1239,7 +1273,7 @@ impl ClaudeAssistant {
                         account = session.account.as_deref().unwrap_or("-"),
                         "the room's kept conversation can't be resumed; starting a fresh one"
                     );
-                    self.settings.set(&kept_key(room), &kept).await?;
+                    self.settings.set(&lane_kept_key(&lane), &kept).await?;
                     let account = session.account.clone();
                     let event = match pending_failover.take() {
                         Some(pending) => FailoverEvent {
@@ -1360,7 +1394,7 @@ impl ClaudeAssistant {
     async fn delivered(
         &self,
         envelope: &SessionEnvelope,
-        room: RoomId,
+        lane: &SessionLane,
         kept: &KeptSession,
         session: &Session,
         delivery: &Prepared,
@@ -1372,7 +1406,7 @@ impl ClaudeAssistant {
             .record_logged(
                 id,
                 Engine::Claude,
-                room,
+                lane,
                 &session.prefix,
                 delivery.seen.as_ref(),
             )
@@ -1467,7 +1501,7 @@ impl ClaudeAssistant {
             // Fails closed: a disabled agent's room never gets the owner's launch.
             agent_room::RoomAgent::Disabled => return Err(ClaudeError::Disabled),
         };
-        self.make_room(room);
+        self.make_room(&turn.lane);
         let launch = self.launch(
             turn,
             setup,
@@ -1520,7 +1554,7 @@ impl ClaudeAssistant {
         if kept.account != account || kept.agent != fingerprint {
             kept.account = account;
             kept.agent = fingerprint;
-            self.settings.set(&kept_key(room), kept).await?;
+            self.settings.set(&lane_kept_key(&turn.lane), kept).await?;
         }
         Ok(session)
     }
@@ -1696,11 +1730,11 @@ impl ClaudeAssistant {
         }))
     }
 
-    /// How `room`'s session was last kept.
-    async fn kept(&self, room: RoomId) -> Result<KeptSession, DbError> {
+    /// How the session on `lane` was last kept.
+    async fn kept(&self, lane: &SessionLane) -> Result<KeptSession, DbError> {
         Ok(self
             .settings
-            .get(&kept_key(room))
+            .get(&lane_kept_key(lane))
             .await?
             .unwrap_or_default())
     }
@@ -1827,7 +1861,7 @@ impl ClaudeAssistant {
                     return self.finish_turn(room, session, progress, is_error, text);
                 }
                 other => {
-                    self.handle_turn_step(room, session, kept, &mut progress, other)
+                    self.handle_turn_step(room, &turn.lane, session, kept, &mut progress, other)
                         .await?;
                 }
             }
@@ -1837,6 +1871,7 @@ impl ClaudeAssistant {
     async fn handle_turn_step(
         &self,
         room: RoomId,
+        lane: &SessionLane,
         session: &mut Session,
         kept: &mut KeptSession,
         progress: &mut TurnProgress,
@@ -1847,7 +1882,7 @@ impl ClaudeAssistant {
                 if !session_id.is_empty() && kept.id.as_deref() != Some(session_id.as_str()) {
                     progress.session_mode = TurnSessionMode::Fresh;
                 }
-                self.handle_init(room, session, kept, session_id, model)
+                self.handle_init(room, lane, session, kept, session_id, model)
                     .await?;
             }
             Said::Compacted { post_tokens } => {
@@ -1952,6 +1987,7 @@ impl ClaudeAssistant {
     async fn handle_init(
         &self,
         room: RoomId,
+        lane: &SessionLane,
         session: &mut Session,
         kept: &mut KeptSession,
         session_id: String,
@@ -1965,7 +2001,7 @@ impl ClaudeAssistant {
             kept.id = Some(session_id);
             kept.account.clone_from(&session.account);
             kept.agent.clone_from(&session.agent);
-            self.settings.set(&kept_key(room), kept).await?;
+            self.settings.set(&lane_kept_key(lane), kept).await?;
         }
         if session.model.is_none()
             && let Some(model) = model.filter(|m| !m.is_empty())
@@ -2244,14 +2280,14 @@ impl ClaudeAssistant {
     }
 
     /// Closes the sessions of rooms (not Main, not `room`) idle for [`IDLE`].
-    fn close_idle_but(&self, room: Option<RoomId>) {
+    fn close_idle_but(&self, lane: Option<&SessionLane>) {
         let now = self.clock.now();
         let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
+        let main = SessionLane::own(RoomId::MAIN);
         let mut state = self.state();
         state.open.retain(|open, session| {
-            let keep = *open == RoomId::MAIN
-                || Some(*open) == room
-                || now.duration_since(session.used_at) < idle;
+            let keep =
+                *open == main || Some(open) == lane || now.duration_since(session.used_at) < idle;
             if !keep {
                 tracing::info!(room = %open, "closed a room's idle agent session");
             }
@@ -2263,14 +2299,15 @@ impl ClaudeAssistant {
     /// while the open ones, those in a turn included, would be more than
     /// [`ClaudeConfig::max_sessions`] with `room`'s. When every other one is Main's or in a
     /// turn, `room`'s starts anyway.
-    fn make_room(&self, room: RoomId) {
+    fn make_room(&self, room: &SessionLane) {
+        let main = SessionLane::own(RoomId::MAIN);
         let mut state = self.state();
         let Rooms { open, busy, .. } = &mut *state;
         loop {
             let others = open
                 .keys()
                 .chain(busy.iter())
-                .filter(|other| **other != room)
+                .filter(|other| *other != room)
                 .collect::<HashSet<_>>()
                 .len();
             if others < self.config.max_sessions.max(1) {
@@ -2278,11 +2315,9 @@ impl ClaudeAssistant {
             }
             let oldest = open
                 .iter()
-                .filter(|(idle, _)| {
-                    **idle != RoomId::MAIN && **idle != room && !busy.contains(*idle)
-                })
+                .filter(|(idle, _)| **idle != main && *idle != room && !busy.contains(*idle))
                 .min_by_key(|(_, session)| session.used_at)
-                .map(|(idle, _)| *idle);
+                .map(|(idle, _)| idle.clone());
             let Some(oldest) = oldest else {
                 tracing::debug!(%room, others, "every other agent session is Main's or in a turn");
                 return;
@@ -2333,11 +2368,11 @@ impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
                 return false;
             };
             let mut state = self.state();
-            if let Some(session) = state.open.get_mut(&room) {
+            if let Some(session) = state.open.get_mut(&SessionLane::own(room)) {
                 let request = session.request_id("stop");
                 return session.pipes.send(stream::stop_task(&request, id));
             }
-            if state.busy.contains(&room) {
+            if state.busy.contains(&SessionLane::own(room)) {
                 state.stops.push((room, id.to_owned()));
                 return true;
             }
@@ -2429,7 +2464,11 @@ impl Assistant for ClaudeAssistant {
         live: LiveSink,
     ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
         Box::pin(async move {
-            match self.room_agent(turn.room).await {
+            let agent = match turn.lane.agent() {
+                Some(agent) => self.lane_agent(agent).await,
+                None => self.room_agent(turn.room).await,
+            };
+            match agent {
                 Ok(agent_room::RoomAgent::Disabled) => {
                     tracing::info!(room = %turn.room, "a disabled agent's room takes no turns");
                     Ok(None)
@@ -2480,7 +2519,10 @@ impl Assistant for ClaudeAssistant {
             .state()
             .open
             .iter()
-            .filter_map(|(&room, sess)| sess.account.clone().map(|account| (room, account)))
+            .filter_map(|(lane, sess)| match lane {
+                SessionLane::Own(room) => sess.account.clone().map(|account| (*room, account)),
+                _ => None,
+            })
             .collect();
         rooms.sort_by_key(|(room, _)| *room);
         rooms
@@ -2529,12 +2571,12 @@ impl Assistant for ClaudeAssistant {
 /// Marks a room in a turn while it lives (also when the turn is dropped half-way).
 struct InTurn<'a> {
     assistant: &'a ClaudeAssistant,
-    room: RoomId,
+    lane: SessionLane,
 }
 
 impl Drop for InTurn<'_> {
     fn drop(&mut self) {
-        self.assistant.state().busy.remove(&self.room);
+        self.assistant.state().busy.remove(&self.lane);
     }
 }
 

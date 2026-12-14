@@ -1597,6 +1597,15 @@ impl TaskService {
         self.shape(&found, None).await
     }
 
+    /// Gives every task without a bounded Scope its own (ADR 0045); how many were made.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError`].
+    pub async fn ensure_all_scopes(&self) -> Result<usize, TaskError> {
+        Ok(self.tasks.ensure_all_threads(self.now()).await?)
+    }
+
     /// A task with everything its page shows.
     ///
     /// # Errors
@@ -1606,6 +1615,9 @@ impl TaskService {
         let Some(task) = self.tasks.get(id).await? else {
             return Ok(None);
         };
+        // A task made before every task owned a bounded Scope gets its own now, so its page
+        // always has a chat (`threadRoom`).
+        self.tasks.ensure_thread(id, self.now()).await?;
         let family = self.tasks.family().await?;
         let subtasks = self.tasks.subtasks(id).await?;
         let findings = self.tasks.findings(id).await?;

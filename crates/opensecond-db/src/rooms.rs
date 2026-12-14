@@ -444,6 +444,30 @@ impl RoomStore {
         self.update_owner(id, None, None, Some(archived_at)).await
     }
 
+    /// Task `task`'s bounded Scope once it holds a conversation: it was branched from a message
+    /// (it has an anchor) or the person wrote in it. A Scope made with its task that nobody
+    /// has used yet is not one: what the task says still goes where it went before (the room
+    /// it was made in, its project's room, or Main).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
+    pub async fn live_thread_of(&self, task: TaskId) -> Result<Option<Room>, DbError> {
+        let Some(room) = self.of_task(task).await? else {
+            return Ok(None);
+        };
+        if room.anchor.is_some() {
+            return Ok(Some(room));
+        }
+        let spoken = message::Entity::find()
+            .filter(message::Column::RoomId.eq(room.id.get()))
+            .filter(message::Column::Author.eq(message::Author::User))
+            .one(&self.conn)
+            .await?
+            .is_some();
+        Ok(spoken.then_some(room))
+    }
+
     /// Creates a task thread room inside a `BEGIN IMMEDIATE` transaction after checking all
     /// [`opensecond_core::tree`] invariants.
     ///
@@ -513,8 +537,53 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
     {
         return Err(TreeRefusal::FamilyRoom(new.parent).into());
     }
+    // The task owns an empty bounded Scope already (made with it, before anyone wrote there):
+    // it is moved where this thread is asked for instead of refused.
+    if let Some(existing) = thread_of_task(conn, new.task).await?
+        && existing != new.parent
+        && is_empty_thread(conn, existing).await?
+    {
+        if let Some(expected) = parent_task_thread
+            && expected != new.parent
+        {
+            return Err(TreeRefusal::TaskAlreadyHasThread {
+                task: new.task,
+                room: existing,
+            }
+            .into());
+        }
+        check_anchor(conn, new).await?;
+        return move_thread(conn, existing, &parent_row, new).await;
+    }
     let tree = load_tree(conn).await?;
     tree.validate_new_thread(new.parent, new.task, parent_task_thread)?;
+    check_anchor(conn, new).await?;
+    let project_id = new.project.map(ProjectId::get).or(parent_row.project_id);
+    // A task's room is a bounded Scope in its parent's Space, with its parent's audience.
+    let inserted = room::ActiveModel {
+        name: Set(new.name.clone()),
+        created_at: Set(millis(now)),
+        project_id: Set(project_id),
+        parent: Set(Some(new.parent.get())),
+        task: Set(Some(new.task.get())),
+        anchor: Set(new.anchor.map(MessageId::get)),
+        archived_at: Set(None),
+        space_id: Set(parent_row.space_id),
+        visibility: Set(parent_row.visibility.clone()),
+        kind: Set(opensecond_core::scope::ScopeLifetime::Bounded
+            .as_str()
+            .to_owned()),
+        ..Default::default()
+    }
+    .insert(conn)
+    .await?;
+    Ok(from_row(inserted)?)
+}
+
+async fn check_anchor<C: ConnectionTrait>(
+    conn: &C,
+    new: &NewThreadRoom,
+) -> Result<(), RoomStoreError> {
     if let Some(anchor) = new.anchor {
         let Some(msg) = message::Entity::find_by_id(anchor.get()).one(conn).await? else {
             return Err(TreeRefusal::MissingAnchor(anchor).into());
@@ -528,20 +597,57 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
             .into());
         }
     }
-    let project_id = new.project.map(ProjectId::get).or(parent_row.project_id);
-    let inserted = room::ActiveModel {
-        name: Set(new.name.clone()),
-        created_at: Set(millis(now)),
-        project_id: Set(project_id),
-        parent: Set(Some(new.parent.get())),
-        task: Set(Some(new.task.get())),
-        anchor: Set(new.anchor.map(MessageId::get)),
-        archived_at: Set(None),
-        ..Default::default()
+    Ok(())
+}
+
+/// Whether the thread room `id` is a task's bounded Scope made with it that nobody has used
+/// yet: not branched from a message (no anchor), no messages and no threads of its own.
+pub(crate) async fn is_empty_thread<C: ConnectionTrait>(
+    conn: &C,
+    id: RoomId,
+) -> Result<bool, DbError> {
+    use sea_orm::PaginatorTrait as _;
+
+    if room::Entity::find_by_id(id.get())
+        .one(conn)
+        .await?
+        .is_none_or(|row| row.anchor.is_some())
+    {
+        return Ok(false);
     }
-    .insert(conn)
-    .await?;
-    Ok(from_row(inserted)?)
+
+    let messages = message::Entity::find()
+        .filter(message::Column::RoomId.eq(id.get()))
+        .count(conn)
+        .await?;
+    let children = room::Entity::find()
+        .filter(room::Column::Parent.eq(id.get()))
+        .count(conn)
+        .await?;
+    Ok(messages == 0 && children == 0)
+}
+
+/// Moves the empty thread room `id` to where `new` asks for it, taking its parent's Space and
+/// audience.
+pub(crate) async fn move_thread<C: ConnectionTrait>(
+    conn: &C,
+    id: RoomId,
+    parent: &room::Model,
+    new: &NewThreadRoom,
+) -> Result<Room, RoomStoreError> {
+    let Some(row) = room::Entity::find_by_id(id.get()).one(conn).await? else {
+        return Err(RoomStoreError::NotFound(id));
+    };
+    let mut active = row.into_active_model();
+    active.parent = Set(Some(parent.id));
+    active.anchor = Set(new.anchor.map(MessageId::get));
+    active.name = Set(new.name.clone());
+    active.space_id = Set(parent.space_id);
+    active.visibility = Set(parent.visibility.clone());
+    if let Some(project) = new.project.map(ProjectId::get).or(parent.project_id) {
+        active.project_id = Set(Some(project));
+    }
+    Ok(from_row(active.update(conn).await?)?)
 }
 
 pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {

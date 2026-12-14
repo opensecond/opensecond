@@ -146,6 +146,15 @@ pub struct TaskThreadService {
     inner: Arc<Inner>,
 }
 
+/// Who answers a message in a Task Scope ([`TaskThreadService::route_for`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadRoute {
+    /// Its linked runner session or its worker: [`TaskThreadService::steer`].
+    Steer,
+    /// The room's own turn pipeline on the Task's lane, like any Channel.
+    Chat(TaskId),
+}
+
 #[derive(Debug)]
 struct Inner {
     rooms: RoomStore,
@@ -200,6 +209,36 @@ impl TaskThreadService {
             .get(room)
             .await?
             .is_some_and(|r| r.task.is_some()))
+    }
+
+    /// Who answers a message in the Task Scope `room`: the runner session linked to its task,
+    /// its worker (an assistant task with a brief), or the room's own turn pipeline on the
+    /// Task's lane (every other task); none when `room` is no task's Scope.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn route_for(&self, room: RoomId) -> Result<Option<ThreadRoute>, DbError> {
+        let Some(row) = self.inner.rooms.get(room).await? else {
+            return Ok(None);
+        };
+        let Some(task_id) = row.task else {
+            return Ok(None);
+        };
+        if self.active_session_for_task(task_id).await?.is_some() {
+            return Ok(Some(ThreadRoute::Steer));
+        }
+        let Some(task) = self.inner.tasks_store.get(task_id).await? else {
+            return Ok(None);
+        };
+        let worked = task.owner == Owner::Assistant
+            && !task.tracked
+            && task.body.as_deref().is_some_and(|b| !b.trim().is_empty());
+        Ok(Some(if worked {
+            ThreadRoute::Steer
+        } else {
+            ThreadRoute::Chat(task_id)
+        }))
     }
 
     /// Branches message `msg_id` into a new task and its anchored task thread room in one atomic

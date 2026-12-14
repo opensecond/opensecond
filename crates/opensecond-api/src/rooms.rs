@@ -103,6 +103,24 @@ pub struct RoomRow {
     /// Per-room notification preferences, when customised; absent when defaults apply or on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notifications: Option<crate::room_notifications::RoomNotificationPrefs>,
+    /// Its Space (ADR 0045; `1`: the Personal Space).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<i64>,
+    /// `public` (a `#` Channel) or `private` (a `🔒` one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    /// `ongoing` (a Channel) or `bounded` (a Thread or a Task).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Whether the person starred it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
+    /// Its Agents and their modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<crate::scopes::ScopeAgent>>,
+    /// The people from outside its Space let into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_connections: Option<Vec<crate::scopes::ExternalConnection>>,
 }
 
 impl RoomRow {
@@ -196,6 +214,12 @@ mod tests {
             task: None,
             anchor: None,
             notifications: None,
+            space: None,
+            visibility: None,
+            kind: None,
+            starred: None,
+            agents: None,
+            external_connections: None,
         }
     }
 

@@ -748,6 +748,10 @@ fn add_permission_rewrites(
 ///   `can_approve`)
 /// - `space`, `room`, `task`: hierarchical resources inheriting roles and `banned` downward across
 ///   `parent` edges (`org -> space -> room -> task` as well as nested sub-rooms and subtasks)
+/// - `scope`: a Channel, Thread or Task (ADR 0045 Section 3): `#` Channels are open to their
+///   Space's members through `public_in`, `🔒` ones only to their own members, bounded Scopes
+///   inherit their parent's members through `bounded_in`, and a `thread_guest` sees its one
+///   bounded Scope and nothing above it ([`crate::scope`])
 ///
 /// # Errors
 ///
@@ -800,7 +804,8 @@ pub fn opensecond_schema() -> Result<SchemaRegistry, RebacError> {
         .with_namespace(org_ns)?
         .with_namespace(hierarchical_namespace(ty_space)?)?
         .with_namespace(hierarchical_namespace(ty_room)?)?
-        .with_namespace(hierarchical_namespace(ty_task)?)?;
+        .with_namespace(hierarchical_namespace(ty_task)?)?
+        .with_namespace(crate::scope::scope_namespace()?)?;
     registry.validate()?;
     Ok(registry)
 }

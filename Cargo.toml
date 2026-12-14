@@ -48,6 +48,7 @@ jisr-github = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e041149
 jisr-runtime = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
 bayt-identity = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
 bayt-install = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
+bayt-agent-turn = { git = "https://github.com/aboudzein/bayt", rev = "663c8f5b96eb3429596199cc6f1e297e3d8c2273", default-features = false }
 bayt-capability = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
 bayt-durable = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
 bayt-fleet = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
