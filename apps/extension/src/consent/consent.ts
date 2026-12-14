@@ -44,7 +44,7 @@ $("pair").addEventListener("click", () => {
   $("err").textContent = "";
   ($("pair") as HTMLButtonElement).disabled = true;
   ask({ kind: "accept" }).then(
-    (s) => finished(`Paired with ${s.server ?? "your hut"}. This tab closes by itself.`),
+    (s) => finished(`Paired with ${s.server ?? "your OpenSecond server"}. This tab closes by itself.`),
     (e: unknown) => {
       $("err").textContent = messageOf(e);
       ($("pair") as HTMLButtonElement).disabled = false;

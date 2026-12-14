@@ -17,9 +17,10 @@ import { adopted, attached, closing, dropped, forget, mainFrame, noteOwnContext,
 import { TICK, connect, tick } from "./link";
 import { pairFromTab, pairTabs } from "./pairing-flow";
 import { UNPAUSE_ALARM, pause, tidyPause, unpause } from "./pause-control";
+import { tell } from "./pill";
 import { onPopup } from "./popup-api";
 import { cut } from "./recovery";
-import { step } from "./state";
+import { session, step } from "./state";
 import { blockedUrl, joinGroup, leaveBlocked, sync } from "./tabs";
 import { maybeReload } from "./update";
 import { emit } from "./wire";
@@ -27,11 +28,11 @@ import { emit } from "./wire";
 const RECONNECT_ALARM = "reconnect";
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  const p = (params ?? {}) as { name?: string; context?: { id: number; name: string; auxData?: { frameId?: string } } };
+  const p = (params ?? {}) as { name?: string; payload?: string; context?: { id: number; name: string; auxData?: { frameId?: string } } };
   const tabId = source.tabId;
   if (tabId === undefined) return;
   if (method === "Runtime.bindingCalled" && p.name === PILL_BINDING) {
-    inBackground(pause("you pressed Pause on the page"), "pill pause");
+    inBackground(fromIsland(p.payload), "island");
     return;
   }
   if (method === "Runtime.bindingCalled" && p.name === CLOSING_BINDING) {
@@ -41,13 +42,34 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Inspector.targetCrashed" && !source.sessionId) closing.set(tabId, { by: "crash", at: Date.now() });
   if (method === "Runtime.executionContextCreated" && !source.sessionId && p.context?.name === PILL_WORLD) {
     noteOwnContext(tabId, p.context.id);
-    if (p.context.auxData?.frameId === mainFrame.get(tabId)) pillWorld.set(tabId, p.context.id); // the page navigated
+    if (p.context.auxData?.frameId === mainFrame.get(tabId)) {
+      pillWorld.set(tabId, p.context.id); // the page navigated: its new island hears what to say
+      inBackground(tell(tabId), "island");
+    }
   }
   // Only the page's own events go back, none about OpenSecond's own world, and never a cookie in them (cdp-rules.ts).
   const own = ownContexts.get(tabId) ?? new Set<number>();
   if (attached.has(tabId) && forwards(method, source.sessionId) && !aboutOwnWorld(method, params, PILL_WORLD, own)) {
     emit("chrome.debugger.onEvent", [{ tabId }, method, stripCookies(params)]);
   }
+});
+
+/**
+ * The island's button: Pause, or Hand back in the owner's turn. Hand back counts only while it is the owner's turn (the
+ * server lets the assistant do nothing in the browser then, so only the owner can have pressed it); otherwise the
+ * button was Pause.
+ */
+async function fromIsland(payload: string | undefined): Promise<void> {
+  if (payload === "handback" && (await session()).handoff !== null) {
+    await onPopup({ kind: "handback" });
+    return;
+  }
+  await pause("you pressed Pause on the page");
+}
+
+// The island says what OpenSecond does now, or that it's the owner's turn: told again whenever either changes.
+chrome.storage.session.onChanged.addListener((change) => {
+  if ("handoff" in change || "steps" in change) inBackground(tell(), "island");
 });
 
 // A navigation of one of OpenSecond's tabs (or a frame in it) to a blocked site: OpenSecond lets go before it commits. A frame

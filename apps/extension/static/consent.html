@@ -2,118 +2,301 @@
 <html lang="en">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pair with your OpenSecond hut</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Pair with your OpenSecond server</title>
   <style>
+    /* Quiet Monochrome: warm dark by default, warm light when Chrome asks for light. */
     :root {
-      color-scheme: light dark;
-      --paper: #f6f0e6;
-      --card: #fffaf2;
-      --ink: #2a211b;
-      --soft: #6d5f52;
-      --line: #e3d6c3;
-      --ember: #b83d0c;
+      color-scheme: dark;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+      --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      --bg: #0b0c0f;
+      --rail: #12141a;
+      --hl: rgba(210, 220, 240, 0.07);
+      --hd: rgba(210, 220, 240, 0.12);
+      --hh: rgba(210, 220, 240, 0.22);
+      --t1: #f2f3f5;
+      --t2: #a3a9b6;
+      --t3: #878e9c;
+      --soft1: rgba(242, 243, 245, 0.035);
+      --soft2: rgba(242, 243, 245, 0.075);
+      --cta: #5b5ce6;
+      --cta-hover: #6b6cf0;
+      --focal: #818cf8;
+      --err: hsl(2 90% 81%);
     }
-    @media (prefers-color-scheme: dark) {
+    @media (prefers-color-scheme: light) {
       :root {
-        --paper: #1d1814;
-        --card: #262019;
-        --ink: #f1e8dc;
-        --soft: #b5a796;
-        --line: #3b3229;
-        --ember: #f08a4b;
+        color-scheme: light;
+        --bg: #f5f4f0;
+        --rail: #eae8e2;
+        --hl: rgba(31, 32, 36, 0.07);
+        --hd: rgba(31, 32, 36, 0.1);
+        --hh: rgba(31, 32, 36, 0.17);
+        --t1: #1f2024;
+        --t2: #5f6168;
+        --t3: #85878e;
+        --soft1: rgba(31, 32, 36, 0.035);
+        --soft2: rgba(31, 32, 36, 0.06);
+        --cta: #4f46e5;
+        --cta-hover: #4338ca;
+        --focal: #4f46e5;
+        --err: hsl(0 70% 38%);
       }
     }
+    * {
+      box-sizing: border-box;
+    }
+    html,
     body {
       margin: 0;
-      background: var(--paper);
-      color: var(--ink);
-      font:
-        16px/1.55 -apple-system,
-        "Segoe UI",
-        system-ui,
-        sans-serif;
+      min-height: 100%;
     }
-    main {
-      max-width: 620px;
-      margin: 28px auto;
-      padding: 28px 32px;
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 16px;
+    body {
+      background: var(--bg);
+      color: var(--t1);
+      font: 15px/1.55 var(--font);
+      -webkit-font-smoothing: antialiased;
     }
-    h1 {
-      font-size: 24px;
-      margin: 0 0 4px;
+    svg.mark {
+      display: block;
+      fill: currentColor;
+    }
+    .hide {
+      display: none !important;
+    }
+    .page {
+      display: grid;
+      grid-template-columns: minmax(280px, 360px) 1fr;
+      min-height: 100vh;
+    }
+
+    /* Left: the eclipse, the server it pairs with, and where the code lives. */
+    .rail {
+      display: flex;
+      flex-direction: column;
+      padding: 44px 36px 36px;
+      background: var(--rail);
+      border-right: 1px solid var(--hl);
+    }
+    .lockup {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 9px;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.01em;
     }
-    h1 img {
-      width: 40px;
-      height: 40px;
+    .big {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 120px;
+      height: 120px;
+      margin: 40px 0 28px;
+    }
+    .big::before,
+    .big::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1px solid var(--hh);
+    }
+    .big::after {
+      inset: -14px;
+      border-color: var(--hl);
+    }
+    .label {
+      color: var(--t3);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
     .server {
-      font:
-        14px ui-monospace,
-        Menlo,
-        monospace;
-      color: var(--soft);
+      display: inline-block;
+      max-width: 100%;
+      margin-top: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--soft2);
+      border: 1px solid var(--hl);
+      font: 12.5px/1.5 var(--mono);
       word-break: break-all;
     }
-    ul {
-      padding-left: 20px;
+    .rail .meta {
+      margin-top: 8px;
+      color: var(--t2);
+      font-size: 12.5px;
+    }
+    .rail .open {
+      margin-top: auto;
+      padding-top: 28px;
+      color: var(--t2);
+      font-size: 12.5px;
+    }
+
+    /* Right: what pairing sends, to whom, and the owner's choice. */
+    .body {
+      padding: 48px 56px 40px;
+      max-width: 820px;
+    }
+    .eyebrow {
+      color: var(--t3);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 10px 0 12px;
+      font-size: 38px;
+      line-height: 1.12;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .lead {
+      margin: 0 0 24px;
+      max-width: 580px;
+      color: var(--t2);
+      font-size: 16px;
+    }
+    ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: line;
     }
     li {
-      margin: 8px 0;
+      counter-increment: line;
+      display: grid;
+      grid-template-columns: 34px 1fr;
+      padding: 12px 0;
+      border-top: 1px solid var(--hl);
+      font-size: 14.5px;
+      line-height: 1.6;
+    }
+    li:last-child {
+      border-bottom: 1px solid var(--hl);
+    }
+    li::before {
+      content: counter(line);
+      color: var(--t3);
+      font-size: 13px;
+      font-weight: 600;
+      padding-top: 1px;
+      font-variant-numeric: tabular-nums;
     }
     .buttons {
       display: flex;
-      gap: 10px;
-      margin-top: 22px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 14px;
+      margin-top: 26px;
     }
     button {
-      font: inherit;
-      padding: 9px 18px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--paper);
-      color: var(--ink);
+      height: 44px;
+      padding: 0 28px;
+      border: 0;
+      border-radius: 999px;
+      font: 600 14.5px var(--font);
       cursor: pointer;
+      transition: background 0.15s;
     }
     button.main {
-      background: var(--ember);
-      border-color: var(--ember);
+      background: var(--cta);
       color: #fff;
+    }
+    button.main:hover {
+      background: var(--cta-hover);
+    }
+    button.quiet {
+      background: var(--soft2);
+      color: var(--t1);
+    }
+    button.quiet:hover {
+      background: var(--hd);
     }
     button:disabled {
       opacity: 0.5;
       cursor: default;
     }
+    button:focus-visible {
+      outline: 2px solid var(--focal);
+      outline-offset: 2px;
+    }
     .note {
-      color: var(--soft);
-      font-size: 14px;
+      color: var(--t2);
+      font-size: 13px;
+    }
+    .state {
+      margin: 18px 0 0;
+      font-size: 16px;
     }
     .err {
-      color: #b3261e;
-      margin-top: 12px;
+      margin-top: 14px;
+      color: var(--err);
+      font-size: 14px;
     }
-    .hide {
-      display: none;
+    @media (max-width: 820px) {
+      .page {
+        grid-template-columns: 1fr;
+      }
+      .rail {
+        border-right: 0;
+        border-bottom: 1px solid var(--hl);
+        padding: 28px 24px;
+      }
+      .big {
+        width: 84px;
+        height: 84px;
+        margin: 24px 0 18px;
+      }
+      .body {
+        padding: 32px 24px;
+      }
+      h1 {
+        font-size: 30px;
+      }
     }
   </style>
-  <main>
-    <h1><img src="icons/opensecond-128.png" alt="" />Pair with your hut?</h1>
-    <div class="server" id="server"></div>
-    <section id="ask" class="hide">
-      <ul id="lines"></ul>
-      <p class="note">
-        Pair only if this is your own OpenSecond hut. You can pause OpenSecond or unpair this profile any time from its icon.
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="eclipse" viewBox="-54 -54 108 108">
+      <circle cx="-14" r="35" />
+      <path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" />
+    </symbol>
+  </svg>
+  <div class="page">
+    <aside class="rail">
+      <div class="lockup">
+        <svg class="mark" width="20" height="20"><use href="#eclipse" /></svg>OpenSecond
+      </div>
+      <div class="big">
+        <svg class="mark" width="56" height="56"><use href="#eclipse" /></svg>
+      </div>
+      <div class="label">Your server</div>
+      <div><span class="server" id="server">…</span></div>
+      <div class="meta">The OpenSecond server you run yourself.</div>
+      <p class="open">
+        Open source. The extension's code is in apps/extension of github.com/opensecond/opensecond, unminified, as it runs.
       </p>
-      <div class="buttons"><button class="main" id="pair">Pair</button><button id="later">Not now</button></div>
-    </section>
-    <p id="done" class="hide"></p>
-    <p id="none" class="hide">There's no pairing waiting. Open the pairing link from the OpenSecond app again.</p>
-    <div class="err" id="err"></div>
-  </main>
+    </aside>
+    <main class="body">
+      <div class="eyebrow">Before you pair</div>
+      <h1>Let your own server work in Chrome, and nowhere else.</h1>
+      <p class="lead">Here is everything pairing sends, and to whom. Nothing happens until you say so.</p>
+      <section id="ask" class="hide">
+        <ol id="lines"></ol>
+        <div class="buttons">
+          <button class="main" id="pair">Pair</button><button class="quiet" id="later">Cancel</button>
+          <span class="note">Pair only if this is your own OpenSecond server. Pause or unpair any time from its icon.</span>
+        </div>
+      </section>
+      <p id="done" class="state hide"></p>
+      <p id="none" class="state hide">There's no pairing waiting. Open the pairing link from the OpenSecond app again.</p>
+      <div class="err" id="err"></div>
+    </main>
+  </div>
   <script src="consent.js"></script>
 </html>

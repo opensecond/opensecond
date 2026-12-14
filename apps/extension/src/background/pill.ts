@@ -1,9 +1,10 @@
 // What OpenSecond sets up in a tab it attaches to: the tab kept awake, the page's console quiet, the page-closed-itself
-// binding, and the pill with its cursor (page-scripts.ts).
+// binding, and the island at the top of the page with its cursor (page-scripts.ts).
 
-import { CLOSING_BINDING, GUARD, PILL, PILL_BINDING, PILL_WORLD, pointAt } from "../page-scripts";
+import { CLOSING_BINDING, GUARD, PILL, PILL_BINDING, PILL_WORLD, island, pointAt } from "../page-scripts";
 import { logError, messageOf } from "../log";
-import { mainFrame, noteOwnContext, pillWorld } from "./held";
+import { attached, mainFrame, noteOwnContext, pillWorld } from "./held";
+import { session } from "./state";
 import { within } from "./tabs";
 
 interface FrameTree {
@@ -41,7 +42,7 @@ export async function awake(tabId: number): Promise<void> {
   }
 }
 
-/** The pill (and the cursor's script) in the tab's isolated world, now and on every document after. */
+/** The island (and the cursor's script) in the tab's isolated world, now and on every document after. */
 export async function pill(tabId: number): Promise<void> {
   const tab = { tabId };
   await chrome.debugger.sendCommand(tab, "Runtime.addBinding", { name: PILL_BINDING, executionContextName: PILL_WORLD });
@@ -55,6 +56,28 @@ export async function pill(tabId: number): Promise<void> {
   pillWorld.set(tabId, world.executionContextId);
   noteOwnContext(tabId, world.executionContextId);
   await chrome.debugger.sendCommand(tab, "Runtime.evaluate", { expression: PILL, contextId: world.executionContextId });
+  await tell(tabId);
+}
+
+/** What the island says now: the owner's turn and why, or what OpenSecond does now. */
+async function islandNow(): Promise<string> {
+  const { handoff, steps } = await session();
+  return handoff !== null ? island("turn", handoff) : island("drive", steps[0]?.text ?? "");
+}
+
+/** Tells the island in `tabId` (or in every tab OpenSecond holds) what to say; a page between worlds hears it next time. */
+export async function tell(tabId?: number): Promise<void> {
+  const expression = await islandNow();
+  const tabs = tabId === undefined ? [...attached] : [tabId];
+  await Promise.all(
+    tabs.map((id) => {
+      const contextId = pillWorld.get(id);
+      if (contextId === undefined) return Promise.resolve(undefined);
+      return within(1_000, chrome.debugger.sendCommand({ tabId: id }, "Runtime.evaluate", { expression, contextId })).catch(
+        () => undefined,
+      );
+    }),
+  );
 }
 
 /** OpenSecond's cursor to where its mouse event went (a page between worlds just doesn't show it this once). */
