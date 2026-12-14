@@ -51,6 +51,7 @@ pub mod schedule;
 mod secret;
 pub mod secret_link;
 pub mod session;
+pub mod space;
 pub mod task;
 pub mod theme;
 pub mod thread;
@@ -68,7 +69,7 @@ pub use device::DeviceDetails;
 pub use etag::ETag;
 pub use ids::{
     ApprovalId, DeviceId, EventId, FileId, LogLineId, MessageId, PairingCodeId, QueuedId, RoomId,
-    SecretLinkId,
+    SecretLinkId, SpaceId,
 };
 pub use random::{OsRandom, RandomError, RandomSource};
 pub use secret::SecretHash;

@@ -60,6 +60,7 @@ mod m20261210_000001_queued_messages;
 mod m20261210_000002_lab_labels;
 mod m20261210_000003_room_turn_usage;
 mod m20261211_000001_provider_pools;
+mod m20261215_000001_spaces;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -120,6 +121,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000002_lab_labels::Migration),
             Box::new(m20261210_000003_room_turn_usage::Migration),
             Box::new(m20261211_000001_provider_pools::Migration),
+            Box::new(m20261215_000001_spaces::Migration),
         ]
     }
 }
@@ -572,5 +574,48 @@ mod tests {
         assert_eq!(step_snapshot(&conn, 1).await, open_first);
         assert_eq!(step_snapshot(&conn, 2).await, done_first);
         assert_eq!(step_snapshot(&conn, 3).await, canceled_first);
+    }
+
+    #[tokio::test]
+    async fn the_spaces_migration_seeds_the_personal_space_and_goes_down_and_up() {
+        use sea_orm::EntityTrait as _;
+
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        let personal = crate::entity::space::Entity::find_by_id(1)
+            .one(&conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(personal.name, "Personal");
+        assert_eq!(personal.kind, "personal");
+        assert_eq!(
+            personal.home_room_id,
+            Some(opensecond_core::RoomId::MAIN.get())
+        );
+        assert_eq!(personal.id, opensecond_core::SpaceId::PERSONAL.get());
+
+        // The newest migration's down drops the table and nothing else.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
+        assert_eq!(
+            pending
+                .iter()
+                .map(|m| m.name().to_owned())
+                .collect::<Vec<_>>(),
+            ["m20261215_000001_spaces"]
+        );
+        let manager = SchemaManager::new(&conn);
+        assert!(!manager.has_table("spaces").await.unwrap());
+        assert!(manager.has_table("rooms").await.unwrap());
+
+        // Up again re-seeds the same row.
+        Migrator::up(&conn, None).await.unwrap();
+        let again = crate::entity::space::Entity::find()
+            .all(&conn)
+            .await
+            .unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].home_room_id, Some(1));
     }
 }
