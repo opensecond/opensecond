@@ -9,12 +9,17 @@ import { ContextIndicator } from "./ContextIndicator.tsx";
 import { QuoteCard } from "./QuoteCard.tsx";
 import { hasQuoteComment } from "./quoteTargets.ts";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
+import type { ComposerTarget } from "./composerTarget.ts";
 
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_REPLIES: readonly ReplyTarget[] = [];
 
 export interface ComposerProps {
-  roomId: number;
+  /**
+   * The room this composer speaks in: its model and machine, context and queue mode show in the toolbar. With a
+   * `target`, the room whose runtime the target runs on (null when it has none).
+   */
+  roomId: number | null;
   roomName: string;
   isMac?: boolean;
   isWorking: boolean;
@@ -24,6 +29,8 @@ export interface ComposerProps {
   variant?: "stacked" | "compact";
   placeholder?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
+  /** Send somewhere other than the room's own chat (a task thread, a run): the page owns the draft, files and send. */
+  target?: ComposerTarget;
 }
 
 export interface ComposerTemplate {
@@ -172,7 +179,11 @@ function ComposerAttachmentItem({ attachment, onRemove }: { attachment: Composer
   );
 }
 
-/** The r20 2-zone card composer (a taller text zone on Ask Home) supporting integrated quote/attachment strip, auto-grow textarea, inline runtime selector, dictation, and Queue/Interrupt toggle. */
+/**
+ * The r20 2-zone card composer (a taller text zone on Ask Home) supporting integrated quote/attachment strip, auto-grow
+ * textarea, inline runtime selector, dictation, and Queue/Interrupt toggle. A room's chat, a task's thread and a run on a
+ * device all write in this one card; a `target` routes the words somewhere other than the room's own chat.
+ */
 export function Composer({
   roomId,
   roomName,
@@ -182,16 +193,41 @@ export function Composer({
   variant = "compact",
   placeholder,
   inputRef,
+  target,
 }: ComposerProps) {
   const store = useWorkspaceStoreApi();
   const bridge = getDesktopBridge();
   const { pushToast } = useToast();
 
-  const draft = useWorkspace((s) => s.drafts[roomId] ?? "");
-  const replies = useWorkspace((s) => s.replyTargets[roomId] ?? EMPTY_REPLIES);
-  const attachments = useWorkspace((s) => s.attachments[roomId] ?? EMPTY_ATTACHMENTS);
-  const sending = useWorkspace((s) => Boolean(s.sendingRooms[roomId]));
+  const roomKey = roomId ?? -1;
+  const roomDraft = useWorkspace((s) => s.drafts[roomKey] ?? "");
+  const roomReplies = useWorkspace((s) => s.replyTargets[roomKey] ?? EMPTY_REPLIES);
+  const roomAttachments = useWorkspace((s) => s.attachments[roomKey] ?? EMPTY_ATTACHMENTS);
+  const roomSending = useWorkspace((s) => Boolean(s.sendingRooms[roomKey]));
   const busySendMode = useWorkspace((s) => s.busySendMode);
+
+  // One adapter for both: the room's own chat state, or the page's target.
+  const draft = target ? target.draft : roomDraft;
+  const replies = target ? EMPTY_REPLIES : roomReplies;
+  const attachments = target ? target.attachments : roomAttachments;
+  const sending = target ? target.sending : roomSending;
+  const setDraft = (text: string) => (target ? target.onDraftChange(text) : store.getState().setDraft(roomKey, text));
+  const attachFile = (data: Blob | Uint8Array, name: string, kind: ChatFile["kind"], mimeType?: string) =>
+    target ? target.onAttach(data, name, kind, mimeType) : store.getState().uploadAndAttach(roomKey, data, name, kind, mimeType);
+  const removeAttachment = (id: string) => (target ? target.onRemoveAttachment(id) : store.getState().removeAttachment(roomKey, id));
+  const send = () => {
+    if (target) target.onSend();
+    else
+      store
+        .getState()
+        .sendMessage(roomKey)
+        .catch(() => undefined);
+  };
+  // Dictation lands after a pause: read the newest draft then, not the one it started with.
+  const latestDraftRef = useRef(draft);
+  useEffect(() => {
+    latestDraftRef.current = draft;
+  }, [draft]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -221,15 +257,7 @@ export function Composer({
         contents
           .filter((c): c is NonNullable<typeof c> => Boolean(c))
           .map((content) =>
-            store
-              .getState()
-              .uploadAndAttach(
-                roomId,
-                content.bytes,
-                content.name,
-                classifyAttachmentKind(content.name, content.mimeType),
-                content.mimeType,
-              ),
+            attachFile(content.bytes, content.name, classifyAttachmentKind(content.name, content.mimeType), content.mimeType),
           ),
       );
       return;
@@ -240,9 +268,7 @@ export function Composer({
   const handleWebFileInput = async (files: FileList | null) => {
     if (!files) return;
     await Promise.all(
-      Array.from(files).map((file) =>
-        store.getState().uploadAndAttach(roomId, file, file.name, classifyAttachmentKind(file.name, file.type), file.type || undefined),
-      ),
+      Array.from(files).map((file) => attachFile(file, file.name, classifyAttachmentKind(file.name, file.type), file.type || undefined)),
     );
   };
 
@@ -253,7 +279,7 @@ export function Composer({
     await Promise.all(
       Array.from(files).map((file) => {
         const name = file.name || `pasted-${Date.now()}.png`;
-        return store.getState().uploadAndAttach(roomId, file, name, classifyAttachmentKind(name, file.type), file.type || "image/png");
+        return attachFile(file, name, classifyAttachmentKind(name, file.type), file.type || "image/png");
       }),
     );
   };
@@ -348,8 +374,8 @@ export function Composer({
         .then((transcript) => {
           const clean = transcript.trim();
           if (clean) {
-            const cur = store.getState().drafts[roomId] ?? "";
-            store.getState().setDraft(roomId, cur ? `${cur.trimEnd()} ${clean}` : clean);
+            const cur = latestDraftRef.current;
+            setDraft(cur ? `${cur.trimEnd()} ${clean}` : clean);
           }
         })
         .catch((err) => {
@@ -379,9 +405,13 @@ export function Composer({
   };
 
   const handleStopTurn = () => {
+    if (target) {
+      target.onStop?.();
+      return;
+    }
     store
       .getState()
-      .interruptTurn(roomId)
+      .interruptTurn(roomKey)
       .catch((err) => {
         pushToast({
           title: "Could not stop turn",
@@ -397,6 +427,8 @@ export function Composer({
   const submitLabel = !isWorking ? "Send" : busySendMode === "interrupt" ? "Interrupt & send" : "Queue";
   const stacked = variant === "stacked";
   const resolvedPlaceholder = placeholder ?? (isWorking ? "Add a follow-up…" : stacked ? "Work on anything" : `Reply to ${roomName}…`);
+  // A target without a way to stop keeps Send while its work runs.
+  const canStop = isWorking && (!target || Boolean(target.onStop));
 
   const iconButtonClass =
     "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full text-[var(--eh-text-tertiary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)] disabled:opacity-45";
@@ -424,7 +456,7 @@ export function Composer({
         id: t.id,
         label: t.label,
         icon: <Icon name={t.icon} className="h-4 w-4" />,
-        onSelect: () => store.getState().setDraft(roomId, t.prompt),
+        onSelect: () => setDraft(t.prompt),
       }))}
       trigger={({ toggle, ...aria }) => (
         <Tooltip content="Templates">
@@ -463,7 +495,7 @@ export function Composer({
     </Tooltip>
   );
 
-  const busyToggle = (
+  const busyToggle = roomId !== null && (
     <>
       {isWorking && (
         <Tooltip
@@ -518,7 +550,7 @@ export function Composer({
 
   // One filled ink circle: Send at rest, a Stop square while the turn streams (unless a follow-up is typed).
   const primaryAction =
-    isWorking && !canSubmit ? (
+    canStop && !canSubmit ? (
       <Tooltip content="Stop current turn">
         <button
           type="button"
@@ -532,7 +564,7 @@ export function Composer({
       </Tooltip>
     ) : (
       <>
-        {isWorking && (
+        {canStop && (
           <Tooltip content="Stop current turn">
             <button
               type="button"
@@ -551,12 +583,7 @@ export function Composer({
             data-testid="send-message-button"
             aria-label={submitLabel}
             disabled={!canSubmit}
-            onClick={() => {
-              store
-                .getState()
-                .sendMessage(roomId)
-                .catch(() => undefined);
-            }}
+            onClick={send}
             className={cn(
               "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150",
               canSubmit
@@ -580,17 +607,15 @@ export function Composer({
     <Textarea
       ref={inputRef}
       data-testid="composer-input"
-      aria-label={`Message ${roomName}`}
+      aria-label={target?.label ?? `Message ${roomName}`}
       placeholder={resolvedPlaceholder}
       rows={1}
       maxRows={8}
       value={draft}
-      onChange={(e) => store.getState().setDraft(roomId, e.target.value)}
+      onChange={(e) => setDraft(e.target.value)}
       onSubmitEnter={() => {
-        store
-          .getState()
-          .sendMessage(roomId)
-          .catch(() => undefined);
+        // A room's own send settles empty drafts and uploads itself; a target only hears a ready message.
+        if (!target || canSubmit) send();
       }}
       className={cn(
         "eh-composer-input min-w-0 flex-1 gap-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:focus:ring-0",
@@ -608,7 +633,7 @@ export function Composer({
         if (e.key === "Escape" && replies.length > 0 && !e.defaultPrevented) {
           e.preventDefault();
           e.stopPropagation();
-          store.getState().clearReplyTargets(roomId);
+          store.getState().clearReplyTargets(roomKey);
         }
       }}
       data-composer-variant={variant}
@@ -648,8 +673,8 @@ export function Composer({
                   surface="composer"
                   testId="composer-reply-chip"
                   comment={reply.comment}
-                  onCommentChange={(comment) => store.getState().setReplyComment(roomId, index, comment)}
-                  onRemove={() => store.getState().removeReplyTarget(roomId, index)}
+                  onCommentChange={(comment) => store.getState().setReplyComment(roomKey, index, comment)}
+                  onRemove={() => store.getState().removeReplyTarget(roomKey, index)}
                   removeLabel={replies.length > 1 ? `Remove quote ${index + 1}` : "Clear reply quote"}
                 />
               ))}
@@ -659,7 +684,7 @@ export function Composer({
                 type="button"
                 data-testid="composer-clear-all-quotes"
                 aria-label="Clear all quotes"
-                onClick={() => store.getState().clearReplyTargets(roomId)}
+                onClick={() => store.getState().clearReplyTargets(roomKey)}
                 className="mt-0.5 shrink-0 rounded-full px-2 py-1 text-micro font-medium text-[var(--eh-text-tertiary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
               >
                 Clear
@@ -668,10 +693,25 @@ export function Composer({
           </div>
         )}
 
+        {target && (target.hint || (target.queued ?? 0) > 0) && (
+          <div
+            data-testid="composer-target-hint"
+            className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-tertiary)]"
+          >
+            {target.hint && (
+              <>
+                <Icon name="reply" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{target.hint}</span>
+              </>
+            )}
+            {(target.queued ?? 0) > 0 && <span className="ml-auto shrink-0 tabular-nums">{target.queued} queued</span>}
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div data-testid="composer-attachments-strip" className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5 pb-1">
             {attachments.map((att) => (
-              <ComposerAttachmentItem key={att.id} attachment={att} onRemove={() => store.getState().removeAttachment(roomId, att.id)} />
+              <ComposerAttachmentItem key={att.id} attachment={att} onRemove={() => removeAttachment(att.id)} />
             ))}
           </div>
         )}
@@ -703,10 +743,14 @@ export function Composer({
             {/* Zone 2: attach and templates on the left; model, context, queue mode, dictation and the action on the right. */}
             <div className="flex items-center gap-1 px-2.5 pt-1 pb-2.5">
               {attachButton}
-              {templatesButton}
+              {!target && templatesButton}
               <span className="flex-1" />
-              <RuntimeCapsule roomId={roomId} isMac={isMac} variant="inline" popoverSide="top" />
-              <ContextIndicator roomId={roomId} />
+              {roomId !== null && (
+                <>
+                  <RuntimeCapsule roomId={roomId} isMac={isMac} variant="inline" popoverSide="top" />
+                  <ContextIndicator roomId={roomId} />
+                </>
+              )}
               {busyToggle}
               {dictateButton}
               {primaryAction}

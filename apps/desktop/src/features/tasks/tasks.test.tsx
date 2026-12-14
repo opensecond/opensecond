@@ -176,22 +176,21 @@ describe("TasksPage & TaskDetailPage UI", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const { container } = renderWithProviders(<TaskDetailPage taskId={204} isMac={false} onOpenExternal={() => undefined} />, store);
 
-    // Running: the Live Activity leads the rail, with the Plan fold open beneath it.
-    expect(screen.getByTestId("task-live-activity")).toBeInTheDocument();
-    expect(screen.getByTestId("task-plan-fold")).toHaveAttribute("data-open", "true");
+    // Running: the Live Activity leads the rail in its soft surface, with the Plan open, unboxed, beneath it.
+    expect(within(screen.getByTestId("task-rail-surface")).getByTestId("task-live-activity")).toBeInTheDocument();
     const checklist = screen.getByTestId("task-plan-checklist");
-    expect(checklist).toBeInTheDocument();
+    expect(checklist).toHaveAttribute("data-open", "true");
     expect(screen.getByTestId("plan-step-41")).toBeInTheDocument();
-    expect(screen.getByText(/4 of 6 done · 1 active · 1 skipped/i)).toBeInTheDocument();
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/Plan\s*4 of 6\s*1 active · 1 skipped/i);
     expect(checklist.querySelector(".animate-spin")).not.toBeNull();
-    expect(screen.getByText(/ETA: about 35 minutes/i)).toBeInTheDocument();
+    expect(screen.getByTestId("task-live-activity")).toHaveTextContent(/ETA about 35 minutes/i);
     expect(screen.getByText(/F-302/)).toBeInTheDocument();
     expect(container).toBeInTheDocument();
 
     // Send inline reply to task thread
     const replyBox = screen.getByLabelText("Message or steer task");
     fireEvent.change(replyBox, { target: { value: "Please prioritize the diff viewer polish." } });
-    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+    fireEvent.click(screen.getByTestId("send-message-button"));
 
     await waitFor(() => {
       expect(screen.getByText("Please prioritize the diff viewer polish.")).toBeInTheDocument();
@@ -219,8 +218,7 @@ describe("TasksPage & TaskDetailPage UI", () => {
 
     const { rerender } = renderWithProviders(<TaskPlanChecklist plan={nestedPlan} isRunning onOpenExternal={() => undefined} />);
     const runningChecklist = screen.getByTestId("task-plan-checklist");
-    expect(screen.getByText(/4 of 9 done · 1 active/i)).toBeInTheDocument();
-    expect(screen.getByText("44%")).toBeInTheDocument();
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/4 of 9\s*1 active/i);
     expect(runningChecklist.querySelectorAll('[data-icon-name="loader"].animate-spin').length).toBeGreaterThan(0);
     expect(runningChecklist.textContent).toContain("107h 35m");
 
@@ -234,8 +232,7 @@ describe("TasksPage & TaskDetailPage UI", () => {
       </ThemeProvider>,
     );
     const pausedChecklist = screen.getByTestId("task-plan-checklist");
-    expect(screen.getByText(/4 of 9 done$/i)).toBeInTheDocument();
-    expect(screen.getByText("44%")).toBeInTheDocument();
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/^Plan4 of 9$/i);
     expect(pausedChecklist.querySelector(".animate-spin")).toBeNull();
     expect(pausedChecklist.querySelector(".animate-pulse")).toBeNull();
     expect(pausedChecklist.querySelectorAll('[data-icon-name="pause-circle"]').length).toBeGreaterThan(0);
@@ -354,13 +351,16 @@ describe("TasksPage against a live hut", () => {
 
       renderWithProviders(<TaskDetailPage taskId={910} isMac={false} onOpenExternal={() => undefined} />, store);
 
-      // The steps sit one click away, in the rail's Plan fold.
-      fireEvent.click(await screen.findByRole("button", { name: /^Plan/ }));
+      // The steps sit on the rail under one Plan header: open while the task waits, one click away otherwise.
       const checklist = await screen.findByTestId("task-plan-checklist");
-      expect(screen.getByText(/1 of 2 done$/i)).toBeInTheDocument();
+      if (checklist.getAttribute("data-open") === "false") fireEvent.click(within(checklist).getByTestId("task-plan-toggle"));
+      expect(within(checklist).getByTestId("task-plan-toggle")).toHaveTextContent(
+        caseKind === "waiting" ? /1 of 2\s*1 waiting$/i : /1 of 2$/i,
+      );
       expect(checklist.querySelector(".animate-spin")).toBeNull();
       expect(checklist.querySelector(".animate-pulse")).toBeNull();
-      expect(checklist.querySelector('[data-icon-name="pause-circle"]')).not.toBeNull();
+      // A step held for the owner reads as waiting; any other stale step reads as paused, never live.
+      expect(checklist.querySelector(`[data-icon-name="${caseKind === "waiting" ? "circle-dot" : "pause-circle"}"]`)).not.toBeNull();
       expect(checklist.textContent).not.toMatch(/\bactive\b/i);
       expect(checklist.textContent).not.toContain("107h");
     },
@@ -796,7 +796,7 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     // Steer active thread via shared composer
     const composer = screen.getByLabelText("Message or steer task");
     fireEvent.change(composer, { target: { value: "Continue verifying traces" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+    fireEvent.click(screen.getByTestId("send-message-button"));
     await waitFor(() => {
       expect(steerCalls).toHaveLength(1);
     });
@@ -806,7 +806,7 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     expect(await screen.findByText("Session step ready")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("task-run-reply-r-980"));
     fireEvent.change(screen.getByLabelText("Message or steer task"), { target: { value: "Check build logs" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+    fireEvent.click(screen.getByTestId("send-message-button"));
     await waitFor(() => {
       expect(sessionSendCalls).toHaveLength(1);
     });
@@ -1087,8 +1087,10 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     expect(card.querySelector("[data-ring-state='running']")).not.toBeNull();
     // Just the ring, the step and its count: no dot-to-dot track.
     expect(screen.queryByTestId("task-journey")).not.toBeInTheDocument();
-    expect(screen.getByTestId("task-plan-fold")).toHaveAttribute("data-open", "true");
-    expect(screen.getByTestId("task-plan-fold")).toHaveTextContent("3/7");
+    expect(screen.getByTestId("task-plan-checklist")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent("3 of 7");
+    // One Plan header only: no outer fold repeating it.
+    expect(screen.getAllByText(/^Plan$/)).toHaveLength(1);
     expect(screen.getByTestId("task-primary-action")).toHaveTextContent(/^Stop$/);
     expect(screen.queryByText(/Starting/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Steer this task...");
@@ -1106,8 +1108,8 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     expect(screen.queryByTestId("task-live-activity")).not.toBeInTheDocument();
     expect(screen.getByTestId("task-primary-action")).toHaveTextContent("Mark done");
 
-    const planFold = screen.getByTestId("task-plan-fold");
-    expect(planFold).toHaveTextContent("5/5");
+    const planFold = screen.getByTestId("task-plan-checklist");
+    expect(planFold).toHaveTextContent("5 of 5");
     expect(planFold).toHaveAttribute("data-open", "false");
 
     const result = screen.getByTestId("task-result");
@@ -1123,7 +1125,7 @@ describe("Task Thread: one honest state, live activity and result first", () => 
 
     // The steps and the trace open from their hairline folds.
     fireEvent.click(within(planFold).getByRole("button", { name: /^Plan/ }));
-    expect(screen.getByTestId("task-plan-checklist")).toBeInTheDocument();
+    expect(screen.getByTestId("task-plan-checklist")).toHaveAttribute("data-open", "true");
     fireEvent.click(screen.getByRole("button", { name: /^Activity & logs/ }));
     expect(screen.getByTestId("task-execution-trace")).toHaveTextContent("Created by assistant");
   });

@@ -48,7 +48,7 @@ function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isM
 
 const lastSelection = (client: ReturnType<typeof pickerClient>) => client.putPicker.mock.calls.at(-1)?.[1].selection;
 
-describe("room header chip", () => {
+describe("standalone chip with its own popover", () => {
   it("names the room's model and opens a picker of its own, leaving the composer's closed", async () => {
     const store = renderCapsule(pickerClient(), false, false, true);
     const chip = screen.getByTestId("room-header-model-chip");

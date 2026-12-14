@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ChatFile, SessionStep } from "@/api/types.ts";
-import { ActivityLoader, Badge, Button, Card, CardBody, Chip, Icon, Markdown, Textarea } from "@/design-system/index.ts";
-import { fireAndForget, formatElapsedSince, formatRelativeTime } from "@/features/phase3Data.ts";
+import { ActivityLoader, Card, CardBody, Chip, Icon, Markdown } from "@/design-system/index.ts";
+import { formatElapsedSince, formatRelativeTime } from "@/features/phase3Data.ts";
 import { ToolCallGroup, ToolCallLine } from "./ToolCallLine.tsx";
 import { transcriptItems } from "./transcriptItems.ts";
 
@@ -156,99 +156,6 @@ export function SessionTranscriptView({
           />
         </div>
       )}
-    </div>
-  );
-}
-
-export interface CompactComposerBarProps {
-  ariaLabel: string;
-  attachAriaLabel?: string;
-  placeholder: string;
-  text: string;
-  onTextChange: (next: string) => void;
-  files: ChatFile[];
-  onRemoveFile: (index: number) => void;
-  onAttachFiles: (files: FileList | null) => Promise<void> | void;
-  sending: boolean;
-  onSend: () => Promise<void> | void;
-  queuedCount?: number;
-  hint?: string | null;
-}
-
-/** Pinned bottom composer shared by SessionDetailPage and TaskDetailPage. */
-export function CompactComposerBar({
-  ariaLabel,
-  attachAriaLabel = "Attach file",
-  placeholder,
-  text,
-  onTextChange,
-  files,
-  onRemoveFile,
-  onAttachFiles,
-  sending,
-  onSend,
-  queuedCount = 0,
-  hint,
-}: CompactComposerBarProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  return (
-    <div className="shrink-0 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-6 py-3">
-      <div className="mx-auto flex max-w-[920px] flex-col gap-2">
-        {(files.length > 0 || queuedCount > 0 || hint) && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {files.map((f, idx) => (
-                <Chip key={`${f.name}-${idx}`} label={f.name} onRemove={() => onRemoveFile(idx)} />
-              ))}
-              {hint && <span className="text-caption text-[var(--eh-text-muted)]">{hint}</span>}
-            </div>
-            {queuedCount > 0 && <Badge tone="warn">{queuedCount} queued</Badge>}
-          </div>
-        )}
-
-        <div className="flex items-end gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              fireAndForget(Promise.resolve(onAttachFiles(e.target.files)));
-              e.target.value = "";
-            }}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label={attachAriaLabel}
-            iconLeft={<Icon name="paperclip" className="h-4 w-4" aria-hidden="true" />}
-            onClick={() => fileInputRef.current?.click()}
-          />
-          <div className="min-w-0 flex-1">
-            <Textarea
-              aria-label={ariaLabel}
-              placeholder={placeholder}
-              value={text}
-              onChange={(e) => onTextChange(e.target.value)}
-              onSubmitEnter={() => fireAndForget(Promise.resolve(onSend()))}
-              rows={1}
-              maxRows={5}
-              disabled={sending}
-            />
-          </div>
-          <Button
-            size="md"
-            variant="primary"
-            loading={sending}
-            disabled={sending || (!text.trim() && files.length === 0)}
-            iconLeft={<Icon name="send" className="h-3.5 w-3.5" aria-hidden="true" />}
-            onClick={() => fireAndForget(Promise.resolve(onSend()))}
-          >
-            Send
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }
