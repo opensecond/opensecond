@@ -16,6 +16,8 @@ files:
   - dist/**/*
   - package.json
   - build/face.png
+  - build/trayTemplate.png
+  - build/trayTemplate@2x.png
   - "!**/*.map"
   - "!src/**"
   - "!scripts/**"
@@ -24,6 +26,10 @@ files:
 extraResources:
   - from: build/face.png
     to: build/face.png
+  - from: build/trayTemplate.png
+    to: build/trayTemplate.png
+  - from: build/trayTemplate@2x.png
+    to: build/trayTemplate@2x.png
 
 protocols:
   - name: OpenSecond

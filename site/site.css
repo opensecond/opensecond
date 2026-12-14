@@ -399,6 +399,11 @@ html[data-theme="light"] .nav-theme .ic-moon { display: block; }
 .foot-in { display: grid; grid-template-columns: 1fr auto; gap: 18px 32px; align-items: center; }
 .foot-brand { display: inline-flex; align-items: center; gap: 9px; flex-wrap: wrap; color: var(--muted); }
 .foot-brand .brand-mark-wrap img { width: 16px; height: 16px; }
+.tm-mark { margin: 8px 0 18px; padding: 28px 32px; border: 1px solid var(--line-2); border-radius: 14px; }
+.tm-mark img { display: block; width: min(100%, 329px); height: auto; }
+.tm-mark img.on-light { display: none; }
+html[data-theme="light"] .tm-mark img.on-dark { display: none; }
+html[data-theme="light"] .tm-mark img.on-light { display: block; }
 .foot-links { display: flex; gap: 12px 22px; flex-wrap: wrap; align-items: center; }
 .foot-links a { text-decoration: none; color: var(--muted); transition: color .15s ease; }
 .foot-links a:hover { color: var(--ink); }

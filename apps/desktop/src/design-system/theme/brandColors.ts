@@ -77,13 +77,6 @@ export const EMBER_MARK_PALETTES: Record<string, EmberPaletteStops> = {
   },
 };
 
-/** The ember face's ink (outline, eyes, smile), the same in every tint. */
-export const EMBER_FACE_INK = "#2A2220";
-/** The catch-light in the ember's eyes. */
-export const EMBER_EYE_HIGHLIGHT = "#FFFFFF";
-/** The ember's warm rim. */
-export const EMBER_RIM_FILL = "#F6E6D2";
-
 /** The default room badge colour: the ember's own orange. */
 export const ROOM_BADGE_DEFAULT_COLOR = "#E0501E";
 
