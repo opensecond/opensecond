@@ -135,6 +135,8 @@ const GROUPS: readonly NavMeta["group"][] = ["General", "Runtime", "Safety & Mem
 export interface SettingsPageProps {
   initialPane?: SettingsPane;
   initialPluginId?: string;
+  /** The agent the Agents pane opens on. */
+  initialAgentId?: string;
   isMac: boolean;
   onStartHut: () => Promise<HutStatusSnapshot>;
   onStopHut: () => Promise<HutStatusSnapshot>;
@@ -146,6 +148,7 @@ export interface SettingsPageProps {
 export function SettingsPage({
   initialPane,
   initialPluginId,
+  initialAgentId,
   isMac,
   onStartHut,
   onStopHut,
@@ -182,7 +185,11 @@ export function SettingsPage({
     <div data-testid="settings-page" className="flex min-h-0 flex-1 overflow-hidden">
       {/* The one Settings rail (256px) on the window frame. */}
       <aside data-testid="settings-rail" className="flex w-[256px] shrink-0 flex-col">
-        <div className="eh-drag-region flex h-[60px] shrink-0 items-end gap-1 px-3 pb-1.5">
+        {/* On the Mac, Back sits level with the window buttons. */}
+        <div
+          className="eh-drag-region flex h-[60px] shrink-0 items-end gap-1 px-3 pb-1.5"
+          style={isMac ? { height: 42, alignItems: "center", paddingBottom: 0 } : undefined}
+        >
           {isMac && <div className="w-[64px] shrink-0 self-stretch" aria-hidden="true" />}
           <button
             type="button"
@@ -281,7 +288,7 @@ export function SettingsPage({
               )}
               {pane === "chrome" && <SettingsChromePane />}
               {pane === "credentials" && <SettingsCredentialsPane />}
-              {pane === "agents" && <SettingsAgentsPane />}
+              {pane === "agents" && <SettingsAgentsPane initialAgentId={initialAgentId} />}
               {pane === "aboutYou" && <SettingsAboutYouPane />}
               {pane === "privacy" && <SettingsPrivacyPane />}
               {pane === "sharing" && <SettingsSharingPane />}

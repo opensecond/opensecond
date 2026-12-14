@@ -21,7 +21,7 @@ export interface Phase3RouteRenderProps {
 export function renderPhase3Route(route: Phase3Route, { isMac, onOpenExternal }: Phase3RouteRenderProps): ReactNode {
   switch (route.kind) {
     case "needs":
-      return <NeedsYouPage onOpenExternal={onOpenExternal} />;
+      return <NeedsYouPage agentId={route.agentId} onOpenExternal={onOpenExternal} />;
     case "tasks":
       return <TasksPage initialViewId={route.viewId} initialOwner={route.owner} />;
     case "task":
@@ -37,7 +37,7 @@ export function renderPhase3Route(route: Phase3Route, { isMac, onOpenExternal }:
         />
       );
     case "approvals":
-      return <ApprovalsPage />;
+      return <ApprovalsPage agentId={route.agentId} />;
     case "approval":
       return <ApprovalDetailPage approvalId={route.approvalId} />;
   }

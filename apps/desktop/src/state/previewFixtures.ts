@@ -136,6 +136,10 @@ export const PREVIEW_ROOMS: readonly RoomRow[] = [
       icon: { kind: "badge", glyph: "✨", color: "#7C3AED" },
     },
   },
+  // An external agent's Space: its own room and the two channels under it.
+  { id: 8, name: "Proof", unread: 0, needs: 0, busy: false, active: true },
+  { id: 9, name: "content-review", unread: 2, needs: 0, busy: false, active: true, parent: 8 },
+  { id: 10, name: "partner-updates", unread: 0, needs: 0, busy: false, active: true, parent: 8 },
 ];
 
 export const PREVIEW_MESSAGES_BY_ROOM: Record<number, readonly ChatMsg[]> = {
@@ -205,6 +209,34 @@ export const PREVIEW_MESSAGES_BY_ROOM: Record<number, readonly ChatMsg[]> = {
   3: [{ id: 301, mine: false, time: "Yesterday", at: "2026-12-02T14:10:00Z", text: "Tokens mapped from /api/theme." }],
   4: [{ id: 401, mine: false, time: "Yesterday", at: "2026-12-02T11:05:00Z", text: "Loopback sidecar running." }],
   5: [{ id: 501, mine: false, time: "Yesterday", at: "2026-12-02T10:00:00Z", text: "CI checks passed." }],
+  8: [
+    { id: 801, mine: true, time: "09:12", at: "2026-12-03T06:12:00Z", text: "Check the Northwind launch page before it goes out." },
+    {
+      id: 802,
+      mine: false,
+      time: "09:24",
+      at: "2026-12-03T06:24:00Z",
+      text: "Checked. Three things were off:\n\n- **Uptime:** the page said 99.99%; the published figure is 99.9%.\n- **Two claims** had no source; both now cite one.\n- **Tone:** shortened the opening paragraph.\n\nMy reply to Northwind is ready and waits for your approval.",
+    },
+  ],
+  9: [
+    {
+      id: 901,
+      mine: false,
+      time: "09:05",
+      at: "2026-12-03T06:05:00Z",
+      text: "Two drafts are in review: the launch page and the pricing FAQ. The FAQ still needs a source for its savings figure.",
+    },
+  ],
+  10: [
+    {
+      id: 1001,
+      mine: false,
+      time: "Yesterday",
+      at: "2026-12-02T15:30:00Z",
+      text: "Northwind confirmed the launch date. Nothing goes out to them without your approval.",
+    },
+  ],
 };
 
 export const PREVIEW_PINNED_BY_ROOM: Record<number, readonly PinnedMessage[]> = {

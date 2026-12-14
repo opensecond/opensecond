@@ -2,10 +2,11 @@ import type { AgentRow, RoomRow } from "@/api/types.ts";
 
 export const MAIN_AGENT_ID = "main";
 
-/** An external agent paired with its sidebar room row (constructed from agent state when omitted from `rooms`). */
+/** An external agent's Space: its own room row (constructed from agent state when omitted from `rooms`) and the rooms under it. */
 export interface AgentRoom {
   room: RoomRow;
   agent: AgentRow;
+  channels: RoomRow[];
 }
 
 export interface SidebarRoomsPartition {
@@ -28,9 +29,25 @@ export const openRooms = (rooms: readonly RoomRow[]): RoomRow[] => rooms.filter(
 export const foldedRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
   rooms.filter((r) => !isTaskThread(r) && !r.active && !isMain(r) && !isArchived(r));
 
+/** The external agent a room belongs to: its own room, or any room under it. Null for the person's own rooms. */
+export function roomAgent(
+  roomId: number | null | undefined,
+  rooms: readonly RoomRow[],
+  agents: readonly AgentRow[] | null | undefined,
+): AgentRow | null {
+  let id = roomId;
+  for (let hops = 0; id != null && hops < 5; hops += 1) {
+    const at = id;
+    const agent = agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === at);
+    if (agent) return agent;
+    id = rooms.find((r) => r.id === at)?.parent;
+  }
+  return null;
+}
+
 /**
- * Splits regular workspace rooms from configured external agents' rooms.
- * Every non-`main` agent owns its own room listed under External Agents rather than inside `Rooms`.
+ * Splits the person's own rooms from external agents' rooms: every non-`main` agent owns its room and the rooms under it,
+ * which live in that agent's Space and never in `Rooms`.
  */
 export function splitAgentRooms(
   rooms: readonly RoomRow[],
@@ -43,21 +60,23 @@ export function splitAgentRooms(
     }
   }
 
+  const owners = new Map(byRoom.size > 0 ? rooms.map((r) => [r.id, roomAgent(r.id, rooms, agents)?.id]) : []);
   const own: AgentRoom[] = [...byRoom.values()].map((agent) => {
     const row = rooms.find((r) => r.id === agent.room);
     const room: RoomRow = row
       ? { ...row, name: agent.name }
       : { id: agent.room, name: agent.name, unread: 0, needs: 0, busy: false, active: agent.enabled };
-    return { room, agent };
+    const channels = rooms.filter((r) => r.id !== agent.room && owners.get(r.id) === agent.id && !isTaskThread(r) && !isArchived(r));
+    return { room, agent, channels };
   });
 
   return {
-    rooms: rooms.filter((r) => !byRoom.has(r.id) && !isTaskThread(r)),
+    rooms: rooms.filter((r) => !owners.get(r.id) && !isTaskThread(r)),
     agents: own,
   };
 }
 
-/** Partitions workspace rooms into Main, regular Rooms (open then paused), and External Agents. */
+/** Partitions workspace rooms into Main, regular Rooms (open then paused), and external agents' Spaces. */
 export function listSidebarRooms(rooms: readonly RoomRow[], agents: readonly AgentRow[] | null | undefined): SidebarRoomsPartition {
   const split = splitAgentRooms(rooms, agents);
   const mainRoom = split.rooms.find((r) => r.id === 1) ?? split.rooms.find((r) => isMain(r));

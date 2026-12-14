@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import type {
-  FocusExtractionStatusView,
-  FocusFrameActionRequest,
-  FocusRoomStateResponse,
-  FocusStepView,
-  PluginLiveEvent,
-} from "@/api/types.ts";
+import type { FocusExtractionStatusView, FocusFrameActionRequest, FocusRoomStateResponse, FocusStepView } from "@/api/types.ts";
 import { Badge, Button, Chip, Icon, IconButton, Input, ProgressBar, cn, type IconName } from "@/design-system/index.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { latestRoomEventKey, previewFocusState, publishRoomFocusState } from "./roomFocusState.ts";
 
 const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
@@ -26,43 +21,6 @@ const STEP_LOOK: Partial<Record<FocusStepView["status"], [IconName, string]>> = 
 
 function isStepDone(step: FocusStepView): boolean {
   return step.status === "done" || step.status === "skipped";
-}
-
-/** Preview Mode: one demo frame with only the fields the rail reads, used when there is no server. */
-function previewState(roomId: number): FocusRoomStateResponse {
-  return {
-    roomId,
-    activeFrameId: "p",
-    returnStack: [],
-    frames: [
-      {
-        id: "p",
-        title: "Alpha 14 release notes",
-        summary: "Draft the notes and group the changelog by area.",
-        status: "active",
-        pinned: true,
-        progress: 0.5,
-      },
-    ],
-    steps: ["Collect merged changes", "Group by area", "Write the summary", "Ask for approval"].map((title, i) => ({
-      id: `s${i}`,
-      frameId: "p",
-      title,
-      status: i < 2 ? "done" : i > 2 ? "todo" : "doing",
-    })),
-    extraction: { enabled: true },
-  } as unknown as FocusRoomStateResponse;
-}
-
-function latestRoomEventKey(events: readonly PluginLiveEvent[], roomId: number): string {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const evt = events[i];
-    if (!evt || evt.pluginId !== "focus") continue;
-    const evtRoom = (evt.payload as { roomId?: unknown } | null)?.roomId;
-    if (typeof evtRoom === "number" && evtRoom !== roomId) continue;
-    return `${evt.emittedAt}:${evt.topic}:${i}`;
-  }
-  return "";
 }
 
 /**
@@ -121,7 +79,7 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
 
   const loadState = useCallback(async () => {
     if (preview) {
-      setRoomState((prev) => prev ?? previewState(roomId));
+      setRoomState((prev) => prev ?? previewFocusState(roomId));
       return;
     }
     if (!client) {
@@ -141,6 +99,11 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   useEffect(() => {
     loadState().catch(() => undefined);
   }, [loadState, eventKey]);
+
+  // The room's work strip reads the same state, so a Suspend or Complete & Pop here shows there at once.
+  useEffect(() => {
+    if (roomState?.roomId === roomId) publishRoomFocusState(roomId, roomState);
+  }, [roomId, roomState]);
 
   useEffect(() => {
     const handler = (evt: Event) => {

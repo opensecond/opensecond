@@ -9,8 +9,8 @@ const EMPTY_APPROVALS: readonly Approval[] = [];
 
 type StateTab = "pending" | "approved" | "rejected" | "all";
 
-/** Approvals inbox grouped by requesting agent with split-pane verbatim payload inspection and optimistic decisions. */
-export function ApprovalsPage() {
+/** Approvals inbox grouped by requesting agent with split-pane verbatim payload inspection and optimistic decisions; `agentId` keeps it to one agent's. */
+export function ApprovalsPage({ agentId }: { agentId?: string }) {
   const store = useWorkspaceStoreApi();
   const client = usePhase3Client();
   const { pushToast } = useToast();
@@ -44,8 +44,8 @@ export function ApprovalsPage() {
 
   const allApprovals = useMemo(() => {
     const base = fetchedApprovals ?? (storeApprovals.length > 0 ? storeApprovals : isPreview ? PREVIEW_APPROVALS : []);
-    return base.map((item) => localOverrides[item.id] ?? item);
-  }, [fetchedApprovals, isPreview, localOverrides, storeApprovals]);
+    return base.filter((item) => !agentId || item.agent === agentId).map((item) => localOverrides[item.id] ?? item);
+  }, [agentId, fetchedApprovals, isPreview, localOverrides, storeApprovals]);
 
   const counts = useMemo(() => {
     let pending = 0;

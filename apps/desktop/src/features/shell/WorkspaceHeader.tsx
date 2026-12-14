@@ -8,10 +8,12 @@ import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
+import { FocusToggle } from "@/features/workStrip/FocusToggle.tsx";
+import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode, formatMuteRemaining, isDefaultRoomNotificationPrefs } from "@/state/roomNotifications.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { listSidebarRooms } from "./sidebarRooms.ts";
+import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { ThemePopover } from "./ThemePopover.tsx";
 
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
@@ -29,7 +31,6 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   const canGoBack = useWorkspace((s) => s.history.length > 0);
-  const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const state = useWorkspace((s) => s.state);
   const activeRoom = useWorkspace((s) => s.activeRoom);
   const pinned = useWorkspace((s) => s.pinnedByRoom[activeRoom] ?? EMPTY_PINNED);
@@ -53,7 +54,11 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
         : "Notifications: All messages";
   const isWorking = Boolean(liveTurn || (state?.room === activeRoom && state.busy));
   const island = useRoomIsland(activeRoom);
-  const titleText = isRoom ? (room?.name ?? `Room #${activeRoom}`) : routeTitle(route, state);
+  // The room's work strip, when open above the card, already shows its live work.
+  const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
+  // An external agent's own room goes by the agent's name, as in its Space.
+  const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom)?.name;
+  const titleText = isRoom ? (agentName ?? room?.name ?? `Room #${activeRoom}`) : routeTitle(route, state);
 
   const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
@@ -75,9 +80,6 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
       )}
     >
       <div className="eh-no-drag flex min-w-0 items-center gap-2">
-        {/* The 52px rail leaves the macOS window buttons reaching past it into the header. */}
-        {isMac && !sidebarOpen && <div className="w-5 shrink-0" aria-hidden="true" />}
-
         {canGoBack && (
           <IconButton
             size="sm"
@@ -105,7 +107,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
         <h2 className="truncate text-body font-semibold tracking-[-0.012em] text-[var(--eh-text)]">{titleText}</h2>
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
-        {isRoom && island.tucked && island.threads[0] && (
+        {isRoom && !stripOpen && island.tucked && island.threads[0] && (
           <button
             type="button"
             data-testid="room-island-restore"
@@ -149,6 +151,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
       </div>
 
       <div className="eh-no-drag flex shrink-0 items-center gap-1">
+        {isRoom && <FocusToggle roomId={activeRoom} />}
         <button
           type="button"
           aria-label="Search workspace"

@@ -45,6 +45,7 @@ import { MediaGallery } from "./MediaGallery.tsx";
 import { HtmlPreviewCard, OutputFiles } from "./TaskOutputs.tsx";
 import { isTraceMoment, journeySteps, splitOutputs, threadState } from "./threadState.ts";
 import { TaskThreadPanel } from "./TaskThreadPanel.tsx";
+import { finishStripTask, openSplit, reopenStripTask } from "@/features/workStrip/workStripStore.ts";
 import {
   applyTaskLiveOverlay,
   deriveTaskIdleDiagnostic,
@@ -69,6 +70,8 @@ export interface TaskDetailPageProps {
   taskId: number;
   isMac: boolean;
   onOpenExternal: (url: string) => void;
+  /** Docked beside the room's chat (Chat ◫ Task): a compact header whose × closes only the split. */
+  docked?: { onClose: () => void; onExpand: () => void };
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -95,7 +98,7 @@ function landedTone(landed?: string | null): "success" | "warn" | "danger" | "ne
  * timeline of its conversation, its runs on devices, its files and pull requests and its subtasks, and one composer. There
  * is no thread/session switch: a run opens in place, and its Reply points the composer at it.
  */
-export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPageProps) {
+export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDetailPageProps) {
   const store = useWorkspaceStoreApi();
   const client = usePhase3Client();
   const { pushToast } = useToast();
@@ -295,6 +298,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPage
       section: nextDone ? "done" : "not_started",
       ...(nextDone ? clearLive() : {}),
     });
+    // Done takes its tab off the room's strip (and closes a split on it); reopened, it may come back.
+    if (nextDone) finishStripTask(task.id, (open) => store.getState().setSidebarOpen(open));
+    else reopenStripTask(task.id);
     try {
       if (client) {
         await client.applySettings({ todoDone: task.id, done: nextDone });
@@ -1153,34 +1159,42 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPage
         data-testid="task-header"
         className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-5 py-2"
       >
-        <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-caption">
-          <button
-            type="button"
-            data-testid="task-back-home"
-            onClick={goBackToHome}
-            className="inline-flex min-w-0 items-center gap-1 rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
-          >
-            <Icon name="arrow-left" className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{backLabel}</span>
-          </button>
-          {crumbs.map((crumb, idx) => (
-            <span key={`${crumb.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
-              <Icon name="chevron-right" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-              {crumb.room != null || crumb.task != null ? (
-                <button
-                  type="button"
-                  data-testid={crumb.room != null ? "task-breadcrumb-room" : `task-breadcrumb-task-${crumb.task}`}
-                  onClick={() => openCrumb(idx)}
-                  className="truncate rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
-                >
-                  {crumb.label}
-                </button>
-              ) : (
-                <span className="px-1 font-mono font-semibold text-[var(--eh-text)]">{crumb.label}</span>
-              )}
-            </span>
-          ))}
-        </nav>
+        {docked ? (
+          <span data-testid="task-split-title" className="flex min-w-0 shrink items-center gap-1.5 text-caption">
+            <Icon name="columns" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+            <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-[var(--eh-text-muted)]">{task.key}</span>
+            <span className="truncate font-semibold text-[var(--eh-text)]">{task.title}</span>
+          </span>
+        ) : (
+          <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-caption">
+            <button
+              type="button"
+              data-testid="task-back-home"
+              onClick={goBackToHome}
+              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+            >
+              <Icon name="arrow-left" className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{backLabel}</span>
+            </button>
+            {crumbs.map((crumb, idx) => (
+              <span key={`${crumb.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
+                <Icon name="chevron-right" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                {crumb.room != null || crumb.task != null ? (
+                  <button
+                    type="button"
+                    data-testid={crumb.room != null ? "task-breadcrumb-room" : `task-breadcrumb-task-${crumb.task}`}
+                    onClick={() => openCrumb(idx)}
+                    className="truncate rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+                  >
+                    {crumb.label}
+                  </button>
+                ) : (
+                  <span className="px-1 font-mono font-semibold text-[var(--eh-text)]">{crumb.label}</span>
+                )}
+              </span>
+            ))}
+          </nav>
+        )}
 
         <Badge
           data-testid="task-status-badge"
@@ -1205,11 +1219,29 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPage
         </Badge>
         <PluginSlot slot="task.badge" inline context={{ taskId: task.id, task }} />
         <span data-testid="task-meta" className="min-w-0 flex-1 truncate text-caption text-[var(--eh-text-faint)]">
-          {metaBits.join(" · ")}
+          {docked ? null : metaBits.join(" · ")}
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {isPersonal && status.state !== "done" && (
+          {/* One click docks this task beside its room's chat; the strip's ◫ and ⌥-click do the same. */}
+          {!docked && backRoomId != null && status.state !== "done" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="task-split-with-chat"
+              title="Split beside Chat (⌥-click its tab)"
+              iconLeft={<Icon name="columns" className="h-3.5 w-3.5" aria-hidden="true" />}
+              onClick={() => {
+                const s = store.getState();
+                openSplit(backRoomId, task.id, { open: s.sidebarOpen, setOpen: (open) => s.setSidebarOpen(open) });
+                s.selectRoom(backRoomId);
+              }}
+            >
+              Split with Chat
+            </Button>
+          )}
+
+          {!docked && isPersonal && status.state !== "done" && (
             <Button
               size="sm"
               variant="secondary"
@@ -1319,6 +1351,28 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPage
               />
             )}
           />
+          {docked && (
+            <>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                data-testid="task-split-expand"
+                aria-label="Open the task full"
+                tooltip="Open full"
+                icon={<Icon name="maximize" className="h-3.5 w-3.5" />}
+                onClick={docked.onExpand}
+              />
+              <IconButton
+                size="sm"
+                variant="ghost"
+                data-testid="task-split-close"
+                aria-label="Close the split"
+                tooltip="Close the split (keeps the task)"
+                icon={<Icon name="x" className="h-3.5 w-3.5" />}
+                onClick={docked.onClose}
+              />
+            </>
+          )}
         </div>
       </div>
 

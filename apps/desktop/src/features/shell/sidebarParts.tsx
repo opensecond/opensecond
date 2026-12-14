@@ -1,0 +1,237 @@
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { PHASE_ROUTE_META } from "@/app/routes.ts";
+import { Badge, Button, Icon, IconButton, ListRow, Tooltip, cn, type ListRowProps } from "@/design-system/index.ts";
+import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
+import { TOP_STRIP_PX } from "./spaces.ts";
+
+const GROUP_KEY_PREFIX = "opensecond:sidebar-group:";
+
+function readGroupOpen(id: string, fallback: boolean): boolean {
+  try {
+    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(GROUP_KEY_PREFIX + id);
+    return stored === null ? fallback : stored === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+function writeGroupOpen(id: string, open: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(GROUP_KEY_PREFIX + id, open ? "true" : "false");
+  } catch {
+    // Ignore storage unavailability in restricted contexts.
+  }
+}
+
+interface SidebarGroupProps {
+  id: string;
+  title: string;
+  count?: number;
+  defaultOpen?: boolean;
+  action?: ReactNode;
+  children: ReactNode;
+  "data-testid"?: string;
+}
+
+/** A quiet sidebar group: a sentence-case label that folds its rows away (its open state is remembered). */
+export function SidebarGroup({ id, title, count, defaultOpen = true, action, children, "data-testid": testId }: SidebarGroupProps) {
+  const [open, setOpen] = useState(() => readGroupOpen(id, defaultOpen));
+  return (
+    <section data-testid={testId} className="flex flex-col">
+      <div className="group/label flex h-[28px] items-center justify-between gap-2 pr-1 pl-2.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            writeGroupOpen(id, !open);
+            setOpen(!open);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-[var(--eh-radius-sm)] text-left text-caption font-medium text-[var(--eh-text-tertiary)] transition-colors hover:text-[var(--eh-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+        >
+          <span className="truncate">{title}</span>
+          {count !== undefined && count > 0 && <span className="tabular-nums opacity-70">{count}</span>}
+          <Icon
+            name="chevron-right"
+            aria-hidden="true"
+            className={cn(
+              "h-3 w-3 shrink-0 opacity-0 transition-[transform,opacity] duration-150 group-hover/label:opacity-100",
+              open && "rotate-90",
+            )}
+          />
+        </button>
+        {action && <div className="flex shrink-0 items-center">{action}</div>}
+      </div>
+      {open && <div className="flex flex-col gap-px">{children}</div>}
+    </section>
+  );
+}
+
+/** A 32px sidebar row (rows with a second line grow to fit it). */
+export function NavRow({ subtitle, className, ...rest }: ListRowProps) {
+  return <ListRow subtitle={subtitle} className={cn(subtitle ? undefined : "h-[32px]", className)} {...rest} />;
+}
+
+/**
+ * The trailing count beside a row: a quiet number; when it waits on you, a 6px amber dot and the number in a small
+ * focal-accent pill (one of the four places the accent shows).
+ */
+export function Count({ value, waiting = false, testId }: { value: number; waiting?: boolean; testId?: string }) {
+  if (value <= 0) return null;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {waiting && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />}
+      <span
+        data-testid={testId}
+        className={cn(
+          "text-caption tabular-nums",
+          waiting
+            ? "rounded-full bg-[var(--eh-focal-soft)] px-1.5 font-semibold text-[var(--eh-focal-text)]"
+            : "text-[var(--eh-text-tertiary)]",
+        )}
+      >
+        {value}
+      </span>
+    </span>
+  );
+}
+
+export const NAV_ICON = "h-3.5 w-3.5 text-[var(--eh-text-muted)]";
+
+/** The Space's one focal row, its assistant's chat: lightly framed, with what it is doing on a second line. */
+export function FocalRow({ className, ...rest }: ListRowProps) {
+  return (
+    <ListRow
+      className={cn("mt-1.5 border border-[var(--eh-border-default)]", !rest.selected && "bg-[var(--eh-control-fill)]", className)}
+      {...rest}
+    />
+  );
+}
+
+/** The sidebar's column below the window's top strip; the arrow keys move between its rows. */
+export function SidebarBox({ children }: { children: ReactNode }) {
+  const navContainerRef = useRef<HTMLDivElement | null>(null);
+  const handleNavKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+    const container = navContainerRef.current;
+    if (!container) return;
+    const buttons = Array.from(container.querySelectorAll<HTMLElement>("button:not([disabled])"));
+    if (buttons.length === 0) return;
+    const idx = buttons.indexOf(document.activeElement as HTMLElement);
+    e.preventDefault();
+    const nextIdx = e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % buttons.length) : idx <= 0 ? buttons.length - 1 : idx - 1;
+    buttons[nextIdx]?.focus();
+  };
+
+  return (
+    <div
+      ref={navContainerRef}
+      onKeyDown={handleNavKeyDown}
+      data-testid="workspace-sidebar"
+      className="flex h-full flex-col text-[var(--eh-text)]"
+    >
+      <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX }} aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
+
+/** The Space's name row: lines up with the card's 46px header (and its top hairline), with the fold button on the right. */
+export function SidebarHeader({ isMac, children }: { isMac: boolean; children: ReactNode }) {
+  const store = useWorkspaceStoreApi();
+  return (
+    <div
+      className="eh-drag-region flex shrink-0 select-none items-center justify-between gap-1 border-b border-[var(--eh-border-light)] px-2"
+      style={{ height: 47 }}
+    >
+      <div className="eh-no-drag flex min-w-0 flex-1 items-center">{children}</div>
+      <div className="eh-no-drag shrink-0">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          aria-label="Collapse sidebar"
+          tooltip="Collapse sidebar"
+          shortcut={isMac ? "⌘B" : "Ctrl+B"}
+          onClick={() => store.getState().toggleSidebar()}
+          icon={<Icon name="panel-left" className="h-4 w-4" />}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The quiet footer: a status line only when the connection is degraded, then Settings and a health dot. */
+export function SidebarFooter({ children }: { children?: ReactNode }) {
+  const store = useWorkspaceStoreApi();
+  const route = useWorkspace((s) => s.route);
+  const connectionMode = useWorkspace((s) => s.connectionMode);
+  const failover = useWorkspace((s) => s.failover);
+  const lastError = useWorkspace((s) => s.lastError);
+  const [retryingPrimary, setRetryingPrimary] = useState(false);
+  const { navigate } = store.getState();
+  const isDegraded =
+    connectionMode === "offline" || connectionMode === "reconnecting" || connectionMode === "fallback" || connectionMode === "signed_out";
+  const degradedLabel =
+    connectionMode === "fallback"
+      ? "Fallback"
+      : connectionMode === "reconnecting"
+        ? "Reconnecting…"
+        : connectionMode === "signed_out"
+          ? "Signed out"
+          : "Offline";
+  const degradedTone = connectionMode === "offline" || connectionMode === "signed_out" ? ("danger" as const) : ("warn" as const);
+
+  return (
+    <div className="shrink-0 border-t border-[var(--eh-border-light)] px-2 pt-1.5 pb-2">
+      {isDegraded && (
+        <div className="mb-1 flex flex-col gap-1.5 rounded-[var(--eh-radius-row)] bg-[var(--eh-control-fill)] px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <Tooltip content={(connectionMode === "signed_out" ? lastError : failover?.lastError) ?? degradedLabel}>
+              <Badge tone={degradedTone} dot>
+                {degradedLabel}
+              </Badge>
+            </Tooltip>
+            <button
+              type="button"
+              onClick={() => navigate({ kind: "connect" })}
+              className="text-caption font-medium text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)] hover:underline"
+            >
+              {connectionMode === "signed_out" ? "Pair again" : "Switch device"}
+            </button>
+          </div>
+          {connectionMode === "fallback" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={retryingPrimary}
+              iconLeft={<Icon name="refresh" className="h-3 w-3" />}
+              onClick={() => {
+                setRetryingPrimary(true);
+                store
+                  .getState()
+                  .tryPrimary()
+                  .catch(() => undefined)
+                  .finally(() => setRetryingPrimary(false));
+              }}
+            >
+              Retry primary
+            </Button>
+          )}
+        </div>
+      )}
+      {children}
+      <div className="flex items-center gap-1">
+        <NavRow
+          data-testid="sidebar-nav-settings"
+          title={PHASE_ROUTE_META.settings.label}
+          selected={route.kind === "settings"}
+          leading={<Icon name="settings" className={NAV_ICON} />}
+          onClick={() => navigate({ kind: "settings" })}
+          className="flex-1"
+        />
+        {!isDegraded && <SystemHealthPopover />}
+      </div>
+    </div>
+  );
+}

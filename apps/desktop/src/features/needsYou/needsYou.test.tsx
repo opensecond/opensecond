@@ -209,7 +209,8 @@ describe("Redesigned Needs model: 4 gates, 3 risk tiers, project-blocked queue &
     expect(onlyYouItems.some((it) => it.gate === "handoff")).toBe(true);
 
     const parked = buildParkedProjectsSummary(items, "11");
-    expect(parked.projectCount).toBe(2);
+    // Two projects, and "Other": the external agent's approval belongs to no project.
+    expect(parked.projectCount).toBe(3);
     expect(getNextOpenProject(items, "11")?.projectKey).toBe("10");
   });
 });

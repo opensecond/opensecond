@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsPrivacyPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
@@ -185,7 +185,15 @@ describe("Per-room notification UI & Settings overview", () => {
       </div>,
     );
 
-    // Preview rooms show chosen geometries (2, 3, 4, 5), a glyph badge (7) and an automatic geometry (6); room 5 is muted
+    // Preview rooms show chosen geometries (2, 3, 4), a glyph badge (7) and an automatic geometry (6); a muted room says so
+    act(() =>
+      store.setState({
+        roomNotificationsByRoom: {
+          ...store.getState().roomNotificationsByRoom,
+          4: { mode: "muted", priority: "passive", sound: "silent", preview: "room_only" },
+        },
+      }),
+    );
     expect(screen.getByTestId("sidebar-room-2").querySelector("[data-shape]")).toHaveAttribute("data-shape", "orbit");
     expect(screen.getByTestId("sidebar-room-3").querySelector("[data-shape]")).toHaveAttribute("data-shape", "hex");
     expect(screen.getByTestId("sidebar-room-6").querySelector("[data-testid='room-icon-default']")).toHaveAttribute("data-shape", "quad");

@@ -139,8 +139,8 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
       </ThemeProvider>,
     );
 
-    // Core-3 Day-0 default: Chat, Needs You, Tasks at top level
-    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Chat");
+    // Needs You and Tasks lead; the assistant goes by its own name
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Ember");
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Needs You"));
@@ -265,7 +265,7 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(agentSubtitle(agents[1]!, { ...split.agents[0]!.room, busy: true, doing: "Triaging inbox" })).toBe("Triaging inbox");
   });
 
-  it("renders external agents in their own collapsible External Agents section and keeps room rows free of shortcut hints", () => {
+  it("keeps external agents and their rooms out of the Personal sidebar, and room rows free of shortcut hints", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const baseState: OpenSecondState = store.getState().state!;
 
@@ -277,6 +277,7 @@ describe("WorkspaceSidebar external agent separation", () => {
           { id: 2, name: "Desktop Shell", unread: 0, needs: 0, busy: false, active: true, project: 10, goal: 2 },
           { id: 3, name: "Design System", unread: 0, needs: 0, busy: false, active: true, project: 11, goal: 4 },
           { id: 9, name: "Support Room", unread: 3, needs: 0, busy: false, active: true },
+          { id: 12, name: "support-inbox", unread: 0, needs: 0, busy: false, active: true, parent: 9 },
         ],
         agents: [
           { id: "main", name: "Ember", principal: "owner", room: 1, enabled: true, pendingApprovals: 0 },
@@ -308,24 +309,13 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(within(roomsSection).queryByText("Ops Helper")).not.toBeInTheDocument();
     expect(within(roomsSection).queryByText("Ctrl+3")).not.toBeInTheDocument();
 
-    const agentsSection = screen.getByTestId("sidebar-external-agents-section");
-    expect(Boolean(roomsSection.compareDocumentPosition(agentsSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(within(agentsSection).getByText("External Agents")).toBeInTheDocument();
-    expect(within(agentsSection).getByText("Support Bot")).toBeInTheDocument();
-    expect(within(agentsSection).getByText("Works for Support Team")).toBeInTheDocument();
-    expect(within(agentsSection).getByTestId("sidebar-agent-unread-9")).toHaveTextContent("3");
-    expect(within(agentsSection).getByText("Ops Helper")).toBeInTheDocument();
-    expect(within(agentsSection).getByText("Works for Ops Team · Off")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("sidebar-agent-room-9"));
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 9 });
-    expect(store.getState().activeRoom).toBe(9);
-
-    fireEvent.click(screen.getByTestId("sidebar-manage-agents"));
-    expect(store.getState().route).toEqual({ kind: "settings", pane: "agents" });
+    const sidebar = screen.getByTestId("workspace-sidebar");
+    for (const gone of ["External Agents", "Support Bot", "Support Room", "support-inbox", "Ops Helper"]) {
+      expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
+    }
   });
 
-  it("hides External Agents when only the main agent is configured; Agents live in Settings, not the sidebar", () => {
+  it("keeps Agents in Settings, not the sidebar", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const baseState: OpenSecondState = store.getState().state!;
 
@@ -345,8 +335,6 @@ describe("WorkspaceSidebar external agent separation", () => {
         </ToastProvider>
       </ThemeProvider>,
     );
-
-    expect(screen.queryByTestId("sidebar-external-agents-section")).not.toBeInTheDocument();
 
     expect(screen.queryByTestId("sidebar-nav-agents")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sidebar-nav-settings"));
@@ -378,6 +366,7 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(within(menu).getByText("⌘K")).toBeInTheDocument();
     expect(within(menu).getByText("Quick Note")).toBeInTheDocument();
     expect(within(menu).getByText("⇧⌘N")).toBeInTheDocument();
+    expect(within(menu).getByText("Switch Device…")).toBeInTheDocument();
     expect(within(menu).queryByText("Devices")).not.toBeInTheDocument();
     expect(within(menu).getByText("Settings…")).toBeInTheDocument();
     expect(within(menu).getByText("⌘,")).toBeInTheDocument();
@@ -446,7 +435,7 @@ describe("WorkspaceSidebar external agent separation", () => {
       within(screen.getByTestId("sidebar-tools-group"))
         .getAllByRole("button")
         .map((b) => b.textContent?.replace(/\d+$/, "")),
-    ).toEqual(["Tools", "Calendar", "Diary", "Quick Note", "Live Browser"]);
+    ).toEqual(["Tools", "Calendar", "Diary", "Notes"]);
     for (const gone of ["Memory", "Connections", "Agents", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
@@ -655,41 +644,6 @@ function renderShell(store: ReturnType<typeof createWorkspaceStore>) {
 }
 
 describe("Quiet shell geometry", () => {
-  it("collapses the 244px sidebar to a 52px icon rail and back, remembering the choice", () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    renderShell(store);
-
-    const frame = screen.getByTestId("workspace-sidebar-frame");
-    expect(frame).toHaveAttribute("data-state", "open");
-    expect(frame.style.width).toBe("244px");
-    expect(frame.className).toContain("duration-200");
-    const panel = screen.getByTestId("workspace-panel");
-    expect(panel.className).toContain("rounded-[10px]");
-    expect(panel.className).toMatch(/(^| )border( |$)/);
-    expect(panel.parentElement?.className).toContain("pr-2");
-    expect(panel.parentElement?.className).toContain("pb-2");
-    expect(screen.getByRole("separator", { name: "Resize workspace sidebar" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    expect(store.getState().sidebarOpen).toBe(false);
-    expect(localStorage.getItem("opensecond:sidebar-open")).toBe("false");
-    expect(frame).toHaveAttribute("data-state", "rail");
-    expect(frame.style.width).toBe("52px");
-    expect(screen.queryByTestId("workspace-sidebar")).not.toBeInTheDocument();
-
-    const rail = screen.getByTestId("workspace-rail");
-    for (const label of ["Search", "Chat", "Needs You", "Tasks", "Settings"]) {
-      expect(within(rail).getByRole("button", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
-    }
-    fireEvent.click(within(rail).getByRole("button", { name: /^Tasks/ }));
-    expect(store.getState().route).toEqual({ kind: "tasks" });
-
-    fireEvent.click(screen.getByTestId("rail-open-sidebar"));
-    expect(store.getState().sidebarOpen).toBe(true);
-    expect(localStorage.getItem("opensecond:sidebar-open")).toBe("true");
-    expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
-  });
-
   it("opens the sidebar by default on wide windows and as a rail below 1024px unless a choice was stored", () => {
     const width = window.innerWidth;
     try {

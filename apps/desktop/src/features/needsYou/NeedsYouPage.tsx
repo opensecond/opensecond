@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { Approval, Decision, Issue, Project, WorkRow } from "@/api/types.ts";
+import type { Approval, Decision, Issue, Project, RoomRow, WorkRow } from "@/api/types.ts";
 import { Badge, Button, EmptyState, Icon, SegmentedControl, cn, useToast } from "@/design-system/index.ts";
 import {
   PREVIEW_APPROVALS,
@@ -12,6 +12,8 @@ import {
   todayIsoDay,
   usePhase3Client,
 } from "@/features/phase3Data.ts";
+import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
+import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { DecisionCard } from "./DecisionCard.tsx";
 import {
@@ -33,8 +35,11 @@ const EMPTY_WORKING: readonly WorkRow[] = [];
 const EMPTY_ISSUES: readonly Issue[] = [];
 const EMPTY_PROJECTS: readonly Project[] = [];
 const EMPTY_APPROVALS: readonly Approval[] = [];
+const EMPTY_ROOMS: readonly RoomRow[] = [];
 
 export interface NeedsYouPageProps {
+  /** Only what this external agent waits on you for (its Space's Needs You). */
+  agentId?: string;
   onOpenExternal: (url: string) => void;
 }
 
@@ -83,17 +88,23 @@ const BAR_CLS = "flex items-center justify-between bg-[var(--eh-surface)]";
 const PROG_FILL_CLS = "h-full rounded-full bg-[var(--eh-accent)] transition-[width] duration-200";
 
 /** Redesigned Needs you Split-Queue with Project Focus Mode, Focus Sweep, 4 Decision Gates, and 3 Risk Tiers. */
-export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
+export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
   const store = useWorkspaceStoreApi();
   const client = usePhase3Client();
   const { pushToast } = useToast();
 
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const emberName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Ember");
+  // In an agent's Space it is the agent that waits, not your assistant.
+  const emberName = useWorkspace(
+    (s) => (agentId && s.state?.agents?.find((a) => a.id === agentId)?.name) || s.state?.emberName?.name?.trim() || "Ember",
+  );
   const browser = useWorkspace((s) => s.state?.browser ?? null);
   const storeWorking = useWorkspace((s) => s.state?.working ?? EMPTY_WORKING);
   const storeIssues = useWorkspace((s) => s.state?.issues ?? EMPTY_ISSUES);
   const storeProjects = useWorkspace((s) => s.state?.projects ?? EMPTY_PROJECTS);
+  const storeRooms = useWorkspace((s) => s.state?.rooms ?? EMPTY_ROOMS);
+  const agents = useWorkspace((s) => s.state?.agents);
+  const taskThreads = useWorkspace((s) => s.state?.taskThreads);
   const storeApprovals = useWorkspace((s) => s.state?.approvals ?? EMPTY_APPROVALS);
 
   const isPreview = connectionMode === "preview";
@@ -175,10 +186,9 @@ export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
   }, [isPreview, storeIssues]);
 
   const approvalsSource = useMemo(() => {
-    if (fetchedApprovals) return fetchedApprovals;
-    if (storeApprovals.length > 0) return storeApprovals;
-    return isPreview ? PREVIEW_APPROVALS : [];
-  }, [fetchedApprovals, isPreview, storeApprovals]);
+    const all = fetchedApprovals ?? (storeApprovals.length > 0 ? storeApprovals : isPreview ? PREVIEW_APPROVALS : []);
+    return agentId ? all.filter((a) => a.agent === agentId) : all;
+  }, [agentId, fetchedApprovals, isPreview, storeApprovals]);
 
   const approvalsSummary = useMemo(() => {
     const pending = approvalsSource.filter((a) => a.state === "pending" && !resolvedIds.has(`approval-${a.id}`));
@@ -190,7 +200,13 @@ export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
   const allItems = useMemo(
     () =>
       buildNeedsItems({
-        workingRows,
+        workingRows: agentId
+          ? workingRows.filter((w) => {
+              const issue = issuesSource.find((i) => i.id === w.task);
+              const task = { id: w.task ?? 0, pid: w.pid ?? issue?.pid, threadRoom: issue?.threadRoom };
+              return roomAgent(agentTaskRoomId(task, storeRooms, taskThreads), storeRooms, agents)?.id === agentId;
+            })
+          : workingRows,
         issues: issuesSource,
         approvals: approvalsSource,
         projects: storeProjects,
@@ -199,7 +215,20 @@ export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
         previewDecisions: isPreview ? PREVIEW_DECISIONS_BY_TASK : undefined,
         today,
       }),
-    [approvalsSource, deferredIds, isPreview, issuesSource, resolvedIds, storeProjects, today, workingRows],
+    [
+      agentId,
+      agents,
+      approvalsSource,
+      deferredIds,
+      isPreview,
+      issuesSource,
+      resolvedIds,
+      storeProjects,
+      storeRooms,
+      taskThreads,
+      today,
+      workingRows,
+    ],
   );
 
   // Active-only Project Filter Pills (update live as items resolve)
@@ -708,7 +737,9 @@ export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
         selectedChoiceIndex={selectedIdx}
         onSelectedChoiceIndexChange={(idx) => setSelectedChoiceByItem((prev) => ({ ...prev, [item.id]: idx }))}
         onOpenTask={taskId > 0 ? () => store.getState().navigate({ kind: "task", taskId }) : undefined}
-        onOpenApprovals={item.approval ? () => store.getState().navigate({ kind: "approval", approvalId: item.approval!.id }) : undefined}
+        onOpenApprovals={
+          item.approval ? () => store.getState().navigate({ kind: "approval", approvalId: item.approval!.id, agentId }) : undefined
+        }
         onOpenExternal={onOpenExternal}
         onOpenFile={(file) => store.getState().openFileViewer({ name: file.name, url: file.url, kind: "file", path: file.url }, "modal")}
         onSubmitChoice={(choice) => handleResolveTask(item, choice)}
@@ -1036,7 +1067,7 @@ export function NeedsYouPage({ onOpenExternal }: NeedsYouPageProps) {
               <button
                 type="button"
                 data-testid="needs-approvals-banner"
-                onClick={() => store.getState().navigate({ kind: "approvals" })}
+                onClick={() => store.getState().navigate({ kind: "approvals", agentId })}
                 className={cn(
                   "inline-flex h-6.5 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors",
                   approvalsSummary.yours > 0
