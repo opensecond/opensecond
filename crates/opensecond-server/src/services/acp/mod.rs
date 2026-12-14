@@ -2,15 +2,17 @@
 //! standard input and output, in place of the agent CLI: [`AcpAssistant`]. Which one answers a
 //! room is the owner's choice, for every room or one at a time ([`engine`]).
 //!
-//! - **The same assistant.** A session gets the system prompt the agent CLI's would (the
-//!   server's rules, the ember's name, the room, the configured prompt, the owner's rules),
-//!   appended to the agent's own (`_meta.<agent>.systemPrompt.append` on `session/new`), and the
-//!   server's MCP endpoint with the room's token, sent over the protocol (never on a command
-//!   line or in a file).
+//! - **The same assistant.** A session gets the static system prompt the agent CLI's would
+//!   (the server's rules, the ember's name, the configured prompt; ADR 0045), appended to the
+//!   agent's own (`_meta.<agent>.systemPrompt.append` on `session/new`), the same session
+//!   envelope in its turns (the room, the rooms, the owner's rules, the profile and the cards,
+//!   then what changed), and the server's MCP endpoint with the room's token, sent over the
+//!   protocol (never on a command line or in a file).
 //! - **A session per room**, started with its first turn and kept for the next ones; its id is
 //!   kept (a setting per room), so after a restart, or when it was closed to make room or for
-//!   sitting idle ([`IDLE`]), the next turn resumes the same conversation. A session whose
-//!   room's prompt or token changed is closed and resumed with the new one.
+//!   sitting idle ([`IDLE`]), the next turn resumes the same conversation, with the prompt bytes
+//!   the prefix ledger kept for it. A session whose token changed (a server restart) is closed
+//!   and resumed; a card, rule, profile or room change never closes it.
 //! - **A turn** is one `session/prompt`: its text chunks show as the answer is written; its
 //!   thoughts, tool calls (as they start, change and end) and plan as what the assistant is
 //!   doing ([`crate::services::live_steps`]); and the reply is the last text it wrote. A
@@ -54,6 +56,9 @@ use crate::services::live_steps::plan::{parse_acp_plan, parse_tool_plan};
 use crate::services::live_steps::{Activity, bare_name, subagent_meta, tool_kind, tool_label};
 use crate::services::private::PrivatePaths;
 use crate::services::room_context::{ContextInput, RoomContextService};
+use crate::services::session_envelope::{
+    self as envelope, Engine, Frozen, Prepared, RETIRED_PREFACE, SessionEnvelope, StaticPrefix,
+};
 use crate::services::talk::{LiveSink, Turn};
 
 /// A room's session closes after this long without a turn.
@@ -64,6 +69,10 @@ const CANCEL_GRACE: Duration = Duration::from_secs(20);
 
 /// How long the agent gets to start a session (initialize, then new or resume).
 const START_WITHIN: Duration = Duration::from_secs(120);
+
+/// What the handover of a session that replaced one gone `NOT_FOUND (404)` starts with.
+const NOT_FOUND_PREFACE: &str = "(Your earlier Gemini session hit a NOT_FOUND (404) error and \
+was reset to a fresh session. This conversation's card and its latest messages:)";
 
 /// The largest picture sent with a prompt; a larger one is only named in it.
 const IMAGE_BYTES: u64 = 8 * 1024 * 1024;
@@ -145,7 +154,9 @@ struct Session {
     /// The agent's process: closing them stops it.
     pipes: CliPipes,
     id: String,
-    /// The prompt and token it started with (a hash), to tell when either changed.
+    /// The system prompt bytes it runs with (the ledger's on a resume) and its Agent.
+    prefix: StaticPrefix,
+    /// The prompt and token it started with (a hash), to tell when the token changed.
     made_with: u64,
     /// The model it runs on now (none: the agent's default).
     model: Option<String>,
@@ -153,6 +164,8 @@ struct Session {
     fresh_next_turn: bool,
     /// A kept session could not be resumed on open, so this session started a fresh conversation.
     lost_kept: bool,
+    /// A kept session made under an older prefix epoch was retired, so this one is new.
+    retired: bool,
     used_at: Timestamp,
 }
 
@@ -341,8 +354,12 @@ impl AcpAssistant {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Answers `turn` with `prompt` as its session's system prompt, saying on `live` what it
-    /// is doing meanwhile.
+    /// Answers `turn` with `prefix` as a new session's system prompt (a resumed one gets the
+    /// bytes the ledger kept for it), its `envelope` before the turn's text, saying on `live`
+    /// what it is doing meanwhile.
+    ///
+    /// An open session goes on while its prompt and token stay the same: a card, rule, profile
+    /// or room change reaches it as a delta in its next turn and never closes it (ADR 0045).
     ///
     /// # Errors
     ///
@@ -356,7 +373,8 @@ impl AcpAssistant {
         &self,
         turn: &Turn,
         live: &LiveSink,
-        prompt: &str,
+        prefix: &StaticPrefix,
+        envelope: &SessionEnvelope,
         model: Option<&str>,
     ) -> Result<Option<String>, Failed> {
         let room = turn.room;
@@ -364,7 +382,6 @@ impl AcpAssistant {
             .agent_token
             .as_ref()
             .map(|token| token.as_str().to_owned());
-        let made_with = fingerprint(prompt, token.as_deref());
         let kept = {
             let mut state = self.state();
             state.busy.insert(room);
@@ -375,9 +392,12 @@ impl AcpAssistant {
             room,
         };
         let mut session = match kept {
+            // Its fingerprint is over the bytes it runs with and the token: only a new token
+            // (a server restart) or another Agent (a renamed ember) closes it.
             Some(session)
                 if !turn.fresh_session
-                    && session.made_with == made_with
+                    && session.prefix.agent == prefix.agent
+                    && session.made_with == fingerprint(&session.prefix.text, token.as_deref())
                     && !session.pipes.exited.is_cancelled() =>
             {
                 session
@@ -387,27 +407,33 @@ impl AcpAssistant {
                     old.close().await;
                 }
                 if turn.fresh_session {
-                    self.reset_kept_session_state(room)
+                    self.reset_kept_session_state(room, envelope)
                         .await
                         .map_err(Failed::before)?;
                 }
                 self.make_room().await;
-                self.start(room, prompt, token.as_deref(), made_with)
+                self.start(room, prefix, envelope, token.as_deref())
                     .await
                     .map_err(Failed::before)?
             }
         };
-        let mut prompt_text = if !turn.fresh_session && session.lost_kept {
+        // The turn starts with its envelope: a boot block for a session the ledger doesn't
+        // know (with a handover when it lost its conversation), else what changed.
+        let handover = if std::mem::take(&mut session.retired) {
             session.lost_kept = false;
-            let ctx = self.room_handoff_context(turn).await;
-            if ctx.is_empty() {
-                turn.prompt.clone()
-            } else {
-                format!("{STARTED_AFRESH_PREFACE}\n{ctx}\n\n{}", turn.prompt)
-            }
+            Some(RETIRED_PREFACE)
+        } else if !turn.fresh_session && session.lost_kept {
+            session.lost_kept = false;
+            Some(STARTED_AFRESH_PREFACE)
         } else {
-            turn.prompt.clone()
+            session.lost_kept = false;
+            None
         };
+        let mut delivery = envelope.prepare(room, Some(&session.id), handover).await;
+        let mut prompt_text = envelope::wrap(
+            &delivery.text,
+            &self.without_cards(turn, handover.is_some()),
+        );
         let wanted = model
             .map(str::to_owned)
             .or_else(|| self.config.model.clone());
@@ -430,17 +456,19 @@ impl AcpAssistant {
                         retried_not_found = true;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prompt, token.as_deref(), made_with)
+                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
                             .await
                             .map_err(|e| Failed {
                                 error: e,
                                 acted: acted_before_retry,
                             })?;
-                        prompt_text = self.build_not_found_handoff(turn, &[], "").await;
+                        (delivery, prompt_text) = self
+                            .not_found_handoff(turn, envelope, &session, &[], "")
+                            .await;
                         continue;
                     }
                     if is_not_found_acp_error(&err) {
-                        self.clear_kept_session_best_effort(room).await;
+                        self.clear_kept_session_best_effort(room, envelope).await;
                     }
                     session.close().await;
                     return Err(Failed {
@@ -474,17 +502,17 @@ impl AcpAssistant {
                                 .restart_fresh_session(
                                     room,
                                     live,
-                                    prompt,
+                                    prefix,
+                                    envelope,
                                     token.as_deref(),
-                                    made_with,
                                 )
                                 .await
                                 .map_err(|e| Failed {
                                     error: e,
                                     acted: acted_before_retry,
                                 })?;
-                            prompt_text = self
-                                .build_not_found_handoff(turn, &prior_tools, &before)
+                            (delivery, prompt_text) = self
+                                .not_found_handoff(turn, envelope, &session, &prior_tools, &before)
                                 .await;
                             continue;
                         }
@@ -498,7 +526,7 @@ impl AcpAssistant {
                         );
                         session.close().await;
                         if refusal.is_not_found() {
-                            self.clear_kept_session_best_effort(room).await;
+                            self.clear_kept_session_best_effort(room, envelope).await;
                         }
                         let total_acted = acted_before_retry || did;
                         if !total_acted {
@@ -508,6 +536,15 @@ impl AcpAssistant {
                         }
                         return Ok(Some(format_refusal_reply(&refusal, &before)));
                     }
+                    envelope
+                        .record_logged(
+                            &session.id,
+                            Engine::Acp,
+                            room,
+                            &session.prefix,
+                            delivery.seen.as_ref(),
+                        )
+                        .await;
                     session.used_at = self.clock.now();
                     self.state().open.insert(room, session);
                     return Ok(reading.reply());
@@ -517,6 +554,15 @@ impl AcpAssistant {
                     if session.pipes.exited.is_cancelled() {
                         session.close().await;
                     } else {
+                        envelope
+                            .record_logged(
+                                &session.id,
+                                Engine::Acp,
+                                room,
+                                &session.prefix,
+                                delivery.seen.as_ref(),
+                            )
+                            .await;
                         session.used_at = self.clock.now();
                         self.state().open.insert(room, session);
                     }
@@ -539,15 +585,17 @@ impl AcpAssistant {
                         acted_before_retry |= failure.failed.acted;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prompt, token.as_deref(), made_with)
+                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
                             .await
                             .map_err(|e| Failed {
                                 error: e,
                                 acted: acted_before_retry,
                             })?;
-                        prompt_text = self
-                            .build_not_found_handoff(
+                        (delivery, prompt_text) = self
+                            .not_found_handoff(
                                 turn,
+                                envelope,
+                                &session,
                                 &failure.prior_tools,
                                 &failure.prior_text,
                             )
@@ -555,7 +603,7 @@ impl AcpAssistant {
                         continue;
                     }
                     if is_not_found_acp_error(&failure.failed.error) {
-                        self.clear_kept_session_best_effort(room).await;
+                        self.clear_kept_session_best_effort(room, envelope).await;
                     }
                     session.close().await;
                     failure.failed.acted |= acted_before_retry;
@@ -569,7 +617,15 @@ impl AcpAssistant {
         }
     }
 
-    async fn reset_kept_session_state(&self, room: RoomId) -> Result<(), AcpError> {
+    /// Forgets `room`'s kept session (its id, its ledger row) and its context usage.
+    async fn reset_kept_session_state(
+        &self,
+        room: RoomId,
+        envelope: &SessionEnvelope,
+    ) -> Result<(), AcpError> {
+        if let Some(old) = self.settings.get(&kept_key(room)).await? {
+            envelope.forget(&old).await;
+        }
         self.settings.remove(&kept_key(room)).await?;
         if let Some(ctx) = self.room_context.get()
             && let Err(error) = ctx.clear(room).await
@@ -579,8 +635,8 @@ impl AcpAssistant {
         Ok(())
     }
 
-    async fn clear_kept_session_best_effort(&self, room: RoomId) {
-        if let Err(error) = self.reset_kept_session_state(room).await {
+    async fn clear_kept_session_best_effort(&self, room: RoomId, envelope: &SessionEnvelope) {
+        if let Err(error) = self.reset_kept_session_state(room, envelope).await {
             tracing::warn!(%room, %error, "failed clearing stale ACP session setting");
         }
     }
@@ -589,54 +645,53 @@ impl AcpAssistant {
         &self,
         room: RoomId,
         live: &LiveSink,
-        prompt: &str,
+        prefix: &StaticPrefix,
+        envelope: &SessionEnvelope,
         token: Option<&str>,
-        made_with: u64,
     ) -> Result<Session, AcpError> {
-        self.reset_kept_session_state(room).await?;
+        self.reset_kept_session_state(room, envelope).await?;
         live.clear_trace();
         live.text_start();
         live.doing("Starting a fresh Gemini session");
         self.make_room().await;
-        let mut session = self.start(room, prompt, token, made_with).await?;
+        let mut session = self.start(room, prefix, envelope, token).await?;
         session.lost_kept = false;
+        session.retired = false;
         Ok(session)
     }
 
-    async fn room_handoff_context(&self, turn: &Turn) -> String {
-        if let Some(nodes) = self.nodes.get() {
-            match nodes
-                .assemble_start_context(turn.room, opensecond_core::tree::Budget::default())
-                .await
-            {
-                Ok(ctx) if !ctx.text.trim().is_empty() => return ctx.text,
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(room = %turn.room, %error, "failed assembling room context for ACP recovery");
-                }
+    /// The turn's text, with the room's recent messages before it when a handover needs them
+    /// and no card context can be assembled (no node service bound): the boot envelope holds
+    /// them otherwise.
+    fn without_cards(&self, turn: &Turn, handover: bool) -> String {
+        if handover && self.nodes.get().is_none() {
+            let history = room_history_fallback(turn);
+            if !history.is_empty() {
+                return format!("{history}\n\n{}", turn.prompt);
             }
         }
-        room_history_fallback(turn)
+        turn.prompt.clone()
     }
 
-    async fn build_not_found_handoff(
+    /// What the first turn of `session`, which replaced one that hit `NOT_FOUND (404)`, sends:
+    /// a boot envelope handing over the room's card and recent messages, what this turn had
+    /// already done, then the turn's text.
+    async fn not_found_handoff(
         &self,
         turn: &Turn,
+        envelope: &SessionEnvelope,
+        session: &Session,
         prior_tools: &[String],
         prior_text: &str,
-    ) -> String {
+    ) -> (Prepared, String) {
         use std::fmt::Write as _;
-        let ctx = self.room_handoff_context(turn).await;
-        let mut out = String::from(
-            "(Your earlier Gemini session hit a NOT_FOUND (404) error and was reset to a fresh \
-             session.",
-        );
-        if !ctx.is_empty() {
-            write!(out, "\nRecent conversation in this room:\n{ctx}").unwrap_or_default();
-        }
+        let delivery = envelope
+            .prepare(turn.room, Some(&session.id), Some(NOT_FOUND_PREFACE))
+            .await;
+        let mut out = String::new();
         let clean_prior = prior_text.trim();
         if !prior_tools.is_empty() || !clean_prior.is_empty() {
-            out.push_str("\nWork already attempted in this turn before the reset:");
+            out.push_str("(Work already attempted in this turn before the reset:");
             for step in prior_tools {
                 write!(out, "\n- {step}").unwrap_or_default();
             }
@@ -650,21 +705,23 @@ impl AcpAssistant {
             }
             out.push_str(
                 "\nDo not repeat side-effecting actions that already completed; verify current \
-                 state if needed and finish answering the request.",
+                 state if needed and finish answering the request.)\n\n",
             );
         }
-        write!(out, ")\n\n{}", turn.prompt).unwrap_or_default();
-        out
+        out.push_str(&self.without_cards(turn, true));
+        let text = envelope::wrap(&delivery.text, &out);
+        (delivery, text)
     }
 
     /// Starts `room`'s session: the agent, then the conversation kept for the room resumed
-    /// (or a new one), with `prompt` and the server's MCP endpoint on `token`.
+    /// with the bytes it was started with (or a new one with `prefix`), and the server's MCP
+    /// endpoint on `token`.
     async fn start(
         &self,
         room: RoomId,
-        prompt: &str,
+        prefix: &StaticPrefix,
+        envelope: &SessionEnvelope,
         token: Option<&str>,
-        made_with: u64,
     ) -> Result<Session, AcpError> {
         let launch = Launch {
             program: self.config.command.clone(),
@@ -677,8 +734,11 @@ impl AcpAssistant {
         };
         let mut pipes = self.spawner.spawn(&launch)?;
         let (client, events) = wire::connect(&mut pipes);
-        let started =
-            tokio::time::timeout(START_WITHIN, self.open(&client, room, prompt, token)).await;
+        let started = tokio::time::timeout(
+            START_WITHIN,
+            self.open(&client, room, prefix, envelope, token),
+        )
+        .await;
         let opened = match started {
             Ok(Ok(found)) => found,
             Ok(Err(error)) => {
@@ -693,27 +753,32 @@ impl AcpAssistant {
             }
         };
         tracing::info!(%room, session = %opened.id, "the room's ACP session started");
+        let made_with = fingerprint(&opened.prefix, token);
         Ok(Session {
             client,
             events,
             pipes,
             id: opened.id,
+            prefix: StaticPrefix::new(opened.prefix, prefix.agent.clone()),
             made_with,
             model: opened.model,
             fresh_next_turn: opened.fresh,
             lost_kept: opened.lost_kept,
+            retired: opened.retired,
             used_at: self.clock.now(),
         })
     }
 
     /// Opens `room`'s session on `client`: initialized, then the conversation kept for the
-    /// room resumed (or a new one, kept), with `prompt` and the server's MCP endpoint on
-    /// `token`.
+    /// room resumed with its frozen prefix (or a new one with `prefix`, kept), and the server's
+    /// MCP endpoint on `token`. A kept one made under an older prefix epoch is retired: a new
+    /// one is made in its place.
     async fn open(
         &self,
         client: &Client,
         room: RoomId,
-        prompt: &str,
+        prefix: &StaticPrefix,
+        envelope: &SessionEnvelope,
         token: Option<&str>,
     ) -> Result<OpenedRoomSession, AcpError> {
         client
@@ -725,7 +790,6 @@ impl AcpAssistant {
             .workdir
             .as_ref()
             .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string());
-        let params = wire::session_params(&cwd, &self.config.mcp_url, token, prompt);
         let named = |model: Option<&str>| {
             model
                 .map(str::trim)
@@ -733,30 +797,49 @@ impl AcpAssistant {
                 .map(str::to_owned)
         };
         let mut replaced_kept = false;
+        let mut retired = false;
         if let Some(kept) = self.settings.get(&kept_key(room)).await? {
-            match client.resume_session(&kept, &params).await {
-                Ok(resumed) => {
-                    return Ok(OpenedRoomSession {
-                        id: kept,
-                        model: named(resumed.current_model()),
-                        fresh: false,
-                        lost_kept: false,
-                    });
+            match envelope.frozen_prefix(Some(&kept), prefix).await? {
+                Frozen::Retire => {
+                    tracing::info!(%room, session = kept, "retiring an ACP session made under an older prefix epoch");
+                    envelope.forget(&kept).await;
+                    retired = true;
                 }
-                Err(error) if error.rpc_message().is_some() => {
-                    replaced_kept = true;
-                    let message = error.rpc_message().unwrap_or_default();
-                    tracing::info!(%room, %message, "the kept ACP session wasn't resumed: a new one");
+                frozen => {
+                    let text = match frozen {
+                        Frozen::Stored(text) => text,
+                        Frozen::Built | Frozen::Retire => prefix.text.clone(),
+                    };
+                    let params = wire::session_params(&cwd, &self.config.mcp_url, token, &text);
+                    match client.resume_session(&kept, &params).await {
+                        Ok(resumed) => {
+                            return Ok(OpenedRoomSession {
+                                id: kept,
+                                model: named(resumed.current_model()),
+                                prefix: text,
+                                fresh: false,
+                                lost_kept: false,
+                                retired: false,
+                            });
+                        }
+                        Err(error) if error.rpc_message().is_some() => {
+                            replaced_kept = true;
+                            envelope.forget(&kept).await;
+                            let message = error.rpc_message().unwrap_or_default();
+                            tracing::info!(%room, %message, "the kept ACP session wasn't resumed: a new one");
+                        }
+                        Err(error) => return Err(wire::acp_error("session/resume", &error)),
+                    }
                 }
-                Err(error) => return Err(wire::acp_error("session/resume", &error)),
             }
         }
+        let params = wire::session_params(&cwd, &self.config.mcp_url, token, &prefix.text);
         let made = client
             .new_session(&params)
             .await
             .map_err(|e| wire::acp_error("session/new", &e))?;
         self.settings.set(&kept_key(room), &made.id).await?;
-        if replaced_kept
+        if (replaced_kept || retired)
             && let Some(ctx) = self.room_context.get()
             && let Err(error) = ctx.clear(room).await
         {
@@ -766,8 +849,10 @@ impl AcpAssistant {
         Ok(OpenedRoomSession {
             id: made.id,
             model,
+            prefix: prefix.text.clone(),
             fresh: true,
             lost_kept: replaced_kept,
+            retired,
         })
     }
 
@@ -1287,8 +1372,12 @@ async fn prompt_blocks_for_text(turn: &Turn, text: &str) -> Vec<Value> {
 struct OpenedRoomSession {
     id: String,
     model: Option<String>,
+    /// The system prompt bytes it runs with.
+    prefix: String,
     fresh: bool,
     lost_kept: bool,
+    /// A kept session made under an older prefix epoch was retired for it.
+    retired: bool,
 }
 
 struct ReadFailure {

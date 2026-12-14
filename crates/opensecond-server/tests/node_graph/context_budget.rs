@@ -195,7 +195,7 @@ async fn compaction_refreshes_node_context_on_subsequent_turn() {
         .await
         .unwrap();
 
-    // Turn 1 starts session with Docs card in init system prompt; turn 2 compacts.
+    // Turn 1 starts the session with the Docs card in its boot envelope; turn 2 compacts.
     assert_eq!(
         app.call(
             Call::post(paths::TALK)
@@ -237,14 +237,22 @@ async fn compaction_refreshes_node_context_on_subsequent_turn() {
     );
     app.settle().await;
 
-    let said = cli.said();
+    // The refresh is a boot envelope again (ADR 0045): the compacted conversation lost the
+    // first one, so the room, the rules, the profile and the cards come back with the note.
+    let said = cli.raw_said();
     assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[2].starts_with("[Session]\n"), "{}", said[2]);
     assert!(
-        said[2].starts_with("(The session was compacted. Refreshed node context:)"),
+        said[2].contains("(The session was compacted. Refreshed node context:)"),
         "{}",
         said[2]
     );
     assert!(said[2].contains("Refreshed Docs card v2"), "{}", said[2]);
+    assert!(
+        said[2].ends_with("[/Session]\n\nContinue after compact"),
+        "{}",
+        said[2]
+    );
 }
 
 #[tokio::test]

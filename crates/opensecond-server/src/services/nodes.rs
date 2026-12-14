@@ -528,8 +528,26 @@ impl NodeService {
         room: RoomId,
         budget: Budget,
     ) -> Result<AssembledContext, DbError> {
+        Ok(self
+            .start_context_input(room, budget)
+            .await?
+            .map_or_default(|input| opensecond_core::tree::assemble_context(&input, &budget)))
+    }
+
+    /// What [`Self::assemble_start_context`] assembles for `room` within `budget`, before it is
+    /// written out: its cards one by one (each with when it changed), the anchor chain and the
+    /// recents; none when `room` is not known. The same isolation applies.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading SQLite fails.
+    pub async fn start_context_input(
+        &self,
+        room: RoomId,
+        budget: Budget,
+    ) -> Result<Option<ContextInput>, DbError> {
         let Some(current) = self.inner.rooms.get(room).await? else {
-            return Ok(AssembledContext::default());
+            return Ok(None);
         };
         let rooms = self.inner.rooms.list().await?;
         let tree = RoomTree::from_rooms(&rooms);
@@ -552,28 +570,26 @@ impl NodeService {
                 .get(room)
                 .await?
                 .map(|c| card_entry(&current, &c));
-            return Ok(opensecond_core::tree::assemble_context(
-                &ContextInput {
-                    own_card,
-                    recent_messages,
-                    ..ContextInput::default()
-                },
-                &budget,
-            ));
+            return Ok(Some(ContextInput {
+                own_card,
+                recent_messages,
+                ..ContextInput::default()
+            }));
         }
 
-        self.assemble_connected_context(&current, &rooms, &tree, recent_messages, budget)
+        self.connected_context_input(&current, &rooms, &tree, recent_messages, budget)
             .await
+            .map(Some)
     }
 
-    async fn assemble_connected_context(
+    async fn connected_context_input(
         &self,
         current: &Room,
         rooms: &[Room],
         tree: &RoomTree,
         recent_messages: Vec<ContextMessage>,
         budget: Budget,
-    ) -> Result<AssembledContext, DbError> {
+    ) -> Result<ContextInput, DbError> {
         let room = current.id;
         let room_map: BTreeMap<RoomId, Room> = rooms.iter().cloned().map(|r| (r.id, r)).collect();
         let touching = self.inner.links.touching(room).await?;
@@ -613,17 +629,14 @@ impl NodeService {
             .anchor_reply_chain(current, budget.max_anchor_chain)
             .await?;
 
-        Ok(opensecond_core::tree::assemble_context(
-            &ContextInput {
-                own_card,
-                parent_card,
-                main_card,
-                anchor_chain,
-                linked_cards,
-                recent_messages,
-            },
-            &budget,
-        ))
+        Ok(ContextInput {
+            own_card,
+            parent_card,
+            main_card,
+            anchor_chain,
+            linked_cards,
+            recent_messages,
+        })
     }
 
     async fn anchor_reply_chain(

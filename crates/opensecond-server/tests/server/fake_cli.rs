@@ -1,6 +1,10 @@
 //! An agent CLI the tests script: it reads the lines the server writes and answers each with
 //! the lines a script gives, as the real CLI's stream-json would, and keeps every launch and
 //! line. No process runs.
+//!
+//! A user message's (or an ACP `session/prompt`'s) session envelope (its `[Session]` or
+//! `[Session update: …]` blocks, ADR 0045) is taken off before the script and [`FakeCli::lines`] see it, so they read the turn's
+//! own text; [`FakeCli::raw_lines`] and [`FakeCli::raw_said`] keep the lines as written.
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failure here fails the test that called them"
@@ -14,6 +18,7 @@ use opensecond_db::Database;
 use opensecond_server::services::claude::{
     AgentAccount, ClaudeAssistant, ClaudeConfig, CliPipes, CliSpawner, Launch, SpawnError,
 };
+use opensecond_server::services::session_envelope;
 use opensecond_server::services::talk::Assistant;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -34,6 +39,7 @@ pub(crate) struct FakeCli {
     script: Arc<Script>,
     launches: Mutex<Vec<Launch>>,
     lines: Arc<Mutex<Vec<(usize, Value)>>>,
+    raw: Arc<Mutex<Vec<(usize, Value)>>>,
     stops: Mutex<Vec<CancellationToken>>,
     kills: Mutex<Vec<CancellationToken>>,
 }
@@ -53,6 +59,7 @@ impl FakeCli {
             script: Arc::new(script),
             launches: Mutex::default(),
             lines: Arc::default(),
+            raw: Arc::default(),
             stops: Mutex::default(),
             kills: Mutex::default(),
         })
@@ -82,9 +89,24 @@ impl FakeCli {
         self.lines.lock().unwrap().clone()
     }
 
-    /// The texts of the user messages the server wrote, in order.
+    /// The texts of the user messages the server wrote, in order, without their session
+    /// envelopes.
     pub(crate) fn said(&self) -> Vec<String> {
         self.lines()
+            .into_iter()
+            .filter(|(_, line)| line["type"] == "user")
+            .map(|(_, line)| line["message"]["content"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Every line the server wrote, as written (session envelopes included).
+    pub(crate) fn raw_lines(&self) -> Vec<(usize, Value)> {
+        self.raw.lock().unwrap().clone()
+    }
+
+    /// The texts of the user messages the server wrote, as written, in order.
+    pub(crate) fn raw_said(&self) -> Vec<String> {
+        self.raw_lines()
             .into_iter()
             .filter(|(_, line)| line["type"] == "user")
             .map(|(_, line)| line["message"]["content"].as_str().unwrap().to_owned())
@@ -103,6 +125,7 @@ impl CliSpawner for FakeCli {
         let (answer, output) = mpsc::unbounded_channel::<String>();
         let script = Arc::clone(&self.script);
         let lines = Arc::clone(&self.lines);
+        let raw = Arc::clone(&self.raw);
         let launch = launch.clone();
         let stop = CancellationToken::new();
         let exited = CancellationToken::new();
@@ -122,7 +145,21 @@ impl CliSpawner for FakeCli {
                 let Some(line) = line else {
                     break;
                 };
-                let line: Value = serde_json::from_str(&line).unwrap();
+                let mut line: Value = serde_json::from_str(&line).unwrap();
+                raw.lock().unwrap().push((index, line.clone()));
+                if line["type"] == "user"
+                    && let Some(text) = line["message"]["content"].as_str()
+                {
+                    let own = session_envelope::strip(text).to_owned();
+                    line["message"]["content"] = Value::String(own);
+                }
+                // An ACP agent's turn: its first text block.
+                if line["method"] == "session/prompt"
+                    && let Some(text) = line["params"]["prompt"][0]["text"].as_str()
+                {
+                    let own = session_envelope::strip(text).to_owned();
+                    line["params"]["prompt"][0]["text"] = Value::String(own);
+                }
                 lines.lock().unwrap().push((index, line.clone()));
                 for out in script(&launch, &line) {
                     if out == KILLED {
@@ -223,7 +260,8 @@ pub(crate) fn agent_kept(
                 .with_jobs(plan)
                 .with_rules(rules)
                 .with_profile(profile)
-                .with_accounts(db.prefs()),
+                .with_accounts(db.prefs())
+                .with_ledger(db.prefix_ledger()),
         );
         *kept.lock().unwrap() = Some(Arc::clone(&runtime));
         runtime as Arc<dyn Assistant>

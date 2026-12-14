@@ -87,6 +87,7 @@ pub mod runners;
 pub mod schedule_sources;
 pub mod scheduled;
 pub mod secret_links;
+pub mod session_envelope;
 pub mod settings_build;
 pub mod setup;
 pub mod state;

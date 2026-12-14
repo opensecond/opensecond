@@ -280,8 +280,22 @@ pub(crate) async fn a_room_on_gemini_is_answered_by_the_acp_agent_and_the_switch
         "the configured prompt: {prompt}"
     );
     assert!(
-        prompt.contains("Rooms: you are in"),
-        "the agent CLI's own rules and room"
+        prompt.contains("Memory. What you know about the owner"),
+        "the agent CLI's own rules"
+    );
+    // The room is not in the static prompt (ADR 0045): the first turn's [Session] block says it.
+    assert!(!prompt.contains("Rooms: you are in"), "{prompt}");
+    let first = lines[3]["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(first.contains("Two"), "{first}");
+    let raw: Vec<Value> = agent
+        .raw_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    let first = raw[3]["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(
+        first.starts_with("[Session]\nRooms: you are in Main"),
+        "{first}"
     );
     assert_eq!(new["cwd"], "/work");
     assert_eq!(lines[2]["params"]["modelId"], "a-neon");
@@ -561,8 +575,9 @@ async fn a_room_recovers_from_inline_acp_not_found_with_fresh_session_and_contex
             "session/prompt"
         ]
     );
+    // As written: the handover is the fresh session's boot envelope (ADR 0045).
     let retry_prompt = agent
-        .lines()
+        .raw_lines()
         .into_iter()
         .filter(|(launch, line)| *launch == 1 && line["method"] == "session/prompt")
         .map(|(_, line)| {
@@ -573,6 +588,7 @@ async fn a_room_recovers_from_inline_acp_not_found_with_fresh_session_and_contex
         })
         .next()
         .unwrap();
+    assert!(retry_prompt.starts_with("[Session]\n"), "{retry_prompt}");
     assert!(retry_prompt.contains("NOT_FOUND (404)"), "{retry_prompt}");
     assert!(retry_prompt.contains("One"), "{retry_prompt}");
     assert!(retry_prompt.contains("ACP: One"), "{retry_prompt}");

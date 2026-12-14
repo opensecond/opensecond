@@ -61,6 +61,7 @@ mod m20261210_000002_lab_labels;
 mod m20261210_000003_room_turn_usage;
 mod m20261211_000001_provider_pools;
 mod m20261215_000001_spaces;
+mod m20261216_000001_prefix_ledger;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -122,6 +123,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000003_room_turn_usage::Migration),
             Box::new(m20261211_000001_provider_pools::Migration),
             Box::new(m20261215_000001_spaces::Migration),
+            Box::new(m20261216_000001_prefix_ledger::Migration),
         ]
     }
 }
@@ -595,15 +597,16 @@ mod tests {
         );
         assert_eq!(personal.id, opensecond_core::SpaceId::PERSONAL.get());
 
-        // The newest migration's down drops the table and nothing else.
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        // Going down past the spaces migration (and the one after it) drops its table and
+        // nothing older.
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
                 .iter()
                 .map(|m| m.name().to_owned())
                 .collect::<Vec<_>>(),
-            ["m20261215_000001_spaces"]
+            ["m20261215_000001_spaces", "m20261216_000001_prefix_ledger"]
         );
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("spaces").await.unwrap());

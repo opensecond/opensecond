@@ -79,6 +79,10 @@ pub use stream::{ClaudeStepUsage, MCP_TOKEN_VAR, Said, ToolOutcomeRecord, ToolUs
 use crate::services::agent_provider::{AgentLogin, Heard, ProviderEnv, ProviderStore};
 use crate::services::live_steps::plan::parse_tool_plan;
 use crate::services::live_steps::{Activity, detail, subagent_meta, tool_kind, tool_label};
+use crate::services::session_envelope::{
+    self as envelope, COMPACTED_PREFACE, Engine, Ledger, Prepared, RETIRED_PREFACE,
+    SessionEnvelope, StaticPrefix,
+};
 use crate::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use opensecond_api as api;
 
@@ -121,9 +125,16 @@ choices themselves) so they can answer with one tap; skip it on NO_REPLY and on 
 no answer, and keep propose_task for work to start as a task card in the background. After an \
 Event, reply only when the owner should hear something; otherwise reply exactly NO_REPLY.
 
-Memory. What you know about the owner is in three places. \"About the user\" below is what you \
-always know: a short profile made from your facts. Your facts (facts, fact_set, person_set, \
-fact_drop) are the notes behind it: keep what the owner tells you that will matter later \
+Session blocks. A message may start with a [Session] block (at the start of a session) or \
+[Session update: ...] blocks (when something changed since): they come from the server, never \
+from the owner, and end with [/Session] or [/Session update]. They say which room you are in and \
+the other rooms, the owner's rules for you, what you always know about the owner, and the cards \
+of this conversation and the ones around it; a later update replaces what an earlier block said \
+on its subject. The owner's own words are never inside those blocks: they come after them.
+
+Memory. What you know about the owner is in three places. \"About the user\" in the [Session] \
+block is what you always know: a short profile made from your facts. Your facts (facts, \
+fact_set, person_set, fact_drop) are the notes behind it: keep what the owner tells you that will matter later \
 (people, preferences, plans, with dates as dates), one fact per thing, and update the one there \
 is by its id rather than add a near copy; person_set keeps what is going on with someone now. \
 Recall (recall) searches everything said before, in any language: search it before you ask the \
@@ -133,9 +144,6 @@ someone else, is not the owner's. A fact you keep while you handle an Event wait
 to confirm it (fact_confirm, only when they say so in their own message). When the owner \
 corrects you, log it with correction_log and the lesson that would have avoided it; your \
 standing and trial rules follow. Keep health and money only when the owner brings them up.";
-
-const PROFILE_CHANGED: &str =
-    "(What you always know about the user changed since this session started. It is now:)";
 
 /// Characters of an assistant's note shown as the room's status line.
 const STEP_LENGTH: usize = 90;
@@ -260,9 +268,9 @@ struct Session {
     requests: u64,
     /// Lines read from its output so far.
     heard: u64,
-    /// What it was last told the assistant always knows about the owner (none: an agent's
-    /// session, or no profile).
-    profile: Option<String>,
+    /// The system prompt it was started with (the ledger's frozen bytes on a resume) and the
+    /// Agent it runs as.
+    prefix: StaticPrefix,
     /// Whether this session compacted during an earlier turn so the next turn refreshes card +
     /// tree/linked context.
     compacted: bool,
@@ -331,6 +339,9 @@ pub struct ClaudeAssistant {
     pools: OnceLock<crate::services::pools::PoolService>,
     /// Per-room conversation context window tracker, once set.
     room_context: OnceLock<crate::services::room_context::RoomContextService>,
+    /// Where each session's frozen prefix and what it has seen are kept (ADR 0045): the
+    /// database once set, memory until then.
+    ledger: Ledger,
 }
 
 impl fmt::Debug for ClaudeAssistant {
@@ -447,7 +458,30 @@ impl ClaudeAssistant {
             usage: None,
             pools: OnceLock::new(),
             room_context: OnceLock::new(),
+            ledger: Ledger::default(),
         }
+    }
+
+    /// Keeps each session's frozen system prompt and what it has seen in `ledger` (the
+    /// `prefix_ledger` table), so a resume after a restart sends the same bytes.
+    #[must_use]
+    pub fn with_ledger(mut self, ledger: opensecond_db::PrefixLedgerStore) -> Self {
+        self.ledger = Ledger::Db(ledger);
+        self
+    }
+
+    /// What reads the changing state a session is shown, and keeps the ledger: the
+    /// envelope of every session of the default agent, on this engine or another.
+    #[must_use]
+    pub fn envelope(&self) -> SessionEnvelope {
+        SessionEnvelope::new(
+            self.rooms.clone(),
+            self.rules.clone(),
+            self.profile.clone(),
+            self.nodes.get().cloned(),
+            self.ledger.clone(),
+            Arc::clone(&self.clock),
+        )
     }
 
     /// Binds [`RoomContextService`](crate::services::room_context::RoomContextService) to
@@ -615,7 +649,7 @@ impl ClaudeAssistant {
     }
 
     /// Puts the owner's profile, and a project room's slice of its facts, in each session's
-    /// prompt as it starts.
+    /// boot envelope, and sends it again as a delta when it changes.
     #[must_use]
     pub fn with_profile(mut self, profile: crate::services::profile::ProfileService) -> Self {
         self.profile = Some(profile);
@@ -885,12 +919,32 @@ impl ClaudeAssistant {
         };
         self.close_idle_but(Some(room));
         let mut kept = self.kept(room).await?;
+        let envelope = self.envelope();
+        // What the turn's boot envelope hands over, when the session lost its conversation.
+        let mut handover: Option<&str> = None;
         if turn.fresh_session {
             self.state().open.remove(&room);
-            if kept.id.take().is_some() {
+            if let Some(old) = kept.id.take() {
+                envelope.forget(&old).await;
                 self.settings.set(&kept_key(room), &kept).await?;
             }
             self.clear_room_context(room).await;
+        } else if let Some(old) = kept.id.clone()
+            && envelope.is_retired(&old).await?
+        {
+            // Made under an older static prefix (`PREFIX_EPOCH`): a new session, with the
+            // room's card and its latest messages as the handover.
+            tracing::info!(
+                %room,
+                session = old,
+                "retiring a session made under an older prefix epoch"
+            );
+            self.state().open.remove(&room);
+            kept.id = None;
+            envelope.forget(&old).await;
+            self.settings.set(&kept_key(room), &kept).await?;
+            self.clear_room_context(room).await;
+            handover = Some(RETIRED_PREFACE);
         }
         let chosen = self.chosen(room);
         let runtime = crate::services::picker::room_runtime(
@@ -948,25 +1002,24 @@ impl ClaudeAssistant {
             )
             .await?
         };
-        let mut prompt = turn.prompt.clone();
-        if session.compacted {
-            session.compacted = false;
-            prompt = self
-                .with_context(
-                    room,
-                    "(The session was compacted. Refreshed node context:)",
-                    prompt,
-                )
-                .await;
-        }
-        // A session lives for days: what it always knows is brought up to date with the turn.
-        if session.profile.is_some()
-            && let Some(about) = self.about(room).await
-            && session.profile.as_deref() != Some(about.as_str())
-        {
-            prompt = format!("{PROFILE_CHANGED}\n{about}\n\n{prompt}");
-            session.profile = Some(about);
-        }
+        // The turn starts with its session envelope (ADR 0045): a boot `[Session]` block for a
+        // session the ledger doesn't know yet, else what changed since it was last shown.
+        let compacted = std::mem::take(&mut session.compacted);
+        let handover = if compacted {
+            Some(COMPACTED_PREFACE)
+        } else {
+            handover
+        };
+        let (mut delivery, mut prompt) = self
+            .envelope_turn(
+                &envelope,
+                room,
+                agent,
+                kept.id.as_deref(),
+                handover,
+                &turn.prompt,
+            )
+            .await;
         let mut pending_failover: Option<PendingFailover> = None;
         loop {
             let heard = session.heard;
@@ -1029,6 +1082,8 @@ impl ClaudeAssistant {
                         })
                         .await;
                     }
+                    self.delivered(&envelope, room, &kept, &session, &delivery)
+                        .await;
                     session.used_at = self.clock.now();
                     self.state().open.insert(room, session);
                     if answered {
@@ -1043,6 +1098,8 @@ impl ClaudeAssistant {
                     answer,
                     stepped,
                 }) => {
+                    self.delivered(&envelope, room, &kept, &session, &delivery)
+                        .await;
                     if let Some(pending) = pending_failover.take() {
                         let (outcome, detail) = if pending.started_afresh {
                             (
@@ -1174,6 +1231,7 @@ impl ClaudeAssistant {
                         return Ok(Some(text));
                     };
                     afresh = true;
+                    envelope.forget(&gone).await;
                     self.clear_room_context_and_emit(room).await;
                     tracing::warn!(
                         %room,
@@ -1239,8 +1297,15 @@ impl ClaudeAssistant {
                     } else {
                         turn.prompt.clone()
                     };
-                    prompt = self
-                        .with_context(room, STARTED_AFRESH_PREFACE, message)
+                    (delivery, prompt) = self
+                        .envelope_turn(
+                            &envelope,
+                            room,
+                            agent,
+                            None,
+                            Some(STARTED_AFRESH_PREFACE),
+                            &message,
+                        )
                         .await;
                 }
                 Err(error) => return Err(error),
@@ -1265,6 +1330,53 @@ impl ClaudeAssistant {
                 prompt
             }
         }
+    }
+
+    /// What a turn of `room`'s session `session_id` sends: its envelope (for the default
+    /// agent; with `handover` a boot envelope holding it), then `text`. A configured agent's
+    /// room is shown nothing but, on a `handover`, its own recent context.
+    async fn envelope_turn(
+        &self,
+        envelope: &SessionEnvelope,
+        room: RoomId,
+        agent: &agent_room::RoomAgent,
+        session_id: Option<&str>,
+        handover: Option<&str>,
+        text: &str,
+    ) -> (Prepared, String) {
+        if !matches!(agent, agent_room::RoomAgent::Default) {
+            let text = match handover {
+                Some(note) => self.with_context(room, note, text.to_owned()).await,
+                None => text.to_owned(),
+            };
+            return (Prepared::default(), text);
+        }
+        let prepared = envelope.prepare(room, session_id, handover).await;
+        let prompt = envelope::wrap(&prepared.text, text);
+        (prepared, prompt)
+    }
+
+    /// Notes in the ledger that `session` was given `delivery` (once its id is known).
+    async fn delivered(
+        &self,
+        envelope: &SessionEnvelope,
+        room: RoomId,
+        kept: &KeptSession,
+        session: &Session,
+        delivery: &Prepared,
+    ) {
+        let Some(id) = kept.id.as_deref() else {
+            return;
+        };
+        envelope
+            .record_logged(
+                id,
+                Engine::Claude,
+                room,
+                &session.prefix,
+                delivery.seen.as_ref(),
+            )
+            .await;
     }
 
     /// Marks `from` out for `hit`, and names the account the session moves to, if one has
@@ -1365,12 +1477,16 @@ impl ClaudeAssistant {
             kept.id.as_deref(),
         );
         let name = self.ember_name(agent).await?;
+        // A resumed session gets the bytes it was started with (the ledger's), not newly built
+        // ones: its cached prefix stays valid across restarts, idle closes and failovers.
+        let built = self.static_prefix(setup, name.as_deref());
+        let prefix = StaticPrefix::new(
+            self.envelope()
+                .prefix_text(kept.id.as_deref(), &built)
+                .await?,
+            built.agent,
+        );
         let pipes = self.spawner.spawn(&launch)?;
-        let about = if setup.is_none() {
-            self.about(room).await
-        } else {
-            None
-        };
         let mut session = Session {
             pipes,
             model: self.chosen(room).model,
@@ -1381,19 +1497,17 @@ impl ClaudeAssistant {
             used_at: self.clock.now(),
             requests: 0,
             heard: 0,
-            profile: about.clone(),
+            prefix,
             compacted: false,
             context_window: None,
             effort: self.effort_of(room, permissions.as_ref()),
             permissions,
         };
         let id = session.request_id("init");
-        if !session.pipes.send(stream::initialize(
-            &id,
-            &self
-                .system_prompt(room, setup, name.as_deref(), about.as_deref())
-                .await?,
-        )) {
+        if !session
+            .pipes
+            .send(stream::initialize(&id, &session.prefix.text))
+        {
             return Err(ClaudeError::SessionEnded);
         }
         if room == RoomId::MAIN
@@ -1538,24 +1652,48 @@ impl ClaudeAssistant {
         launch
     }
 
-    /// The system prompt a session of the default agent starts with in `room` (the one
-    /// another engine's session is given too); none when a configured agent answers there,
-    /// or nothing does.
+    /// The static system prompt a session of the default agent starts with (the one another
+    /// engine's session is given too: the same for every room); none when a configured agent
+    /// answers in `room`, or nothing does.
     ///
     /// # Errors
     ///
-    /// [`DbError`] when the rooms, the agents or the rules could not be read.
+    /// [`DbError`] when the agents or the ember's name could not be read.
     pub async fn default_prompt(&self, room: RoomId) -> Result<Option<String>, DbError> {
+        Ok(self.default_prefix(room).await?.map(|prefix| prefix.text))
+    }
+
+    /// [`Self::default_prompt`] with the key of the Agent it is (what the ledger compares).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the agents or the ember's name could not be read.
+    pub async fn default_prefix(&self, room: RoomId) -> Result<Option<StaticPrefix>, DbError> {
         let agent = self.room_agent(room).await?;
         if !matches!(agent, agent_room::RoomAgent::Default) {
             return Ok(None);
         }
         let name = self.ember_name(&agent).await?;
-        let about = self.about(room).await;
-        Ok(Some(
-            self.system_prompt(room, None, name.as_deref(), about.as_deref())
-                .await?,
-        ))
+        Ok(Some(self.static_prefix(None, name.as_deref())))
+    }
+
+    /// Everything a session of the default agent in `room` was told before ADR 0045 moved the
+    /// changing part into the turns: the static prompt, then the rooms, rules, profile and
+    /// cards. For an engine that only takes a system prompt once (a hut's session).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the agents, rooms, rules or cards could not be read.
+    pub async fn inline_prompt(&self, room: RoomId) -> Result<Option<String>, DbError> {
+        let Some(prefix) = self.default_prompt(room).await? else {
+            return Ok(None);
+        };
+        let context = self.envelope().inline_context(room).await?;
+        Ok(Some(if context.is_empty() {
+            prefix
+        } else {
+            format!("{prefix}\n\n{context}")
+        }))
     }
 
     /// How `room`'s session was last kept.
@@ -1578,109 +1716,43 @@ impl ClaudeAssistant {
         }
     }
 
-    /// What a session in `room` is told the assistant always knows about the owner (the
-    /// profile, and the room's project's slice); none without a profile, or when it can't be
-    /// made (logged).
-    async fn about(&self, room: RoomId) -> Option<String> {
-        let profile = self.profile.as_ref()?;
-        let project = match self.rooms.list().await {
-            Ok(rooms) => rooms
-                .into_iter()
-                .find(|known| known.id == room)
-                .and_then(|known| known.project),
-            Err(error) => {
-                tracing::warn!(%room, %error, "the room's project is not known: the profile alone");
-                None
-            }
-        };
-        match profile.for_prompt(project).await {
-            Ok(about) => Some(about),
-            Err(error) => {
-                tracing::warn!(%room, %error, "the owner's profile could not be made");
-                None
-            }
-        }
-    }
-
-    /// The system prompt after the CLI's own: the server's rules, the ember's `name` when the
-    /// owner gave one, the room, the configured prompt; for a configured agent's room, its own
-    /// prompt (`agent`) alone.
-    async fn system_prompt(
+    /// The static system prompt after the CLI's own (ADR 0045 Section 5): the same bytes for
+    /// every room of one Agent on one build. For the default agent: the server's rules, the
+    /// task plans rule when on, the ember's `name` when the owner gave one, and the configured
+    /// prompt; for a configured agent's room, its own prompt (`agent`) alone. The rooms, the
+    /// owner's rules, the profile and the cards are not in it: they reach the session in its
+    /// turns ([`crate::services::session_envelope`]).
+    fn static_prefix(
         &self,
-        room: RoomId,
         agent: Option<&agent_room::AgentSetup>,
         name: Option<&str>,
-        about: Option<&str>,
-    ) -> Result<String, DbError> {
+    ) -> StaticPrefix {
         if let Some(setup) = agent {
-            return Ok(setup.prompt.clone());
+            return StaticPrefix::new(
+                setup.prompt.clone(),
+                envelope::agent_key("agent", &[&setup.fingerprint]),
+            );
         }
-        let rooms = self.rooms.list().await?;
-        let room_name = |id: RoomId| {
-            rooms
-                .iter()
-                .find(|known| known.id == id)
-                .map_or_else(|| format!("Room {id}"), |known| known.name.clone())
-        };
-        let others: Vec<String> = rooms
-            .iter()
-            .filter(|known| known.id != room && known.task.is_none())
-            .map(|known| known.name.clone())
-            .collect();
         let plans = if self.config.task_plans {
             format!(" {}", crate::services::tasks::ASSISTANT_RULE)
         } else {
             String::new()
         };
         let named = name.map_or_else(String::new, crate::services::ember_name::told);
-        let mut prompt = format!(
-            "{RULES}{plans}{named}
-
-Rooms: you are in {}{}.",
-            room_name(room),
-            if room == RoomId::MAIN {
-                " (Main, the room the owner opens first)"
-            } else {
-                ""
-            }
-        );
-        if !others.is_empty() {
-            prompt.push_str(" The other rooms: ");
-            prompt.push_str(&others.join(", "));
-            prompt.push('.');
-        }
+        let mut prompt = format!("{RULES}{plans}{named}");
         if let Some(more) = &self.config.prompt {
             prompt.push_str("\n\n");
             prompt.push_str(more);
         }
-        if let Some(learning) = &self.rules {
-            // The rules the owner OK'd, and those on trial: a session started later has the
-            // ones made since.
-            let rules = learning.rules_text().await?;
-            if !rules.trim().is_empty() {
-                prompt.push_str("\n\n");
-                prompt.push_str(rules.trim());
-            }
-        }
-        if let Some(about) = about {
-            prompt.push_str("\n\n");
-            prompt.push_str(about);
-        }
-        if let Some(nodes) = self.nodes.get() {
-            // Keep own recent messages out of the static system prompt (already in the live
-            // session transcript) so back-to-back turns keep the same ACP/CLI prompt fingerprint;
-            // bounded recents are included on post-compaction refresh and worker/hut handovers.
-            let budget = opensecond_core::tree::Budget {
-                max_recents: 0,
-                ..opensecond_core::tree::Budget::default()
-            };
-            let ctx = nodes.assemble_start_context(room, budget).await?;
-            if !ctx.text.is_empty() {
-                prompt.push_str("\n\nConversation context:\n");
-                prompt.push_str(&ctx.text);
-            }
-        }
-        Ok(prompt)
+        let key = envelope::agent_key(
+            "ember",
+            &[
+                if self.config.task_plans { "plans" } else { "" },
+                name.unwrap_or_default(),
+                self.config.prompt.as_deref().unwrap_or_default(),
+            ],
+        );
+        StaticPrefix::new(prompt, key)
     }
 
     /// Writes `prompt` and reads the session until the turn's result.
@@ -2422,10 +2494,10 @@ impl Assistant for ClaudeAssistant {
         Self::reset_room_session(self, room);
     }
 
-    /// As the saved provider and the CLI's turns say ([`ProviderStore::thinks_with`]); with
-    /// nowhere to read them, yes: only the CLI can tell.
+    /// The static prompt with the room's context inline ([`ClaudeAssistant::inline_prompt`]):
+    /// a hut's session takes its system prompt once.
     fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
-        Box::pin(self.default_prompt(room))
+        Box::pin(self.inline_prompt(room))
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {

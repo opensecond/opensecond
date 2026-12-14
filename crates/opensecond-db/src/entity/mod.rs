@@ -69,6 +69,7 @@ pub(crate) mod pairing_code;
 pub(crate) mod pinned_message;
 pub(crate) mod plan_step;
 pub(crate) mod pref;
+pub(crate) mod prefix_ledger;
 pub(crate) mod project;
 pub(crate) mod provider_pool;
 pub(crate) mod pull;
