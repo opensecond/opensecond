@@ -1,5 +1,5 @@
-/* Direction 4 Companion Presence Orb & status pill. Pure compositor transforms & opacity; stops under reduced motion.
-   The orb is a small, quiet presence: a faint warm halo at rest, never a glow box. */
+/* Companion Presence Orb & status pill: the obsidian orb holding the OpenSecond eclipse, in Quiet Monochrome. Pure
+   compositor transforms & opacity; stops under reduced motion. A faint neutral halo at rest, never a glow box. */
 .orb {
   position: relative;
   width: var(--orb-size, 44px);
@@ -18,7 +18,7 @@
   inset: -18%;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(closest-side, rgba(212, 113, 59, .22), rgba(212, 113, 59, 0) 100%);
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 100%);
   opacity: .5;
   transition: opacity .35s ease, transform .35s ease;
 }
@@ -30,7 +30,7 @@
   border-radius: 50%;
   overflow: hidden;
   display: block;
-  box-shadow: inset 0 0 0 1px rgba(248, 231, 216, .12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
   transform: translate(calc(var(--lx) * 1.5px), calc(var(--ly) * 1.5px));
   transition: transform .25s ease-out;
 }
@@ -50,7 +50,7 @@
   inset: 0;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(circle at 34% 26%, rgba(255, 244, 232, .22), rgba(212, 113, 59, .06) 38%, transparent 66%);
+  background: radial-gradient(circle at 34% 26%, rgba(255, 255, 255, .16), rgba(255, 255, 255, .03) 38%, transparent 66%);
   transform: translate(calc(var(--lx) * 6%), calc(var(--ly) * 6%));
   transition: transform .25s ease-out;
 }
@@ -59,7 +59,7 @@
   position: absolute;
   inset: -3px;
   border-radius: 50%;
-  border: 1px solid rgba(212, 113, 59, .5);
+  border: 1px solid rgba(255, 255, 255, .32);
   opacity: 0;
   pointer-events: none;
 }
@@ -71,7 +71,7 @@
 .mini-orb .orb-aura { display: none; }
 
 .orb.is-mini .orb-core,
-.mini-orb .orb-core { box-shadow: inset 0 0 0 1px rgba(248, 231, 216, .1); }
+.mini-orb .orb-core { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
 
 @media (prefers-reduced-motion: no-preference) {
   .orb-aura { animation: orb-breathe 6s ease-in-out infinite; }

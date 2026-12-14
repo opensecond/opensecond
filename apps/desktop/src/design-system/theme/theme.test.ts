@@ -498,7 +498,6 @@ describe("Theme tokens and WCAG AA contrast", () => {
     for (const dir of dirs) {
       for (const file of fs.readdirSync(dir)) {
         if (!file.endsWith(".tsx") || file.endsWith(".test.tsx")) continue;
-        if (file === "LivingEmberMark.tsx") continue; // SVG brand artwork intentionally encodes multi-stop ember gradients.
         const content = fs.readFileSync(path.join(dir, file), "utf8");
         const matches = content.match(hexRegex);
         expect(matches, `Unexpected hardcoded hex literal in ${file}: ${String(matches)}`).toBeNull();

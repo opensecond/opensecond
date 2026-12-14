@@ -29,7 +29,7 @@ shared/
   oauth.js              passes desktop sign-in OAuth params back to the app
   download.js           picks this visitor's installer from `/releases/v1/index.json`
   fonts/                Instrument Serif and Instrument Sans (Latin subsets) with licences
-  brand/                Direction 4 Warm Obsidian + Ember SVG marks, Presence Orb PNG/SVG, and Apple touch icon
+  brand/                the OpenSecond eclipse mark and lockup (white and ink), favicon, Presence Orb, Apple touch icon
   logos/                third-party service logos, unaltered from each brand's published files
   theme.js              Warm Obsidian dark default; optional Warm Paper light switch kept in localStorage
 _headers                response headers: strict CSP (scripts and connections to this site only), HSTS, caching

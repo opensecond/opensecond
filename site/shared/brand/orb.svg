@@ -1,40 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="sphereBody" cx="210" cy="190" r="260" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#322C28"/>
-      <stop offset="55%" stop-color="#191614"/>
-      <stop offset="100%" stop-color="#0D0B0B"/>
-    </radialGradient>
-    <radialGradient id="emberCore" cx="290" cy="288" r="184" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFB27A" stop-opacity="0.98"/>
-      <stop offset="36%" stop-color="#E37B40" stop-opacity="0.78"/>
-      <stop offset="68%" stop-color="#AA471A" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#141210" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="crescentMaskGlow" cx="236" cy="236" r="176" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#141210" stop-opacity="0.88"/>
-      <stop offset="56%" stop-color="#141210" stop-opacity="0.58"/>
-      <stop offset="86%" stop-color="#141210" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="topSpec" cx="192" cy="146" r="130" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFF9F2" stop-opacity="0.46"/>
-      <stop offset="45%" stop-color="#F4EAE0" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#F4EAE0" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="orbRim" x1="120" y1="80" x2="390" y2="430" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F8E7D8" stop-opacity="0.56"/>
-      <stop offset="45%" stop-color="#E08048" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#F59E62" stop-opacity="0.72"/>
-    </linearGradient>
-    <clipPath id="orbClip">
-      <circle cx="256" cy="256" r="212"/>
-    </clipPath>
-  </defs>
-  <circle cx="256" cy="256" r="212" fill="url(#sphereBody)"/>
-  <g clip-path="url(#orbClip)">
-    <circle cx="256" cy="256" r="212" fill="url(#emberCore)"/>
-    <circle cx="232" cy="232" r="184" fill="url(#crescentMaskGlow)"/>
-    <ellipse cx="196" cy="144" rx="112" ry="64" transform="rotate(-24 196 144)" fill="url(#topSpec)"/>
-  </g>
-  <circle cx="256" cy="256" r="211" fill="none" stroke="url(#orbRim)" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img"><title>OpenSecond</title>
+<defs><radialGradient id="o" cx="174" cy="143" r="400" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2c2c30"/><stop offset="1" stop-color="#0a0a0b"/></radialGradient></defs>
+<circle cx="256" cy="256" r="256" fill="url(#o)"/>
+<circle cx="256" cy="256" r="254" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="4"/>
+<g transform="translate(256 256) scale(2.71673)" fill="#fff" fill-opacity=".96"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></g>
 </svg>

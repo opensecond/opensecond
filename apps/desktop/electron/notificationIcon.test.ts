@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NativeImage } from "electron";
 import {
@@ -6,6 +7,7 @@ import {
   clearNotificationIconCache,
   isValidNotificationDataUrl,
   renderBadgePngBuffer,
+  renderEclipseMarkPngBuffer,
   resolveNotificationNativeImage,
   type NativeImageFactory,
 } from "./notificationIcon.ts";
@@ -95,6 +97,39 @@ describe("Electron nativeImage room badge helper", () => {
     expect(optsFallback.silent).toBeUndefined();
     expect(optsFallback.urgency).toBe("low");
     expect(optsFallback.icon).toBe(fakeBufImg);
+    expect(createFromBuffer).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the OpenSecond eclipse tile, sharp at small sizes, as the fallback when a notification brings no icon", () => {
+    const pixels = (png: Buffer) => {
+      const dim = png.readUInt32BE(16);
+      const idatLength = png.readUInt32BE(33);
+      return { dim, raw: inflateSync(png.subarray(41, 41 + idatLength)) };
+    };
+    const at = ({ dim, raw }: { dim: number; raw: Buffer }, x: number, y: number) => {
+      const o = y * (1 + dim * 4) + 1 + x * 4;
+      return [raw[o], raw[o + 1], raw[o + 2], raw[o + 3]];
+    };
+
+    const small = pixels(renderEclipseMarkPngBuffer(16));
+    expect(small.dim).toBe(16);
+    // The disc's centre and the crescent's thickest point are solid white, the gap between them obsidian, the corner clear.
+    const big = pixels(renderEclipseMarkPngBuffer(64));
+    const scale = (64 * 0.66) / 98;
+    const originX = 32;
+    expect(at(big, Math.floor(originX - 14 * scale), 32)).toEqual([255, 255, 255, 255]);
+    expect(at(big, Math.floor(originX + 26 * scale), 32)).toEqual([10, 10, 11, 255]);
+    expect(at(big, Math.floor(originX + 40 * scale), 32)).toEqual([255, 255, 255, 255]);
+    expect(at(big, 0, 0)[3]).toBeLessThan(255);
+    // Snapped at 16 px, the 8 px disc lands on whole pixels: its middle row holds solid white pixels, not a grey smear.
+    const row = Array.from({ length: 16 }, (_, x) => at(small, x, 8)[0]);
+    expect(row.filter((v) => v === 255).length).toBeGreaterThanOrEqual(5);
+
+    const brandImg = createFakeImage(false);
+    const createFromBuffer = vi.fn(() => brandImg);
+    const factory: NativeImageFactory = { createFromDataURL: vi.fn(), createFromBuffer };
+    expect(resolveNotificationNativeImage({ title: "No icon" }, factory)).toBe(brandImg);
+    expect(resolveNotificationNativeImage({ title: "Again" }, factory)).toBe(brandImg);
     expect(createFromBuffer).toHaveBeenCalledTimes(1);
   });
 });

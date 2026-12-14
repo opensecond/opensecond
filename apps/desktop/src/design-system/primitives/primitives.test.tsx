@@ -308,6 +308,19 @@ const port = 18990;
     expect(img).toHaveAttribute("data-ember-state", "offDuty");
   });
 
+  it("draws LivingEmberMark as the official 5:3:7 eclipse in the theme's text colour", () => {
+    render(withProviders(<LivingEmberMark size={16} state="idle" alt="OpenSecond eclipse" />));
+    const svg = screen.getByRole("img", { name: "OpenSecond eclipse" }).querySelector("svg")!;
+    expect(svg).toHaveAttribute("viewBox", "-54 -54 108 108");
+    expect(svg).toHaveAttribute("fill", "currentColor");
+    const disc = svg.querySelector("circle");
+    expect(disc).toHaveAttribute("cx", "-14");
+    expect(disc).toHaveAttribute("r", "35");
+    expect(svg.querySelector("path")).toHaveAttribute("d", "M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z");
+    // Small marks hold still so their edges stay sharp; working marks still breathe.
+    expect(svg.getAttribute("class")).not.toContain("eh-ember-body-idle");
+  });
+
   it("portals DropdownMenu outside overflow-hidden containers, selects cleanly on pointerdown+click, and restores focus on Escape", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

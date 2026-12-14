@@ -114,11 +114,13 @@ function saveCloseToTrayPref(enabled: boolean): void {
   }
 }
 
+/** The tray picture: on macOS the eclipse as an 18 pt template image (with its @2x), elsewhere the obsidian tile. */
 function resolveTrayIconPath(): string | null {
+  const name = process.platform === "darwin" ? "trayTemplate.png" : "face.png";
   const candidates = [
-    path.join(process.resourcesPath ?? "", "build", "face.png"),
-    path.resolve(__dirname, "../../build/face.png"),
-    path.resolve(__dirname, "../build/face.png"),
+    path.join(process.resourcesPath ?? "", "build", name),
+    path.resolve(__dirname, "../../build", name),
+    path.resolve(__dirname, "../build", name),
   ];
   return candidates.find((candidate) => candidate && fs.existsSync(candidate)) ?? null;
 }
@@ -473,7 +475,11 @@ function ensureTray(): void {
   const iconPath = resolveTrayIconPath();
   if (!iconPath) return;
   try {
-    const img = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+    // macOS loads trayTemplate.png at 18 pt and its @2x itself; resizing would blur the gap in the mark.
+    const img =
+      process.platform === "darwin"
+        ? nativeImage.createFromPath(iconPath)
+        : nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18, quality: "best" });
     if (process.platform === "darwin") {
       img.setTemplateImage(true);
     }
