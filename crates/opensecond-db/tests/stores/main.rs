@@ -32,6 +32,7 @@ mod rooms;
 mod secret_links;
 mod sessions;
 mod settings;
+mod spaces;
 mod task_plans;
 mod task_views;
 mod tasks;

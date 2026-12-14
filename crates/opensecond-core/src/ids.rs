@@ -85,9 +85,19 @@ row_id!(
     ApprovalId
 );
 
+row_id!(
+    /// A Space: a container for people, agents and conversations (ADR 0045).
+    SpaceId
+);
+
 impl RoomId {
-    /// Main, the room every server starts with.
+    /// Main, the room every server starts with: the Personal Space's home Channel.
     pub const MAIN: Self = Self(1);
+}
+
+impl SpaceId {
+    /// The Personal Space, which every server starts with and which always exists.
+    pub const PERSONAL: Self = Self(1);
 }
 
 #[cfg(test)]
@@ -98,6 +108,7 @@ mod tests {
     fn ids_show_their_number() {
         assert_eq!(DeviceId::new(7).to_string(), "7");
         assert_eq!(RoomId::MAIN.get(), 1);
+        assert_eq!(SpaceId::PERSONAL.to_string(), "1");
     }
 
     #[test]

@@ -74,6 +74,7 @@ mod secret_links;
 mod sessions;
 mod settings;
 mod snapshot;
+mod spaces;
 mod task_views;
 mod tasks;
 mod threads;
@@ -146,6 +147,7 @@ pub use settings::{
     MACHINE_ID, SettingKey, SettingStore, agent_session_key, hut_unattended_key, room_target_key,
 };
 pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
+pub use spaces::SpaceStore;
 pub use task_views::{StoredView, TaskViewStore, ViewChange};
 pub use tasks::{
     HistoryLine, NewTask, NewTaskThread, StoredPlan, TaskLine, TaskStore, TaskStoreError,
@@ -505,6 +507,12 @@ impl Database {
     #[must_use]
     pub fn message_traces(&self) -> MessageTraceStore {
         MessageTraceStore::new(self.conn.clone())
+    }
+
+    /// Spaces (`spaces`): the Personal Space, with Main as its home Channel, and any others.
+    #[must_use]
+    pub fn spaces(&self) -> SpaceStore {
+        SpaceStore::new(self.conn.clone())
     }
 
     /// Distilled node cards (`room_cards`).

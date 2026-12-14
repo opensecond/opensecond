@@ -957,6 +957,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bunyan-scope"
+version = "0.1.0"
+source = "git+https://github.com/aboudzein/bunyan?rev=4eafc96383609916332dfd52985ee785cb7ebce9#4eafc96383609916332dfd52985ee785cb7ebce9"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "bunyan-wake"
 version = "0.1.0"
 source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
@@ -3405,6 +3414,7 @@ dependencies = [
  "bayt-fleet",
  "bayt-rebac",
  "bayt-vault",
+ "bunyan-scope",
  "data-encoding",
  "getrandom 0.2.17",
  "hmac 0.13.0",

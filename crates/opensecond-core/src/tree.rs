@@ -1,94 +1,53 @@
-//! One conversation tree across Main, top-level rooms, and task threads (ADR 0038).
+//! One conversation tree across Main, top-level rooms, and task threads (ADR 0038), kept as a
+//! thin adapter over [`bunyan_scope`] (ADR 0045).
 //!
-//! Every room and task thread is a node in a single rooted tree at [`RoomId::MAIN`]:
-//! - [`RoomId::MAIN`] has no parent and is never a task thread.
-//! - Top-level rooms (`task` is `None`) sit under Main (or another non-thread room).
-//! - Task threads (`task` is `Some`) branch from a room or a parent thread in the same tree,
+//! The tree itself lives in `bunyan_scope::ScopeTree`, which is rooted at Spaces. This module maps
+//! OpenSecond's rooms onto it with no change in behavior:
+//! - every room belongs to the Personal Space ([`SpaceId::PERSONAL`]), whose home Channel is
+//!   [`RoomId::MAIN`], so Main is still above every room and receives every roll-up;
+//! - top-level rooms (`task` is `None`) are ongoing Scopes (Channels) directly under the Space;
+//! - task threads (`task` is `Some`) are bounded Task Scopes under a room or a parent thread,
 //!   never from a thread of another room's tree and never forming a cycle.
+//!
+//! The ids, error texts, and context wording below are OpenSecond's own; the walks, link rules,
+//! read rules, roll-up plan, and context packing are the crate's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
+use bunyan_scope::{
+    BoundedKind, ContextLabels, Lifetime, LinkEdge, Parent, ScopeNode, ScopeRefusal, ScopeTree,
+};
 use jiff::Timestamp;
 
-use crate::ids::{MessageId, RoomId};
+use crate::ids::{MessageId, RoomId, SpaceId};
 use crate::room::Room;
 use crate::task::TaskId;
 
-/// Maximum nesting depth below [`RoomId::MAIN`] before rejecting deeper branching.
-pub const MAX_TREE_DEPTH: usize = 16;
+pub use bunyan_scope::{
+    Budget, CARD_MAX_CHARS, CardRefusal, ContextMessage, DEFAULT_BUDGET_CHARS, LINK_NOTE_MAX_CHARS,
+    LinkKind, MAX_ANCHOR_REPLY_CHAIN, MAX_LINKED_CARDS, MAX_RECENT_MESSAGES, MAX_TREE_DEPTH,
+    validate_card,
+};
 
-/// Maximum length of a node card summary in Unicode scalar values.
-pub const CARD_MAX_CHARS: usize = 1500;
+/// A validated link ready to persist, with canonicalized endpoints for symmetric links.
+pub type NormalizedLink = bunyan_scope::ScopeLink<RoomId>;
 
-/// Maximum length of a sideways link's note in Unicode scalar values.
-pub const LINK_NOTE_MAX_CHARS: usize = 500;
+/// Recipients that should receive a notification when a source node emits a roll-up.
+pub type RollupTargets = bunyan_scope::RollupTargets<RoomId>;
 
-/// Default total character budget for assembled session-start / post-compaction context.
-pub const DEFAULT_BUDGET_CHARS: usize = 8000;
+/// Deterministic context block assembled within [`Budget`], together with selection metadata.
+pub type AssembledContext = bunyan_scope::AssembledContext<RoomId>;
 
-/// Maximum number of linked nodes whose full cards are expanded in context assembly.
-pub const MAX_LINKED_CARDS: usize = 8;
-
-/// Maximum number of messages kept when walking a thread anchor's reply chain.
-pub const MAX_ANCHOR_REPLY_CHAIN: usize = 8;
-
-/// Maximum number of recent messages from the room itself included in context assembly.
-pub const MAX_RECENT_MESSAGES: usize = 20;
-
-/// Typed sideways link between two nodes in the conversation tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LinkKind {
-    /// `from` waits on `to`'s outcome; `to`'s roll-ups wake `from` with a `link` event.
-    DependsOn,
-    /// `from`'s outcomes matter to `to`; `from`'s roll-ups wake `to` with a `link` event.
-    Informs,
-    /// `from` and `to` share context via their cards without waking one another.
-    RelatesTo,
-}
-
-impl LinkKind {
-    /// Wire representation of this link kind.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DependsOn => "depends_on",
-            Self::Informs => "informs",
-            Self::RelatesTo => "relates_to",
-        }
-    }
-
-    /// Parses a wire link kind string.
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "depends_on" => Some(Self::DependsOn),
-            "informs" => Some(Self::Informs),
-            "relates_to" => Some(Self::RelatesTo),
-            _ => None,
-        }
-    }
-
-    /// Whether direction is symmetric so endpoints canonicalize to `(min, max)`.
-    #[must_use]
-    pub const fn is_symmetric(self) -> bool {
-        matches!(self, Self::RelatesTo)
-    }
-
-    const fn priority(self) -> u8 {
-        match self {
-            Self::DependsOn => 0,
-            Self::Informs => 1,
-            Self::RelatesTo => 2,
-        }
-    }
-}
-
-impl fmt::Display for LinkKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+/// The section headings OpenSecond's prompts have always used, so assembled text stays the same.
+const LABELS: ContextLabels = ContextLabels {
+    own: "This node's card",
+    parent: "Parent node's card",
+    home: "Main card",
+    anchor_chain: "Anchor message chain",
+    linked: "Linked nodes",
+    other_linked: "Other linked nodes",
+    recents: "Recent conversation",
+};
 
 /// A persisted sideways link edge used for permission, cycle, roll-up, and budget checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,54 +64,18 @@ pub struct NodeLink {
     pub updated_at: Timestamp,
 }
 
-/// A validated link ready to persist, with canonicalized endpoints for symmetric links.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NormalizedLink {
-    /// Source node id (canonicalized for [`LinkKind::RelatesTo`]).
-    pub from: RoomId,
-    /// Target node id (canonicalized for [`LinkKind::RelatesTo`]).
-    pub to: RoomId,
-    /// Link semantics.
-    pub kind: LinkKind,
-    /// Trimmed non-empty note, if any.
-    pub note: Option<String>,
-}
-
-/// Why a proposed node card summary was refused.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum CardRefusal {
-    /// Card summary is blank after trimming.
-    #[error("card summary cannot be empty")]
-    Empty,
-    /// Card summary exceeds [`CARD_MAX_CHARS`].
-    #[error("card summary has {len} characters, maximum is {max}")]
-    TooLong {
-        /// Actual character count.
-        len: usize,
-        /// Maximum allowed character count.
-        max: usize,
-    },
-}
-
-/// Validates and trims a node card summary against [`CARD_MAX_CHARS`].
-///
-/// # Errors
-///
-/// Returns [`CardRefusal`] when empty or too long.
-pub fn validate_card(summary: &str) -> Result<String, CardRefusal> {
-    let trimmed = summary.trim();
-    if trimmed.is_empty() {
-        return Err(CardRefusal::Empty);
+impl LinkEdge<RoomId> for NodeLink {
+    fn source(&self) -> &RoomId {
+        &self.from
     }
-    let len = trimmed.chars().count();
-    if len > CARD_MAX_CHARS {
-        return Err(CardRefusal::TooLong {
-            len,
-            max: CARD_MAX_CHARS,
-        });
+
+    fn target(&self) -> &RoomId {
+        &self.to
     }
-    Ok(trimmed.to_owned())
+
+    fn kind(&self) -> LinkKind {
+        self.kind
+    }
 }
 
 /// Why a proposed sideways link was refused.
@@ -181,6 +104,22 @@ pub enum LinkRefusal {
         /// Dependency target.
         to: RoomId,
     },
+    /// Any other link rule of the Scope tree.
+    #[error("{0}")]
+    ScopeRule(String),
+}
+
+impl From<bunyan_scope::LinkRefusal<RoomId>> for LinkRefusal {
+    fn from(value: bunyan_scope::LinkRefusal<RoomId>) -> Self {
+        use bunyan_scope::LinkRefusal as Scope;
+        match value {
+            Scope::SelfLink(room) => Self::SelfLink(room),
+            Scope::MissingScope(room) => Self::MissingRoom(room),
+            Scope::NoteTooLong { len, max } => Self::NoteTooLong { len, max },
+            Scope::DependencyCycle { from, to } => Self::DependencyCycle { from, to },
+            other => Self::ScopeRule(other.to_string()),
+        }
+    }
 }
 
 /// Why reading another node via `node_read` was refused.
@@ -200,18 +139,20 @@ pub enum ReadRefusal {
         /// Target node.
         target: RoomId,
     },
+    /// Any other read rule of the Scope tree.
+    #[error("{0}")]
+    ScopeRule(String),
 }
 
-/// Recipients that should receive a notification when `source` emits a roll-up.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RollupTargets {
-    /// Direct parent node receiving a visible roll-up chat message and `"rollup"` wake event.
-    pub parent: Option<RoomId>,
-    /// Linked nodes connected via `source --informs--> other` (excluding `source` and `parent`),
-    /// which receive the visible roll-up event message + `thread` chip as well as a `"link"` wake.
-    pub informs_recipients: Vec<RoomId>,
-    /// Linked nodes receiving `"link"` wake events (excluding `source` and `parent`, deduplicated).
-    pub link_recipients: Vec<RoomId>,
+impl From<bunyan_scope::ReadRefusal<RoomId>> for ReadRefusal {
+    fn from(value: bunyan_scope::ReadRefusal<RoomId>) -> Self {
+        use bunyan_scope::ReadRefusal as Scope;
+        match value {
+            Scope::UnknownScope(room) => Self::UnknownNode(room),
+            Scope::NotAllowed { reader, target } => Self::NotAllowed { reader, target },
+            other => Self::ScopeRule(other.to_string()),
+        }
+    }
 }
 
 /// Minimal projection of a room needed for conversation-tree reasoning.
@@ -238,6 +179,29 @@ impl TreeNode {
     #[must_use]
     pub const fn is_thread(&self) -> bool {
         self.task.is_some()
+    }
+
+    /// This node as a Scope of the Personal Space: Main and top-level rooms are ongoing Scopes
+    /// under the Space (Main is its home), task threads are Task Scopes under their parent.
+    fn to_scope(&self) -> ScopeNode<SpaceId, RoomId, MessageId> {
+        let ongoing = self.is_main() || !self.is_thread();
+        let parent = match self.parent {
+            _ if self.is_main() => Parent::Space,
+            None | Some(RoomId::MAIN) if ongoing => Parent::Space,
+            None => Parent::Scope(RoomId::MAIN),
+            Some(parent) => Parent::Scope(parent),
+        };
+        ScopeNode {
+            id: self.id,
+            space: SpaceId::PERSONAL,
+            parent,
+            lifetime: if ongoing {
+                Lifetime::Ongoing
+            } else {
+                Lifetime::Bounded(BoundedKind::Task)
+            },
+            anchor: self.anchor,
+        }
     }
 }
 
@@ -323,6 +287,35 @@ pub enum TreeRefusal {
     /// Nesting exceeds [`MAX_TREE_DEPTH`].
     #[error("conversation tree depth exceeds the limit of {0}")]
     TooDeep(usize),
+    /// Any other shape rule of the Scope tree (a Space or Channel rule rooms cannot break yet).
+    #[error("{0}")]
+    ScopeRule(String),
+}
+
+impl From<ScopeRefusal<SpaceId, RoomId>> for TreeRefusal {
+    fn from(value: ScopeRefusal<SpaceId, RoomId>) -> Self {
+        match value {
+            ScopeRefusal::SelfParent(room) => Self::SelfParent(room),
+            ScopeRefusal::Cycle { scope, ancestor } => Self::Cycle {
+                room: scope,
+                ancestor,
+            },
+            ScopeRefusal::MissingParent(room) => Self::MissingParent(room),
+            ScopeRefusal::HomeCannotHaveParent(_) => Self::MainCannotHaveParent,
+            ScopeRefusal::HomeCannotBeBounded(_) => Self::MainCannotBeThread,
+            ScopeRefusal::CrossChannelParent {
+                parent,
+                expected,
+                actual,
+            } => Self::CrossTreeParent {
+                parent,
+                expected_root: expected,
+                actual_root: actual.unwrap_or(RoomId::MAIN),
+            },
+            ScopeRefusal::TooDeep(limit) => Self::TooDeep(limit),
+            other => Self::ScopeRule(other.to_string()),
+        }
+    }
 }
 
 /// In-memory view of the conversation tree for invariant checks, ancestor walks, and
@@ -330,8 +323,8 @@ pub enum TreeRefusal {
 #[derive(Clone, Debug, Default)]
 pub struct RoomTree {
     nodes: BTreeMap<RoomId, TreeNode>,
-    children: BTreeMap<RoomId, Vec<RoomId>>,
     by_task: BTreeMap<TaskId, RoomId>,
+    scopes: ScopeTree<SpaceId, RoomId, MessageId>,
 }
 
 impl RoomTree {
@@ -343,17 +336,25 @@ impl RoomTree {
             if let Some(task) = node.task {
                 tree.by_task.entry(task).or_insert(node.id);
             }
-            if node.id != RoomId::MAIN {
-                let parent = node.parent.unwrap_or(RoomId::MAIN);
-                if parent != node.id {
-                    tree.children.entry(parent).or_default().push(node.id);
-                }
-            }
             tree.nodes.insert(node.id, node);
         }
-        for kids in tree.children.values_mut() {
-            kids.sort_unstable();
-        }
+        let main = TreeNode {
+            id: RoomId::MAIN,
+            parent: None,
+            task: None,
+            anchor: None,
+        };
+        // Main is always present as the Personal Space's home, loaded or not.
+        let main = tree.nodes.get(&RoomId::MAIN).unwrap_or(&main).to_scope();
+        let rest = tree
+            .nodes
+            .values()
+            .filter(|node| !node.is_main())
+            .map(TreeNode::to_scope);
+        tree.scopes = ScopeTree::with_homes(
+            std::iter::once(main).chain(rest),
+            [(SpaceId::PERSONAL, RoomId::MAIN)],
+        );
         tree
     }
 
@@ -361,6 +362,12 @@ impl RoomTree {
     #[must_use]
     pub fn from_rooms(rooms: &[Room]) -> Self {
         Self::new(rooms.iter().map(TreeNode::from))
+    }
+
+    /// The Space-rooted Scope tree this view adapts.
+    #[must_use]
+    pub const fn scopes(&self) -> &ScopeTree<SpaceId, RoomId, MessageId> {
+        &self.scopes
     }
 
     /// Looks up a node in the tree.
@@ -372,93 +379,39 @@ impl RoomTree {
     /// Direct parent of `id`: `None` for Main or if `id` is unknown/self-parented.
     #[must_use]
     pub fn parent_of(&self, id: RoomId) -> Option<RoomId> {
-        if id == RoomId::MAIN {
-            return None;
-        }
-        let node = self.nodes.get(&id)?;
-        let parent = node.parent.unwrap_or(RoomId::MAIN);
-        (parent != id).then_some(parent)
+        self.scopes.parent_of(&id)
     }
 
     /// Ancestors of `id`, closest parent first, stopping safely if data contains a cycle.
     #[must_use]
     pub fn ancestors(&self, id: RoomId) -> Vec<RoomId> {
-        let mut out = Vec::new();
-        let mut seen = BTreeSet::from([id]);
-        let mut cur = id;
-        while let Some(parent) = self.parent_of(cur) {
-            if !seen.insert(parent) {
-                break;
-            }
-            out.push(parent);
-            if parent == RoomId::MAIN {
-                break;
-            }
-            cur = parent;
-        }
-        out
+        self.scopes.ancestors(&id)
     }
 
     /// Whether `candidate` is an ancestor of `of` (strictly above it, not `of` itself).
     #[must_use]
     pub fn is_ancestor(&self, candidate: RoomId, of: RoomId) -> bool {
-        candidate != of && self.ancestors(of).contains(&candidate)
+        self.scopes.is_ancestor(&candidate, &of)
     }
 
-    /// The top-level non-thread room owning `id`'s subtree: `id` itself if `id` is Main or a
-    /// top-level room, or the nearest non-thread ancestor for a task thread (falling back to
-    /// [`RoomId::MAIN`] if an ancestor is missing).
+    /// The top-level non-thread room owning `id`'s subtree (its Channel): `id` itself if `id`
+    /// is Main or a top-level room, or the nearest non-thread ancestor for a task thread
+    /// (falling back to [`RoomId::MAIN`] if an ancestor is missing).
     #[must_use]
     pub fn root_room(&self, id: RoomId) -> RoomId {
-        if id == RoomId::MAIN {
-            return RoomId::MAIN;
-        }
-        if let Some(node) = self.nodes.get(&id)
-            && !node.is_thread()
-        {
-            return id;
-        }
-        for ancestor in self.ancestors(id) {
-            if ancestor == RoomId::MAIN {
-                return RoomId::MAIN;
-            }
-            if let Some(node) = self.nodes.get(&ancestor)
-                && !node.is_thread()
-            {
-                return ancestor;
-            }
-        }
-        RoomId::MAIN
+        self.scopes.top_channel(&id).unwrap_or(RoomId::MAIN)
     }
 
     /// Direct child rooms/threads of `id`, sorted by id.
     #[must_use]
     pub fn children(&self, id: RoomId) -> &[RoomId] {
-        self.children.get(&id).map_or(&[], Vec::as_slice)
+        self.scopes.children(&id)
     }
 
     /// All descendant rooms/threads under `id` in breadth-first order.
     #[must_use]
     pub fn descendants(&self, id: RoomId) -> Vec<RoomId> {
-        let mut out = Vec::new();
-        let mut seen = BTreeSet::from([id]);
-        let mut idx = 0;
-        out.extend(
-            self.children(id)
-                .iter()
-                .copied()
-                .filter(|c| seen.insert(*c)),
-        );
-        while idx < out.len() {
-            let cur = out[idx];
-            idx += 1;
-            for &kid in self.children(cur) {
-                if seen.insert(kid) {
-                    out.push(kid);
-                }
-            }
-        }
-        out
+        self.scopes.descendants(&id)
     }
 
     /// The thread room belonging to `task`, if any.
@@ -474,17 +427,7 @@ impl RoomTree {
     /// settings don't masquerade as a child thread's own setting).
     #[must_use]
     pub fn inheritance_chain(&self, room: RoomId, include_main: bool) -> Vec<RoomId> {
-        let mut chain = Vec::new();
-        if room != RoomId::MAIN || include_main {
-            chain.push(room);
-        }
-        for ancestor in self.ancestors(room) {
-            if ancestor == RoomId::MAIN && !include_main {
-                continue;
-            }
-            chain.push(ancestor);
-        }
-        chain
+        self.scopes.inheritance_chain(&room, include_main)
     }
 
     /// Validates changing `room`'s parent to `new_parent`.
@@ -502,43 +445,34 @@ impl RoomTree {
         is_thread: bool,
         expected_root: Option<RoomId>,
     ) -> Result<(), TreeRefusal> {
-        if room == RoomId::MAIN {
-            if is_thread {
-                return Err(TreeRefusal::MainCannotBeThread);
-            }
-            if new_parent.is_some() {
-                return Err(TreeRefusal::MainCannotHaveParent);
-            }
-            return Ok(());
+        let is_main = room == RoomId::MAIN;
+        let parent = match new_parent {
+            None if is_main || !is_thread => Parent::Space,
+            Some(RoomId::MAIN) if !is_main && !is_thread => Parent::Space,
+            None => Parent::Scope(RoomId::MAIN),
+            Some(parent) => Parent::Scope(parent),
+        };
+        let lifetime = match (&parent, is_thread) {
+            (_, true) => Lifetime::Bounded(BoundedKind::Task),
+            // Stored rooms may sit under another room. New rooms are always made under Main, so
+            // that older shape is checked with the structural rules a nested Scope follows.
+            (Parent::Scope(_), false) if !is_main => Lifetime::Bounded(BoundedKind::Thread),
+            (_, false) => Lifetime::Ongoing,
+        };
+        let expected = expected_root.filter(|_| is_thread);
+        match self
+            .scopes
+            .validate_parent(&room, &parent, lifetime, expected.as_ref())
+        {
+            // A parent whose chain dangles counts as Main's tree, as `root_room` says.
+            Err(ScopeRefusal::CrossChannelParent {
+                expected: RoomId::MAIN,
+                actual: None,
+                ..
+            }) => self.scopes.validate_parent(&room, &parent, lifetime, None),
+            other => other,
         }
-        let parent = new_parent.unwrap_or(RoomId::MAIN);
-        if parent == room {
-            return Err(TreeRefusal::SelfParent(room));
-        }
-        if parent != RoomId::MAIN && !self.nodes.contains_key(&parent) {
-            return Err(TreeRefusal::MissingParent(parent));
-        }
-        if self.is_ancestor(room, parent) {
-            return Err(TreeRefusal::Cycle {
-                room,
-                ancestor: parent,
-            });
-        }
-        if is_thread && let Some(expected) = expected_root {
-            let actual = self.root_room(parent);
-            if actual != expected {
-                return Err(TreeRefusal::CrossTreeParent {
-                    parent,
-                    expected_root: expected,
-                    actual_root: actual,
-                });
-            }
-        }
-        let depth = self.ancestors(parent).len() + 1 + self.max_descendant_depth(room);
-        if depth > MAX_TREE_DEPTH {
-            return Err(TreeRefusal::TooDeep(MAX_TREE_DEPTH));
-        }
-        Ok(())
+        .map_err(TreeRefusal::from)
     }
 
     /// Validates creating a new task thread under `parent` for `task`.
@@ -559,9 +493,9 @@ impl RoomTree {
         if let Some(room) = self.thread_of_task(task) {
             return Err(TreeRefusal::TaskAlreadyHasThread { task, room });
         }
-        if parent != RoomId::MAIN && !self.nodes.contains_key(&parent) {
+        let Some(space) = self.scopes.space_of(&parent) else {
             return Err(TreeRefusal::MissingParent(parent));
-        }
+        };
         if let Some(expected) = parent_task_thread
             && parent != expected
         {
@@ -570,32 +504,19 @@ impl RoomTree {
                 actual: parent,
             });
         }
-        let depth = self.ancestors(parent).len() + 1;
-        if depth > MAX_TREE_DEPTH {
-            return Err(TreeRefusal::TooDeep(MAX_TREE_DEPTH));
-        }
-        Ok(())
-    }
-
-    fn max_descendant_depth(&self, room: RoomId) -> usize {
-        let mut seen = BTreeSet::from([room]);
-        let mut stack = vec![(room, 0usize)];
-        let mut max_depth = 0usize;
-        while let Some((cur, depth)) = stack.pop() {
-            max_depth = max_depth.max(depth);
-            for &kid in self.children(cur) {
-                if seen.insert(kid) {
-                    stack.push((kid, depth + 1));
-                }
-            }
-        }
-        max_depth
+        self.scopes
+            .validate_new_scope(
+                space,
+                &Parent::Scope(parent),
+                Lifetime::Bounded(BoundedKind::Task),
+            )
+            .map_err(TreeRefusal::from)
     }
 
     /// Whether `node` exists in the tree (`RoomId::MAIN` is always treated as present).
     #[must_use]
     pub fn has_node(&self, node: RoomId) -> bool {
-        node == RoomId::MAIN || self.nodes.contains_key(&node)
+        self.scopes.contains(&node)
     }
 
     /// Validates a sideways link between `from` and `to`, checking existence, non-self-link,
@@ -612,57 +533,16 @@ impl RoomTree {
         note: Option<&str>,
         existing: &[NodeLink],
     ) -> Result<NormalizedLink, LinkRefusal> {
-        if from == to {
-            return Err(LinkRefusal::SelfLink(from));
-        }
-        if !self.has_node(from) {
-            return Err(LinkRefusal::MissingRoom(from));
-        }
-        if !self.has_node(to) {
-            return Err(LinkRefusal::MissingRoom(to));
-        }
-        let note = match note.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(trimmed) => {
-                let len = trimmed.chars().count();
-                if len > LINK_NOTE_MAX_CHARS {
-                    return Err(LinkRefusal::NoteTooLong {
-                        len,
-                        max: LINK_NOTE_MAX_CHARS,
-                    });
-                }
-                Some(trimmed.to_owned())
-            }
-            None => None,
-        };
-        if kind == LinkKind::DependsOn && depends_on_reaches(existing, to, from) {
-            return Err(LinkRefusal::DependencyCycle { from, to });
-        }
-        let (norm_from, norm_to) = if kind.is_symmetric() && from > to {
-            (to, from)
-        } else {
-            (from, to)
-        };
-        Ok(NormalizedLink {
-            from: norm_from,
-            to: norm_to,
-            kind,
-            note,
-        })
+        self.scopes
+            .validate_link(&from, &to, kind, note, existing)
+            .map_err(LinkRefusal::from)
     }
 
     /// Whether `reader` is allowed to read `target`: self, any ancestor, any descendant, or any
     /// directly linked node (in either direction).
     #[must_use]
     pub fn may_read(&self, reader: RoomId, target: RoomId, links: &[NodeLink]) -> bool {
-        if reader == target {
-            return true;
-        }
-        if self.is_ancestor(target, reader) || self.is_ancestor(reader, target) {
-            return true;
-        }
-        links.iter().any(|link| {
-            (link.from == reader && link.to == target) || (link.from == target && link.to == reader)
-        })
+        self.scopes.may_read(&reader, &target, links)
     }
 
     /// Checks whether `reader` exists and may read `target`, returning a descriptive refusal if not.
@@ -676,42 +556,15 @@ impl RoomTree {
         target: RoomId,
         links: &[NodeLink],
     ) -> Result<(), ReadRefusal> {
-        if !self.has_node(reader) {
-            return Err(ReadRefusal::UnknownNode(reader));
-        }
-        if !self.has_node(target) {
-            return Err(ReadRefusal::UnknownNode(target));
-        }
-        if !self.may_read(reader, target, links) {
-            return Err(ReadRefusal::NotAllowed { reader, target });
-        }
-        Ok(())
+        self.scopes
+            .check_read(&reader, &target, links)
+            .map_err(ReadRefusal::from)
     }
 
     /// Every node id in the tree readable from `reader`.
     #[must_use]
     pub fn readable_nodes(&self, reader: RoomId, links: &[NodeLink]) -> BTreeSet<RoomId> {
-        let mut allowed = BTreeSet::new();
-        if !self.has_node(reader) {
-            return allowed;
-        }
-        allowed.insert(reader);
-        for ancestor in self.ancestors(reader) {
-            if self.has_node(ancestor) {
-                allowed.insert(ancestor);
-            }
-        }
-        for desc in self.descendants(reader) {
-            allowed.insert(desc);
-        }
-        for link in links {
-            if link.from == reader && self.has_node(link.to) {
-                allowed.insert(link.to);
-            } else if link.to == reader && self.has_node(link.from) {
-                allowed.insert(link.from);
-            }
-        }
-        allowed
+        self.scopes.readable_nodes(&reader, links)
     }
 
     /// Computes roll-up destinations when `source` completes, blocks, asks, or advances a plan step.
@@ -723,76 +576,7 @@ impl RoomTree {
     ///   excluding `source` and `parent` so a parent isn't notified twice. `relates_to` is silent.
     #[must_use]
     pub fn rollup_targets(&self, source: RoomId, links: &[NodeLink]) -> RollupTargets {
-        let parent = self.parent_of(source);
-        let mut informs = BTreeSet::new();
-        let mut recipients = BTreeSet::new();
-        for link in links {
-            let (candidate, is_informs) = match link.kind {
-                LinkKind::DependsOn if link.to == source => (Some(link.from), false),
-                LinkKind::Informs if link.from == source => (Some(link.to), true),
-                LinkKind::DependsOn | LinkKind::Informs | LinkKind::RelatesTo => (None, false),
-            };
-            if let Some(target) = candidate
-                && target != source
-                && Some(target) != parent
-            {
-                if is_informs {
-                    informs.insert(target);
-                }
-                recipients.insert(target);
-            }
-        }
-        RollupTargets {
-            parent,
-            informs_recipients: informs.into_iter().collect(),
-            link_recipients: recipients.into_iter().collect(),
-        }
-    }
-}
-
-fn depends_on_reaches(existing: &[NodeLink], start: RoomId, goal: RoomId) -> bool {
-    if start == goal {
-        return true;
-    }
-    let mut visited = BTreeSet::from([start]);
-    let mut stack = vec![start];
-    while let Some(cur) = stack.pop() {
-        for link in existing {
-            if link.kind != LinkKind::DependsOn || link.from != cur {
-                continue;
-            }
-            if link.to == goal {
-                return true;
-            }
-            if visited.insert(link.to) {
-                stack.push(link.to);
-            }
-        }
-    }
-    false
-}
-
-/// Budget constraints for assembling start-of-session and post-compaction context.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Budget {
-    /// Maximum total character length of the assembled text.
-    pub max_chars: usize,
-    /// Maximum number of linked node cards expanded in full; extras appear as names only.
-    pub max_linked_cards: usize,
-    /// Maximum number of messages kept in an anchor reply chain.
-    pub max_anchor_chain: usize,
-    /// Maximum number of recent messages included from the current room.
-    pub max_recents: usize,
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self {
-            max_chars: DEFAULT_BUDGET_CHARS,
-            max_linked_cards: MAX_LINKED_CARDS,
-            max_anchor_chain: MAX_ANCHOR_REPLY_CHAIN,
-            max_recents: MAX_RECENT_MESSAGES,
-        }
+        self.scopes.rollup_targets(&source, links)
     }
 }
 
@@ -809,6 +593,17 @@ pub struct CardEntry {
     pub updated_at: Timestamp,
 }
 
+impl CardEntry {
+    fn to_scope(&self) -> bunyan_scope::CardEntry<RoomId, Timestamp> {
+        bunyan_scope::CardEntry {
+            scope: self.room,
+            name: self.name.clone(),
+            summary: self.summary.clone(),
+            updated_at: self.updated_at,
+        }
+    }
+}
+
 /// A linked node's card with its relationship kind and optional note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedCardEntry {
@@ -818,15 +613,6 @@ pub struct LinkedCardEntry {
     pub kind: LinkKind,
     /// Optional short context note on the link.
     pub note: Option<String>,
-}
-
-/// A single compact chat line included in anchor chains or bounded recents.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ContextMessage {
-    /// Speaker label (`Owner`, `Assistant`, `Event`, etc.).
-    pub author: String,
-    /// Message text.
-    pub text: String,
 }
 
 /// All candidate inputs gathered by the server for [`assemble_context`].
@@ -846,17 +632,25 @@ pub struct ContextInput {
     pub recent_messages: Vec<ContextMessage>,
 }
 
-/// Deterministic context block assembled within [`Budget`], together with selection metadata.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AssembledContext {
-    /// Prompt block ready to append (empty when no sections fit or inputs are empty).
-    pub text: String,
-    /// Linked node ids whose full cards fit in [`Self::text`].
-    pub included_linked: Vec<RoomId>,
-    /// Linked node ids omitted or demoted to the name-only overflow line.
-    pub overflow_linked: Vec<RoomId>,
-    /// Number of recent messages included from the current room.
-    pub included_recents: usize,
+impl ContextInput {
+    fn to_scope(&self) -> bunyan_scope::ContextInput<RoomId, Timestamp> {
+        bunyan_scope::ContextInput {
+            own_card: self.own_card.as_ref().map(CardEntry::to_scope),
+            parent_card: self.parent_card.as_ref().map(CardEntry::to_scope),
+            home_card: self.main_card.as_ref().map(CardEntry::to_scope),
+            anchor_chain: self.anchor_chain.clone(),
+            linked_cards: self
+                .linked_cards
+                .iter()
+                .map(|linked| bunyan_scope::LinkedCardEntry {
+                    card: linked.card.to_scope(),
+                    kind: linked.kind,
+                    note: linked.note.clone(),
+                })
+                .collect(),
+            recent_messages: self.recent_messages.clone(),
+        }
+    }
 }
 
 /// Assembles deterministic session context strictly bounded by [`Budget`].
@@ -867,278 +661,7 @@ pub struct AssembledContext {
 /// rendered oldest-first).
 #[must_use]
 pub fn assemble_context(input: &ContextInput, budget: &Budget) -> AssembledContext {
-    let mut out = AssembledContext::default();
-    if budget.max_chars == 0 {
-        return out;
-    }
-    let mut writer = BudgetWriter::new(budget.max_chars);
-
-    let own_room = input.own_card.as_ref().map(|c| c.room);
-    let parent_room = input
-        .parent_card
-        .as_ref()
-        .filter(|c| Some(c.room) != own_room)
-        .map(|c| c.room);
-
-    if let Some(own) = &input.own_card {
-        writer.push_clipped(&format!(
-            "This node's card ({}):\n{}",
-            own.name,
-            own.summary.trim()
-        ));
-    }
-    if let Some(parent) = input
-        .parent_card
-        .as_ref()
-        .filter(|c| Some(c.room) != own_room)
-    {
-        writer.push_clipped(&format!(
-            "Parent node's card ({}):\n{}",
-            parent.name,
-            parent.summary.trim()
-        ));
-    }
-    if let Some(main) = input
-        .main_card
-        .as_ref()
-        .filter(|c| Some(c.room) != own_room && Some(c.room) != parent_room)
-    {
-        writer.push_clipped(&format!("Main card:\n{}", main.summary.trim()));
-    }
-
-    append_anchor_chain(&mut writer, &input.anchor_chain, budget.max_anchor_chain);
-    append_linked_cards(&mut writer, &input.linked_cards, budget, &mut out);
-    out.included_recents = append_recents(&mut writer, &input.recent_messages, budget.max_recents);
-
-    out.text = writer.finish();
-    out
-}
-
-fn append_anchor_chain(
-    writer: &mut BudgetWriter,
-    anchor_chain: &[ContextMessage],
-    max_chain: usize,
-) {
-    if anchor_chain.is_empty() || max_chain == 0 {
-        return;
-    }
-    let header = "Anchor message chain:";
-    let sep = if writer.is_empty() { 0 } else { 2 };
-    let header_cost = sep + header.chars().count();
-    if writer.remaining() <= header_cost {
-        return;
-    }
-    let avail_for_lines = writer.remaining() - header_cost;
-    let start = anchor_chain.len().saturating_sub(max_chain);
-    let lines: Vec<String> = anchor_chain[start..]
-        .iter()
-        .map(|m| format!("- {}: {}", m.author, m.text.trim()))
-        .collect();
-    let fitted = fit_tail_lines(&lines, avail_for_lines);
-    if !fitted.is_empty() {
-        let section = format!("{header}\n{}", fitted.join("\n"));
-        let _ = writer.push_exact(&section);
-    }
-}
-
-fn append_linked_cards(
-    writer: &mut BudgetWriter,
-    linked_cards: &[LinkedCardEntry],
-    budget: &Budget,
-    out: &mut AssembledContext,
-) {
-    if linked_cards.is_empty() {
-        return;
-    }
-    let sorted = sort_and_dedupe_links(linked_cards);
-    let header_cost = usize::from(!writer.is_empty()) * 2 + "Linked nodes:".chars().count();
-    let mut section_chars = 0usize;
-    let mut rendered_cards = Vec::new();
-    let mut overflow_names = Vec::new();
-
-    for entry in sorted {
-        if out.included_linked.len() < budget.max_linked_cards {
-            let block = format_linked_card(entry);
-            let added = if rendered_cards.is_empty() {
-                header_cost + 1 + block.chars().count()
-            } else {
-                1 + block.chars().count()
-            };
-            if section_chars + added <= writer.remaining() {
-                out.included_linked.push(entry.card.room);
-                section_chars += added;
-                rendered_cards.push(block);
-                continue;
-            }
-        }
-        out.overflow_linked.push(entry.card.room);
-        overflow_names.push(format!("{} [{}]", entry.card.name, entry.kind));
-    }
-
-    if !rendered_cards.is_empty() {
-        let section = format!("Linked nodes:\n{}", rendered_cards.join("\n"));
-        let _ = writer.push_exact(&section);
-    }
-
-    if !overflow_names.is_empty() {
-        let mut names = overflow_names;
-        while !names.is_empty() {
-            let line = format!("Other linked nodes: {}", names.join(", "));
-            if writer.push_exact(&line) {
-                break;
-            }
-            names.pop();
-        }
-    }
-}
-
-fn sort_and_dedupe_links(entries: &[LinkedCardEntry]) -> Vec<&LinkedCardEntry> {
-    let mut sorted: Vec<&LinkedCardEntry> = entries.iter().collect();
-    sorted.sort_by(|a, b| {
-        a.kind
-            .priority()
-            .cmp(&b.kind.priority())
-            .then_with(|| b.card.updated_at.cmp(&a.card.updated_at))
-            .then_with(|| a.card.room.cmp(&b.card.room))
-    });
-    let mut seen = BTreeSet::new();
-    sorted.retain(|entry| seen.insert(entry.card.room));
-    sorted
-}
-
-fn format_linked_card(entry: &LinkedCardEntry) -> String {
-    let note = entry
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_default(|s| format!(" — {s}"));
-    format!(
-        "- {} [{}]{note}: {}",
-        entry.card.name,
-        entry.kind,
-        entry.card.summary.trim()
-    )
-}
-
-fn append_recents(
-    writer: &mut BudgetWriter,
-    recents: &[ContextMessage],
-    max_recents: usize,
-) -> usize {
-    if recents.is_empty() || max_recents == 0 {
-        return 0;
-    }
-    let header = "Recent conversation:";
-    let sep = if writer.is_empty() { 0 } else { 2 };
-    let header_cost = sep + header.chars().count();
-    if writer.remaining() <= header_cost {
-        return 0;
-    }
-    let avail_for_lines = writer.remaining() - header_cost;
-    let start = recents.len().saturating_sub(max_recents);
-    let lines: Vec<String> = recents[start..]
-        .iter()
-        .map(|m| format!("- {}: {}", m.author, m.text.trim()))
-        .collect();
-    let fitted = fit_tail_lines(&lines, avail_for_lines);
-    let count = fitted.len();
-    if !fitted.is_empty() {
-        let section = format!("{header}\n{}", fitted.join("\n"));
-        let _ = writer.push_exact(&section);
-    }
-    count
-}
-
-/// Takes as many complete lines from the tail of `lines` (newest first) as fit within `budget`
-/// chars including leading `\n` separators, returning them in their original oldest-first order.
-fn fit_tail_lines(lines: &[String], budget: usize) -> Vec<String> {
-    let mut used = 0usize;
-    let mut kept = Vec::new();
-    for line in lines.iter().rev() {
-        let line_chars = line.chars().count();
-        let cost = 1 + line_chars;
-        if used + cost > budget {
-            break;
-        }
-        used += cost;
-        kept.push(line.clone());
-    }
-    kept.reverse();
-    kept
-}
-
-fn clip_chars(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_owned();
-    }
-    if max_chars <= 3 {
-        return text.chars().take(max_chars).collect();
-    }
-    let mut clipped: String = text.chars().take(max_chars - 3).collect();
-    clipped.push_str("...");
-    clipped
-}
-
-struct BudgetWriter {
-    max_chars: usize,
-    buf: String,
-    used_chars: usize,
-}
-
-impl BudgetWriter {
-    const fn new(max_chars: usize) -> Self {
-        Self {
-            max_chars,
-            buf: String::new(),
-            used_chars: 0,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    const fn remaining(&self) -> usize {
-        self.max_chars.saturating_sub(self.used_chars)
-    }
-
-    fn push_exact(&mut self, section: &str) -> bool {
-        let sep = if self.buf.is_empty() { 0 } else { 2 };
-        let section_chars = section.chars().count();
-        if sep + section_chars > self.remaining() {
-            return false;
-        }
-        if sep > 0 {
-            self.buf.push_str("\n\n");
-        }
-        self.buf.push_str(section);
-        self.used_chars += sep + section_chars;
-        true
-    }
-
-    fn push_clipped(&mut self, section: &str) {
-        let sep = if self.buf.is_empty() { 0 } else { 2 };
-        if self.remaining() <= sep {
-            return;
-        }
-        let avail = self.remaining() - sep;
-        let clipped = clip_chars(section, avail);
-        let clipped_chars = clipped.chars().count();
-        if clipped_chars == 0 {
-            return;
-        }
-        if sep > 0 {
-            self.buf.push_str("\n\n");
-        }
-        self.buf.push_str(&clipped);
-        self.used_chars += sep + clipped_chars;
-    }
-
-    fn finish(self) -> String {
-        self.buf
-    }
+    bunyan_scope::assemble_context_with(&input.to_scope(), budget, &LABELS)
 }
 
 /// Whether `room` belongs in the top-level room switcher (`task` is empty).

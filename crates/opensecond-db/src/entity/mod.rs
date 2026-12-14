@@ -87,6 +87,7 @@ pub(crate) mod secret_link;
 pub(crate) mod session;
 pub(crate) mod setting;
 pub(crate) mod slack_message;
+pub(crate) mod space;
 pub(crate) mod stream;
 pub(crate) mod task_view;
 pub(crate) mod thread;
