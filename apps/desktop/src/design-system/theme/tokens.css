@@ -48,6 +48,9 @@
   --eh-card-pad: 14px;
   --eh-msg-gap: 8px;
   --eh-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Borderless tonal steps (soft surfaces, tiles, hover rows): a whisper of ink, so they read in every theme. */
+  --eh-soft-1: color-mix(in srgb, var(--eh-text) 3.5%, transparent);
+  --eh-soft-2: color-mix(in srgb, var(--eh-text) 8%, transparent);
   color-scheme: light dark;
 }
 

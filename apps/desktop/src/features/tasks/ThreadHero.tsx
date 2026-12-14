@@ -1,12 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { TaskMoment } from "@/api/types.ts";
-import { CircularProgressRing, Icon, LivingEmberMark, Markdown, type RingState } from "@/design-system/index.ts";
+import type { TaskMoment, UltraRun } from "@/api/types.ts";
+import { Icon, LivingEmberMark, Markdown, ringFraction, type RingState } from "@/design-system/index.ts";
 import { formatRelativeTime } from "@/features/phase3Data.ts";
 import { formatRunningFor } from "@/features/shell/LiveAgentPill.tsx";
 import { calloutOf, type ThreadStatus } from "./threadState.ts";
 
 const MUTED = "text-caption text-[var(--eh-text-muted)]";
-const KICKER = "text-micro font-semibold uppercase tracking-[0.06em]";
 
 /** A hairline fold: one row with a chevron, its label, a count and a quiet summary; its content shown on demand. */
 export function Disclosure(props: {
@@ -42,36 +41,54 @@ export function Disclosure(props: {
   );
 }
 
-/** Running: the ring, what is happening in plain words, how far along and for how long — flat, for the rail. */
-function Hero({
-  status,
-  ring,
-  kicker,
-  title,
-  meta,
-}: {
-  status: ThreadStatus;
-  ring: RingState;
-  kicker: ReactNode;
-  title: string;
-  meta: string;
-}) {
+/** A crisp monochrome ring with its percent inside: the hero's one measure of how far the plan has come. */
+export function PercentRing({ done, total, state, size = 44 }: { done: number; total: number; state: RingState; size?: number }) {
+  const stroke = 2.5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const fraction = ringFraction(done, total, state);
+  const percent = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : state === "done" ? 100 : 0;
   return (
-    <section data-testid="task-live-activity" className="flex items-start gap-3.5">
-      <CircularProgressRing done={status.planDone} total={status.planTotal} state={ring} size={40} />
-      <div className="min-w-0 flex-1">
-        {kicker}
-        <h2 className="text-body font-semibold text-[var(--eh-text)]">{title}</h2>
-        {meta && <p className={MUTED}>{meta}</p>}
-      </div>
-    </section>
+    <span
+      role="img"
+      aria-label={total > 0 ? `${Math.min(done, total)} of ${total} steps` : "In progress"}
+      data-ring-state={state}
+      className="relative inline-flex shrink-0 items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" className="absolute inset-0">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--eh-soft-2)" strokeWidth={stroke} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--eh-text)"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - fraction)}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          style={{ transition: "stroke-dashoffset 400ms ease" }}
+        />
+      </svg>
+      <span aria-hidden="true" className="relative text-micro font-semibold tabular-nums text-[var(--eh-text)]">
+        {percent}%
+      </span>
+    </span>
   );
 }
 
 const stepOf = (s: ThreadStatus) => Math.min(s.planDone + 1, s.planTotal);
 
-/** Running: what the assistant is on right now, how far along, and for how long. */
-export function LiveActivityCard(props: { status: ThreadStatus; stepTitle: string | null; since: string | null; emberName: string }) {
+/** Running: the ring, what the assistant is on right now, how far along, for how long and how much is left. */
+export function LiveActivityCard(props: {
+  status: ThreadStatus;
+  stepTitle: string | null;
+  since: string | null;
+  emberName: string;
+  eta?: string | null;
+}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
@@ -81,16 +98,83 @@ export function LiveActivityCard(props: { status: ThreadStatus; stepTitle: strin
   const elapsed = formatRunningFor(props.since, now);
   const meta = [
     status.planTotal ? `Step ${stepOf(status)} of ${status.planTotal}` : "",
-    elapsed && (elapsed === "now" ? "just started" : `${elapsed} elapsed`),
+    elapsed && (elapsed === "now" ? "just started" : elapsed),
+    props.eta ? `ETA ${props.eta}` : "",
   ];
   return (
-    <Hero
-      status={status}
-      ring="running"
-      kicker={<div className={`${KICKER} text-[var(--eh-text-faint)]`}>{props.emberName} is working</div>}
-      title={props.stepTitle ?? "Working on it"}
-      meta={meta.filter(Boolean).join(" · ")}
-    />
+    <section data-testid="task-live-activity" className="flex items-center gap-3.5">
+      <PercentRing done={status.planDone} total={status.planTotal} state="running" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+          <LivingEmberMark size={12} state="working" />
+          <span className="truncate">{props.emberName} is working</span>
+        </div>
+        <h2 className="mt-0.5 text-list font-semibold leading-snug tracking-[-0.01em] text-[var(--eh-text)]">
+          {props.stepTitle ?? "Working on it"}
+        </h2>
+        <p className="mt-0.5 text-caption tabular-nums text-[var(--eh-text-muted)]">{meta.filter(Boolean).join(" · ")}</p>
+      </div>
+    </section>
+  );
+}
+
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const tokensLabel = (n: number) => compactNumber.format(n).toLowerCase();
+
+/** An Ultra Parallel run, inside the hero: one 2px budget bar, then its agents as flat rows that open their transcripts. */
+export function ParallelRun({ run, onOpenAgent }: { run: UltraRun; onOpenAgent: (viewer: string) => void }) {
+  const share = Math.min(100, Math.round((run.spent / Math.max(1, run.budget)) * 100));
+  return (
+    <section data-testid="task-ultra-run" className="flex flex-col gap-1">
+      <div className="flex items-center gap-2.5 text-caption text-[var(--eh-text-muted)]">
+        <span className="font-medium text-[var(--eh-text)]">Parallel</span>
+        <span
+          role="progressbar"
+          aria-label="Parallel run budget"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={share}
+          className="h-[2px] flex-1 overflow-hidden rounded-full bg-[var(--eh-soft-2)]"
+        >
+          <span className="block h-full rounded-full bg-[var(--eh-text-muted)]" style={{ width: `${share}%` }} />
+        </span>
+        <span className="tabular-nums" title={`${run.spent.toLocaleString()} of ${run.budget.toLocaleString()} tokens`}>
+          {tokensLabel(run.spent)}/{tokensLabel(run.budget)}
+        </span>
+        <span className="tabular-nums text-[var(--eh-text-faint)]" title={`${run.running} running`}>
+          {run.done}/{run.total}
+        </span>
+      </div>
+      {run.agents.length > 0 && (
+        <ul className="-mx-2 flex flex-col">
+          {run.agents.map((ag) => {
+            const live = ag.state === "running";
+            return (
+              <li key={ag.id}>
+                <button
+                  type="button"
+                  data-testid={`task-ultra-agent-${ag.id}`}
+                  disabled={!ag.viewer}
+                  onClick={() => ag.viewer && onOpenAgent(ag.viewer)}
+                  className="flex w-full min-w-0 items-center gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-left text-caption transition-colors duration-150 hover:bg-[var(--eh-hover)]"
+                >
+                  {live ? (
+                    <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--eh-text)]" />
+                  ) : ag.state === "done" ? (
+                    <Icon name="check" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                  ) : (
+                    <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-faint)]" />
+                  )}
+                  <span className="shrink-0 font-medium text-[var(--eh-text)]">{ag.name ?? "Agent"}</span>
+                  <span className="min-w-0 flex-1 truncate text-[var(--eh-text-faint)]">{ag.last ?? ag.state ?? "idle"}</span>
+                  {ag.viewer && <Icon name="chevron-right" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

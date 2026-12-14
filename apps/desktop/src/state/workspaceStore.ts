@@ -383,7 +383,7 @@ function syncMessagePinFlags(messages: readonly ChatMsg[], pinned: readonly Pinn
   return changed ? next : [...messages];
 }
 
-function resolveAttachmentMimeType(data: Blob | Uint8Array | ArrayBuffer, name: string, contentType?: string): string | undefined {
+export function resolveAttachmentMimeType(data: Blob | Uint8Array | ArrayBuffer, name: string, contentType?: string): string | undefined {
   const explicit = contentType?.trim();
   if (explicit && explicit !== "application/octet-stream") return explicit;
   const blobType = data instanceof Blob ? data.type.trim() : "";
@@ -393,7 +393,7 @@ function resolveAttachmentMimeType(data: Blob | Uint8Array | ArrayBuffer, name: 
   return explicit || blobType || undefined;
 }
 
-function createLocalImagePreviewUrl(data: Blob | Uint8Array | ArrayBuffer, mimeType?: string): string | null {
+export function createLocalImagePreviewUrl(data: Blob | Uint8Array | ArrayBuffer, mimeType?: string): string | null {
   if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return null;
   try {
     const blob =
@@ -410,7 +410,7 @@ function createLocalImagePreviewUrl(data: Blob | Uint8Array | ArrayBuffer, mimeT
   }
 }
 
-function revokePreviewUrl(url?: string | null): void {
+export function revokePreviewUrl(url?: string | null): void {
   if (url && url.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
     URL.revokeObjectURL(url);
   }

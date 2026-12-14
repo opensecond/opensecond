@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/client.ts";
-import type { ChatFile, ChatMsg, Issue, NodeCard, NodeLink, Project, RoomRow, RunnerSession, TaskArtifact, TaskPage } from "@/api/types.ts";
+import type { ChatMsg, Issue, NodeCard, NodeLink, Project, RoomRow, RunnerSession, TaskArtifact, TaskPage } from "@/api/types.ts";
 import type { Author } from "@/api/wire.ts";
 import {
   Badge,
@@ -12,7 +12,6 @@ import {
   EmptyState,
   Input,
   Markdown,
-  ProgressBar,
   Section,
   SegmentedControl,
   Select,
@@ -25,7 +24,8 @@ import {
 import { XReplyCard } from "@/features/chat/XReplyCard.tsx";
 import { DecisionCard } from "@/features/needsYou/DecisionCard.tsx";
 import { NodeContextPanel } from "@/features/projects/NodeContextPanel.tsx";
-import { CompactComposerBar } from "@/features/sessions/SessionTranscriptView.tsx";
+import { Composer } from "@/features/chat/Composer.tsx";
+import { useComposerFiles, type ComposerTarget, type UploadComposerFile } from "@/features/chat/composerTarget.ts";
 import {
   PREVIEW_ISSUES,
   PREVIEW_SESSIONS,
@@ -40,7 +40,7 @@ import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
-import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary } from "./ThreadHero.tsx";
+import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary, ParallelRun } from "./ThreadHero.tsx";
 import { MediaGallery } from "./MediaGallery.tsx";
 import { HtmlPreviewCard, OutputFiles } from "./TaskOutputs.tsx";
 import { isTraceMoment, journeySteps, splitOutputs, threadState } from "./threadState.ts";
@@ -132,7 +132,17 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const [latestReply, setLatestReply] = useState<ChatMsg | null>(null);
 
   const [replyText, setReplyText] = useState("");
-  const [replyFiles, setReplyFiles] = useState<ChatFile[]>([]);
+  const uploadReplyFile = useMemo<UploadComposerFile | null>(
+    () => (client ? (data, name, mimeType) => client.uploadFile(data, name, mimeType) : null),
+    [client],
+  );
+  const onReplyUploadFailed = useCallback(
+    (name: string) => pushToast({ tone: "danger", title: "Upload failed", description: name }),
+    [pushToast],
+  );
+  const replyAttachments = useComposerFiles(uploadReplyFile, onReplyUploadFailed);
+  const replyFiles = replyAttachments.files;
+  const voiceSupported = useWorkspace((s) => s.state?.voice !== false);
   const [sendingReply, setSendingReply] = useState(false);
   const [submittingDecision, setSubmittingDecision] = useState(false);
   const briefSectionRef = useRef<HTMLDivElement | null>(null);
@@ -158,7 +168,6 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     setRenaming(false);
     setEditingBody(false);
     setConfirmStop(false);
-    setReplyFiles([]);
     setLoadError(null);
     setFetchedSessions([]);
     setReplyTo(null);
@@ -625,7 +634,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         pushToast({ tone: "success", title: "Sent", description: task.key });
       }
       setReplyText("");
-      setReplyFiles([]);
+      replyAttachments.clear();
     } catch (err: unknown) {
       pushToast({ tone: "danger", title: "Could not message task", description: err instanceof Error ? err.message : "Error" });
     } finally {
@@ -633,30 +642,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     }
   };
 
-  const handleAttachFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    for (const file of Array.from(fileList)) {
-      if (client) {
-        try {
-          const uploaded = await client.uploadFile(file, file.name, file.type || "application/octet-stream");
-          setReplyFiles((prev) => [...prev, uploaded]);
-        } catch {
-          pushToast({ tone: "danger", title: "Upload failed", description: file.name });
-        }
-      } else {
-        setReplyFiles((prev) => [...prev, { name: file.name, kind: "file", url: "", path: file.name }]);
-      }
-    }
-  };
-
   const briefBlock = (
-    <div
-      ref={briefSectionRef}
-      data-testid="task-thread-brief"
-      className="rounded-[10px] border border-[var(--eh-border-subtle)] px-3.5 py-2.5"
-    >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span />
+    <div ref={briefSectionRef} data-testid="task-thread-brief" className="flex flex-col gap-1">
+      <div className="flex items-center justify-end gap-2">
         {!editingBody && (
           <Button
             size="sm"
@@ -741,14 +729,6 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             shortcut: `${modLabel}D`,
             run: () => fireAndForget(handleToggleDone()),
           };
-  const checklist = (
-    <TaskPlanChecklist
-      plan={task.fullPlan}
-      summary={task.plan ?? task.fullPlan?.summary}
-      isRunning={isLiveRunning}
-      onOpenExternal={onOpenExternal}
-    />
-  );
   const openArtifact = (art: TaskArtifact) => {
     const isWeb = /^https?:\/\//i.test(art.url) && !art.url.includes("/uploads/");
     if (isWeb) onOpenExternal(art.url);
@@ -928,105 +908,83 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     </>
   );
 
-  // The rail: the one thing to do now (decide, or watch the run), then everything else folded on hairlines.
+  // The rail, a tactile soft-surface stack: the one thing that matters now (the decision, or the live step with its
+  // parallel run) in one borderless tonal surface, then the plan unboxed on the canvas, then the folds on hairlines.
+  const ultraRun = task.ultraRun?.on ? task.ultraRun : null;
+  const waitingNow = status.state === "waiting";
+  const showTopSurface = waitingNow || isLiveRunning || ultraRun !== null;
   const rail = (
-    <div data-testid="task-rail" className="flex flex-col gap-4">
-      {status.state === "waiting" &&
-        (task.decision ? (
-          <div id={`task-decision-${task.id}`}>
-            <DecisionCard
-              flat
-              taskId={task.id}
-              title={task.title}
-              decideBy={task.decideBy}
-              hardBy={task.hardDeadline}
-              asked={task.decision.asked}
-              decision={task.decision}
-              artifacts={(task.artifacts ?? []).filter((a) => !a.x)}
-              submitting={submittingDecision}
-              onOpenExternal={onOpenExternal}
-              onOpenFile={(file) =>
-                store.getState().openFileViewer({ name: file.name, url: file.url, kind: "file", path: file.url }, "modal")
-              }
-              onSubmitChoice={handleSubmitDecision}
-              onMarkXPosted={handleMarkXPosted}
-            />
-          </div>
-        ) : (
-          <section data-testid="task-waiting-ask" className="flex flex-col gap-1.5">
-            <span className="text-caption font-semibold text-[var(--eh-status-warning-text)]">Needs you</span>
-            <p className="text-body font-semibold text-[var(--eh-text)]">
-              {task.action ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
-            </p>
-            <span className="text-caption text-[var(--eh-text-faint)]">Reply in the conversation</span>
-          </section>
-        ))}
-      {status.state === "running" && (
-        <LiveActivityCard
-          status={status}
-          stepTitle={stepTitle}
-          since={task.live?.since ?? task.live?.run?.started ?? null}
-          emberName={emberName}
-        />
-      )}
-
-      {task.ultraRun?.on && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-accent)]" aria-hidden="true" />
-              <span className="text-list font-semibold text-[var(--eh-text)]">Ultra Parallel Run</span>
-            </div>
-            <Badge tone="info" dot>
-              {task.ultraRun.running} running · {task.ultraRun.done}/{task.ultraRun.total} complete
-            </Badge>
-          </div>
-          <span className="text-caption tabular-nums text-[var(--eh-text-muted)]">
-            {task.ultraRun.spent.toLocaleString()} / {task.ultraRun.budget.toLocaleString()} tokens
-          </span>
-          <ProgressBar
-            value={Math.min(100, Math.round((task.ultraRun.spent / Math.max(1, task.ultraRun.budget)) * 100))}
-            tone="accent"
-            size="sm"
-          />
-          {task.ultraRun.agents.map((ag) => (
-            <button
-              key={ag.id}
-              type="button"
-              onClick={() => {
-                if (ag.viewer) store.getState().navigate({ kind: "session", sessionId: ag.viewer, transcript: true });
-              }}
-              className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3 py-2 text-left transition-colors hover:bg-[var(--eh-hover)]"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-caption font-semibold text-[var(--eh-text)]">{ag.name ?? "Agent"}</div>
-                <div className="truncate text-caption text-[var(--eh-text-muted)]">{ag.last ?? ag.state}</div>
+    <div data-testid="task-rail" className="flex flex-col gap-5">
+      {showTopSurface && (
+        <section
+          data-testid="task-rail-surface"
+          data-state={status.state}
+          className="flex flex-col gap-4 rounded-[12px] bg-[var(--eh-soft-1)] p-4"
+        >
+          {waitingNow &&
+            (task.decision ? (
+              <div id={`task-decision-${task.id}`}>
+                <DecisionCard
+                  flat
+                  taskId={task.id}
+                  title={task.title}
+                  decideBy={task.decideBy}
+                  hardBy={task.hardDeadline}
+                  asked={task.decision.asked}
+                  decision={task.decision}
+                  artifacts={(task.artifacts ?? []).filter((a) => !a.x)}
+                  submitting={submittingDecision}
+                  onOpenExternal={onOpenExternal}
+                  onOpenFile={(file) =>
+                    store.getState().openFileViewer({ name: file.name, url: file.url, kind: "file", path: file.url }, "modal")
+                  }
+                  onSubmitChoice={handleSubmitDecision}
+                  onMarkXPosted={handleMarkXPosted}
+                />
               </div>
-              <Badge tone={ag.state === "running" ? "info" : "neutral"}>{ag.state ?? "idle"}</Badge>
-            </button>
-          ))}
+            ) : (
+              <section data-testid="task-waiting-ask" className="flex flex-col gap-1">
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-[var(--eh-status-warning-text)]">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />
+                  Needs you
+                </span>
+                <p className="text-list font-semibold leading-snug text-[var(--eh-text)]">
+                  {task.action ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
+                </p>
+                <span className="text-caption text-[var(--eh-text-faint)]">Reply in the conversation</span>
+              </section>
+            ))}
+          {isLiveRunning && (
+            <LiveActivityCard
+              status={status}
+              stepTitle={stepTitle}
+              since={task.live?.since ?? task.live?.run?.started ?? null}
+              emberName={emberName}
+              eta={task.plan?.eta ?? task.fullPlan?.summary.eta ?? null}
+            />
+          )}
+          {ultraRun && (
+            <ParallelRun
+              run={ultraRun}
+              onOpenAgent={(viewer) => store.getState().navigate({ kind: "session", sessionId: viewer, transcript: true })}
+            />
+          )}
         </section>
       )}
 
-      <div
-        data-testid="task-folds"
-        className={
-          status.state === "waiting" || status.state === "running" || task.ultraRun?.on
-            ? "border-t border-[var(--eh-border-subtle)] pt-1"
-            : ""
-        }
-      >
-        {status.planTotal > 0 && (
-          <Disclosure
-            label="Plan"
-            count={`${status.planDone}/${status.planTotal}`}
-            summary={stepTitle ?? undefined}
-            testId="task-plan-fold"
-            defaultOpen={status.state === "running"}
-          >
-            {checklist}
-          </Disclosure>
-        )}
+      {status.planTotal > 0 && (
+        <TaskPlanChecklist
+          key={isLiveRunning || waitingNow ? "live" : "settled"}
+          plan={task.fullPlan}
+          summary={task.plan ?? task.fullPlan?.summary}
+          isRunning={isLiveRunning}
+          waiting={waitingNow}
+          defaultOpen={isLiveRunning || waitingNow}
+          onOpenExternal={onOpenExternal}
+        />
+      )}
+
+      <div data-testid="task-folds" className="border-t border-[var(--eh-border-subtle)]">
         <Disclosure label="Brief" testId="task-brief-fold" defaultOpen={editingBody} key={editingBody ? "editing" : "reading"}>
           {briefBlock}
         </Disclosure>
@@ -1131,6 +1089,21 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       </div>
     </div>
   );
+
+  // The one composer, the room's own 2-zone card: it steers the thread (or the run picked with its Reply), and with a
+  // thread room its model, context and queue mode show in its toolbar.
+  const composerTarget: ComposerTarget = {
+    label: "Message or steer task",
+    draft: replyText,
+    onDraftChange: setReplyText,
+    attachments: replyAttachments.attachments,
+    onAttach: replyAttachments.attach,
+    onRemoveAttachment: replyAttachments.remove,
+    sending: sendingReply,
+    onSend: () => fireAndForget(handleSendReply()),
+    onStop: isLiveRunning ? () => setConfirmStop(true) : undefined,
+    hint: replyRun ? `Replying to ${replyRun.title && replyRun.title !== replyRun.id ? replyRun.title : "a run"}` : null,
+  };
 
   // The conversation: real words only — lifecycle lines and logs live in Activity & logs.
   const conversation = (
@@ -1387,18 +1360,14 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               {conversation}
             </div>
           </div>
-          <CompactComposerBar
-            ariaLabel="Message or steer task"
-            attachAriaLabel="Attach file"
+          <Composer
+            roomId={threadRoomId}
+            roomName={task.title}
+            isMac={isMac}
+            isWorking={isLiveRunning}
+            voiceSupported={voiceSupported}
             placeholder={status.state === "running" ? "Steer this task..." : "Ask for a revision or follow up..."}
-            text={replyText}
-            onTextChange={setReplyText}
-            files={replyFiles}
-            onRemoveFile={(idx) => setReplyFiles((prev) => prev.filter((_, i) => i !== idx))}
-            onAttachFiles={handleAttachFiles}
-            sending={sendingReply}
-            onSend={handleSendReply}
-            hint={replyRun ? "Replying to a run" : null}
+            target={composerTarget}
           />
         </div>
         {wide && (

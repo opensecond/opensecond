@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Plan, PlanStep, PlanSummary } from "@/api/types.ts";
-import { Badge, Button, cn, Icon } from "@/design-system/index.ts";
+import { cn, Icon } from "@/design-system/index.ts";
 import { formatElapsedSince, formatRelativeTime } from "@/features/phase3Data.ts";
 import { computePlanBreakdown } from "./taskHierarchy.ts";
 
@@ -8,126 +8,216 @@ export interface TaskPlanChecklistProps {
   plan?: Plan | null;
   summary?: PlanSummary | null;
   isRunning: boolean;
+  /** The task waits on its owner: the live step reads as held for them, not spinning. */
+  waiting?: boolean;
+  /** Open on first render (the rail opens it while work is live). */
+  defaultOpen?: boolean;
   onOpenExternal: (url: string) => void;
 }
 
-function StepIcon({ state, isRunning }: { state: string; isRunning: boolean }) {
+const MUTED_TIME = "shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]";
+
+function StepMark({ state, isRunning, waiting }: { state: string; isRunning: boolean; waiting: boolean }) {
   switch (state) {
     case "done":
-      return <Icon name="check-circle" className="h-4 w-4 shrink-0 text-[var(--eh-success)]" aria-hidden="true" />;
+      return <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
     case "doing":
+      if (waiting) return <Icon name="circle-dot" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-status-warning)]" aria-hidden="true" />;
       return isRunning ? (
-        <Icon name="loader" className="h-4 w-4 shrink-0 animate-spin text-[var(--eh-accent)]" aria-hidden="true" />
+        <Icon name="loader" className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--eh-text)]" aria-hidden="true" />
       ) : (
-        <Icon name="pause-circle" className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
+        <Icon name="pause-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
       );
     case "blocked":
-      return <Icon name="alert-octagon" className="h-4 w-4 shrink-0 text-[var(--eh-danger)]" aria-hidden="true" />;
+      return <Icon name="alert-octagon" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-danger)]" aria-hidden="true" />;
     case "skipped":
-      return <Icon name="minus-circle" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+      return <Icon name="minus" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
     default:
-      return <Icon name="circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+      return <Icon name="circle" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
   }
 }
 
-function segmentFillClass(state: string, isRunning: boolean): string {
-  switch (state) {
-    case "done":
-      return "bg-[var(--eh-success)]";
-    case "doing":
-      return isRunning ? "bg-[var(--eh-accent)]" : "bg-[var(--eh-border)]";
-    case "blocked":
-      return "bg-[var(--eh-danger)]";
-    case "skipped":
-      return "bg-[var(--eh-border)] opacity-60";
-    default:
-      return "bg-[var(--eh-track)]";
-  }
+function OutputLink({ url, onOpenExternal }: { url: string; onOpenExternal: (url: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenExternal(url)}
+      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--eh-radius-sm)] px-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+    >
+      Output
+      <Icon name="arrow-up-right" className="h-3 w-3" aria-hidden="true" />
+    </button>
+  );
 }
 
-function StepRow({
+/** A settled or waiting step: one truncated line, its note in the tooltip. */
+function CompactRow({
   step,
-  indented = false,
+  substeps,
   isRunning,
+  waiting,
   onOpenExternal,
 }: {
   step: PlanStep;
-  indented?: boolean;
+  substeps: readonly PlanStep[];
   isRunning: boolean;
+  waiting: boolean;
   onOpenExternal: (url: string) => void;
 }) {
-  const isDone = step.state === "done";
-  const isDoing = step.state === "doing";
-  const isActiveDoing = isDoing && isRunning;
-  const isPausedDoing = isDoing && !isRunning;
-  const isBlocked = step.state === "blocked";
   const isSkipped = step.state === "skipped";
-
+  const isDone = step.state === "done";
+  const subsDone = substeps.filter((s) => s.state === "done").length;
   return (
-    <div
+    <li
       data-testid={`plan-step-${step.id}`}
-      className={cn(
-        "flex items-start gap-2.5 rounded-[var(--eh-radius-row)] px-2.5 py-1.5 transition-colors",
-        indented && "ml-6 border-l border-[var(--eh-border-subtle)] pl-3",
-        isActiveDoing && "border border-[var(--eh-accent)]/35 bg-[var(--eh-accent-soft)]/45",
-        isPausedDoing && "border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/40",
-        isBlocked && "border border-[var(--eh-danger)]/40 bg-[var(--eh-danger-soft)]/45",
-      )}
+      data-state={step.state}
+      title={step.note ? `${step.title}\n${step.note}` : step.title}
+      className="flex items-center gap-2.5 rounded-[var(--eh-radius-row)] px-1 py-1 transition-colors hover:bg-[var(--eh-hover)]"
     >
-      <span className="mt-0.5">
-        <StepIcon state={step.state} isRunning={isRunning} />
+      <span className="flex w-4 shrink-0 justify-center">
+        <StepMark state={step.state} isRunning={isRunning} waiting={waiting} />
       </span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-list">
+        <span
+          className={cn(
+            "truncate",
+            isDone ? "text-[var(--eh-text-muted)]" : isSkipped ? "text-[var(--eh-text-faint)]" : "text-[var(--eh-text)]",
+          )}
+        >
+          {step.title}
+        </span>
+        {isSkipped && <span className="shrink-0 text-caption text-[var(--eh-text-faint)]">Skipped</span>}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        {substeps.length > 0 && (
+          <span className={MUTED_TIME}>
+            {subsDone}/{substeps.length}
+          </span>
+        )}
+        {step.link && <OutputLink url={step.link} onOpenExternal={onOpenExternal} />}
+      </span>
+    </li>
+  );
+}
 
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+/** The live step: its title, elapsed time, real note and substeps, together in one soft borderless band. */
+function ActiveBand({
+  step,
+  substeps,
+  isRunning,
+  waiting,
+  onOpenExternal,
+}: {
+  step: PlanStep;
+  substeps: readonly PlanStep[];
+  isRunning: boolean;
+  waiting: boolean;
+  onOpenExternal: (url: string) => void;
+}) {
+  const isBlocked = step.state === "blocked";
+  const live = isRunning && !waiting;
+  return (
+    <li
+      data-testid={`plan-step-${step.id}`}
+      data-state={step.state}
+      data-active-band="true"
+      className="my-1 flex gap-2.5 rounded-[12px] bg-[var(--eh-soft-1)] px-3 pt-2.5 pb-3"
+    >
+      <span className="mt-0.5 flex w-4 shrink-0 justify-center">
+        <StepMark state={step.state} isRunning={isRunning} waiting={waiting} />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex items-start gap-2.5">
           <span
             className={cn(
-              "text-list leading-snug",
-              isActiveDoing
-                ? "font-semibold text-[var(--eh-text)]"
-                : isBlocked
-                  ? "font-semibold text-[var(--eh-danger-text)]"
-                  : "font-medium",
-              isDone && "text-[var(--eh-text-muted)]",
-              isSkipped && "text-[var(--eh-text-faint)] line-through",
-              !isDone && !isActiveDoing && !isBlocked && !isSkipped && "text-[var(--eh-text)]",
+              "min-w-0 flex-1 text-list font-semibold leading-snug",
+              isBlocked ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text)]",
             )}
           >
             {step.title}
           </span>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {isActiveDoing && step.started && (
-              <Badge tone="accent" icon={<Icon name="clock" className="h-2.5 w-2.5" aria-hidden="true" />}>
-                {formatElapsedSince(step.started)}
-              </Badge>
-            )}
-            {step.link && (
-              <button
-                type="button"
-                onClick={() => onOpenExternal(step.link!)}
-                className="inline-flex items-center gap-1 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-accent)] transition-colors hover:bg-[var(--eh-hover)]"
-              >
-                <span>Output</span>
-                <Icon name="external-link" className="h-2.5 w-2.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
+            {live && step.state === "doing" && step.started && <span className={MUTED_TIME}>{formatElapsedSince(step.started)}</span>}
+            {step.link && <OutputLink url={step.link} onOpenExternal={onOpenExternal} />}
+          </span>
         </div>
-
         {step.note && (
-          <p className={cn("text-caption leading-snug", isBlocked ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text-muted)]")}>
+          <p
+            className={cn(
+              "-mt-1 whitespace-pre-wrap text-caption leading-relaxed",
+              isBlocked ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text-faint)]",
+            )}
+          >
             {step.note}
           </p>
         )}
+        {substeps.map((sub) => {
+          const doing = sub.state === "doing";
+          const blocked = sub.state === "blocked";
+          return (
+            <div key={sub.id} data-testid={`plan-step-${sub.id}`} data-state={sub.state} className="flex items-start gap-2">
+              <span className="mt-0.5 flex w-3.5 shrink-0 justify-center">
+                <StepMark state={sub.state} isRunning={isRunning} waiting={waiting} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span
+                  className={cn(
+                    "block text-list leading-snug",
+                    doing
+                      ? "font-medium text-[var(--eh-text)]"
+                      : blocked
+                        ? "font-medium text-[var(--eh-danger-text)]"
+                        : sub.state === "skipped"
+                          ? "text-[var(--eh-text-faint)] line-through"
+                          : "text-[var(--eh-text-muted)]",
+                  )}
+                >
+                  {sub.title}
+                </span>
+                {sub.note && (doing || blocked) && (
+                  <span
+                    className={cn(
+                      "mt-0.5 block whitespace-pre-wrap text-caption leading-relaxed",
+                      blocked ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text-faint)]",
+                    )}
+                  >
+                    {sub.note}
+                  </span>
+                )}
+              </span>
+              {((live && doing && sub.started && !step.started) || sub.link) && (
+                <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                  {live && doing && sub.started && !step.started && <span className={MUTED_TIME}>{formatElapsedSince(sub.started)}</span>}
+                  {sub.link && <OutputLink url={sub.link} onOpenExternal={onOpenExternal} />}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </li>
   );
 }
 
-/** Live Plan checklist, folding to its `n/m` line: segmented progress, nested substeps, blocked callouts, and ETA. */
-export function TaskPlanChecklist({ plan, summary, isRunning, onOpenExternal }: TaskPlanChecklistProps) {
-  const [open, setOpen] = useState(true);
+/** A step that is live (or stuck): it, or one of its substeps, is being done or is blocked. */
+const isFocus = (item: { step: PlanStep; substeps: readonly PlanStep[] }) =>
+  item.step.state === "doing" ||
+  item.step.state === "blocked" ||
+  item.substeps.some((sub) => sub.state === "doing" || sub.state === "blocked");
+
+/**
+ * The Plan, unboxed on the rail: one collapsible `Plan  done of total` header, settled steps as compact one-line rows,
+ * and only the live step (with its substeps) gathered in one soft tonal band.
+ */
+export function TaskPlanChecklist({
+  plan,
+  summary,
+  isRunning,
+  waiting = false,
+  defaultOpen = true,
+  onOpenExternal,
+}: TaskPlanChecklistProps) {
+  const [open, setOpen] = useState(defaultOpen);
   const [showEarlier, setShowEarlier] = useState(false);
   const [showLater, setShowLater] = useState(false);
 
@@ -143,15 +233,7 @@ export function TaskPlanChecklist({ plan, summary, isRunning, onOpenExternal }: 
     if (items.length <= 8) {
       return { earlierHidden: [], visibleSlice: items, laterHidden: [] };
     }
-    const focusIdx = Math.max(
-      0,
-      items.findIndex(
-        (i) =>
-          i.step.state === "doing" ||
-          i.step.state === "blocked" ||
-          i.substeps.some((sub) => sub.state === "doing" || sub.state === "blocked"),
-      ),
-    );
+    const focusIdx = Math.max(0, items.findIndex(isFocus));
     const startIdx = showEarlier ? 0 : Math.max(0, focusIdx - 1);
     const endIdx = showLater ? items.length : Math.min(items.length, focusIdx + 4);
     return {
@@ -163,10 +245,7 @@ export function TaskPlanChecklist({ plan, summary, isRunning, onOpenExternal }: 
 
   if (!hasSteps && totalCount === 0) {
     return (
-      <div
-        data-testid="task-plan-empty"
-        className="rounded-[10px] border border-dashed border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/30 px-4 py-3 text-caption text-[var(--eh-text-muted)]"
-      >
+      <div data-testid="task-plan-empty" className="px-1 text-caption text-[var(--eh-text-muted)]">
         <span>No plan written yet.</span>
         {effectiveSummary?.unplannedTurn && (
           <span className="ml-1.5 text-[var(--eh-text-faint)]">
@@ -177,114 +256,81 @@ export function TaskPlanChecklist({ plan, summary, isRunning, onOpenExternal }: 
     );
   }
 
-  const percent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const stats = [
+    isRunning && !waiting && breakdown.doing > 0 ? `${breakdown.doing} active` : null,
+    waiting && breakdown.doing > 0 ? `${breakdown.doing} waiting` : null,
+    breakdown.blocked > 0 ? `${breakdown.blocked} blocked` : null,
+    breakdown.skipped > 0 ? `${breakdown.skipped} skipped` : null,
+  ].filter((b): b is string => Boolean(b));
+
+  const foldButton =
+    "self-start rounded-[var(--eh-radius-sm)] px-1 py-0.5 text-caption text-[var(--eh-text-faint)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]";
 
   return (
-    <div
-      data-testid="task-plan-checklist"
-      className="flex flex-col gap-3 rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/40 p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="task-plan-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-list font-semibold tracking-[-0.01em] text-[var(--eh-text)]"
-          >
-            <Icon name={open ? "chevron-down" : "chevron-right"} className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" aria-hidden="true" />
-            Plan
-            <span className="tabular-nums text-[var(--eh-text-muted)]">
-              {doneCount}/{totalCount}
-            </span>
-          </button>
-          <span className="text-caption tabular-nums text-[var(--eh-text-muted)]">
-            {doneCount} of {totalCount} done
-            {isRunning && breakdown.doing > 0 ? ` · ${breakdown.doing} active` : ""}
-            {breakdown.blocked > 0 ? ` · ${breakdown.blocked} blocked` : ""}
-            {breakdown.skipped > 0 ? ` · ${breakdown.skipped} skipped` : ""}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {effectiveSummary?.eta && doneCount < totalCount && (
-            <Badge tone="neutral" icon={<Icon name="clock" className="h-3 w-3" aria-hidden="true" />}>
-              ETA: {effectiveSummary.eta}
-            </Badge>
+    <section data-testid="task-plan-checklist" data-open={open} className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        data-testid="task-plan-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="group/fold flex w-full min-w-0 items-baseline gap-2 rounded-[var(--eh-radius-sm)] px-1 text-left"
+      >
+        <span className="text-list font-semibold tracking-[-0.01em] text-[var(--eh-text)]">Plan</span>
+        <span className="text-caption tabular-nums text-[var(--eh-text-faint)]">
+          {doneCount} of {totalCount}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-right text-caption text-[var(--eh-text-faint)]">{stats.join(" · ")}</span>
+        <Icon
+          name="chevron-right"
+          aria-hidden="true"
+          className={cn(
+            "h-3 w-3 shrink-0 self-center text-[var(--eh-text-faint)] transition-transform group-hover/fold:text-[var(--eh-text)]",
+            open && "rotate-90",
           )}
-          <span className="text-caption font-semibold tabular-nums text-[var(--eh-text)]">{percent}%</span>
-        </div>
-      </div>
+        />
+      </button>
 
-      {/* Multi-segment visual bar + progressbar ARIA semantics */}
-      {breakdown.countedLeaves.length > 0 && breakdown.countedLeaves.length <= 12 ? (
-        <div
-          role="progressbar"
-          aria-label="Plan progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="flex h-2 w-full gap-1 overflow-hidden rounded-full"
-        >
-          {breakdown.countedLeaves.map((step) => (
-            <div
-              key={`seg-${step.id}`}
-              title={`${step.title} (${step.state === "doing" && !isRunning ? "paused" : step.state})`}
-              className={cn("h-full flex-1 rounded-full", segmentFillClass(step.state, isRunning))}
-            />
-          ))}
-        </div>
-      ) : (
-        <div
-          role="progressbar"
-          aria-label="Plan progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="h-2 w-full overflow-hidden rounded-full bg-[var(--eh-track)]"
-        >
-          <div style={{ width: `${percent}%` }} className="h-full rounded-full bg-[var(--eh-accent)]" />
-        </div>
-      )}
-
-      {/* Checklist rows */}
       {open && breakdown.topLevel.length > 0 && (
-        <div className="flex flex-col gap-1">
+        <ol className="flex flex-col gap-px">
           {earlierHidden.length > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="self-start"
-              onClick={() => setShowEarlier(true)}
-              iconLeft={<Icon name="chevron-right" className="h-3.5 w-3.5" aria-hidden="true" />}
-            >
-              Show {earlierHidden.length} earlier {earlierHidden.length === 1 ? "step" : "steps"}
-            </Button>
+            <li>
+              <button type="button" className={foldButton} onClick={() => setShowEarlier(true)}>
+                Show {earlierHidden.length} earlier {earlierHidden.length === 1 ? "step" : "steps"}
+              </button>
+            </li>
           )}
 
-          {visibleSlice.map(({ step, substeps }) => (
-            <div key={step.id} className="flex flex-col gap-0.5">
-              <StepRow step={step} isRunning={isRunning} onOpenExternal={onOpenExternal} />
-              {substeps.map((sub) => (
-                <StepRow key={sub.id} step={sub} indented isRunning={isRunning} onOpenExternal={onOpenExternal} />
-              ))}
-            </div>
-          ))}
+          {visibleSlice.map((item) =>
+            isFocus(item) ? (
+              <ActiveBand
+                key={item.step.id}
+                step={item.step}
+                substeps={item.substeps}
+                isRunning={isRunning}
+                waiting={waiting}
+                onOpenExternal={onOpenExternal}
+              />
+            ) : (
+              <CompactRow
+                key={item.step.id}
+                step={item.step}
+                substeps={item.substeps}
+                isRunning={isRunning}
+                waiting={waiting}
+                onOpenExternal={onOpenExternal}
+              />
+            ),
+          )}
 
           {laterHidden.length > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="self-start"
-              onClick={() => setShowLater(true)}
-              iconLeft={<Icon name="chevron-down" className="h-3.5 w-3.5" aria-hidden="true" />}
-            >
-              Show {laterHidden.length} later {laterHidden.length === 1 ? "step" : "steps"}
-            </Button>
+            <li>
+              <button type="button" className={foldButton} onClick={() => setShowLater(true)}>
+                Show {laterHidden.length} later {laterHidden.length === 1 ? "step" : "steps"}
+              </button>
+            </li>
           )}
-        </div>
+        </ol>
       )}
-    </div>
+    </section>
   );
 }

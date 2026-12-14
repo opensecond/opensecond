@@ -178,7 +178,7 @@ describe("Task details, split workspace: outputs first", () => {
 
     const recommended = within(card).getByRole("button", { name: /^Park until naming is settled/ });
     expect(recommended).toHaveAttribute("aria-pressed", "true");
-    expect(recommended).toHaveTextContent("Recommended");
+    expect(recommended).toHaveTextContent("Suggested");
     // Picking an option only selects it; the Confirm button sends it.
     fireEvent.click(within(card).getByRole("button", { name: /^I signed up/ }));
     expect(within(card).getByRole("button", { name: /^I signed up/ })).toHaveAttribute("aria-pressed", "true");

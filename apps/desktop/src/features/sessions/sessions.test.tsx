@@ -99,7 +99,7 @@ describe("SessionDetailPage: a run on a device, reached by an old link", () => {
     // Send a new message in preview session
     const input = screen.getByLabelText("Send message to session");
     fireEvent.change(input, { target: { value: "Run Playwright contrast check next" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+    fireEvent.click(screen.getByTestId("send-message-button"));
 
     await waitFor(() => {
       expect(screen.getByText("Run Playwright contrast check next")).toBeInTheDocument();

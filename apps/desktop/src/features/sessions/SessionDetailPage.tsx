@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import type { ChatFile, Effort, Issue } from "@/api/types.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Effort, Issue } from "@/api/types.ts";
 import { Badge, Button, Chip, Icon, Select, useToast } from "@/design-system/index.ts";
 import { PREVIEW_ISSUES, PREVIEW_SESSION_TRANSCRIPTS, fireAndForget, formatElapsedSince, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { MoveToTaskDialog } from "./MoveToTaskDialog.tsx";
-import { CompactComposerBar, SessionTranscriptView } from "./SessionTranscriptView.tsx";
+import { Composer } from "@/features/chat/Composer.tsx";
+import { useComposerFiles, type UploadComposerFile } from "@/features/chat/composerTarget.ts";
+import { SessionTranscriptView } from "./SessionTranscriptView.tsx";
 import { loadPicker, usePicker } from "@/features/providers/pickerStore.ts";
 import { findModel, modelChoices, reasoningOf } from "@/features/providers/providerModel.ts";
 import { createInitialSessionState, followSessionLive, reduceSessionStream, type LiveSessionState } from "./sessionStream.ts";
@@ -53,14 +55,24 @@ export function SessionDetailPage({ sessionId, agentId, transcript, isMac, onOpe
   const [liveState, setLiveState] = useState<LiveSessionState>(initialSeed);
   const [sseConnected, setSseConnected] = useState(false);
   const [composerText, setComposerText] = useState("");
-  const [composerFiles, setComposerFiles] = useState<ChatFile[]>([]);
+  const uploadComposerFile = useMemo<UploadComposerFile | null>(
+    () => (client ? (data, name, mimeType) => client.uploadFile(data, name, mimeType) : null),
+    [client],
+  );
+  const onUploadFailed = useCallback(
+    (name: string) => pushToast({ tone: "danger", title: "Upload failed", description: name }),
+    [pushToast],
+  );
+  const composerAttachments = useComposerFiles(uploadComposerFile, onUploadFailed);
+  const composerFiles = composerAttachments.files;
+  const clearComposerFiles = composerAttachments.clear;
+  const voiceSupported = useWorkspace((s) => s.state?.voice !== false);
   const [sending, setSending] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     setLiveState(initialSeed);
-    setComposerFiles([]);
     if (!client || !activeUrl) return undefined;
 
     const ctrl = new AbortController();
@@ -199,7 +211,7 @@ export function SessionDetailPage({ sessionId, agentId, transcript, isMac, onOpe
         });
       }
       setComposerText("");
-      setComposerFiles([]);
+      clearComposerFiles();
     } catch (err: unknown) {
       pushToast({
         tone: "danger",
@@ -208,22 +220,6 @@ export function SessionDetailPage({ sessionId, agentId, transcript, isMac, onOpe
       });
     } finally {
       setSending(false);
-    }
-  };
-
-  const handleAttach = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    for (const file of Array.from(fileList)) {
-      if (client) {
-        try {
-          const uploaded = await client.uploadFile(file, file.name, file.type || "application/octet-stream");
-          setComposerFiles((prev) => [...prev, uploaded]);
-        } catch {
-          pushToast({ tone: "danger", title: "Upload failed", description: file.name });
-        }
-      } else {
-        setComposerFiles((prev) => [...prev, { name: file.name, kind: "file", url: "", path: file.name }]);
-      }
     }
   };
 
@@ -425,18 +421,25 @@ export function SessionDetailPage({ sessionId, agentId, transcript, isMac, onOpe
         </div>
       </div>
 
-      <CompactComposerBar
-        ariaLabel="Send message to session"
-        attachAriaLabel="Attach file to session"
+      <Composer
+        roomId={null}
+        roomName={head?.title ?? sessionId}
+        isMac={isMac}
+        isWorking={isRunning}
+        voiceSupported={voiceSupported}
         placeholder={isRunning ? "Queue a follow-up for this run…" : "Send the next turn to this run…"}
-        text={composerText}
-        onTextChange={setComposerText}
-        files={composerFiles}
-        onRemoveFile={(idx) => setComposerFiles((prev) => prev.filter((_, i) => i !== idx))}
-        onAttachFiles={handleAttach}
-        sending={sending}
-        onSend={handleSend}
-        queuedCount={head?.queued ?? 0}
+        target={{
+          label: "Send message to session",
+          draft: composerText,
+          onDraftChange: setComposerText,
+          attachments: composerAttachments.attachments,
+          onAttach: composerAttachments.attach,
+          onRemoveAttachment: composerAttachments.remove,
+          sending,
+          onSend: () => fireAndForget(handleSend()),
+          onStop: isRunning ? () => fireAndForget(handleInterrupt()) : undefined,
+          queued: head?.queued ?? 0,
+        }}
       />
 
       <MoveToTaskDialog

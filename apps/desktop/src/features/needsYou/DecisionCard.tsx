@@ -32,6 +32,9 @@ const CONSEQUENCE_CLS =
 const ACTIONS_ROW_CLS = "flex flex-wrap items-center justify-between gap-2 pt-0.5";
 const CHOICE_SELECTED_CLS = "border-[var(--eh-focal)] bg-[var(--eh-focal-soft)]";
 const CHOICE_IDLE_CLS = "border-[var(--eh-border)] bg-[var(--eh-inset-bg)] hover:border-[var(--eh-outline)] hover:bg-[var(--eh-hover)]/45";
+// Flat (a task rail): tactile, borderless tonal tiles; the picked one lifts a step and takes a hairline ring and a check.
+const TILE_IDLE_CLS = "bg-[var(--eh-hover)] hover:bg-[var(--eh-soft-2)]";
+const TILE_SELECTED_CLS = "bg-[var(--eh-soft-2)] shadow-[inset_0_0_0_1px_var(--eh-border-heavy)]";
 const TITLE_CLS = "text-body font-semibold leading-snug tracking-[-0.015em] text-[var(--eh-text)]";
 
 function EvidenceSection({ title, children }: { title: string; children: ReactNode }) {
@@ -534,15 +537,23 @@ export function DecisionCard({
                   role="group"
                   aria-label={choice.title ?? choice.label}
                   onClick={() => setSelectedChoiceIdx(idx)}
+                  aria-selected={flat ? isSelected : undefined}
                   className={cn(
-                    "flex cursor-pointer flex-col justify-between gap-2.5 rounded-[10px] border p-3 text-left transition-[border-color,background-color,box-shadow] duration-120",
-                    isSelected ? cn(CHOICE_SELECTED_CLS, "shadow-[var(--eh-shadow-sm)]") : CHOICE_IDLE_CLS,
+                    "flex cursor-pointer flex-col justify-between gap-2.5 text-left transition-[border-color,background-color,box-shadow] duration-120",
+                    flat
+                      ? cn("rounded-[var(--eh-radius-md)] px-3 py-2.5", isSelected ? TILE_SELECTED_CLS : TILE_IDLE_CLS)
+                      : cn(
+                          "rounded-[10px] border p-3",
+                          isSelected ? cn(CHOICE_SELECTED_CLS, "shadow-[var(--eh-shadow-sm)]") : CHOICE_IDLE_CLS,
+                        ),
                   )}
                 >
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className={cn(SUB_HEAD_CLS, "inline-flex items-center gap-1.5 text-[var(--eh-text-muted)]")}>
-                        {isSelected && <Icon name="check-circle" className="h-3.5 w-3.5 text-[var(--eh-focal)]" aria-hidden="true" />}
+                        {isSelected && !flat && (
+                          <Icon name="check-circle" className="h-3.5 w-3.5 text-[var(--eh-focal)]" aria-hidden="true" />
+                        )}
                         <span>{choice.label}</span>
                       </span>
                       <div className="flex flex-wrap items-center gap-1">
@@ -552,6 +563,7 @@ export function DecisionCard({
                           </Badge>
                         )}
                         {choice.badge && <Badge tone="neutral">{choice.badge}</Badge>}
+                        {flat && isSelected && <Icon name="check" className="h-3.5 w-3.5 text-[var(--eh-text)]" aria-hidden="true" />}
                       </div>
                     </div>
 
@@ -559,7 +571,13 @@ export function DecisionCard({
                     {choice.summary && <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">{choice.summary}</p>}
 
                     {choice.fields && choice.fields.length > 0 && (
-                      <dl className="grid grid-cols-1 gap-1 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-2.5 py-2 text-caption">
+                      <dl
+                        className={cn(
+                          "grid grid-cols-1 gap-1 text-caption",
+                          !flat &&
+                            "rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-2.5 py-2",
+                        )}
+                      >
                         {choice.fields.slice(0, 4).map((field, fIdx) => (
                           <div key={`${itemKey}-c-${idx}-f-${fIdx}`} className="flex items-baseline justify-between gap-2">
                             <dt className="shrink-0 text-[var(--eh-text-faint)]">{field.k}</dt>
@@ -635,7 +653,7 @@ export function DecisionCard({
     return (
       <div className="flex flex-col gap-3">
         {decision.options.length > 0 && (
-          <div className={cn("grid grid-cols-1 gap-2", !flat && "sm:grid-cols-2")}>
+          <div className={cn("grid grid-cols-1", flat ? "gap-1" : "gap-2 sm:grid-cols-2")}>
             {decision.options.map((option, idx) => {
               const isRecommended = decision.recommend === idx;
               const isSelected = selectedChoiceIdx === idx;
@@ -652,32 +670,42 @@ export function DecisionCard({
                     }
                   }}
                   className={cn(
-                    "flex flex-col gap-1.5 rounded-[10px] border p-3 text-left transition-[border-color,background-color] duration-120",
-                    isSelected ? CHOICE_SELECTED_CLS : CHOICE_IDLE_CLS,
+                    "flex flex-col text-left transition-[border-color,background-color,box-shadow] duration-120",
+                    flat
+                      ? cn("gap-0.5 rounded-[var(--eh-radius-md)] px-3 py-2.5", isSelected ? TILE_SELECTED_CLS : TILE_IDLE_CLS)
+                      : cn("gap-1.5 rounded-[10px] border p-3", isSelected ? CHOICE_SELECTED_CLS : CHOICE_IDLE_CLS),
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-list font-semibold text-[var(--eh-text)]">
-                      {flat ? (
-                        <Icon
-                          name={isSelected ? "circle-dot" : "circle"}
-                          className={cn("h-4 w-4 shrink-0", isSelected ? "text-[var(--eh-focal)]" : "text-[var(--eh-text-faint)]")}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        isSelected && (
-                          <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
-                        )
+                    <span
+                      className={cn(
+                        "inline-flex min-w-0 items-baseline gap-1.5 text-list text-[var(--eh-text)]",
+                        flat ? "font-medium" : "font-semibold",
+                      )}
+                    >
+                      {!flat && isSelected && (
+                        <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 self-center text-[var(--eh-accent)]" aria-hidden="true" />
                       )}
                       <span>{option}</span>
+                      {flat && isRecommended && (
+                        <span className="shrink-0 text-caption font-normal text-[var(--eh-text-faint)]">· Suggested</span>
+                      )}
                     </span>
-                    {isRecommended && (
-                      <Badge tone="accent" icon={<Icon name="sparkles" className="h-2.5 w-2.5" aria-hidden="true" />}>
-                        Recommended
-                      </Badge>
+                    {flat ? (
+                      <Icon
+                        name="check"
+                        className={cn("h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]", !isSelected && "opacity-0")}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      isRecommended && (
+                        <Badge tone="accent" icon={<Icon name="sparkles" className="h-2.5 w-2.5" aria-hidden="true" />}>
+                          Recommended
+                        </Badge>
+                      )
                     )}
                   </div>
-                  {note && <span className={cn("text-caption leading-snug text-[var(--eh-text-muted)]", flat && "pl-6")}>{note}</span>}
+                  {note && <span className="text-caption leading-snug text-[var(--eh-text-muted)]">{note}</span>}
                 </button>
               );
             })}
