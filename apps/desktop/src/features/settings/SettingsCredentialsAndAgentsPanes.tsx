@@ -314,14 +314,14 @@ export function SettingsCredentialsPane() {
 }
 
 /** Settings pane: Multi-agent configuration, 5 core locked + 6 configurable approval policies, Trusted Requesters, and External Approvers. */
-export function SettingsAgentsPane() {
+export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string }) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const isPreview = connectionMode === "preview";
 
   const [agents, setAgents] = useState<Agent[]>(() => (isPreview ? [...PREVIEW_AGENTS] : []));
-  const [selectedId, setSelectedId] = useState<string>(isPreview ? (PREVIEW_AGENTS[0]?.id ?? "main") : "");
+  const [selectedId, setSelectedId] = useState<string>(initialAgentId ?? (isPreview ? (PREVIEW_AGENTS[0]?.id ?? "main") : ""));
   const [policiesByAgent, setPoliciesByAgent] = useState<Record<string, Policy[]>>(() => (isPreview ? { ...PREVIEW_AGENT_POLICIES } : {}));
   const [approvers, setApprovers] = useState<Approver[]>(() => (isPreview ? [...PREVIEW_APPROVERS] : []));
   const [requesters, setRequesters] = useState<TrustedRequester[]>(() => (isPreview ? [...PREVIEW_TRUSTED_REQUESTERS] : []));

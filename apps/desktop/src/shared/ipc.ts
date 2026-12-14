@@ -291,7 +291,8 @@ export type MenuAction =
   | { kind: "spotlight" }
   | { kind: "taskMainAction" }
   | { kind: "taskNotNow" }
-  | { kind: "taskArchive" };
+  | { kind: "taskArchive" }
+  | { kind: "closeTab" };
 
 export interface MenuSyncState {
   sidebarOpen: boolean;

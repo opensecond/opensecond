@@ -1152,6 +1152,21 @@ export const PREVIEW_APPROVALS: Approval[] = [
     state: "pending",
     createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
   },
+  {
+    id: 404,
+    agent: "proof",
+    agentName: "Proof",
+    kind: "send",
+    target: "#partner-updates",
+    summary: "Reply to Northwind with the checked launch copy",
+    text: "The launch page is checked: two claims now cite their source, and the uptime figure is the published 99.9%.",
+    payloadHash: "sha256:b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+    approver: "owner",
+    approverName: "Workspace Owner",
+    waitsOnOwner: true,
+    state: "pending",
+    createdAt: new Date(Date.now() - 9 * 60_000).toISOString(),
+  },
 ];
 
 export const PREVIEW_FOLDERS: FolderRoots = {

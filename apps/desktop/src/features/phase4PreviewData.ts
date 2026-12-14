@@ -823,10 +823,24 @@ export const PREVIEW_AGENTS: readonly Agent[] = [
     project: 13,
     workerShell: false,
   },
+  {
+    id: "proof",
+    name: "Proof",
+    principal: "Northwind",
+    room: 8,
+    enabled: true,
+    pendingApprovals: 1,
+    persona: "Checks Northwind's copy and claims before they go out; asks before it replies to anyone.",
+    workerShell: false,
+  },
 ];
 
 export const PREVIEW_AGENT_POLICIES: Record<string, Policy[]> = {
   main: [],
+  proof: [
+    { kind: "send", approver: "owner", approvers: ["owner"] },
+    { kind: "create", approver: "none", approvers: ["none"] },
+  ],
   "release-bot": [
     { kind: "deploy", approver: "owner", approvers: ["owner"] },
     { kind: "send", approver: "owner", approvers: ["owner", "ops-lead"] },

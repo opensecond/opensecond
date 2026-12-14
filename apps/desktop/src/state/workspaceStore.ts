@@ -219,7 +219,8 @@ export interface WorkspaceState {
   route: DesktopRoute;
   history: DesktopRoute[];
   sidebarOpen: boolean;
-  sidebarWidth: number;
+  /** The width you dragged the sidebar to; null takes the layout's own. */
+  sidebarWidth: number | null;
   showAllSidebarSections: boolean;
   /** Developer Mode: shows the Lab and the math behind each gate. Off by default. */
   developerMode: boolean;
@@ -273,7 +274,7 @@ export interface WorkspaceState {
   toggleSidebar: () => void;
   /** Leaves the full-window Settings overlay for the page it was opened over. */
   closeSettings: () => void;
-  setSidebarWidth: (width: number) => void;
+  setSidebarWidth: (width: number | null) => void;
   setShowAllSidebarSections: (showAll: boolean) => void;
   setDeveloperMode: (on: boolean) => void;
   setSpotlightOpen: (open: boolean) => void;
@@ -879,7 +880,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       route: options.initialRoute ?? { kind: "room", roomId: 1 },
       history: [],
       sidebarOpen: readSidebarOpen(),
-      sidebarWidth: 244,
+      sidebarWidth: null,
       showAllSidebarSections: readShowAllSidebarSections(),
       developerMode: readDeveloperMode(),
       spotlightOpen: options.demoMode === "spotlight",

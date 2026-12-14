@@ -19,13 +19,14 @@ export type SettingsPane =
 
 export type DesktopRoute =
   | { kind: "room"; roomId: number }
-  | { kind: "needs" }
+  /** `agentId` keeps a page inside that external agent's Space: only what is its own. */
+  | { kind: "needs"; agentId?: string }
   | { kind: "tasks"; viewId?: string; owner?: "owner" | "assistant" }
   | { kind: "task"; taskId: number }
   /** A run on a device. Opens its task when it has one, unless `transcript` asks for the raw transcript. */
   | { kind: "session"; sessionId: string; agentId?: string; transcript?: boolean }
-  | { kind: "approvals" }
-  | { kind: "approval"; approvalId: number }
+  | { kind: "approvals"; agentId?: string }
+  | { kind: "approval"; approvalId: number; agentId?: string }
   | { kind: "projects" }
   | { kind: "project"; projectId: number }
   | { kind: "goals" }
@@ -39,7 +40,7 @@ export type DesktopRoute =
   | { kind: "job"; jobId: string }
   | { kind: "scheduled" }
   | { kind: "nodeDetails"; roomId: number }
-  | { kind: "settings"; pane?: SettingsPane; pluginId?: string }
+  | { kind: "settings"; pane?: SettingsPane; pluginId?: string; agentId?: string }
   | { kind: "calendar" }
   | { kind: "diary" }
   | { kind: "note" }
@@ -160,6 +161,9 @@ export function routeKey(route: DesktopRoute): string {
   switch (route.kind) {
     case "room":
       return `room:${route.roomId}`;
+    case "needs":
+    case "approvals":
+      return route.agentId ? `${route.kind}:${route.agentId}` : route.kind;
     case "tasks":
       if (route.owner && route.viewId) return `tasks:${route.owner}:${route.viewId}`;
       if (route.owner) return `tasks:${route.owner}`;
@@ -183,7 +187,7 @@ export function routeKey(route: DesktopRoute): string {
     case "nodeDetails":
       return `nodeDetails:${route.roomId}`;
     case "settings":
-      if (route.pane && route.pluginId) return `settings:${route.pane}:${route.pluginId}`;
+      if (route.pane && (route.pluginId ?? route.agentId)) return `settings:${route.pane}:${route.pluginId ?? route.agentId}`;
       return route.pane ? `settings:${route.pane}` : "settings";
     default:
       return route.kind;

@@ -34,15 +34,22 @@ export function AskHome({ roomId, roomName, composer, onPrefill }: AskHomeProps)
   const store = useWorkspaceStoreApi();
   const rooms = useWorkspace((s) => s.state?.rooms);
   const agents = useWorkspace((s) => s.state?.agents);
-  const needsTotal = useWorkspace((s) => s.state?.needs?.total ?? 0);
+  const allNeeds = useWorkspace((s) => s.state?.needs?.total ?? 0);
 
-  const { mainId, roomChoices } = useMemo(() => {
-    if (!rooms || rooms.length === 0) return { mainId: 1, roomChoices: [] as { id: number; name: string }[] };
+  const { mainId, roomChoices, own } = useMemo(() => {
+    if (!rooms || rooms.length === 0) return { mainId: 1, roomChoices: [] as { id: number; name: string }[], own: undefined };
     const split = listSidebarRooms(rooms, agents);
     const main = split.mainRoom;
-    const choices = [...(main ? [main] : []), ...split.openRegularRooms].map((r) => ({ id: r.id, name: r.name }));
-    return { mainId: main?.id ?? 1, roomChoices: choices };
-  }, [rooms, agents]);
+    // Inside an external agent's Space, only its own rooms.
+    const own = split.agentRooms.find((a) => a.room.id === roomId || a.channels.some((c) => c.id === roomId));
+    const choices = (own ? [own.room, ...own.channels] : [...(main ? [main] : []), ...split.openRegularRooms]).map((r) => ({
+      id: r.id,
+      name: r.name,
+    }));
+    return { mainId: main?.id ?? 1, roomChoices: choices, own };
+  }, [rooms, agents, roomId]);
+
+  const needsTotal = own ? Math.max(own.room.needs, own.agent.pendingApprovals) : allNeeds;
 
   const greeting = roomId === mainId ? "What should we work on?" : `What should we work on in ${roomName}?`;
 
@@ -86,7 +93,7 @@ export function AskHome({ roomId, roomName, composer, onPrefill }: AskHomeProps)
             <button
               type="button"
               data-testid="ask-home-needs"
-              onClick={() => store.getState().navigate({ kind: "needs" })}
+              onClick={() => store.getState().navigate({ kind: "needs", agentId: own?.agent.id })}
               className={TRAY_BUTTON}
             >
               <Icon name="zap" className="h-[20px] w-[20px]" />

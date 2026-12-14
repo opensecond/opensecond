@@ -4,6 +4,7 @@ import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { LiveAgentRailDot } from "./LiveAgentPill.tsx";
 import { listSidebarRooms } from "./sidebarRooms.ts";
+import { TOP_STRIP_PX } from "./spaces.ts";
 import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -98,10 +99,9 @@ export function WorkspaceRail({ isMac }: WorkspaceRailProps) {
   const openSidebar = () => store.getState().setSidebarOpen(true);
 
   return (
-    <nav aria-label="Workspace rail" data-testid="workspace-rail" className="flex h-full w-[52px] flex-col items-center pt-2 pb-2">
-      <div
-        className={cn("eh-drag-region flex w-full shrink-0 justify-center", isMac ? "h-[84px] items-end pb-2" : "h-[46px] items-center")}
-      >
+    <nav aria-label="Workspace rail" data-testid="workspace-rail" className="flex h-full w-[52px] flex-col items-center pb-2">
+      <div className="eh-drag-region w-full shrink-0" style={{ height: TOP_STRIP_PX }} aria-hidden="true" />
+      <div className="eh-drag-region flex h-[46px] w-full shrink-0 items-center justify-center">
         <div className="eh-no-drag">
           <Tooltip content="Open sidebar" shortcut={`${mod}B`} side="right" delayMs={300}>
             <button

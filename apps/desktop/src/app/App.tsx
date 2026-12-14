@@ -12,6 +12,7 @@ import { parseDeepLink, type DesktopRoute } from "./routes.ts";
 import { startupServerOrder } from "./startupServers.ts";
 import { TitleBar, type AppRoute } from "./TitleBar.tsx";
 import { WorkspaceShell } from "./WorkspaceShell.tsx";
+import { requestCloseTab } from "@/features/workStrip/WorkStrip.tsx";
 
 // Dev-only: production builds drop the gallery chunk entirely.
 const LazyDesignSystemGallery = import.meta.env.DEV
@@ -270,6 +271,10 @@ function AppInner({ startup }: { startup: StartupParams }) {
         case "taskNotNow":
         case "taskArchive":
           window.dispatchEvent(new CustomEvent("opensecond:task-shortcut", { detail: { kind: action.kind } }));
+          break;
+        case "closeTab":
+          // ⌘W closes the room strip's active tab (never the task); with none, the window, as before.
+          if (!requestCloseTab()) bridge.window.close().catch(() => undefined);
           break;
         default:
           break;

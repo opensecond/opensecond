@@ -261,7 +261,8 @@ function buildWindowOptions(): BrowserWindowConstructorOptions {
     return {
       ...base,
       titleBarStyle: "hiddenInset",
-      trafficLightPosition: { x: 18, y: 28 },
+      // Centred in the renderer's 36px top strip, level with its tabs.
+      trafficLightPosition: { x: 14, y: 13 },
     };
   }
 
@@ -389,7 +390,11 @@ function installAppMenu(): void {
               { type: "separator" as const },
             ]
           : []),
-        ...(process.platform === "darwin" ? [{ role: "close" as const }] : [{ role: "quit" as const }]),
+        // On the Mac, ⌘W closes the room strip's active tab (a docked task, or a task opened from the strip; never the
+        // task itself) and only then the window, which the renderer asks for when there is no tab to close.
+        ...(process.platform === "darwin"
+          ? [{ label: "Close Tab", accelerator: "Command+W", click: () => sendMenuAction({ kind: "closeTab" }) }]
+          : [{ role: "quit" as const }]),
       ],
     },
     {

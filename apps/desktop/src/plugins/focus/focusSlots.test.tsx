@@ -11,6 +11,7 @@ import type {
 } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
+import { FocusToggle } from "@/features/workStrip/FocusToggle.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -627,7 +628,7 @@ describe("Focus Desktop plugin UI slots", () => {
     expect(screen.getByTestId("chat-shell-ok")).toBeInTheDocument();
   });
 
-  it("hides Focus right rail in ChatRoomView behind a persisted opt-in toggle and applies scroll bounds", async () => {
+  it("hides Focus right rail in ChatRoomView behind the header's persisted opt-in toggle and applies scroll bounds", async () => {
     const getFocusState = vi.fn().mockResolvedValue(populatedRoomState(1));
     const store = createConnectedStore({ getFocusState });
 
@@ -635,6 +636,8 @@ describe("Focus Desktop plugin UI slots", () => {
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
+            {/* The Focus chip lives in the room header, beside the chat it opens the rail for. */}
+            <FocusToggle roomId={1} />
             <div className="flex h-[600px]">
               <ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />
             </div>

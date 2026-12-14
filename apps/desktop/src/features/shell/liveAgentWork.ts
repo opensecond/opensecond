@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { AnchorThread, Execution, Issue, RoomRow, RunnerSession, TaskLiveEvent } from "@/api/types.ts";
+import type { DesktopRoute } from "@/app/routes.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { threadState } from "@/features/tasks/threadState.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
@@ -293,7 +294,7 @@ export function livePillLabel(items: readonly LiveAgentWorkItem[], maxStep = 28)
   return `${items.length} working`;
 }
 
-function useLiveWorkInput(): LiveWorkInput {
+export function useLiveWorkInput(): LiveWorkInput {
   const issues = useWorkspace((s) => s.state?.issues ?? EMPTY_ISSUES);
   const sessions = useWorkspace((s) => s.state?.sessions ?? EMPTY_SESSIONS);
   const mySessions = useWorkspace((s) => s.state?.mySessions ?? EMPTY_SESSIONS);
@@ -324,22 +325,24 @@ export function useRoomAgentThreads(roomId: number): RoomAgentThread[] {
  * The room the open page belongs to in the sidebar: an assistant's task thread (or a run on a device) lives in its room;
  * the person's own tasks live in Tasks (null).
  */
+export function navRoomOf(route: DesktopRoute, input: LiveWorkInput): number | null {
+  if (route.kind === "task") {
+    const issue = input.issues.find((i) => i.id === route.taskId);
+    if (!issue || issue.owner === "owner") return null;
+    return input.executions?.find((e) => e.task === issue.id)?.room ?? agentTaskRoomId(issue, input.rooms, input.taskThreads);
+  }
+  if (route.kind === "session") {
+    const listed = input.executions?.find((e) => e.session === route.sessionId)?.room;
+    if (listed != null) return listed;
+    const session = input.sessions.find((s) => s.id === route.sessionId);
+    const room = session?.threadRoom ?? session?.room;
+    return room ? hostRoomId(room, new Map(input.rooms.map((r) => [r.id, r]))) : null;
+  }
+  return null;
+}
+
 export function useNavRoom(): number | null {
   const route = useWorkspace((s) => s.route);
   const input = useLiveWorkInput();
-  return useMemo(() => {
-    if (route.kind === "task") {
-      const issue = input.issues.find((i) => i.id === route.taskId);
-      if (!issue || issue.owner === "owner") return null;
-      return input.executions?.find((e) => e.task === issue.id)?.room ?? agentTaskRoomId(issue, input.rooms, input.taskThreads);
-    }
-    if (route.kind === "session") {
-      const listed = input.executions?.find((e) => e.session === route.sessionId)?.room;
-      if (listed != null) return listed;
-      const session = input.sessions.find((s) => s.id === route.sessionId);
-      const room = session?.threadRoom ?? session?.room;
-      return room ? hostRoomId(room, new Map(input.rooms.map((r) => [r.id, r]))) : null;
-    }
-    return null;
-  }, [input, route]);
+  return useMemo(() => navRoomOf(route, input), [input, route]);
 }

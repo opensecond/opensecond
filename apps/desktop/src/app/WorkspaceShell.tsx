@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { cn } from "@/design-system/index.ts";
+import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
 import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwarding.ts";
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
+import { AgentSpaceSidebar } from "@/features/shell/AgentSpaceSidebar.tsx";
+import { SpacesRail } from "@/features/shell/SpacesRail.tsx";
+import { SPACES_RAIL_PX, TOP_STRIP_PX, useSpaces } from "@/features/shell/spaces.ts";
 import { SpotlightDialog } from "@/features/shell/SpotlightDialog.tsx";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
-import { WorkspaceRail } from "@/features/shell/WorkspaceRail.tsx";
 import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
+import { WorkStrip } from "@/features/workStrip/WorkStrip.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -20,10 +23,17 @@ import type { DesktopRoute } from "./routes.ts";
 import { routeKey, routeTitle } from "./routes.ts";
 import { SettingsOverlay } from "./SettingsOverlay.tsx";
 
-/** Shell geometry: the 244px sidebar, its 52px icon rail, and the resize bounds of the open sidebar. */
-export const SHELL_SIDEBAR_PX = 244;
+// Only Personal on its own folds to an icon rail: it loads on first use, so the entry bundle stays in budget.
+const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").then((m) => ({ default: m.WorkspaceRail })));
+
+/**
+ * Shell geometry. Beside the 46px Spaces rail the sidebar is 204px and folds away; with Personal alone there is no rail,
+ * and the sidebar is 228px and folds to its own 52px icon rail.
+ */
+export const SHELL_SIDEBAR_PX = 204;
+export const SHELL_SIDEBAR_ALONE_PX = 228;
 export const SHELL_RAIL_PX = 52;
-const SIDEBAR_BOUNDS = { minPx: 200, maxPx: 420, defaultPx: SHELL_SIDEBAR_PX, minOtherPx: 420 } as const;
+const SIDEBAR_BOUNDS = { minPx: 200, maxPx: 420, minOtherPx: 420 } as const;
 
 export interface WorkspaceShellProps {
   isMac: boolean;
@@ -50,9 +60,10 @@ function pageUnderSettings(history: readonly DesktopRoute[], activeRoom: number)
 }
 
 /**
- * The desktop workspace: the sidebar (244px, or its 52px icon rail) sits on the quiet window surface, and every page
- * lives in one opaque inset card: an even 8px frame on top, right and bottom, four 10px corners, a hairline border all
- * round and a 46px header. Settings opens as a full-window overlay above it all.
+ * The desktop workspace. A 36px strip runs along the top of the window: the macOS window buttons, then the room's work
+ * tabs. Below it, on the quiet window surface, sit the Spaces rail (once there is an external agent) and the sidebar of
+ * the Space you are in; every page lives in one opaque inset card with an 8px frame on the right and bottom, 10px corners,
+ * a hairline border and a 46px header. Settings opens as a full-window overlay above it all.
  */
 export function WorkspaceShell({
   isMac,
@@ -80,6 +91,10 @@ export function WorkspaceShell({
 
   const settingsOpen = route.kind === "settings";
   const panelRoute = settingsOpen ? pageUnderSettings(history, activeRoom) : route;
+  const { spaces, spaceOf } = useSpaces();
+  const space = spaceOf(panelRoute);
+  const hasRail = spaces.length > 0;
+  const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
 
   const handleBackToMain = () => {
     const st = store.getState().state;
@@ -102,20 +117,43 @@ export function WorkspaceShell({
       data-testid="workspace-shell"
       data-connection-mode={connectionMode}
       data-sidebar={sidebarOpen ? "open" : "rail"}
-      className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-desktop-sidebar)]"
+      data-space={space?.agent.id ?? "personal"}
+      className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-desktop-sidebar)]"
     >
+      {hasRail && <SpacesRail spaces={spaces} spaceOf={spaceOf} active={space} hidden={settingsOpen} />}
       <SidebarFrame
         hidden={settingsOpen}
         open={sidebarOpen}
         widthPx={sidebarWidth}
+        defaultPx={hasRail ? SHELL_SIDEBAR_PX : SHELL_SIDEBAR_ALONE_PX}
+        foldedPx={hasRail ? 0 : SHELL_RAIL_PX}
+        besidePx={hasRail ? SPACES_RAIL_PX : 0}
         onWidthChange={(w) => store.getState().setSidebarWidth(w)}
       >
-        {sidebarOpen ? <WorkspaceSidebar isMac={isMac} /> : <WorkspaceRail isMac={isMac} />}
+        {sidebarOpen ? (
+          space ? (
+            <AgentSpaceSidebar key={space.agent.id} isMac={isMac} space={space} />
+          ) : (
+            <WorkspaceSidebar isMac={isMac} />
+          )
+        ) : hasRail ? null : (
+          <Suspense fallback={null}>
+            <WorkspaceRail isMac={isMac} />
+          </Suspense>
+        )}
       </SidebarFrame>
 
-      {/* An even 8px frame on top, right and bottom; the top strip stays a window drag region. */}
-      <div className={cn("flex min-w-0 flex-1 flex-col pr-2 pb-2", settingsOpen && "invisible")}>
-        <div className="eh-drag-region h-[8px] shrink-0" aria-hidden="true" />
+      {/* The strip's empty ground stays a window drag region; on Windows its end stays clear of the window controls. */}
+      {/* A flush-left active tab squares the card's top-left corner beneath it (see StripTabs). */}
+      <div
+        className={cn(
+          "flex min-w-0 flex-1 flex-col pr-2 pb-2 [&:has([data-flush-left])>main]:rounded-tl-none",
+          settingsOpen && "invisible",
+        )}
+      >
+        <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}>
+          {!settingsOpen && <WorkStrip isMac={isMac} />}
+        </div>
         <main
           data-testid="workspace-panel"
           inert={settingsOpen || undefined}
@@ -137,6 +175,21 @@ export function WorkspaceShell({
         </main>
       </div>
 
+      {!sidebarOpen && !settingsOpen && (
+        <div className="eh-no-drag absolute z-20" style={{ left: isMac ? 80 : 9, top: 6 }}>
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label="Open sidebar"
+            data-testid="strip-open-sidebar"
+            tooltip="Open sidebar"
+            shortcut={isMac ? "⌘B" : "Ctrl+B"}
+            onClick={() => store.getState().setSidebarOpen(true)}
+            icon={<Icon name="panel-left" className="h-4 w-4" />}
+          />
+        </div>
+      )}
+
       {settingsOpen && (
         <SettingsOverlay isMac={isMac} onClose={() => store.getState().closeSettings()}>
           <RouteErrorBoundary key={routeKey(route)} routeLabel={routeTitle(route, state)} onBackToMain={handleBackToMain}>
@@ -156,16 +209,22 @@ interface SidebarFrameProps {
   /** Hidden (kept mounted) while the Settings overlay covers the window. */
   hidden: boolean;
   open: boolean;
-  widthPx: number;
-  onWidthChange: (widthPx: number) => void;
+  /** The width you dragged it to; null until then. */
+  widthPx: number | null;
+  defaultPx: number;
+  /** What stays when folded: its icon rail, or nothing beside the Spaces rail. */
+  foldedPx: number;
+  /** The Spaces rail's width, beside it. */
+  besidePx: number;
+  onWidthChange: (widthPx: number | null) => void;
   children: ReactNode;
 }
 
 /**
- * The sidebar's box: its width eases between the open sidebar and the 52px rail over 200ms. The open sidebar keeps a
+ * The sidebar's box: its width eases between open and folded over 200ms. The open sidebar keeps a
  * resize handle on its edge, a 12px hit area that shows a hairline only while hovered or dragged.
  */
-function SidebarFrame({ hidden, open, widthPx, onWidthChange, children }: SidebarFrameProps) {
+function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, onWidthChange, children }: SidebarFrameProps) {
   const frameRef = useRef<HTMLElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [windowWidth, setWindowWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
@@ -176,9 +235,9 @@ function SidebarFrame({ hidden, open, widthPx, onWidthChange, children }: Sideba
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const clamp = (raw: number) => clampFixedPaneWidth(raw, windowWidth, SIDEBAR_BOUNDS);
-  const openWidth = clamp(widthPx);
-  const width = open ? openWidth : SHELL_RAIL_PX;
+  const clamp = (raw: number) => clampFixedPaneWidth(raw, windowWidth - besidePx, { ...SIDEBAR_BOUNDS, defaultPx });
+  const openWidth = clamp(widthPx ?? defaultPx);
+  const width = open ? openWidth : foldedPx;
 
   const fromPointer = (clientX: number) => clamp(clientX - (frameRef.current?.getBoundingClientRect().left ?? 0));
 
@@ -212,7 +271,7 @@ function SidebarFrame({ hidden, open, widthPx, onWidthChange, children }: Sideba
     <aside
       ref={frameRef}
       data-testid="workspace-sidebar-frame"
-      data-state={open ? "open" : "rail"}
+      data-state={open ? "open" : foldedPx > 0 ? "rail" : "folded"}
       inert={hidden || undefined}
       style={{ width: `${width}px` }}
       className={cn(
@@ -222,7 +281,7 @@ function SidebarFrame({ hidden, open, widthPx, onWidthChange, children }: Sideba
       )}
     >
       <div className="h-full overflow-hidden" style={{ width: `${width}px` }}>
-        <div className="h-full" style={{ width: `${open ? openWidth : SHELL_RAIL_PX}px` }}>
+        <div className="h-full" style={{ width: `${width}px` }}>
           {children}
         </div>
       </div>
@@ -239,7 +298,7 @@ function SidebarFrame({ hidden, open, widthPx, onWidthChange, children }: Sideba
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          onDoubleClick={() => onWidthChange(SHELL_SIDEBAR_PX)}
+          onDoubleClick={() => onWidthChange(null)}
           onKeyDown={onKeyDown}
           className="eh-no-drag group absolute top-0 -right-[6px] z-20 flex h-full w-[12px] cursor-col-resize justify-center focus-visible:outline-none"
         >
