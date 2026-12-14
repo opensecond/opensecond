@@ -12,9 +12,9 @@ use futures_util::Stream;
 use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::live::{
-    DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, Live, LiveDelta, LiveEvent, LiveThink,
-    MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery, RoomStreamEvent,
-    SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT,
+    DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, Live, LiveDelta, LiveEvent, LiveSnapshot,
+    LiveThink, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery,
+    RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT,
 };
 use opensecond_api::room_context::{ROOM_CONTEXT_EVENT, RoomContextEvent};
 use opensecond_api::room_notifications::{ROOM_NOTIFICATIONS_EVENT, RoomNotificationsEvent};
@@ -182,7 +182,12 @@ pub(super) fn events_sequenced(
     include_v3: bool,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = mpsc::channel::<Event>(128);
-    tokio::spawn(relay_sequenced(hub, room, stopping, tx, include_v3));
+    // Subscribe before the response goes out, never inside the spawned relay: an event published
+    // between the reply and the relay's first poll would otherwise be lost to this stream.
+    let subscribed = hub.subscribe_v2(room);
+    tokio::spawn(relay_sequenced(
+        hub, room, stopping, tx, include_v3, subscribed,
+    ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
     })
@@ -194,8 +199,8 @@ async fn relay_sequenced(
     stopping: CancellationToken,
     tx: mpsc::Sender<Event>,
     include_v3: bool,
+    (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<RoomStreamEvent>),
 ) {
-    let (initial, mut bcast) = hub.subscribe_v2(room);
     if tx
         .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(initial))))
         .await
@@ -499,4 +504,30 @@ fn data(event: &LiveEvent) -> Event {
     // escapes every newline, which an SSE data line may not hold.
     let json = serde_json::to_string(event).unwrap_or_else(|_| "null".to_owned());
     Event::default().data(json)
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::StreamExt;
+
+    use super::*;
+
+    /// A change published right after the stream is opened, before its relay task first runs,
+    /// still reaches the stream: the subscription is taken when the stream is made.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_event_right_after_opening_is_never_lost() {
+        let hub = LiveHub::default();
+        let room = RoomId::new(1);
+        let mut stream = Box::pin(events_sequenced(
+            hub.clone(),
+            room,
+            CancellationToken::new(),
+            true,
+        ));
+        hub.push_queue(room, Vec::new());
+        for what in ["the snapshot", "the queue event"] {
+            let event = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+            assert!(event.expect(what).is_some(), "{what}");
+        }
+    }
 }
