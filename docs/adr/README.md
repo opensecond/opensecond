@@ -41,10 +41,11 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0035](0035-task-plans.md) | Task plans: a task's steps, ticked by its agent as it goes, a row per step | Proposed; superseded in part by 0044 |
 | [0036](0036-restarts-keep-turns.md) | Restarts keep the person's turns: drain on shutdown, mark and replay | Proposed |
 | [0037](0037-workers-on-the-acp-agent.md) | Workers on the ACP agent: the same worker, the same steps, the same gate | Proposed |
-| [0038](0038-conversation-tree-and-hut-execution.md) | One conversation tree: rooms, task threads, a glass-box trace, and any hut's turns | Accepted |
+| [0038](0038-conversation-tree-and-hut-execution.md) | One conversation tree: rooms, task threads, a glass-box trace, and any hut's turns | Accepted; superseded in part by 0045 |
 | [0039](0039-static-release-feeds.md) | Static release feeds on opensecond.ai | Accepted |
 | [0040](0040-electron-desktop-and-design-system.md) | Electron desktop and foundational Design System | Accepted |
 | [0041](0041-three-plane-infrastructure-ux.md) | Three-plane desktop infrastructure UX: Machines, Activity, Connections, and System Health | Accepted |
 | [0042](0042-microkernel-plugin-architecture.md) | Microkernel and built-in plugin architecture (with Focus as inaugural plugin) | Proposed |
 | [0043](0043-jisr-connector-bridge.md) | Jisr external connector bridge (`opensecond-plugin-jisr`) | Proposed |
 | [0044](0044-unified-session-execution.md) | One session primitive: a device, a workspace and a policy, and one list of the work going on | Proposed |
+| [0045](0045-spaces-scopes-agents-and-turns.md) | Spaces, Scopes, Agents and turns: one ontology, `bunyan-scope` and `bayt-agent-turn`, a static prompt prefix, and Slack-style Channels | Proposed |
