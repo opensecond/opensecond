@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { ProviderInstance, TargetBadge, UnavailableModel } from "@/api/types.ts";
-import { Button, Popover, Tooltip, cn, useToast, Icon } from "@/design-system/index.ts";
+import { Popover, Tooltip, cn, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ProviderBadge } from "@/features/providers/ProviderBadge.tsx";
 import { loadPicker, usePicker } from "@/features/providers/pickerStore.ts";
@@ -24,10 +24,6 @@ export function hasDisplayableUsage(instance: Pick<ProviderInstance, "driver" | 
 
 export function isOfflineHut(target: TargetBadge | null | undefined): boolean {
   return Boolean(target?.machine && !target.online);
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : "Request failed";
 }
 
 function clampPct(v: number | null | undefined): number {
@@ -73,7 +69,6 @@ export interface RuntimeCapsuleProps {
 /** Room runtime selector (`Target · Model · micro-bars ⌄`, `Cmd/Ctrl+.`) rendered inline inside the composer or as a header capsule. */
 export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide = "bottom", ownPopover = false }: RuntimeCapsuleProps) {
   const store = useWorkspaceStoreApi();
-  const { pushToast } = useToast();
   const state = useWorkspace((s) => s.state);
   const runtime = useWorkspace((s) => s.runtime);
   const sharedOpen = useWorkspace((s) => s.runtimePopoverOpen);
@@ -217,57 +212,6 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
                 }}
               />
             </Suspense>
-          )}
-
-          {targetPage && (
-            <div className="flex flex-wrap items-center gap-1 border-t border-[var(--eh-border-subtle)] px-1 pt-2.5" aria-label="Runs on">
-              <span className="mr-1 text-micro font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">Runs on</span>
-              {[{ machine: "", label: "Server (auto)", online: true }, ...(targetPage.huts ?? [])].map((hut) => {
-                const pinned = hut.machine
-                  ? typeof targetPage.target === "object" && targetPage.target.machine === hut.machine
-                  : targetPage.target === "auto";
-                return (
-                  <button
-                    key={hut.machine}
-                    type="button"
-                    aria-pressed={pinned}
-                    disabled={!hut.online && !pinned}
-                    title={hut.online ? undefined : "Offline"}
-                    onClick={() => {
-                      store
-                        .getState()
-                        .setRoomTarget(roomId, { target: hut.machine ? { machine: hut.machine, cwd: "." } : "auto" })
-                        .catch(() => undefined);
-                    }}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-[var(--eh-radius-row)] px-2.5 py-1 text-caption disabled:opacity-50",
-                      pinned
-                        ? "bg-[var(--eh-selected-bg)] font-medium text-[var(--eh-text)]"
-                        : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)]",
-                    )}
-                  >
-                    <Icon name={hut.machine ? "laptop" : "cpu"} className="h-3.5 w-3.5" />
-                    {hut.label}
-                    {!hut.online && <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />}
-                  </button>
-                );
-              })}
-              {offlineHut && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    store
-                      .getState()
-                      .setRoomTarget(roomId, { serverOnce: true })
-                      .catch((err: unknown) => pushToast({ title: "Fallback request failed", description: errMsg(err), tone: "danger" }));
-                  }}
-                  className="ml-auto h-6 px-2 text-micro"
-                >
-                  Answer from server this time
-                </Button>
-              )}
-            </div>
           )}
         </div>
       </Popover>

@@ -1,30 +1,38 @@
 /*
  * The composer's model picker. Loaded only with its lazy chunk, so none of it reaches the entry
- * stylesheet. Every colour is a theme token, so both paper themes follow.
+ * stylesheet. Every colour is a theme token, so every theme follows.
  */
 
 .mp {
   display: flex;
   flex-direction: column;
-  width: 620px;
+  width: 404px;
   max-width: 100%;
   color: var(--eh-text);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
 }
 
-.mp-cols {
-  display: flex;
-  height: 296px;
+.mp[data-opts] {
+  width: 568px;
 }
 
+.mp-cols {
+  display: flex;
+  height: 332px;
+}
+
+/* The rail: provider marks, a focal bar beside the open one, never a sideways scrollbar. */
 .mp-rail {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 0 8px 0 4px;
+  flex-shrink: 0;
+  gap: 2px;
+  width: 48px;
+  padding: 8px 0;
   border-right: 1px solid var(--eh-border-subtle);
-  overflow-y: auto;
+  overflow: hidden auto;
+  scrollbar-width: none;
 }
 
 .mp-tab {
@@ -33,60 +41,176 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--eh-radius-md);
+  height: 36px;
   color: var(--eh-text-muted);
-  font-size: 17px;
-}
-
-.mp-tab:hover {
-  background: var(--eh-hover);
-}
-
-.mp-tab[aria-selected="true"] {
-  background: var(--eh-selected-bg);
-  color: var(--eh-accent);
 }
 
 .mp-tab[aria-selected="true"]::before {
   content: "";
   position: absolute;
-  left: -4px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
+  right: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
   border-radius: 2px;
-  background: var(--eh-accent);
+  background: var(--eh-focal);
 }
 
-.mp-tab[data-off] > * {
-  opacity: 0.4;
+.mp-tab:hover,
+.mp-tab[aria-selected="true"] {
+  color: var(--eh-text);
+}
+
+.mp-tab[data-off] .mp-glyph {
+  opacity: 0.35;
   filter: grayscale(1);
+}
+
+.mp-tab[data-off] .mp-acct {
+  opacity: 0.6;
+}
+
+.mp-fav {
+  font-size: 18px;
+}
+
+.mp-mark {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.mp-mark[data-size="rail"] {
+  width: 24px;
+  height: 24px;
+}
+
+.mp-glyph {
+  width: 100%;
+  height: 100%;
+}
+
+.mp-acct {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  min-width: 12px;
+  height: 10px;
+  padding: 0 2px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1.5px var(--eh-popover-bg);
+  font-size: 6.5px;
+  line-height: 1;
+}
+
+.mp-mark[data-size="rail"] .mp-acct {
+  right: -7px;
+  bottom: -4px;
+  min-width: 17px;
+  height: 13px;
+  border-radius: 7px;
+  font-size: 8px;
 }
 
 .mp-mid {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 6px;
+}
+
+/* Search: a bare line, underlined in the focal colour while typing. */
+.mp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-bottom: 4px;
+  padding: 0 4px 0 6px;
+  border-bottom: 1px solid var(--eh-border-subtle);
+  color: var(--eh-text-faint);
+}
+
+.mp-search:focus-within {
+  border-bottom-color: var(--eh-focal);
+}
+
+.mp-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: var(--eh-text);
+  font-size: var(--text-body);
+  outline: none;
+}
+
+.mp-icon,
+.mp-move,
+.mp-ft {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--eh-radius-row);
+  color: var(--eh-text-muted);
+}
+
+.mp-icon {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: var(--text-micro);
+}
+
+.mp-icon[aria-pressed="true"] {
+  background: var(--eh-selected-bg);
+  color: var(--eh-text);
+}
+
+.mp-move {
+  width: 22px;
+  height: 24px;
+  font-size: var(--text-micro);
+}
+
+.mp-icon:hover,
+.mp-move:hover:not(:disabled),
+.mp-ft:hover,
+.mp-ft[aria-expanded="true"] {
+  background: var(--eh-hover);
+  color: var(--eh-text);
+}
+
+.mp-move:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .mp-bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  padding: 0 6px 4px;
 }
 
-.mp-bar > :first-child {
-  flex: 1;
-  min-width: 0;
+.mp-bar,
+.mp-link,
+.mp-note,
+.mp-empty {
+  color: var(--eh-text-faint);
+  font-size: var(--text-micro);
 }
 
-.mp-foot .mp-bar > :first-child {
-  flex: 0 1 auto;
+.mp-link:hover {
+  color: var(--eh-text);
+}
+
+.mp-more {
+  padding: 6px 8px;
+  font-size: var(--text-caption);
+  text-align: left;
 }
 
 .mp-handle {
@@ -97,89 +221,71 @@
   cursor: grab;
 }
 
-.mp-btn,
-.mp-move {
+.mp-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden auto;
+}
+
+.mp-row {
+  display: flex;
   flex-shrink: 0;
+  align-items: center;
+  padding-right: 4px;
   border-radius: var(--eh-radius-row);
-  color: var(--eh-text-muted);
-  font-size: var(--text-micro);
 }
 
-.mp-btn {
-  padding: 3px 8px;
-  border: 1px solid var(--eh-border-subtle);
-}
-
-.mp-btn[aria-pressed="true"] {
-  border-color: var(--eh-selected-border);
-  background: var(--eh-selected-bg);
-  color: var(--eh-text);
-}
-
-.mp-move {
-  width: 22px;
-  height: 24px;
-}
-
-.mp-btn:hover:not(:disabled),
-.mp-move:hover:not(:disabled) {
+.mp-row[data-hi],
+.mp-row:focus-within {
   background: var(--eh-hover);
-  color: var(--eh-text);
 }
 
-.mp-move:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+.mp-row[data-sel] {
+  background: var(--eh-selected-bg);
 }
 
 .mp-row[data-hidden] {
   opacity: 0.6;
 }
 
-.mp-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.mp-row {
-  display: flex;
-  align-items: center;
-  border-radius: var(--eh-radius-row);
-}
-
-.mp-row[data-hi] {
-  background: var(--eh-hover);
-}
-
 .mp-pick {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   min-width: 0;
-  padding: 6px 4px 6px 8px;
+  height: 30px;
+  padding: 0 4px 0 8px;
+  color: var(--eh-text-secondary);
   text-align: left;
+  outline: none;
 }
 
-.mp-pick[aria-selected="true"] {
-  font-weight: 500;
+.mp-row:is([data-sel], [data-hi]) .mp-pick {
+  color: var(--eh-text);
 }
 
 .mp-pick:disabled {
   opacity: 0.5;
 }
 
-.mp-pick svg {
+.mp-check {
   flex-shrink: 0;
-  color: var(--eh-accent);
+  color: var(--eh-text-muted);
 }
 
 .mp-kbd {
   margin-left: auto;
-  padding-left: 6px;
-  color: var(--eh-text-faint);
+  padding: 1px 5px;
+  border: 1px solid var(--eh-border-subtle);
+  border-radius: 5px;
+  background: var(--eh-control-fill);
+  color: var(--eh-text-muted);
   font-family: var(--eh-font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 15px;
   white-space: nowrap;
 }
 
@@ -188,125 +294,135 @@
   padding: 0 6px;
   border-radius: var(--eh-radius-pill);
   background: var(--eh-control-fill);
-  color: var(--eh-accent);
+  color: var(--eh-text-muted);
   font-size: var(--text-micro);
 }
 
+/* The star shows on the row in hand (hovered, focused, picked) and nowhere else. */
 .mp-star {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   color: var(--eh-text-faint);
-  font-size: 14px;
+  font-size: 13px;
+  opacity: 0;
+}
+
+.mp-row:is([data-hi], [data-sel], :focus-within) .mp-star {
+  opacity: 1;
 }
 
 .mp-star:hover,
 .mp-star[aria-pressed="true"] {
-  color: var(--eh-accent);
+  color: var(--eh-text);
 }
 
+/* Options: a narrow checklist; the column is not drawn at all when the model has none. */
 .mp-opts {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 172px;
-  padding: 0 2px 0 10px;
+  flex-shrink: 0;
+  width: 164px;
+  padding: 0 6px;
   border-left: 1px solid var(--eh-border-subtle);
   overflow-y: auto;
 }
 
 .mp-head {
-  margin: 6px 0 4px 8px;
-  color: var(--eh-text-faint);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.mp-choice {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 8px;
-  border-radius: var(--eh-radius-row);
+  gap: 8px;
+  height: 40px;
+  margin: 0 4px 4px;
+  border-bottom: 1px solid var(--eh-border-subtle);
   color: var(--eh-text-muted);
-  text-align: left;
 }
 
-.mp-choice:hover,
-.mp-mode:not(:disabled):hover {
+.mp-head > :last-child {
+  color: var(--eh-text-faint);
+  font-size: var(--text-micro);
+}
+
+.mp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--eh-radius-row);
+  color: var(--eh-text-secondary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mp-item > svg:last-child {
+  margin-left: auto;
+}
+
+.mp-item:hover:not(:disabled) {
   background: var(--eh-hover);
   color: var(--eh-text);
 }
 
-.mp-choice[aria-checked="true"],
-.mp-mode[aria-checked="true"] {
-  background: var(--eh-selected-bg);
+.mp-item:is([aria-checked="true"], [aria-pressed="true"]) {
   color: var(--eh-text);
   font-weight: 500;
 }
 
-.mp-choice svg {
-  color: var(--eh-accent);
-}
-
-.mp-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px 4px 0;
-  border-top: 1px solid var(--eh-border-subtle);
-}
-
-.mp-modes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.mp-bar > :last-child:not(:first-child) {
-  margin-left: auto;
-}
-
-.mp-mode {
-  padding: 3px 10px;
-  border: 1px solid var(--eh-border-subtle);
-  border-radius: var(--eh-radius-pill);
-  color: var(--eh-text-muted);
-}
-
-.mp-mode[aria-checked="true"] {
-  border-color: var(--eh-selected-border);
-}
-
-.mp-mode:disabled {
+.mp-item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.mp-note,
-.mp-empty {
+/* The footer: one slim strip of menus. */
+.mp-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-top: 1px solid var(--eh-border-subtle);
+}
+
+.mp-fm {
+  position: relative;
+  min-width: 0;
+}
+
+.mp-ft {
+  gap: 6px;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.mp-caret {
   color: var(--eh-text-faint);
-  font-size: var(--text-micro);
+}
+
+.mp-afresh {
+  margin-left: auto;
+}
+
+.mp-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 1;
+  width: 228px;
+  padding: 4px;
+  border: 1px solid var(--eh-border-subtle);
+  border-radius: var(--eh-radius-md);
+  background: var(--eh-popover-bg);
+  box-shadow: var(--eh-shadow-md);
 }
 
 .mp-note {
-  flex-basis: 100%;
-  padding-top: 2px;
+  margin-top: 4px;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--eh-border-subtle);
+  white-space: normal;
 }
 
 .mp-empty {
   padding: 8px;
-}
-
-.mp-label {
-  margin-right: 4px;
-  color: var(--eh-text-faint);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }

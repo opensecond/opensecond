@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { PickerChange, PickerPage, ProviderPreferences } from "@/api/types.ts";
+import type { PickerChange, PickerInstance, PickerPage, ProviderPreferences } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RuntimeCapsule } from "@/features/chat/RuntimeCapsule.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -9,6 +9,7 @@ import { previewPickerPage } from "@/state/previewProviders.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { changePicker, loadPicker, resetPickerStore, usePicker } from "./pickerStore.ts";
 import { modelChoices, pickedOf, reasoningOf } from "./providerModel.ts";
+import { accountColors, markOf } from "./ProviderMark.tsx";
 
 afterEach(() => {
   cleanup();
@@ -91,12 +92,13 @@ describe("model picker", () => {
     ]);
     expect(tabs[1]).toHaveAttribute("aria-selected", "true");
     expect(tabs[5]).toHaveAttribute("data-off");
-    // The coloured badge picks black or white text by contrast; the server's own has none.
-    expect(within(tabs[1]!).getByTestId("provider-badge").style.backgroundColor).not.toBe("");
-    expect(within(tabs[4]!).getByTestId("provider-badge").style.backgroundColor).toBe("");
+    // Every account's badge has a colour of its own, the server's (with no accent) a free palette hue, so none look alike.
+    const fills = tabs.slice(1).map((t) => within(t).getByTestId("provider-badge").style.backgroundColor);
+    expect(fills.every(Boolean)).toBe(true);
+    expect(new Set(fills).size).toBe(fills.length);
 
     const options = within(picker).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Claude Opus 5.5Ctrl+1", "Claude Sonnet 5.5Ctrl+2", "Claude Haiku 5.5Ctrl+3"]);
+    expect(options.map((o) => o.textContent)).toEqual(["PCClaude Opus 5.5Ctrl+1", "PCClaude Sonnet 5.5Ctrl+2", "PCClaude Haiku 5.5Ctrl+3"]);
     expect(options[1]).toHaveAttribute("aria-selected", "true");
 
     const effort = within(screen.getByTestId("model-options")).getByRole("radiogroup", { name: "Effort" });
@@ -107,6 +109,12 @@ describe("model picker", () => {
     ).toEqual(["Low", "Medium", "High", "Extra high", "Max"]);
     expect(within(effort).getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
 
+    // Access is one footer control; its menu holds the modes and the approvals note.
+    expect(screen.queryByRole("radiogroup", { name: "Access mode" })).toBeNull();
+    const access = screen.getByTestId("picker-access-trigger");
+    expect(access).toHaveAccessibleName("Access: Auto");
+    fireEvent.click(access);
+    expect(access).toHaveAttribute("aria-expanded", "true");
     const modes = screen.getByRole("radiogroup", { name: "Access mode" });
     expect(within(modes).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
     const full = within(modes).getByRole("radio", { name: "Full access" });
@@ -131,12 +139,14 @@ describe("model picker", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Max" }));
     await waitFor(() => expect(lastSelection(client)?.options).toEqual([{ id: "effort", value: "max" }]));
 
+    fireEvent.click(screen.getByTestId("picker-access-trigger"));
     fireEvent.click(screen.getByRole("radio", { name: "Ask first" }));
     await waitFor(() => expect(lastSelection(client)?.mode).toBe("supervised"));
+    expect(screen.queryByRole("radiogroup", { name: "Access mode" })).toBeNull();
     expect(client.putPicker).toHaveBeenCalledTimes(3);
   });
 
-  it("shows an ACP agent's thinking levels and nothing for a model without options", async () => {
+  it("previews a hovered model's thinking levels and folds the options column away for a model without options", async () => {
     const client = pickerClient();
     renderCapsule(client);
     fireEvent.click(await screen.findByRole("tab", { name: "Gemini (agy) · Home (PC)" }));
@@ -149,9 +159,17 @@ describe("model picker", () => {
     ).toEqual(["Low", "Medium", "High"]);
     expect(within(levels).getByRole("radio", { name: "Medium" })).toHaveAttribute("aria-checked", "true");
 
+    // A hovered model with none leaves the picked model's options in view.
     fireEvent.mouseEnter(screen.getByRole("option", { name: /Gemini 4 Carbon/ }).parentElement!);
-    expect(screen.getByTestId("model-options")).toHaveTextContent("Gemini 4 Carbon takes no options.");
+    expect(within(screen.getByTestId("model-options")).getByRole("radiogroup", { name: "Effort" })).toHaveTextContent("Sonnet 5.5");
 
+    // Picked, a model with no options has no options column at all.
+    fireEvent.click(screen.getByRole("option", { name: /Gemini 4 Carbon/ }));
+    await waitFor(() => expect(screen.queryByTestId("model-options")).toBeNull());
+    expect(screen.getByTestId("model-picker")).not.toHaveAttribute("data-opts");
+    expect(screen.queryByText(/takes no options/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("picker-access-trigger"));
     fireEvent.click(screen.getByRole("radio", { name: "Auto-accept edits" }));
     await waitFor(() => expect(lastSelection(client)?.mode).toBe("auto-edits"));
   });
@@ -172,7 +190,7 @@ describe("model picker", () => {
     const client = pickerClient();
     renderCapsule(client);
     fireEvent.change(await screen.findByRole("textbox", { name: "Search models" }), { target: { value: "hai" } });
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Haiku 5.5Ctrl+1"]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["PCClaude Haiku 5.5Ctrl+1"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Star Claude Haiku 5.5" }));
     await waitFor(() =>
@@ -223,7 +241,7 @@ describe("model picker", () => {
       within(picker)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Claude Opus 5.5", "Claude Haiku 5.5", "Claude Sonnet 5.5"]);
+    ).toEqual(["PCClaude Opus 5.5", "PCClaude Haiku 5.5", "PCClaude Sonnet 5.5"]);
 
     fireEvent.click(within(picker).getByRole("button", { name: "Hide Claude Opus 5.5" }));
     await waitFor(() =>
@@ -231,7 +249,7 @@ describe("model picker", () => {
         within(picker)
           .getAllByRole("option")
           .map((o) => o.textContent),
-      ).toEqual(["Claude Haiku 5.5", "Claude Sonnet 5.5"]),
+      ).toEqual(["PCClaude Haiku 5.5", "PCClaude Sonnet 5.5"]),
     );
     fireEvent.click(screen.getByTestId("picker-show-hidden"));
     expect(within(picker).getByRole("option", { name: /Claude Opus 5.5/ })).toHaveTextContent("Hidden");
@@ -343,5 +361,97 @@ describe("picker store", () => {
     expect(modelChoices(page, "MacBook")).toHaveLength(3);
     expect(reasoningOf(page.instances[2]!.models[0])?.label).toBe("Thinking level");
     expect(reasoningOf(page.instances[2]!.models[1])).toBeUndefined();
+  });
+});
+
+describe("picker footer and fold", () => {
+  const huts = [
+    { machine: "pc", label: "Home (PC)", online: true },
+    { machine: "mac", label: "MacBook", online: false },
+  ];
+
+  it("keeps access, where the room runs and Start afresh in one strip, each menu opening above it", async () => {
+    const store = renderCapsule(pickerClient());
+    const setRoomTarget = vi.fn().mockResolvedValue(undefined);
+    act(() =>
+      store.setState({
+        setRoomTarget,
+        runtime: {
+          target: { room: 1, target: "auto", current: { label: "Server", online: true, own: false }, pinnable: true, huts },
+          loading: false,
+          error: null,
+        },
+      }),
+    );
+    await screen.findByTestId("model-picker");
+    const runs = screen.getByTestId("picker-runs-on-trigger");
+    expect(runs).toHaveAccessibleName("Runs on: Server (auto)");
+    expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
+
+    fireEvent.click(runs);
+    const group = screen.getByRole("group", { name: "Runs on" });
+    expect(within(group).getByRole("button", { name: /Server \(auto\)/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: /MacBook/ })).toBeDisabled();
+
+    // Escape closes the menu and gives focus back, leaving the picker open.
+    fireEvent.keyDown(within(group).getByRole("button", { name: /Home \(PC\)/ }), { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
+    expect(runs).toHaveFocus();
+    expect(store.getState().runtimePopoverOpen).toBe(true);
+
+    // One menu at a time.
+    fireEvent.click(runs);
+    fireEvent.click(screen.getByTestId("picker-access-trigger"));
+    expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
+    fireEvent.click(runs);
+    fireEvent.click(screen.getByRole("button", { name: /Home \(PC\)/ }));
+    expect(setRoomTarget).toHaveBeenCalledWith(1, { target: { machine: "pc", cwd: "." } });
+    expect(screen.queryByRole("group", { name: "Runs on" })).toBeNull();
+  });
+
+  it("folds a long list after the eight rows the shortcuts reach", async () => {
+    const page = previewPickerPage();
+    const acp = page.instances[2]!;
+    acp.models = Array.from({ length: 11 }, (_, n) => ({ id: `gemini-${n}`, name: `Gemini ${n}`, shortName: `${n}`, isDefault: false }));
+    renderCapsule(pickerClient(page));
+    fireEvent.click(await screen.findByRole("tab", { name: "Gemini (agy) · Home (PC)" }));
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+    expect(screen.getByTestId("picker-show-more")).toHaveTextContent("Show more (3)");
+    fireEvent.click(screen.getByTestId("picker-show-more"));
+    expect(screen.getAllByRole("option")).toHaveLength(11);
+    expect(screen.queryByTestId("picker-show-more")).toBeNull();
+
+    // Searching shows every match, unfolded, even on a fresh tab.
+    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Gemini (agy) · Home (PC)" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), { target: { value: "gemini" } });
+    expect(screen.getAllByRole("option")).toHaveLength(11);
+    expect(screen.queryByTestId("picker-show-more")).toBeNull();
+  });
+});
+
+describe("provider marks", () => {
+  const inst = (driver: PickerInstance["driver"], label: string, model = "x") => ({
+    driver,
+    label,
+    models: [{ id: model, name: model, shortName: model, isDefault: false }],
+  });
+
+  it("shows each provider's own mark", () => {
+    expect(markOf(inst("claude", "Work"))).toBe("claude");
+    expect(markOf(inst("codex", "Codex"))).toBe("openai");
+    expect(markOf(inst("acp", "agy", "claude-opus-5-5"))).toBe("gemini");
+    expect(markOf(inst("acp", "Agent", "gemini-4-neon"))).toBe("gemini");
+    expect(markOf(inst("http", "API key", "claude-opus-5-5"))).toBe("claude");
+    expect(markOf(inst("acp", "Local agent"))).toBe("agent");
+  });
+
+  it("gives accounts with no accent distinct colours, the same account on two devices included", () => {
+    const at = (id: string, device: string, accent?: string) => ({ id, device, ...(accent ? { accent } : {}) });
+    const list = [at("dev", "mac"), at("dev", "pc"), at("own", "pc", "#4F46E5"), at("max", "pc")];
+    const colors = accountColors(list);
+    const fills = list.map((i) => colors.get(`${i.device}/${i.id}`)?.backgroundColor);
+    expect(fills[2]).toBe("#4F46E5");
+    expect(new Set(fills).size).toBe(4);
   });
 });

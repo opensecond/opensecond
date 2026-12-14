@@ -116,3 +116,9 @@ export const GOOGLE_MARK_COLORS = {
   yellow: "#FBBC05",
   red: "#EA4335",
 } as const;
+
+/** Provider marks in the model picker: Claude's spark and Gemini's star keep their own colours in every theme. */
+export const PROVIDER_MARK_COLORS = {
+  claude: "#D97757",
+  gemini: "#6E8CF0",
+} as const;
