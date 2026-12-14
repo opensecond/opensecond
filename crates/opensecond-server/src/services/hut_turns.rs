@@ -39,6 +39,14 @@ use crate::services::traces::{apply_step_json, from_transcript_steps};
 /// Room sessions on a hut close after this long without a turn (30 minutes).
 pub const IDLE: Duration = Duration::from_mins(30);
 
+/// What a room's kept hut session was last given: its account, effort and model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Applied {
+    account: Option<String>,
+    effort: Option<String>,
+    model: Option<String>,
+}
+
 /// Dependencies for [`HutAssistant`].
 #[derive(Clone, Debug)]
 pub struct HutParts {
@@ -489,14 +497,18 @@ impl HutAssistant {
             by::ASSISTANT
         };
 
-        let (session_id, turn_id, applied_account, applied_effort, started_fresh) = self
+        let (session_id, turn_id, applied, started_fresh) = self
             .dispatch_turn(
                 room,
                 &machine,
                 &pinned.cwd,
                 pinned.worktree,
                 existing_id.as_deref(),
-                (kept.account.as_deref(), kept.effort.as_deref()),
+                Applied {
+                    account: kept.account.clone(),
+                    effort: kept.effort.clone(),
+                    model: kept.model.clone(),
+                },
                 &prompt,
                 by_str,
                 &turn.files,
@@ -506,8 +518,9 @@ impl HutAssistant {
             .await?;
 
         kept.machine = Some(machine.clone());
-        kept.account = applied_account;
-        kept.effort = applied_effort;
+        kept.account = applied.account;
+        kept.effort = applied.effort;
+        kept.model = applied.model;
         kept.huts.insert(machine.clone(), session_id.clone());
         live.set_executed_target(crate::services::talk::ExecutedTarget::Hut {
             machine: machine.clone(),
@@ -615,13 +628,13 @@ impl HutAssistant {
         cwd: &str,
         worktree: bool,
         existing_id: Option<&str>,
-        (previous_account, previous_effort): (Option<&str>, Option<&str>),
+        previous: Applied,
         prompt: &str,
         by_str: &str,
         files: &[crate::services::uploads::Attachment],
         token: &str,
         permission: Option<Permission>,
-    ) -> Result<(String, String, Option<String>, Option<String>, bool), HutError> {
+    ) -> Result<(String, String, Applied, bool), HutError> {
         let choice = self.parts.models.of(room).await?.map(|(choice, _)| choice);
         let model = choice.as_ref().map(|c| c.model.clone());
         let is_claude = choice
@@ -670,11 +683,47 @@ impl HutAssistant {
                     permission,
                 )
                 .await?;
-            return Ok((sid, tid, account, effort, true));
+            return Ok((
+                sid,
+                tid,
+                Applied {
+                    account,
+                    effort,
+                    model,
+                },
+                true,
+            ));
         };
+        // A new pick (another model, or the ACP agent in place of Claude) moves the session the
+        // room keeps: the runner switches its engine, and its next turn starts there.
+        let mut applied_model = previous.model.clone();
+        if let Some(target_model) = model.as_deref()
+            && previous.model.as_deref() != Some(target_model)
+        {
+            match self
+                .parts
+                .api
+                .call(
+                    machine,
+                    Verb::Post,
+                    &format!("/sessions/{id}/settings"),
+                    Some(json!({ "model": target_model })),
+                )
+                .await
+            {
+                Ok(_) => applied_model = Some(target_model.to_owned()),
+                Err(err) => tracing::warn!(
+                    %machine,
+                    session = %id,
+                    model = %target_model,
+                    %err,
+                    "failed updating hut session model before turn"
+                ),
+            }
+        }
         if is_claude
             && let Some(target_account) = account.as_deref()
-            && previous_account != Some(target_account)
+            && previous.account.as_deref() != Some(target_account)
             && let Err(err) = self
                 .parts
                 .api
@@ -695,7 +744,7 @@ impl HutAssistant {
             );
         }
         if let Some(target_effort) = effort.as_deref()
-            && previous_effort != Some(target_effort)
+            && previous.effort.as_deref() != Some(target_effort)
             && let Err(err) = self
                 .parts
                 .api
@@ -727,7 +776,16 @@ impl HutAssistant {
             )
             .await
         {
-            Ok(tid) => Ok((id.to_owned(), tid, account, effort, false)),
+            Ok(tid) => Ok((
+                id.to_owned(),
+                tid,
+                Applied {
+                    account,
+                    effort,
+                    model: applied_model,
+                },
+                false,
+            )),
             Err(RunnerError::Refused(_)) => {
                 self.clear_room_context(room).await;
                 let (sid, tid) = self
@@ -747,7 +805,16 @@ impl HutAssistant {
                         permission,
                     )
                     .await?;
-                Ok((sid, tid, account, effort, true))
+                Ok((
+                    sid,
+                    tid,
+                    Applied {
+                        account,
+                        effort,
+                        model,
+                    },
+                    true,
+                ))
             }
             Err(err) => Err(err.into()),
         }
@@ -2245,6 +2312,110 @@ mod tests {
 
         // Make sure unused helper types in tests aren't flagged.
         let _ = AgentId::MAIN;
+    }
+
+    #[tokio::test]
+    async fn a_new_pick_moves_the_kept_hut_session_to_its_model_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let now = Timestamp::from_second(1_770_000_000).unwrap();
+        let clock = Arc::new(MutableClock(Mutex::new(now)));
+        let runner = Arc::new(FakeHutRunner::new(false));
+        let (huts, _targets, room, live) = setup_huts(&db, runner.clone(), clock.clone()).await;
+        let turn = |text: &str, said| Turn {
+            room,
+            said,
+            history: Vec::new(),
+            files: Vec::new(),
+            stopping: CancellationToken::new(),
+            prompt: text.to_owned(),
+            from_owner: true,
+            interrupt: CancellationToken::new(),
+            agent_token: None,
+            fresh_session: false,
+        };
+        let say = |text: &'static str| {
+            let messages = db.messages();
+            async move {
+                messages
+                    .append(
+                        NewMessage {
+                            room,
+                            author: Author::User,
+                            text: text.to_owned(),
+                            reply_to: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let model_calls = || {
+            runner
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, p, b)| {
+                    m == "POST"
+                        && p == "/sessions/sess-demo-1/settings"
+                        && b.as_ref().is_some_and(|b| b.get("model").is_some())
+                })
+                .map(|(_, _, b)| b.clone().unwrap())
+                .collect::<Vec<_>>()
+        };
+
+        let said = say("First").await;
+        huts.respond(turn("First", said), LiveSink::new(live.clone(), room))
+            .await
+            .unwrap();
+        assert!(model_calls().is_empty(), "a new session opens on its model");
+
+        let pick = crate::services::picker::RoomPick {
+            instance_id: "acp".to_owned(),
+            device: "workstation".to_owned(),
+            driver: "acp".to_owned(),
+            model: "gemini-pro-orchestrator-neon".to_owned(),
+            options: Vec::new(),
+            mode: None,
+            applied: "gemini-pro-orchestrator-neon".to_owned(),
+        };
+        db.settings()
+            .set(&crate::services::picker::pick_key(room), &pick)
+            .await
+            .unwrap();
+        let said = say("Second").await;
+        huts.respond(turn("Second", said), LiveSink::new(live.clone(), room))
+            .await
+            .unwrap();
+        assert_eq!(
+            model_calls(),
+            vec![json!({ "model": "gemini-pro-orchestrator-neon" })]
+        );
+        let calls = runner.calls.lock().unwrap().clone();
+        let moved = calls
+            .iter()
+            .position(|(_, p, b)| {
+                p == "/sessions/sess-demo-1/settings"
+                    && b.as_ref().is_some_and(|b| b.get("model").is_some())
+            })
+            .unwrap();
+        let sent = calls
+            .iter()
+            .rposition(|(_, p, _)| p == "/sessions/sess-demo-1/send")
+            .unwrap();
+        assert!(moved < sent, "the session moves before the turn is sent");
+        let kept = db.settings().get(&kept_key(room)).await.unwrap().unwrap();
+        assert_eq!(kept.model.as_deref(), Some("gemini-pro-orchestrator-neon"));
+        assert_eq!(kept.account, None, "the ACP agent runs on its own sign-in");
+
+        let said = say("Third").await;
+        huts.respond(turn("Third", said), LiveSink::new(live.clone(), room))
+            .await
+            .unwrap();
+        assert_eq!(model_calls().len(), 1, "an unchanged pick moves nothing");
     }
 
     #[tokio::test]
