@@ -114,8 +114,8 @@ async fn a_message_is_answered_by_the_room_s_cli_session() {
         Some(RoomId::MAIN)
     );
 
-    // The first line is the initialize request, with the server's rules, the room and the
-    // configured prompt after the CLI's own system prompt.
+    // The first line is the initialize request, with the server's rules and the configured
+    // prompt after the CLI's own system prompt: static, the same for every room (ADR 0045).
     let lines = cli.lines();
     assert!(is_request(&lines[0].1, "initialize"));
     let append = lines[0].1["request"]["appendSystemPrompt"]
@@ -123,21 +123,29 @@ async fn a_message_is_answered_by_the_room_s_cli_session() {
         .unwrap();
     assert!(append.contains("Event:"), "{append}");
     assert!(append.contains("NO_REPLY"), "{append}");
-    assert!(append.contains("Rooms: you are in Main"), "{append}");
-    assert!(append.contains("Answer in one line."), "{append}");
-    // The built-in memory rules, then what the assistant always knows about the owner.
+    assert!(!append.contains("Rooms: you are in"), "{append}");
+    assert!(append.ends_with("Answer in one line."), "{append}");
+    // The built-in memory rules; what the assistant always knows about the owner is in the
+    // first turn's [Session] block, with the room.
     assert!(
         append.contains("Memory. What you know about the owner"),
         "{append}"
     );
     assert!(append.contains("search it before you ask"), "{append}");
+    assert!(!append.contains("About the user:"), "{append}");
+    assert_eq!(cli.said(), ["Hello"]);
+    let first = &cli.raw_said()[0];
     assert!(
-        append.ends_with(
+        first.starts_with("[Session]\nRooms: you are in Main"),
+        "{first}"
+    );
+    assert!(
+        first.contains(
             "About the user: nothing kept yet. Keep what will matter later with fact_set."
         ),
-        "{append}"
+        "{first}"
     );
-    assert_eq!(cli.said(), ["Hello"]);
+    assert!(first.ends_with("[/Session]\n\nHello"), "{first}");
 }
 
 #[tokio::test]
@@ -440,15 +448,22 @@ async fn sessions_open_at_once_are_capped_and_main_s_stays() {
     talk.talk(first.id, "again".to_owned(), None).await.unwrap();
     app.settle().await;
     assert_eq!(cli.launches().len(), 4, "Atlas's session started again");
-    let append = cli.lines().into_iter().find_map(|(index, line)| {
-        (index == 1 && is_request(&line, "initialize")).then(|| {
-            line["request"]["appendSystemPrompt"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
+    // Atlas's restarted session resumed its conversation: its boot envelope (which said where
+    // it is) was its first turn, not repeated.
+    let first = cli.raw_lines().into_iter().find_map(|(index, line)| {
+        (index == 1 && is_user(&line))
+            .then(|| line["message"]["content"].as_str().unwrap().to_owned())
     });
-    assert!(append.unwrap().contains("Rooms: you are in Atlas."));
+    assert!(
+        first
+            .unwrap()
+            .starts_with("[Session]\nRooms: you are in Atlas.")
+    );
+    let again = cli.raw_lines().into_iter().find_map(|(index, line)| {
+        (index == 3 && is_user(&line))
+            .then(|| line["message"]["content"].as_str().unwrap().to_owned())
+    });
+    assert_eq!(again.unwrap(), "again");
 }
 
 #[tokio::test]
@@ -783,10 +798,12 @@ async fn a_long_session_hears_what_it_always_knows_when_that_changes() {
     app.call(say("And now?")).await;
     app.settle().await;
     assert_eq!(cli.launches().len(), 1, "one session throughout");
-    let said = cli.said();
-    assert_eq!(said[0], "Hello");
+    let said = cli.raw_said();
+    assert!(said[0].ends_with("[/Session]\n\nHello"), "{}", said[0]);
     assert!(
-        said[1].starts_with("(What you always know about the user changed"),
+        said[1].starts_with(
+            "[Session update: PROFILE_CHANGED]\n(What you always know about the user changed"
+        ),
         "{}",
         said[1]
     );
@@ -797,7 +814,10 @@ async fn a_long_session_hears_what_it_always_knows_when_that_changes() {
     );
     // The fact's event waited in Main: the owner's next turn reads it after their words.
     let (words, news) = said[1].split_once("\n\nEvent: ").unwrap();
-    assert!(words.ends_with("What do you know?"), "{words}");
+    assert!(
+        words.ends_with("[/Session update]\n\nWhat do you know?"),
+        "{words}"
+    );
     assert!(
         news.starts_with("- [fact] The user corrected what you know"),
         "{news}"

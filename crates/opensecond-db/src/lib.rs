@@ -59,6 +59,7 @@ mod pairing;
 mod pinned_messages;
 mod plugins;
 mod pools;
+mod prefix_ledger;
 mod projects;
 mod pulls;
 mod push;
@@ -130,6 +131,7 @@ pub use plugins::{
     SqlValue, validate_plugin_sql,
 };
 pub use pools::{FailoverEventStore, FailoverQuery, PoolStore, StoredPool};
+pub use prefix_ledger::{PrefixLedgerRow, PrefixLedgerStore, prefix_sha256};
 pub use projects::{ProjectStore, ProjectStoreError};
 pub use pulls::{PullStore, RemoteFile};
 pub use push::PushStore;
@@ -381,6 +383,12 @@ impl Database {
     #[must_use]
     pub fn settings(&self) -> SettingStore {
         SettingStore::new(self.conn.clone())
+    }
+
+    /// The prefix ledger: each live agent session's frozen system prompt and what it has seen.
+    #[must_use]
+    pub fn prefix_ledger(&self) -> PrefixLedgerStore {
+        PrefixLedgerStore::new(self.conn.clone())
     }
 
     /// The activity log.

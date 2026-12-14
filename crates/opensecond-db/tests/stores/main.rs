@@ -22,6 +22,7 @@ mod pairing;
 mod pinned_messages;
 mod plugins;
 mod pools;
+mod prefix_ledger;
 mod push;
 mod queued_messages;
 mod room_context;

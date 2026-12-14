@@ -76,7 +76,7 @@ async fn a_message_that_sounds_like_a_correction_is_logged_with_the_answer_befor
 }
 
 #[tokio::test]
-async fn the_owner_s_rules_are_in_each_session_s_prompt() {
+async fn the_owner_s_rules_are_in_each_session_s_boot_envelope() {
     let cli = FakeCli::new(|_, line| {
         if is_user(line) {
             vec![init("s-1"), result("Done.")]
@@ -91,7 +91,7 @@ async fn the_owner_s_rules_are_in_each_session_s_prompt() {
         .await
         .unwrap();
     say(&app, "Fix the build").await;
-    let lines = cli.lines();
+    let lines = cli.raw_lines();
     let start = lines
         .iter()
         .find(|(_, line)| is_request(line, "initialize"))
@@ -100,7 +100,16 @@ async fn the_owner_s_rules_are_in_each_session_s_prompt() {
     let append = start["request"]["appendSystemPrompt"]
         .as_str()
         .unwrap_or_default();
-    assert!(append.contains("Say which file you changed."), "{append}");
+    // The rules change with each correction: not in the static prompt (ADR 0045), but in the
+    // session's first turn, its [Session] block.
+    assert!(!append.contains("Say which file you changed."), "{append}");
+    let first = lines
+        .iter()
+        .find(|(_, line)| is_user(line))
+        .map(|(_, line)| line["message"]["content"].as_str().unwrap().to_owned())
+        .unwrap();
+    assert!(first.starts_with("[Session]\n"), "{first}");
+    assert!(first.contains("Say which file you changed."), "{first}");
 }
 
 #[tokio::test]

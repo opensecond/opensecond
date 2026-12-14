@@ -951,6 +951,7 @@ fn assistant(
         ))
         .with_accounts(db.prefs())
         .with_usage(db.usage())
+        .with_ledger(db.prefix_ledger())
         .with_provider(agent_provider(config, db, bridge))
         .with_agents(services::claude::AgentRooms::new(
             db.agents(),

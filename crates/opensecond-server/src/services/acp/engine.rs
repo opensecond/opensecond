@@ -145,15 +145,21 @@ impl EngineSwitch {
         let Some(acp) = &self.acp else {
             return Ok(Err("Gemini isn't set up on this server".to_owned()));
         };
-        let Some(prompt) = self
+        // The static prefix (ADR 0045): the same for every room and every turn, so a card,
+        // rule, profile or room change never restarts the session.
+        let Some(prefix) = self
             .cli
-            .default_prompt(turn.room)
+            .default_prefix(turn.room)
             .await
             .map_err(AssistantError::new)?
         else {
             return Ok(Err("this room's agent runs on its own setup".to_owned()));
         };
-        match acp.respond(turn, live, &prompt, Some(&choice.model)).await {
+        let envelope = self.cli.envelope();
+        match acp
+            .respond(turn, live, &prefix, &envelope, Some(&choice.model))
+            .await
+        {
             Ok(reply) => {
                 self.models.mark_up(Provider::Gemini);
                 Ok(Ok(reply))
@@ -314,7 +320,7 @@ impl Assistant for EngineSwitch {
     }
 
     fn room_prompt(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
-        Box::pin(self.cli.default_prompt(room))
+        Box::pin(self.cli.inline_prompt(room))
     }
 
     fn use_nodes(&self, nodes: crate::services::nodes::NodeService) {

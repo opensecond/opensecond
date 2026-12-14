@@ -82,6 +82,7 @@ mod same_task;
 mod serve;
 mod sessions;
 mod stale_runs;
+mod static_prefix;
 mod transfer;
 mod waits_to_think;
 mod wire_paths;
