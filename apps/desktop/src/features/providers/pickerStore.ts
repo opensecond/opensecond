@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { PickerChange, PickerPage, ProviderPreferences } from "@/api/types.ts";
+import type { ModelSelection, PickerChange, PickerPage, ProviderPreferences } from "@/api/types.ts";
 import { loadPreviewProviders, ownerOf, type ProvidersSource } from "./providersStore.ts";
 
 let snapshot: { owner: unknown; pages: Record<number, PickerPage | null>; prefs: ProviderPreferences | null } = {
@@ -123,4 +123,19 @@ export function resetPickerStore(): void {
   snapshot = { owner: null, pages: {}, prefs: null };
   fetched = {};
   prefsOwner = null;
+}
+
+/** Sets the model of every room with no pick of its own (`defaultChat`), over freshly read preferences so nothing else is overwritten; the rooms' pages are read again. */
+export async function saveDefaultChat(src: ProvidersSource, selection: ModelSelection | null): Promise<ProviderPreferences | null> {
+  const owner = ownerOf(src);
+  const client = src.client;
+  if (src.preview || !client) return null;
+  const fresh = await client.getProviderPreferences();
+  const saved = await client.saveProviderPreferences({ ...fresh, defaultChat: selection });
+  if (snapshot.owner === owner) {
+    snapshot = { ...snapshot, prefs: saved };
+    fetched = {};
+    emit();
+  }
+  return saved;
 }

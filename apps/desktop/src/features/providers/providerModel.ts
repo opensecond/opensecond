@@ -1,4 +1,5 @@
 import type {
+  ModelKey,
   ModelOptionSpec,
   ModelSelection,
   PickerModel,
@@ -72,3 +73,19 @@ export function modelChoices(page: PickerPage | null | undefined, device?: strin
 /** The first model with id `id` the picker lists. */
 export const findModel = (page: PickerPage | null | undefined, id: string): PickerModel | undefined =>
   page?.instances.flatMap((i) => i.models).find((m) => m.id === id);
+
+/** The models rooms can default to: each available account's, once each, named with its account. */
+export function defaultChatChoices(page: PickerPage | null | undefined): { key: ModelKey; label: string }[] {
+  const seen = new Set<string>();
+  const out: { key: ModelKey; label: string }[] = [];
+  for (const i of page?.instances ?? []) {
+    if (!i.available) continue;
+    for (const m of i.models) {
+      const id = `${i.id}\n${m.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key: { instanceId: i.id, model: m.id }, label: `${m.name} · ${i.label}` });
+    }
+  }
+  return out;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProviderInstance, ProvidersPage } from "@/api/types.ts";
+import type { PickerInstance, PickerPage, ProviderInstance, ProvidersPage } from "@/api/types.ts";
 import { contrastRatio } from "@/design-system/index.ts";
-import { badgeColors, engineForModel, setupEngineFor } from "./providerModel.ts";
+import { badgeColors, defaultChatChoices, engineForModel, setupEngineFor } from "./providerModel.ts";
 import { authState, failoverRanks } from "./SettingsProvidersPane.tsx";
 
 function inst(over: Partial<ProviderInstance> & Pick<ProviderInstance, "id">): ProviderInstance {
@@ -109,5 +109,40 @@ describe("row text", () => {
     expect(say({ health: { installed: true, auth: "unauthenticated" } })).toBe("Not signed in");
     expect(say({ health: { installed: false, auth: "unknown" } })).toBe("Unknown");
     expect(say({ enabled: false })).toBe("Disabled");
+  });
+});
+
+describe("defaultChatChoices", () => {
+  const model = (id: string, name: string) => ({ id, name, shortName: name, isDefault: false });
+  const at = (over: Partial<PickerInstance> & Pick<PickerInstance, "id" | "device">): PickerInstance => ({
+    driver: "claude",
+    label: over.id,
+    initials: "XX",
+    auth: "authenticated",
+    available: true,
+    models: [model("claude-opus-5-5", "Claude Opus 5.5")],
+    modes: [],
+    ...over,
+  });
+
+  it("lists each available account's models once, named with the account", () => {
+    const page: PickerPage = {
+      instances: [
+        at({ id: "personal", device: "server" }),
+        at({ id: "personal", device: "runner" }),
+        at({ id: "dev1", device: "runner", available: false }),
+        at({ id: "acp", device: "runner", driver: "acp", label: "agy", models: [model("gemini-pro-orchestrator-neon", "Gemini Neon")] }),
+      ],
+      favorites: [],
+      ceiling: "full",
+    };
+    expect(defaultChatChoices(page)).toEqual([
+      { key: { instanceId: "personal", model: "claude-opus-5-5" }, label: "Claude Opus 5.5 · personal" },
+      { key: { instanceId: "acp", model: "gemini-pro-orchestrator-neon" }, label: "Gemini Neon · agy" },
+    ]);
+  });
+
+  it("is empty before the picker is read", () => {
+    expect(defaultChatChoices(undefined)).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import type {
   Appearance,
   ChatStyle,
@@ -33,7 +33,9 @@ import {
 import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
-/** Settings pane: Ember identity, BusySendMode Queue/Interrupt, and sidebar visibility. */
+const EmberModelCard = lazy(() => import("./EmberModelCard.tsx"));
+
+/** Settings pane: Ember identity, its model, BusySendMode Queue/Interrupt, and sidebar visibility. */
 export function SettingsEmberPane() {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
@@ -118,7 +120,9 @@ export function SettingsEmberPane() {
     <div className="flex flex-col gap-5" data-testid="settings-pane-ember">
       <div>
         <h2 className="text-chat font-semibold text-[var(--eh-text)]">Ember &amp; Chat Behavior</h2>
-        <p className="text-caption text-[var(--eh-text-muted)]">Assistant identity, busy turn handling, and sidebar structure.</p>
+        <p className="text-caption text-[var(--eh-text-muted)]">
+          Assistant identity, its model, busy turn handling, and sidebar structure.
+        </p>
       </div>
 
       {/* Assistant Identity */}
@@ -159,6 +163,10 @@ export function SettingsEmberPane() {
           </div>
         </CardBody>
       </Card>
+
+      <Suspense fallback={null}>
+        <EmberModelCard />
+      </Suspense>
 
       {/* Sending While Busy */}
       <Card>

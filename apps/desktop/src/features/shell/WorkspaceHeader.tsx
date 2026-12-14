@@ -3,6 +3,7 @@ import type { PinnedMessage } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
 import { Badge, DropdownMenu, IconButton, cn, Icon } from "@/design-system/index.ts";
 import { PinnedMessagesBar } from "@/features/chat/PinnedMessagesBar.tsx";
+import { RuntimeCapsule } from "@/features/chat/RuntimeCapsule.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
@@ -23,7 +24,7 @@ export interface WorkspaceHeaderProps {
   onClose?: () => void;
 }
 
-/** 46px drag header with a light bottom divider on the inset panel: back, room/page title, quiet inline pins, search trigger, and appearance popover. */
+/** 46px drag header with a light bottom divider on the inset panel: back, room/page title, quiet inline pins, search trigger, the room's model chip, and appearance popover. */
 export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize, onClose }: WorkspaceHeaderProps) {
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
@@ -164,6 +165,8 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
 
         {isRoom && (
           <>
+            {/* The room's model: which machine it runs on and the model it answers with, and its picker. */}
+            <RuntimeCapsule roomId={activeRoom} isMac={isMac} variant="capsule" popoverSide="bottom" ownPopover />
             <IconButton
               size="sm"
               variant="ghost"
