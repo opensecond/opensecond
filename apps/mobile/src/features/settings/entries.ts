@@ -68,6 +68,8 @@ export interface Now {
   provider?: string;
   /** Summary of configured failover pools, once read. */
   pools?: string;
+  /** The model every room answers with unless it has its own (`Claude Opus 5.5 · personal`), once read. */
+  model?: string;
   /** How many facts it keeps about you, once read. */
   facts?: number;
   /** How many lessons it is trying out, waiting on you. */
@@ -129,7 +131,8 @@ export type SettingsFocus = "ember-name" | "builtin-ai";
 export type Destination =
   | { group: GroupId; focus?: SettingsFocus }
   | {
-      screen: "Credentials" | "Agents" | "Providers" | "FailoverHistory" | "AboutYou" | "Machines" | "Account" | "Notifications";
+      screen:
+        "Credentials" | "EmberModel" | "Agents" | "Providers" | "FailoverHistory" | "AboutYou" | "Machines" | "Account" | "Notifications";
     };
 
 export interface Entry {
@@ -212,6 +215,16 @@ export const entries: readonly Entry[] = [
     synonyms: ["model", "provider", "api key", "key", "llm", "claude", "openai", "deepseek", "openrouter", "ollama"],
     to: { screen: "Credentials" },
     icon: "key-outline",
+  },
+  {
+    id: "ember-model",
+    title: "Your ember's model",
+    line: (now) => now.model ?? "Claude or Gemini, for every room; a room can have its own",
+    group: "ember",
+    place: "What it thinks with",
+    synonyms: ["model", "opus", "sonnet", "neon", "room model", "per room", "switch model", "default model", "answers with"],
+    to: { screen: "EmberModel" },
+    icon: "sparkles-outline",
   },
   {
     id: "providers",

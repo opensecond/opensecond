@@ -66,15 +66,23 @@ export interface RuntimeCapsuleProps {
   isMac: boolean;
   variant?: "capsule" | "inline";
   popoverSide?: "top" | "bottom";
+  /** Its own popover, opened only by this chip (the room header's); left out, the composer's, which `Cmd/Ctrl+.` opens. */
+  ownPopover?: boolean;
 }
 
 /** Room runtime selector (`Target · Model · micro-bars ⌄`, `Cmd/Ctrl+.`) rendered inline inside the composer or as a header capsule. */
-export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide = "bottom" }: RuntimeCapsuleProps) {
+export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide = "bottom", ownPopover = false }: RuntimeCapsuleProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const state = useWorkspace((s) => s.state);
   const runtime = useWorkspace((s) => s.runtime);
-  const open = useWorkspace((s) => s.runtimePopoverOpen);
+  const sharedOpen = useWorkspace((s) => s.runtimePopoverOpen);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = ownPopover ? localOpen : sharedOpen;
+  const setOpen = useCallback(
+    (next: boolean) => (ownPopover ? setLocalOpen(next) : store.getState().setRuntimePopoverOpen(next)),
+    [ownPopover, store],
+  );
   const client = useWorkspace((s) => s.getClient());
   const preview = useWorkspace((s) => s.connectionMode === "preview");
   const providersSource = useMemo(() => ({ client, preview }), [client, preview]);
@@ -158,14 +166,14 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
     <>
       <Popover
         open={open}
-        onOpenChange={(next) => store.getState().setRuntimePopoverOpen(next)}
+        onOpenChange={setOpen}
         side={popoverSide}
         align="end"
         trigger={({ toggle, ...aria }) => (
           <Tooltip content={`Model & runtime (${isMac ? "⌘." : "Ctrl+."})`}>
             <button
               type="button"
-              data-testid="room-runtime-capsule"
+              data-testid={ownPopover ? "room-header-model-chip" : "room-runtime-capsule"}
               onClick={toggle}
               className={cn(
                 "inline-flex items-center transition-colors duration-150",
@@ -204,7 +212,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
                 isMac={isMac}
                 unavailable={targetPage?.unavailable}
                 onSetup={(item) => {
-                  store.getState().setRuntimePopoverOpen(false);
+                  setOpen(false);
                   setSetupFor(item);
                 }}
               />

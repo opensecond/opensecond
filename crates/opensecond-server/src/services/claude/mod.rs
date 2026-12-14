@@ -223,6 +223,10 @@ pub(crate) struct KeptSession {
     /// The effort its hut session was last given (`--effort`), from the room's pick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) effort: Option<String>,
+    /// The model its hut session was last given, from the room's pick: a new pick moves the
+    /// session to it before the next turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
 }
 
 /// Where a room's session is kept.

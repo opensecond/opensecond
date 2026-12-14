@@ -16,6 +16,7 @@ import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { DiaryScreen } from "@/features/diary/DiaryScreen";
 import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
 import { CredentialsScreen } from "@/features/ember/CredentialsScreen";
+import { EmberModelScreen } from "@/features/ember/EmberModelScreen";
 import { AddProviderScreen } from "@/features/providers/AddProviderScreen";
 import { EditProviderScreen } from "@/features/providers/EditProviderScreen";
 import { FailoverHistoryScreen } from "@/features/providers/FailoverHistoryScreen";
@@ -167,6 +168,7 @@ export function RootStack() {
             options={({ route }) => ({ title: groupName[route.params.group] })}
           />
           <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What Ember thinks with" }} />
+          <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Your ember's model" }} />
           <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Agents" }} />
           <Stack.Screen
             name="AgentDetail"

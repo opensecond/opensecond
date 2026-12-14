@@ -24,7 +24,7 @@ function pickerClient(page: PickerPage | Error = previewPickerPage()) {
   };
 }
 
-function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isMac = false) {
+function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isMac = false, ownPopover = false) {
   const store = createWorkspaceStore({ demoMode: null });
   store.setState({
     connectionMode: "live",
@@ -37,7 +37,7 @@ function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isM
     <ThemeProvider>
       <ToastProvider>
         <WorkspaceStoreProvider value={store}>
-          <RuntimeCapsule roomId={1} isMac={isMac} />
+          <RuntimeCapsule roomId={1} isMac={isMac} ownPopover={ownPopover} />
         </WorkspaceStoreProvider>
       </ToastProvider>
     </ThemeProvider>,
@@ -46,6 +46,18 @@ function renderCapsule(client: ReturnType<typeof pickerClient>, open = true, isM
 }
 
 const lastSelection = (client: ReturnType<typeof pickerClient>) => client.putPicker.mock.calls.at(-1)?.[1].selection;
+
+describe("room header chip", () => {
+  it("names the room's model and opens a picker of its own, leaving the composer's closed", async () => {
+    const store = renderCapsule(pickerClient(), false, false, true);
+    const chip = screen.getByTestId("room-header-model-chip");
+    await waitFor(() => expect(chip).toHaveTextContent("Sonnet 5.5 · High"));
+    expect(screen.queryByTestId("model-picker")).toBeNull();
+    fireEvent.click(chip);
+    expect(await screen.findByTestId("model-picker")).toBeInTheDocument();
+    expect(store.getState().runtimePopoverOpen).toBe(false);
+  });
+});
 
 describe("composer chip", () => {
   it("shows the selected instance's badge, the model's short name and its effort", async () => {

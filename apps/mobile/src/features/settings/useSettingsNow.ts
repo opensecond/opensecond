@@ -1,8 +1,19 @@
 import { accountConfig } from "@/config/account";
 import { savedLine } from "@/features/ember/credentials";
 import { customEmberName } from "@/features/ember/name";
+import { defaultLine } from "@/features/ember/picker";
 import { usePrefs, useSession } from "@/state/hooks";
-import { useAgentProvider, useOpenSecondState, useEnvironments, useFacts, usePools, useProviders, useSwitches } from "@/state/queries";
+import {
+  useAgentProvider,
+  useOpenSecondState,
+  useEnvironments,
+  useFacts,
+  usePicker,
+  usePools,
+  useProviderPreferences,
+  useProviders,
+  useSwitches,
+} from "@/state/queries";
 import { currentTheme } from "@/state/theme";
 import { useTheme } from "@/theme";
 import type { Now } from "./entries";
@@ -15,6 +26,8 @@ export function useSettingsNow(): Now {
   const provider = useAgentProvider(signedIn);
   const providers = useProviders(signedIn);
   const pools = usePools(signedIn);
+  const picker = usePicker(1, signedIn);
+  const preferences = useProviderPreferences(signedIn);
   const facts = useFacts();
   const switches = useSwitches();
   const environments = useEnvironments();
@@ -46,6 +59,7 @@ export function useSettingsNow(): Now {
       savedProvider ??
       (providerCount !== undefined ? `${providerCount} ${providerCount === 1 ? "provider" : "providers"} configured` : undefined),
     pools: poolsLine,
+    model: preferences.data ? defaultLine(picker.data, preferences.data.defaultChat) : undefined,
     facts: facts.data?.facts.length,
     lessons: facts.data?.trials?.length ?? 0,
     dark: scheme === "dark",

@@ -336,3 +336,31 @@ export function reasoningChoices(page: PickerPage | undefined, model: string | n
   }
   return [];
 }
+
+/** A model every room can default to (`defaultChat`): an account's model, named with the account. */
+export interface DefaultChoice {
+  key: ModelKey;
+  label: string;
+}
+
+/** The models rooms can default to: each available account's, once each, in the picker's order. */
+export function defaultChoices(page: PickerPage | undefined): DefaultChoice[] {
+  const seen = new Set<string>();
+  const out: DefaultChoice[] = [];
+  for (const instance of page?.instances ?? []) {
+    if (!instance.available) continue;
+    for (const model of instance.models) {
+      const id = `${instance.id}\n${model.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key: { instanceId: instance.id, model: model.id }, label: `${model.name} · ${instance.label}` });
+    }
+  }
+  return out;
+}
+
+/** The default's line: its model's name and account when the picker lists it, its id when not, the server's own when none. */
+export function defaultLine(page: PickerPage | undefined, current: ModelKey | null | undefined): string {
+  if (!current) return "The server's first model";
+  return defaultChoices(page).find((c) => sameKey(c.key, current))?.label ?? current.model;
+}
