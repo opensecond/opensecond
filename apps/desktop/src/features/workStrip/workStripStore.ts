@@ -18,6 +18,8 @@ export interface RoomStrip {
   dismissed: Record<string, boolean>;
   /** The task docked beside the chat (Chat ◫ Task), if one is. */
   split: number | null;
+  /** A New tab is open on this strip (the + button or ⌘T); it lives until you close it or open something in it. */
+  newTab: boolean;
 }
 
 export interface WorkStripState {
@@ -36,7 +38,7 @@ export interface WorkStripState {
 
 const FOCUS_OPEN_KEY = "opensecond:chat-focus-inspector";
 const PINS_KEY = "opensecond:work-strip-pins";
-const NO_ROOM: RoomStrip = { pins: [], dismissed: {}, split: null };
+const NO_ROOM: RoomStrip = { pins: [], dismissed: {}, split: null, newTab: false };
 
 function read(key: string): string | null {
   try {
@@ -189,6 +191,11 @@ export function finishStripTask(taskId: number, setSidebarOpen?: (open: boolean)
 export function reopenStripTask(taskId: number): void {
   const s = workStripStore.getState();
   if (s.finished.includes(taskId)) workStripStore.setState({ finished: s.finished.filter((id) => id !== taskId) });
+}
+
+/** Opens or closes the strip's New tab (only the tab: nothing behind it is touched). */
+export function setNewTabOpen(roomId: number, open: boolean): void {
+  if (roomOf(roomId).newTab !== open) patchRoom(roomId, { newTab: open });
 }
 
 export function setStripOpenRoom(roomId: number | null): void {

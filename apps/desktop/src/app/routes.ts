@@ -19,6 +19,8 @@ export type SettingsPane =
 
 export type DesktopRoute =
   | { kind: "room"; roomId: number }
+  /** A channel strip's New tab: search tasks, open one in its place, or start a new one. */
+  | { kind: "newTab"; roomId: number }
   /** `agentId` keeps a page inside that external agent's Space: only what is its own. */
   | { kind: "needs"; agentId?: string }
   | { kind: "tasks"; viewId?: string; owner?: "owner" | "assistant" }
@@ -62,6 +64,12 @@ export interface RouteMeta {
 
 export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   room: { kind: "room", label: "Chat Room", phase: 2, summary: "Flagship streaming chat, chronicle spine, quoting, pinning, and queue." },
+  newTab: {
+    kind: "newTab",
+    label: "New tab",
+    phase: 2,
+    summary: "Search tasks by key or title, open one in this tab, or start a new one.",
+  },
   connect: {
     kind: "connect",
     label: "Connect Device",
@@ -161,6 +169,8 @@ export function routeKey(route: DesktopRoute): string {
   switch (route.kind) {
     case "room":
       return `room:${route.roomId}`;
+    case "newTab":
+      return `newTab:${route.roomId}`;
     case "needs":
     case "approvals":
       return route.agentId ? `${route.kind}:${route.agentId}` : route.kind;

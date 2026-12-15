@@ -13,6 +13,8 @@ const LazyDesignSystemGallery = import.meta.env.DEV
   : null;
 const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => ({ default: m.ConnectScreen })));
 // Developer Mode's Lab: its own chunk (and stylesheet), never loaded unless opened.
+// A strip's New tab: its own chunk (and stylesheet), loaded the first time one opens.
+const LazyNewTabPage = lazy(() => import("@/features/workStrip/NewTabPage.tsx").then((m) => ({ default: m.NewTabPage })));
 const LazyLabPage = lazy(() => import("@/features/lab/LabPage.tsx").then((m) => ({ default: m.LabPage })));
 
 function RouteLoadingFallback() {
@@ -88,6 +90,10 @@ export function RouteOutlet({
           }}
         />
       );
+      break;
+
+    case "newTab":
+      view = <LazyNewTabPage roomId={route.roomId} isMac={isMac} />;
       break;
 
     case "lab":
