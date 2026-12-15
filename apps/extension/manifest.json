@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OpenSecond",
   "version": "0.1.0",
-  "description": "Lets your own OpenSecond assistant work in Chrome, only in its own tab group, paired with the OpenSecond hut you run yourself.",
+  "description": "Lets your own OpenSecond assistant work in Chrome, only in its own tab group, paired with the OpenSecond server you run yourself.",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlnkkmIg4Ea6LywckTIQsEnAOA5QPPZ3s8k/CTmzi55BSS7lP9C+gwH3OKqK0PW4L3f11ehIXHOVxtxIAmmWY/53E1FPwTVLy6OFnWWOk94cfkDJ2p3drOjJMWOwxDeqnDBVEgjyDM7rd6dw/Xo9sud3Bz3QY+XCa01n3Zz6nui+rjs2HxVm7OEeonSp/hHqXYh2CwsQeZrqoZY1tESLIEMEwrMFwywTpwzuOzFkxkOAMAY6IoCOPHKpkMNM/WUwLCMt5/d3mUPH1rU6BcvJH1Fd2gSrgH7O+06/gZsC+b6gg41meXniZp+WN4UnuipT6Edtr/IrfGDtyQ5JqJ6JewwIDAQAB",
   "background": {

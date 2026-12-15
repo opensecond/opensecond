@@ -39,12 +39,15 @@ owner's server. Manifest V3, in TypeScript (a browser extension runs only JavaSc
 
 - **Final steps** (submit, send, pay, delete…) wait for the owner's OK in the server's step gate; the extension only acts
   on the server's calls and has no way around it.
-- **Pause** (the popup, the pill on the page, the app) lets go of every tab and keeps OpenSecond out for up to 10 minutes, or
+- **Pause** (the popup, the island on the page, the app) lets go of every tab and keeps OpenSecond out for up to 10 minutes, or
   until the owner hands back; then it comes back by itself. Hand-offs and take-backs show on the badge and in the popup,
   and as Chrome notifications once the owner turns them on there.
-- The pill "OpenSecond is driving · Pause" and OpenSecond's own cursor are drawn from an isolated world, in a closed shadow root that
-  is aria-hidden, so the page and the assistant's snapshots never see or press them (`src/page-scripts.ts`). A page
-  that removes, restyles or covers the pill gets it back within a second. The page's
+- The island at the top centre of the page, "OpenSecond is driving" with what it does now and Pause (a click folds it
+  into a small eclipse pill and opens it again; in the owner's turn it says "Your turn" with Hand back), and OpenSecond's
+  own cursor are drawn from an isolated world, in a closed shadow root that is aria-hidden, so the page and the
+  assistant's snapshots never see or press them (`src/page-scripts.ts`). Its Hand back counts only in the owner's turn,
+  when the server lets the assistant do nothing in the browser. A page that removes, restyles or covers the island gets
+  it back within a second. The page's
   console is quiet while OpenSecond holds a tab, and a page that closes itself says so first.
 - Cancel on Chrome's "started debugging this browser" bar pauses OpenSecond, as Pause does.
 - Recovers by itself: another extension's frame cutting the link (the tab is offered again),
@@ -79,13 +82,13 @@ tunnel encrypts it (`src/transport.ts`).
 
 | Permission                 | Why                                                                                                                                                             |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `debugger`                 | The hut's browser engine works in a page through the DevTools protocol: `chrome.debugger` in OpenSecond's own tabs only, with the allow-list above              |
+| `debugger`                 | The server's browser engine works in a page through the DevTools protocol: `chrome.debugger` in OpenSecond's own tabs only, with the allow-list above           |
 | `tabs`                     | The tabs' addresses: to keep to OpenSecond's tabs and their popups, check every command against the blocked sites, and see a pairing link opened in the profile |
 | `tabGroups`                | The blue "OpenSecond" tab group that marks OpenSecond's tabs                                                                                                    |
 | `webNavigation`            | Letting go of a tab before a navigation to a blocked site commits, in the page or a frame                                                                       |
 | `storage`                  | The pairing, the blocked sites, a pause; the session's recent steps                                                                                             |
 | `alarms`                   | Reconnecting after the service worker sleeps, and ending a pause after 10 minutes                                                                               |
-| `notifications` (optional) | Asked for in the popup when the owner turns on Chrome notifications for hand-offs; without it the badge, the popup, the pill and the app say the same           |
+| `notifications` (optional) | Asked for in the popup when the owner turns on Chrome notifications for hand-offs; without it the badge, the popup, the island and the app say the same         |
 
 No host permissions and no content scripts: the extension reads nothing from a page OpenSecond doesn't hold.
 
@@ -93,16 +96,16 @@ No host permissions and no content scripts: the extension reads nothing from a p
 
 From the Chrome Web Store, in every profile: the store's page is `opensecond_api::chrome::extension::STORE_PAGE`, the
 same id as below ([ADR 0031](../../docs/adr/0031-extension-on-the-chrome-web-store.md)). The desktop app's Chrome step
-adds it for you after you agree (Chrome's external-extension entry; you click Enable in Chrome), and the hut's pairing
-page links to it. Chrome keeps it up to date; the hut's `opensecond.update` is ignored by a store install.
+adds it for you after you agree (Chrome's external-extension entry; you click Enable in Chrome), and the server's pairing
+page links to it. Chrome keeps it up to date; the server's `opensecond.update` is ignored by a store install.
 
 ### Loading it unpacked (developers)
 
 For a build of your own: `pnpm --filter @opensecond/extension run build`, then in `chrome://extensions` turn on
 Developer mode, click Load unpacked and pick `apps/extension/dist` (or unzip `dist/opensecond-extension-<version>.zip`, or
-the hut's `/chrome/opensecond-extension.zip`, into a folder that stays). Remove the store copy first: both have the same
-id. On a Mac the helper can keep a folder in step with the zip the hut serves,
-`~/Library/Application Support/OpenSecond/Extension` ([docs/mac-helper.md](../../docs/mac-helper.md)); when the hut says that
+the server's `/chrome/opensecond-extension.zip`, into a folder that stays). Remove the store copy first: both have the same
+id. On a Mac the helper can keep a folder in step with the zip the server serves,
+`~/Library/Application Support/OpenSecond/Extension` ([docs/mac-helper.md](../../docs/mac-helper.md)); when the server says that
 folder holds a newer version (`opensecond.update`), an unpacked extension reloads itself from it, never while it holds a
 tab and only once per version.
 
@@ -143,7 +146,7 @@ The manifest, its key and the extension's id stay the same with any dialect.
 
 - `pnpm install --frozen-lockfile` at the repository root.
 - `pnpm --filter @opensecond/extension run check`: types, lint, format, tests, the build into `dist/` and two zips
-  (`scripts/zip.ts`): `dist/opensecond-extension-<version>.zip` to load unpacked or serve from the hut
+  (`scripts/zip.ts`): `dist/opensecond-extension-<version>.zip` to load unpacked or serve from the server
   (`OPENSECOND_CHROME_EXTENSION_ZIP`), and `dist/opensecond-extension-<version>-store.zip`, the Chrome Web Store's upload,
   whose manifest has no `key` (the store keeps the item's own). The same sources give the same bytes from any working
   directory; the build fails if a local path lands in a bundle, and the zips take only what the extension runs (no

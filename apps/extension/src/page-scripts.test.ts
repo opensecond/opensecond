@@ -1,6 +1,17 @@
 import { Script, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { CLOSING_BINDING, ELEMENT_CHECK, FOCUS_CHECK, GUARD, PILL, PILL_BINDING, SECRET_MEMORY, UNPILL, pointAt } from "./page-scripts";
+import {
+  CLOSING_BINDING,
+  ELEMENT_CHECK,
+  FOCUS_CHECK,
+  GUARD,
+  PILL,
+  PILL_BINDING,
+  SECRET_MEMORY,
+  UNPILL,
+  island,
+  pointAt,
+} from "./page-scripts";
 
 /** Runs a page script's text against a stand-in document whose focus is `focus`, remembering `was` as secret. */
 function focusOf(focus: unknown, was: WeakSet<object> | undefined = undefined): unknown {
@@ -26,19 +37,33 @@ function memoryOver(fields: object[]): { was: WeakSet<object>; changed: (records
 
 describe("the page scripts", () => {
   it("are scripts a page can run", () => {
-    for (const script of [PILL, UNPILL, GUARD, FOCUS_CHECK, pointAt(1, 2, "mousePressed")]) {
+    for (const script of [PILL, UNPILL, GUARD, FOCUS_CHECK, pointAt(1, 2, "mousePressed"), island("drive", 'it\'s "quoted"')]) {
       expect(() => new Script(script)).not.toThrow();
     }
     expect(() => new Script(`(${ELEMENT_CHECK})`)).not.toThrow();
-    expect(PILL).toContain(`${PILL_BINDING}("pause")`);
+    expect(PILL).toContain(`${PILL_BINDING}(ui.box.classList.contains("turn") ? "handback" : "pause")`);
     expect(PILL).toContain("OpenSecond is driving");
+    expect(PILL).toContain("Your turn");
     expect(PILL).toContain('mode: "closed"');
     expect(PILL).toContain('setAttribute("aria-hidden", "true")');
     expect(GUARD).toContain(CLOSING_BINDING);
-    // The page's CSS can't hide the pill, and letting go stops what keeps it up.
+    // The page's CSS can't hide or move the island (top centre), and letting go stops what keeps it up.
     expect(PILL).toContain("display:block !important");
+    expect(PILL).toContain("top:10px !important");
+    expect(PILL).toContain(":host{all:initial}");
+    expect(PILL).not.toContain("#2563eb");
     expect(PILL).toContain("setInterval(draw, 1000)");
     expect(UNPILL).toContain("__opensecondStop?.()");
+  });
+
+  it("tells the island what to say, before or after its script comes", () => {
+    const painted: unknown[] = [];
+    const early: Record<string, unknown> = {};
+    runInNewContext(island("turn", "Pick a seat on NL 758"), early);
+    expect(early.__opensecondIslandState).toEqual(["turn", "Pick a seat on NL 758"]);
+    const later: Record<string, unknown> = { __opensecondIsland: () => painted.push(later.__opensecondIslandState) };
+    runInNewContext(island("drive", "x".repeat(300)), later);
+    expect(painted).toEqual([["drive", "x".repeat(120)]]);
   });
 
   it("finds a password or code field with the focus", () => {

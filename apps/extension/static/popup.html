@@ -1,183 +1,826 @@
 <!doctype html>
-<meta charset="utf-8" />
-<title>OpenSecond</title>
-<style>
-  body {
-    font:
-      13px -apple-system,
-      "Segoe UI",
-      system-ui,
-      sans-serif;
-    width: 320px;
-    margin: 0;
-    padding: 14px;
-    color: #2a211b;
-    background: #fffaf2;
-  }
-  h1 {
-    font-size: 15px;
-    margin: 0 0 2px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  h1 img {
-    width: 22px;
-    height: 22px;
-    border-radius: 5px;
-  }
-  .sub {
-    color: #666;
-    margin-bottom: 12px;
-  }
-  .on {
-    color: #b83d0c;
-    font-weight: 600;
-  }
-  .need {
-    background: #fbe7c6;
-    border-radius: 8px;
-    padding: 8px 10px;
-    margin: 8px 0;
-  }
-  .notice {
-    background: #f3e9da;
-    color: #6d3a12;
-    border-radius: 8px;
-    padding: 8px 10px;
-    margin: 8px 0;
-  }
-  .err {
-    color: #b91c1c;
-    margin: 6px 0;
-  }
-  button {
-    font: inherit;
-    padding: 6px 10px;
-    border-radius: 7px;
-    border: 1px solid #e3d6c3;
-    background: #f6f0e6;
-    color: #2a211b;
-    cursor: pointer;
-    margin: 2px 4px 2px 0;
-  }
-  button.main {
-    background: #b83d0c;
-    border-color: #b83d0c;
-    color: white;
-  }
-  button.stop {
-    background: #2a211b;
-    border-color: #2a211b;
-    color: white;
-  }
-  label {
-    display: block;
-    margin: 6px 0 2px;
-    color: #444;
-  }
-  input[type="text"],
-  textarea {
-    width: 100%;
-    box-sizing: border-box;
-    font: inherit;
-    padding: 5px 7px;
-    border: 1px solid #e3d6c3;
-    border-radius: 6px;
-    background: #fff;
-  }
-  textarea {
-    height: 64px;
-  }
-  ul {
-    list-style: none;
-    padding: 0;
-    margin: 4px 0;
-    max-height: 150px;
-    overflow: auto;
-  }
-  li {
-    padding: 2px 0;
-    color: #444;
-  }
-  li time {
-    color: #999;
-    margin-right: 6px;
-  }
-  details {
-    margin-top: 10px;
-  }
-  summary {
-    cursor: pointer;
-    color: #555;
-  }
-  .small {
-    color: #555;
-    font-size: 12px;
-  }
-  label.check {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .hide {
-    display: none;
-  }
-</style>
-<h1><img src="icons/opensecond-48.png" alt="" />OpenSecond</h1>
-<div class="sub" id="status">…</div>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <title>OpenSecond</title>
+  <style>
+    /* Quiet Monochrome: warm dark by default, warm light when Chrome asks for light. */
+    :root {
+      color-scheme: dark;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+      --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --pop: #181b22;
+      --sheet: #1b1e27;
+      --input: #08090b;
+      --hl: rgba(210, 220, 240, 0.07);
+      --hd: rgba(210, 220, 240, 0.12);
+      --hh: rgba(210, 220, 240, 0.22);
+      --t1: #f2f3f5;
+      --t2: #a3a9b6;
+      --t3: #878e9c;
+      --brand: #eceef2;
+      --brand-hover: #ffffff;
+      --brand-fg: #0b0c0f;
+      --focal: #818cf8;
+      --focal-soft: rgba(129, 140, 248, 0.13);
+      --focal-text: #b4bffd;
+      --cta: #5b5ce6;
+      --cta-hover: #6b6cf0;
+      --ok: hsl(140 40% 62%);
+      --err: hsl(2 90% 81%);
+      --soft1: rgba(242, 243, 245, 0.035);
+      --soft2: rgba(242, 243, 245, 0.075);
+      --switch-off: #292f3e;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --pop: #fcfbf8;
+        --sheet: #f5f4f0;
+        --input: #eeede7;
+        --hl: rgba(31, 32, 36, 0.06);
+        --hd: rgba(31, 32, 36, 0.1);
+        --hh: rgba(31, 32, 36, 0.17);
+        --t1: #1f2024;
+        --t2: #5f6168;
+        --t3: #85878e;
+        --brand: #1f2024;
+        --brand-hover: #3a3b40;
+        --brand-fg: #ffffff;
+        --focal: #4f46e5;
+        --focal-soft: rgba(79, 70, 229, 0.09);
+        --focal-text: #4338ca;
+        --cta: #4f46e5;
+        --cta-hover: #4338ca;
+        --ok: hsl(152 60% 38%);
+        --err: hsl(0 70% 38%);
+        --soft1: rgba(31, 32, 36, 0.035);
+        --soft2: rgba(31, 32, 36, 0.06);
+        --switch-off: #d9d7d0;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      margin: 0;
+    }
+    body {
+      width: 368px;
+      background: var(--pop);
+      color: var(--t1);
+      font: 13px/1.5 var(--font);
+      -webkit-font-smoothing: antialiased;
+    }
+    button {
+      font: inherit;
+      color: inherit;
+    }
+    svg.i {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    svg.mark {
+      display: block;
+      fill: currentColor;
+    }
+    .hide {
+      display: none !important;
+    }
+    .ell {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
 
-<section id="offer" class="need hide">
-  <b>Pair with this hut?</b> <span id="offerServer"></span><br />
-  Pair only if it is your own OpenSecond hut. <span class="small" id="offerWhat"></span><br />
-  <button class="main" id="review">Review and pair</button><button id="dismiss">Not now</button>
-</section>
+    /* The top line: who this profile is paired as, and the settings button. */
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 44px;
+      padding: 14px 16px 0;
+      color: var(--t2);
+      font-size: 12px;
+    }
+    .who {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-weight: 500;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--t3);
+      flex: none;
+    }
+    .dot.ok {
+      background: var(--ok);
+    }
+    .dot.focal {
+      background: var(--focal);
+    }
+    .ib {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 9px;
+      background: none;
+      color: var(--t2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+    }
+    .ib:hover,
+    .ib.on {
+      background: var(--soft2);
+      color: var(--t1);
+    }
 
-<section id="pair" class="hide">
-  <p>
-    Pair this Chrome profile with OpenSecond once: in the OpenSecond app, <b>Settings → Chrome profiles → Add</b>, then open its link in
-    this profile. Or paste the link here (or its code, and the server's address):
-  </p>
-  <label>Pairing link or code <input type="text" id="code" placeholder="https://…/chrome/pair#ABCD-EFGH" autocomplete="off" /></label>
-  <label>Server's address (with a code) <input type="text" id="server" placeholder="https://…" autocomplete="off" /></label>
-  <p class="small" id="pairWhat"></p>
-  <p><button class="main" id="doPair">Continue</button></p>
-</section>
+    /* The hero: the eclipse in its halo, the state and what it is doing. */
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 14px 28px 4px;
+    }
+    .halo {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 16px;
+      color: var(--t1);
+    }
+    .halo::before,
+    .halo::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1px solid var(--hd);
+    }
+    .halo::after {
+      inset: 14px;
+      border-color: var(--hh);
+    }
+    .halo.live::before {
+      animation: breathe 2.4s ease-in-out infinite;
+    }
+    .halo.live::after {
+      animation: breathe 2.4s ease-in-out 0.3s infinite;
+    }
+    .halo.dim {
+      opacity: 0.45;
+    }
+    .halo.focal::before {
+      border-color: color-mix(in srgb, var(--focal) 30%, transparent);
+    }
+    .halo.focal::after {
+      border-color: color-mix(in srgb, var(--focal) 70%, transparent);
+      animation: breathe 2.4s ease-in-out infinite;
+    }
+    @keyframes breathe {
+      0%,
+      100% {
+        transform: scale(0.97);
+        opacity: 0.7;
+      }
+      50% {
+        transform: scale(1.03);
+        opacity: 1;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .halo::before,
+      .halo::after {
+        animation: none !important;
+      }
+    }
+    h2 {
+      margin: 0;
+      font-size: 21px;
+      line-height: 1.25;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 6px 0 0;
+      max-width: 300px;
+      color: var(--t2);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .pill {
+      display: inline-block;
+      max-width: 100%;
+      margin-top: 10px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--soft2);
+      color: var(--t1);
+      font: 11.5px/1.5 var(--mono);
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .notice {
+      margin: 12px 20px 0;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: var(--soft2);
+      color: var(--t1);
+      font-size: 12.5px;
+      text-align: center;
+    }
 
-<section id="main" class="hide">
-  <div id="notice" class="notice hide"></div>
-  <div id="need" class="need hide">
-    <b>OpenSecond needs you:</b> <span id="needWhy"></span><br /><button class="main" id="handback">Hand back to OpenSecond</button>
-  </div>
-  <div id="off" class="hide">
-    <p>
-      OpenSecond is paused in this Chrome (<span id="offWhy"></span>). It comes back by itself at <b id="offUntil"></b>, or as soon as you
-      hand back.
-    </p>
-  </div>
-  <div id="in" class="hide">
-    <p>
-      <span class="on" id="inText"></span><br />It works only in the blue "OpenSecond" tab group and never types into a password field; the
-      OpenSecond app asks you before any final step.
-    </p>
-    <button class="stop" id="pause" title="OpenSecond lets go of its tabs now and comes back by itself in 10 minutes">Pause 10 min</button
-    ><button id="share">Share this tab</button>
-    <div id="tabsBox">
-      <label>OpenSecond's tabs</label>
-      <ul id="tabs"></ul>
+    /* One primary action, full width, and at most one quiet link under it. */
+    .primary {
+      padding: 18px 20px 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      height: 42px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.15s var(--ease);
+    }
+    .btn.pri {
+      background: var(--brand);
+      color: var(--brand-fg);
+    }
+    .btn.pri:hover {
+      background: var(--brand-hover);
+    }
+    .btn.cta {
+      background: var(--cta);
+      color: #fff;
+    }
+    .btn.cta:hover {
+      background: var(--cta-hover);
+    }
+    .btn.sec {
+      background: var(--soft2);
+      color: var(--t1);
+    }
+    .btn.sec:hover {
+      background: var(--hd);
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .link {
+      display: block;
+      margin: 8px auto 0;
+      padding: 4px 10px;
+      border: 0;
+      border-radius: 8px;
+      background: none;
+      color: var(--t2);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .link:hover {
+      color: var(--t1);
+      background: var(--soft1);
+    }
+
+    /* Flat drawers: the tab group and the activity, only on request. */
+    .drawers {
+      margin: 14px 16px 0;
+      border-top: 1px solid var(--hl);
+    }
+    details {
+      border-bottom: 1px solid var(--hl);
+    }
+    summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 4px;
+      cursor: pointer;
+      color: var(--t1);
+      font-size: 13px;
+      user-select: none;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    summary svg {
+      color: var(--t2);
+    }
+    summary .v {
+      margin-left: auto;
+      color: var(--t3);
+      font-size: 12.5px;
+    }
+    summary svg.chev {
+      color: var(--t3);
+      transition: transform 0.2s var(--ease);
+    }
+    details[open] summary svg.chev {
+      transform: rotate(90deg);
+    }
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0 4px 10px;
+      max-height: 190px;
+      overflow: auto;
+    }
+    .list li {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 4px 0;
+      font-size: 12.5px;
+      color: var(--t1);
+      overflow-wrap: anywhere;
+    }
+    .list li.tab {
+      align-items: center;
+    }
+    .fav {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      background: var(--soft2);
+      color: var(--t1);
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .list time {
+      flex: none;
+      min-width: 58px;
+      white-space: nowrap;
+      color: var(--t3);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .list .none {
+      color: var(--t3);
+    }
+
+    /* The quiet guarantees, always at the bottom. */
+    .foot {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      padding: 14px 16px 16px;
+      color: var(--t3);
+      font-size: 11.5px;
+    }
+    .foot span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .foot svg.i {
+      width: 13px;
+      height: 13px;
+    }
+
+    /* Pairing by hand. */
+    .fields {
+      display: grid;
+      gap: 8px;
+      padding: 16px 20px 0;
+    }
+    .fields label {
+      display: grid;
+      gap: 4px;
+      color: var(--t2);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .inp {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--input);
+      color: var(--t1);
+      font: 12.5px var(--font);
+      outline: 1px solid var(--hl);
+    }
+    .inp::placeholder {
+      color: var(--t3);
+    }
+    .inp:focus {
+      outline: 2px solid var(--focal);
+    }
+    .small {
+      margin: 10px 28px 0;
+      color: var(--t2);
+      font-size: 11.5px;
+      text-align: center;
+    }
+
+    /* The settings sheet: a compact state line, then the sheet. */
+    .compact {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 18px 6px;
+    }
+    #pair .halo,
+    #offer .halo,
+    #boot .halo {
+      width: 92px;
+      height: 92px;
+      margin-bottom: 12px;
+    }
+    #pair .halo::after,
+    #offer .halo::after,
+    #boot .halo::after {
+      inset: 11px;
+    }
+    .compact .halo {
+      width: 52px;
+      height: 52px;
+      margin: 0;
+    }
+    .compact .halo::after {
+      inset: 7px;
+    }
+    .compact b {
+      display: block;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .compact span {
+      display: block;
+      color: var(--t2);
+      font-size: 12.5px;
+    }
+    .sheet {
+      margin: 4px 12px 14px;
+      padding: 2px 14px 14px;
+      border-radius: 18px;
+      background: var(--sheet);
+    }
+    .sheet h3 {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 10px 0 2px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .sheet h3 small {
+      color: var(--t2);
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .rows {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 150px;
+      overflow: auto;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      border-bottom: 1px solid var(--hl);
+      font-size: 12.5px;
+    }
+    .row .x {
+      margin-left: auto;
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 7px;
+      background: none;
+      color: var(--t3);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .row .x:hover {
+      background: var(--soft2);
+      color: var(--t1);
+    }
+    .row.none {
+      color: var(--t3);
+    }
+    .add {
+      display: flex;
+      gap: 6px;
+      padding: 8px 0 4px;
+    }
+    .add .inp {
+      height: 32px;
+      border-radius: 10px;
+    }
+    .add .btn {
+      width: auto;
+      height: 32px;
+      padding: 0 14px;
+      font-size: 12.5px;
+    }
+    .note {
+      margin: 6px 0 4px;
+      color: var(--t2);
+      font-size: 11.5px;
+    }
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0 4px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .toggle svg {
+      color: var(--t2);
+    }
+    .toggle input {
+      appearance: none;
+      position: relative;
+      margin: 0 0 0 auto;
+      width: 32px;
+      height: 18px;
+      flex: none;
+      border-radius: 999px;
+      background: var(--switch-off);
+      cursor: pointer;
+      transition: background 0.2s var(--ease);
+    }
+    .toggle input::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+      transition: transform 0.2s var(--ease);
+    }
+    .toggle input:checked {
+      background: var(--brand);
+    }
+    .toggle input:checked::after {
+      transform: translateX(14px);
+      background: var(--brand-fg);
+    }
+    .toggle input:focus-visible {
+      outline: 2px solid var(--focal);
+      outline-offset: 2px;
+    }
+    .addr {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0 0;
+      font: 12px var(--mono);
+      color: var(--t1);
+    }
+    .addr svg {
+      color: var(--t2);
+    }
+    .sheet .acts {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .sheet .acts .btn {
+      height: 36px;
+      font-size: 13px;
+    }
+    .sheet .acts .danger {
+      width: auto;
+      background: none;
+      color: var(--err);
+      font-weight: 500;
+    }
+    .sheet .acts .danger:hover {
+      background: var(--soft1);
+    }
+    .err {
+      margin: 0 20px;
+      color: var(--err);
+      font-size: 12px;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    .err:not(:empty) {
+      margin-top: 12px;
+    }
+  </style>
+
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="eclipse" viewBox="-54 -54 108 108">
+      <circle cx="-14" r="35" />
+      <path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" />
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16">
+      <rect x="5" y="4" width="2.6" height="8" rx=".6" />
+      <rect x="9.4" y="4" width="2.6" height="8" rx=".6" />
+    </symbol>
+    <symbol id="i-share" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 5.3 8 2.5l3 2.8M3.5 8.5v4a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-4" /></symbol>
+    <symbol id="i-hand" viewBox="0 0 16 16">
+      <path
+        d="M5.5 8V3.8a1 1 0 0 1 2 0V7.5M7.5 7V2.8a1 1 0 0 1 2 0V7.5M9.5 7.2V3.8a1 1 0 0 1 2 0v5.4c0 2.6-1.8 4.6-4.3 4.6-1.6 0-2.6-.7-3.5-2L2.4 9.6a1 1 0 0 1 1.5-1.3L5.5 10"
+      />
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="2.1" />
+      <path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6" />
+    </symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5" /></symbol>
+    <symbol id="i-group" viewBox="0 0 16 16">
+      <rect x="2" y="3.5" width="12" height="9" rx="2" />
+      <path d="M2 6.5h12" />
+    </symbol>
+    <symbol id="i-activity" viewBox="0 0 16 16">
+      <path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l1.8 1.8M10.2 10.2 12 12M12 4l-1.8 1.8M5.8 10.2 4 12" />
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16">
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></symbol>
+    <symbol id="i-bell" viewBox="0 0 16 16"><path d="M4 11V7.2a4 4 0 0 1 8 0V11l1 1.2H3L4 11ZM6.6 13.6a1.5 1.5 0 0 0 2.8 0" /></symbol>
+    <symbol id="i-server" viewBox="0 0 16 16">
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1.2" />
+      <path d="M5 4.8h.01M5 11.3h.01" />
+    </symbol>
+    <symbol id="i-block" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="m4.2 4.2 7.6 7.6" />
+    </symbol>
+    <symbol id="i-link" viewBox="0 0 16 16">
+      <path d="M7 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6M9 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6" />
+    </symbol>
+  </svg>
+
+  <header class="top">
+    <span class="who"><span class="dot" id="dot"></span><span class="ell" id="who">OpenSecond</span></span>
+    <button class="ib hide" id="gear" title="Settings" aria-label="Settings" aria-expanded="false">
+      <svg class="i"><use href="#i-gear" /></svg>
+    </button>
+  </header>
+
+  <!-- Before the worker answers, or when it can't. -->
+  <section id="boot">
+    <div class="hero">
+      <div class="halo dim">
+        <svg class="mark" width="48" height="48"><use href="#eclipse" /></svg>
+      </div>
+      <h2>OpenSecond</h2>
+      <p class="sub" id="status">…</p>
     </div>
-  </div>
-  <label>Recent</label>
-  <ul id="steps"></ul>
-  <details>
-    <summary>Settings</summary>
-    <label>Blocked sites (one per line, besides the built-in ones)</label>
-    <textarea id="blocked" placeholder="mybank.com"></textarea>
-    <label class="check"><input type="checkbox" id="notify" /> Chrome notifications when OpenSecond hands you a tab</label>
-    <p><button id="save">Save</button><button id="unpair">Unpair this profile</button></p>
-    <p class="sub">Rename it or pair another profile in the OpenSecond app: Settings → Chrome profiles.</p>
-    <p class="sub" id="builtin"></p>
-  </details>
-</section>
-<div class="err" id="err"></div>
-<script src="popup.js"></script>
+  </section>
+
+  <!-- A pairing link seen in a tab, for a server this profile isn't paired with. -->
+  <section id="offer" class="hide">
+    <div class="hero">
+      <div class="halo focal">
+        <svg class="mark" width="48" height="48"><use href="#eclipse" /></svg>
+      </div>
+      <h2>Pair with this server?</h2>
+      <p class="sub">Pair only if it is your own OpenSecond server.</p>
+      <span class="pill" id="offerServer"></span>
+    </div>
+    <p class="small" id="offerWhat"></p>
+    <div class="primary">
+      <button class="btn cta" id="review">
+        <svg class="i"><use href="#i-link" /></svg>Review and pair
+      </button>
+    </div>
+    <button class="link" id="dismiss">Not now</button>
+  </section>
+
+  <!-- Not paired yet. -->
+  <section id="pair" class="hide">
+    <div class="hero">
+      <div class="halo dim">
+        <svg class="mark" width="48" height="48"><use href="#eclipse" /></svg>
+      </div>
+      <h2>Pair with your server</h2>
+      <p class="sub">In the OpenSecond app, open Settings → Chrome profiles → Add, then open its link in this profile. Or paste it here.</p>
+    </div>
+    <div class="fields">
+      <label
+        >Pairing link or code<input class="inp" type="text" id="code" placeholder="https://…/chrome/pair#ABCD-EFGH" autocomplete="off"
+      /></label>
+      <label>Server address (with a code)<input class="inp" type="text" id="server" placeholder="https://…" autocomplete="off" /></label>
+    </div>
+    <div class="primary"><button class="btn cta" id="doPair">Continue</button></div>
+    <p class="small" id="pairWhat"></p>
+  </section>
+
+  <!-- Paired: the hero, one primary action, and the drawers. -->
+  <section id="main" class="hide">
+    <div class="hero">
+      <div class="halo" id="halo">
+        <svg class="mark" width="52" height="52"><use href="#eclipse" /></svg>
+      </div>
+      <h2 id="title"></h2>
+      <p class="sub" id="sub"></p>
+    </div>
+    <div class="notice hide" id="notice"></div>
+    <div class="primary">
+      <button class="btn pri" id="primary">
+        <svg class="i"><use id="primaryIcon" href="#i-pause" /></svg><span id="primaryText"></span>
+      </button>
+    </div>
+    <button class="link hide" id="secondary"></button>
+    <div class="drawers">
+      <details id="tabsBox">
+        <summary>
+          <svg class="i"><use href="#i-group" /></svg>Tab group<span class="v" id="tabCount"></span
+          ><svg class="i chev"><use href="#i-chev" /></svg>
+        </summary>
+        <ul class="list" id="tabs"></ul>
+      </details>
+      <details id="stepsBox">
+        <summary>
+          <svg class="i"><use href="#i-activity" /></svg>Activity<span class="v" id="stepCount"></span
+          ><svg class="i chev"><use href="#i-chev" /></svg>
+        </summary>
+        <ul class="list" id="steps"></ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- Settings, as a sheet over a compact state line. -->
+  <section id="settings" class="hide">
+    <div class="compact">
+      <div class="halo" id="miniHalo">
+        <svg class="mark" width="24" height="24"><use href="#eclipse" /></svg>
+      </div>
+      <div class="ell"><b id="miniTitle"></b><span class="ell" id="miniSub"></span></div>
+    </div>
+    <div class="sheet">
+      <h3>Blocked sites <small id="blockedCount"></small></h3>
+      <ul class="rows" id="blockedRows"></ul>
+      <form class="add" id="addForm">
+        <input class="inp" type="text" id="addSite" placeholder="Add a site, e.g. mybank.com" autocomplete="off" />
+        <button class="btn sec" type="submit">Add</button>
+      </form>
+      <p class="note" id="builtin"></p>
+      <h3>Notifications</h3>
+      <label class="toggle"
+        ><svg class="i"><use href="#i-bell" /></svg>Tell me when it hands me a tab<input type="checkbox" id="notify"
+      /></label>
+      <h3>Server</h3>
+      <div class="addr">
+        <svg class="i"><use href="#i-server" /></svg><span class="ell" id="serverAddr"></span>
+      </div>
+      <p class="note"><span id="headline"></span>. Rename it or pair another profile in the OpenSecond app: Settings → Chrome profiles.</p>
+      <div class="acts"><button class="btn sec" id="done">Done</button><button class="btn danger" id="unpair">Unpair</button></div>
+    </div>
+  </section>
+
+  <div class="err" id="err"></div>
+  <footer class="foot" id="foot">
+    <span
+      ><svg class="i"><use href="#i-group" /></svg>Own tab group only</span
+    >
+    <span
+      ><svg class="i"><use href="#i-lock" /></svg>Never in password fields</span
+    >
+  </footer>
+  <script src="popup.js"></script>
+</html>

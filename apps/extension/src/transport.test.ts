@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { plainAllowed, transportProblem } from "./transport";
 
-describe("the hut's link", () => {
+describe("the server's link", () => {
   it("takes https anywhere", () => {
-    expect(transportProblem("https://hut.example.com")).toBeNull();
+    expect(transportProblem("https://server.example.com")).toBeNull();
     expect(transportProblem("https://192.168.1.10:8443/opensecond")).toBeNull();
   });
 
@@ -20,10 +20,10 @@ describe("the hut's link", () => {
     for (const no of [
       "http://192.168.1.11:18990",
       "http://10.0.0.5",
-      "http://hut.example.com",
+      "http://server.example.com",
       "http://100.63.0.1",
       "http://100.128.0.1",
-      "http://hut.local",
+      "http://server.local",
     ]) {
       expect(transportProblem(no)).toMatch(/encrypted/);
     }
