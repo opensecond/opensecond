@@ -447,32 +447,32 @@ impl Step {
         matches!(self.what.as_str(), unsure::HTTP | unsure::REMOTE)
     }
 
-    /// Maps this outward or unsure step into its [`bayt_capability::EffectClass`].
+    /// Maps this outward or unsure step into its [`opensecond_capability::EffectClass`].
     #[must_use]
-    pub fn effect_class(&self) -> bayt_capability::EffectClass {
+    pub fn effect_class(&self) -> opensecond_capability::EffectClass {
         match self.what.as_str() {
-            "git push" => bayt_capability::EffectClass::CodePush,
-            "gh pr merge" => bayt_capability::EffectClass::CodeMerge,
+            "git push" => opensecond_capability::EffectClass::CodePush,
+            "gh pr merge" => opensecond_capability::EffectClass::CodeMerge,
             "gh pr create" | "gh pr comment" | "gh pr review" | "gh issue create"
-            | "gh issue comment" => bayt_capability::EffectClass::ExternalCreate,
+            | "gh issue comment" => opensecond_capability::EffectClass::ExternalCreate,
             "npm publish" | "pnpm publish" | "yarn publish" | "bun publish" | "cargo publish"
             | "twine upload" | "dotnet nuget push" | "docker push" => {
-                bayt_capability::EffectClass::PublicPublish
+                opensecond_capability::EffectClass::PublicPublish
             }
             other if other.starts_with("gh release ") => {
-                bayt_capability::EffectClass::PublicPublish
+                opensecond_capability::EffectClass::PublicPublish
             }
-            _ => bayt_capability::EffectClass::Deploy,
+            _ => opensecond_capability::EffectClass::Deploy,
         }
     }
 }
 
-fn effect_rank(class: &bayt_capability::EffectClass) -> u8 {
+fn effect_rank(class: &opensecond_capability::EffectClass) -> u8 {
     match class {
-        bayt_capability::EffectClass::ExternalCreate => 1,
-        bayt_capability::EffectClass::CodePush => 2,
-        bayt_capability::EffectClass::CodeMerge => 3,
-        bayt_capability::EffectClass::PublicPublish => 4,
+        opensecond_capability::EffectClass::ExternalCreate => 1,
+        opensecond_capability::EffectClass::CodePush => 2,
+        opensecond_capability::EffectClass::CodeMerge => 3,
+        opensecond_capability::EffectClass::PublicPublish => 4,
         _ => 5,
     }
 }
@@ -1056,72 +1056,72 @@ pub enum Reading {
 }
 
 impl Reading {
-    /// Classifies this command reading into a [`bayt_capability::EffectClass`].
+    /// Classifies this command reading into a [`opensecond_capability::EffectClass`].
     #[must_use]
-    pub fn effect_class(&self) -> bayt_capability::EffectClass {
+    pub fn effect_class(&self) -> opensecond_capability::EffectClass {
         match self {
-            Self::Clear => bayt_capability::EffectClass::LocalCompute,
+            Self::Clear => opensecond_capability::EffectClass::LocalCompute,
             Self::Outward(steps) | Self::Unsure(steps) => steps
                 .iter()
                 .map(Step::effect_class)
                 .max_by_key(effect_rank)
-                .unwrap_or(bayt_capability::EffectClass::Deploy),
+                .unwrap_or(opensecond_capability::EffectClass::Deploy),
         }
     }
 }
 
 /// Classifies a shell `command` (evaluated in `cwd` using `remotes`) as a
-/// [`bayt_capability::EffectClass`].
+/// [`opensecond_capability::EffectClass`].
 #[must_use]
 pub fn classify_command(
     command: &str,
     cwd: Option<&str>,
     remotes: &dyn Remotes,
-) -> bayt_capability::EffectClass {
+) -> opensecond_capability::EffectClass {
     reading_in(command, cwd, remotes).effect_class()
 }
 
-/// Builds a [`bayt_capability::ReferenceMonitor`] for shell commands where local work
+/// Builds a [`opensecond_capability::ReferenceMonitor`] for shell commands where local work
 /// (`Read`, `LocalCompute`, `WorkspaceWrite`) is autonomous and outward effects require
 /// owner elevation.
 ///
 /// # Errors
 ///
-/// Returns [`bayt_capability::PolicyError`] if policy initialization fails.
+/// Returns [`opensecond_capability::PolicyError`] if policy initialization fails.
 pub fn default_command_monitor()
--> Result<bayt_capability::ReferenceMonitor, bayt_capability::PolicyError> {
-    let mut policy = bayt_capability::PolicyTable::new();
+-> Result<opensecond_capability::ReferenceMonitor, opensecond_capability::PolicyError> {
+    let mut policy = opensecond_capability::PolicyTable::new();
     for local in [
-        bayt_capability::EffectClass::Read,
-        bayt_capability::EffectClass::LocalCompute,
-        bayt_capability::EffectClass::WorkspaceWrite,
+        opensecond_capability::EffectClass::Read,
+        opensecond_capability::EffectClass::LocalCompute,
+        opensecond_capability::EffectClass::WorkspaceWrite,
     ] {
-        policy.set_rule(local, bayt_capability::Authority::Autonomous)?;
+        policy.set_rule(local, opensecond_capability::Authority::Autonomous)?;
     }
     for outward in [
-        bayt_capability::EffectClass::ExternalCreate,
-        bayt_capability::EffectClass::ExternalSend,
-        bayt_capability::EffectClass::PublicPublish,
-        bayt_capability::EffectClass::CodePush,
-        bayt_capability::EffectClass::CodeMerge,
-        bayt_capability::EffectClass::Deploy,
+        opensecond_capability::EffectClass::ExternalCreate,
+        opensecond_capability::EffectClass::ExternalSend,
+        opensecond_capability::EffectClass::PublicPublish,
+        opensecond_capability::EffectClass::CodePush,
+        opensecond_capability::EffectClass::CodeMerge,
+        opensecond_capability::EffectClass::Deploy,
     ] {
-        policy.set_rule(outward, bayt_capability::Authority::Owner)?;
+        policy.set_rule(outward, opensecond_capability::Authority::Owner)?;
     }
-    bayt_capability::ReferenceMonitor::new(policy)
+    opensecond_capability::ReferenceMonitor::new(policy)
 }
 
 /// Evaluates `command` (run by `actor` in `cwd` with `remotes`) through `monitor` at `now`.
 #[must_use]
 pub fn evaluate_command(
-    monitor: &bayt_capability::ReferenceMonitor,
-    actor: bayt_capability::PrincipalId,
+    monitor: &opensecond_capability::ReferenceMonitor,
+    actor: opensecond_capability::PrincipalId,
     command: &str,
     cwd: Option<&str>,
     remotes: &dyn Remotes,
-    scope_id: Option<bayt_capability::ScopeId>,
+    scope_id: Option<opensecond_capability::ScopeId>,
     now: u64,
-) -> bayt_capability::Decision {
+) -> opensecond_capability::Decision {
     let reading = reading_in(command, cwd, remotes);
     let declared_class = reading.effect_class();
     let target = match &reading {
@@ -1156,7 +1156,7 @@ pub fn evaluate_command(
             trimmed.to_owned()
         }
     };
-    let req = bayt_capability::EffectRequest {
+    let req = opensecond_capability::EffectRequest {
         actor,
         declared_class,
         target,

@@ -4,13 +4,13 @@
 //! The server's wake rule ([`opensecond_core::wake`]) decides *when* a room's batch of events
 //! is due (urgent kinds at once, others after 90 s or 10 events) and keeps the hourly
 //! ceilings. The gate answers the next question: is this batch worth a model turn at all?
-//! Each event not seen before is ingested once into a [`bunyan_wake::WakeEngine`]; the batch
+//! Each event not seen before is ingested once into a [`opensecond_wake::WakeEngine`]; the batch
 //! verdict is then:
 //!
 //! - **wake** when any event crossed the Value of Computation threshold, or a coalescing
 //!   bucket of the room's came due;
 //! - **ask** when none did but one looks addressed while the assistant's record on its source
-//!   is poor (Latif et al. 2026's closed form, [`bunyan_wake::ask`]): the turn is framed to
+//!   is poor (Latif et al. 2026's closed form, [`opensecond_wake::ask`]): the turn is framed to
 //!   ask the owner one question instead of acting;
 //! - **defer** when the events are coalescing (at most the bucket's 15 minutes) or deferred
 //!   to the end of quiet hours;
@@ -24,12 +24,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use bunyan_wake::{
+use opensecond_core::{MessageId, RoomId};
+use opensecond_wake::{
     AskConfig, CalibrationConfig, InMemoryWakeStore, IngestReceipt, LeaseId, RuntimeState, ScopeId,
     SourceKey, StoreError, TargetId, Timestamp, VocConfig, WakeConfig, WakeDecision, WakeEngine,
     WakeError, WakeOutcome, WakeStoreSnapshot, delay_loss, wake_cost,
 };
-use opensecond_core::{MessageId, RoomId};
 use serde::{Deserialize, Serialize};
 
 use crate::classify::{KindClassifier, SCOPE, signal_of, target_key};
@@ -349,7 +349,7 @@ struct Posted {
     at: i64,
 }
 
-/// The gate: a `bunyan-wake` engine and what it remembers between ticks.
+/// The gate: a `opensecond-wake` engine and what it remembers between ticks.
 #[derive(Debug)]
 pub struct Gate {
     config: GateConfig,
@@ -400,7 +400,7 @@ impl Gate {
 
     /// Every calibrated source.
     #[must_use]
-    pub fn sources(&self) -> Vec<bunyan_wake::SourceStats> {
+    pub fn sources(&self) -> Vec<opensecond_wake::SourceStats> {
         self.engine
             .list_source_stats(&ScopeId::new(SCOPE))
             .unwrap_or_default()
@@ -703,13 +703,13 @@ fn fail_open(event: &GateEvent, source: String, cost: f64, now: Timestamp, why: 
     }
 }
 
-/// A jiff instant as a `bunyan-wake` timestamp (whole seconds).
+/// A jiff instant as a `opensecond-wake` timestamp (whole seconds).
 #[must_use]
 pub fn to_bunyan(at: jiff::Timestamp) -> Timestamp {
     Timestamp::from_unix_secs(at.as_second())
 }
 
-/// The target of a room, as `bunyan-wake` names it.
+/// The target of a room, as `opensecond-wake` names it.
 #[must_use]
 pub fn target_of(room: RoomId) -> TargetId {
     TargetId::new(target_key(room))

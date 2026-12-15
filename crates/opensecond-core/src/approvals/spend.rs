@@ -4,12 +4,12 @@
 
 use std::fmt;
 
-use bayt_capability::{
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use opensecond_capability::{
     BudgetCap, BudgetError, BudgetLedger, CapabilityError, CurrencyCode, MoneyAmount, PeriodKey,
     PrincipalId, check_budget,
 };
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use crate::agents::{AgentId, SpendCap};
 
@@ -46,11 +46,11 @@ impl MonthKey {
             .map(|period| Self(period.as_str().to_owned()))
     }
 
-    /// Converts this month key into a [`bayt_capability::PeriodKey`].
+    /// Converts this month key into a [`opensecond_capability::PeriodKey`].
     ///
     /// # Errors
     ///
-    /// Returns [`bayt_capability::BudgetError::InvalidPeriod`] if the underlying key is malformed.
+    /// Returns [`opensecond_capability::BudgetError::InvalidPeriod`] if the underlying key is malformed.
     pub fn to_period_key(&self) -> Result<PeriodKey, BudgetError> {
         PeriodKey::parse(&self.0)
     }
@@ -68,22 +68,22 @@ impl fmt::Display for MonthKey {
     }
 }
 
-/// Converts a [`SpendCap`] into a [`bayt_capability::BudgetCap`].
+/// Converts a [`SpendCap`] into a [`opensecond_capability::BudgetCap`].
 ///
 /// # Errors
 ///
-/// Returns [`bayt_capability::BudgetError::InvalidCurrency`] if the cap's currency code is invalid.
+/// Returns [`opensecond_capability::BudgetError::InvalidCurrency`] if the cap's currency code is invalid.
 pub fn to_budget_cap(cap: &SpendCap) -> Result<BudgetCap, BudgetError> {
     let currency = CurrencyCode::parse(cap.currency.as_str())?;
     Ok(BudgetCap::new(cap.cents, currency))
 }
 
-/// Builds a [`bayt_capability::BudgetLedger`] for `agent`, configuring `cap` when present or
+/// Builds a [`opensecond_capability::BudgetLedger`] for `agent`, configuring `cap` when present or
 /// leaving the ledger fail-closed with no cap configured when `cap` is `None`.
 ///
 /// # Errors
 ///
-/// Returns [`bayt_capability::CapabilityError`] if `agent` or `cap.currency` fails validation.
+/// Returns [`opensecond_capability::CapabilityError`] if `agent` or `cap.currency` fails validation.
 pub fn budget_ledger(
     agent: &AgentId,
     cap: Option<&SpendCap>,

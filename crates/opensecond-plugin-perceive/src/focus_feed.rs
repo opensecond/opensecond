@@ -70,12 +70,12 @@ impl PerceiveFocusSignal {
     pub(crate) fn from_decision(
         room: RoomId,
         message_id: MessageId,
-        decision: &bunyan_perceive::PerceptionDecision,
+        decision: &opensecond_perceive::PerceptionDecision,
     ) -> Self {
         let verdict = match decision.cascade_action {
-            bunyan_perceive::CascadeAction::AcceptLocal => PerceiveFocusVerdict::Accept,
-            bunyan_perceive::CascadeAction::Escalate { .. } => PerceiveFocusVerdict::Escalate,
-            bunyan_perceive::CascadeAction::Abstain { .. } => PerceiveFocusVerdict::Abstain,
+            opensecond_perceive::CascadeAction::AcceptLocal => PerceiveFocusVerdict::Accept,
+            opensecond_perceive::CascadeAction::Escalate { .. } => PerceiveFocusVerdict::Escalate,
+            opensecond_perceive::CascadeAction::Abstain { .. } => PerceiveFocusVerdict::Abstain,
         };
         let focus = &decision.fan_out.focus;
         Self {

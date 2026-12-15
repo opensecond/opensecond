@@ -16,8 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 # Declarative host lifecycle: three-plane install, doctor, migration, and teardown.
-bayt-install = { workspace = true, features = ["os"] }
-bayt-vault.workspace = true
+opensecond-install = { workspace = true, features = ["os"] }
+opensecond-vault.workspace = true
 clap = { workspace = true, features = ["derive", "env", "wrap_help"] }
 # `opensecond completions`: the scripts for bash, zsh, fish and PowerShell, made from the parser.
 clap_complete = "4.6.12"

@@ -676,108 +676,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bayt-agent-turn"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=663c8f5b96eb3429596199cc6f1e297e3d8c2273#663c8f5b96eb3429596199cc6f1e297e3d8c2273"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-capability"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "data-encoding",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-durable"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "data-encoding",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-fleet"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "data-encoding",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-identity"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "data-encoding",
- "ed25519-dalek",
- "form_urlencoded",
- "getrandom 0.2.17",
- "idna",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
-name = "bayt-install"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-rebac"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "data-encoding",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
-]
-
-[[package]]
-name = "bayt-vault"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bayt?rev=dbc5310ee0af8e04077881f78da82cd1d94b0be3#dbc5310ee0af8e04077881f78da82cd1d94b0be3"
-dependencies = [
- "argon2",
- "chacha20poly1305",
- "data-encoding",
- "hkdf",
- "serde",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
 name = "bigdecimal"
 version = "0.4.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -918,70 +816,6 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
-
-[[package]]
-name = "bunyan-compact"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-focus"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-ground"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-perceive"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-revision"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-scope"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=4eafc96383609916332dfd52985ee785cb7ebce9#4eafc96383609916332dfd52985ee785cb7ebce9"
-dependencies = [
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "bunyan-wake"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/bunyan?rev=ae536448c91bfb10a0c414143611bb63700a85a5#ae536448c91bfb10a0c414143611bb63700a85a5"
-dependencies = [
- "serde",
- "thiserror",
-]
 
 [[package]]
 name = "bytecount"
@@ -2577,45 +2411,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jisr-core"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/jisr?rev=e9be524e04114940a2948a76854516854c365209#e9be524e04114940a2948a76854516854c365209"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "jisr-github"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/jisr?rev=e9be524e04114940a2948a76854516854c365209#e9be524e04114940a2948a76854516854c365209"
-dependencies = [
- "hex",
- "hmac 0.12.1",
- "httpdate",
- "jisr-core",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror",
-]
-
-[[package]]
-name = "jisr-runtime"
-version = "0.1.0"
-source = "git+https://github.com/aboudzein/jisr?rev=e9be524e04114940a2948a76854516854c365209#e9be524e04114940a2948a76854516854c365209"
-dependencies = [
- "jisr-core",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3349,6 +3144,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-agent-turn"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "opensecond-api"
 version = "0.1.0"
 dependencies = [
@@ -3363,12 +3167,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-capability"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
 name = "opensecond-cli"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
- "bayt-install",
- "bayt-vault",
  "clap",
  "clap_complete",
  "keyring-core",
@@ -3376,6 +3190,8 @@ dependencies = [
  "opensecond-client",
  "opensecond-env",
  "opensecond-identity",
+ "opensecond-install",
+ "opensecond-vault",
  "qrcode",
  "rustix",
  "rustyline",
@@ -3414,20 +3230,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-compact"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-connector-core"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=08f1d156b02893f6a016bb80e78a85a5b079c22a#08f1d156b02893f6a016bb80e78a85a5b079c22a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-connector-github"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=08f1d156b02893f6a016bb80e78a85a5b079c22a#08f1d156b02893f6a016bb80e78a85a5b079c22a"
+dependencies = [
+ "hex",
+ "hmac 0.12.1",
+ "httpdate",
+ "opensecond-connector-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-connector-runtime"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=08f1d156b02893f6a016bb80e78a85a5b079c22a#08f1d156b02893f6a016bb80e78a85a5b079c22a"
+dependencies = [
+ "opensecond-connector-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "opensecond-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "bayt-capability",
- "bayt-durable",
- "bayt-fleet",
- "bayt-rebac",
- "bayt-vault",
- "bunyan-scope",
  "data-encoding",
  "getrandom 0.2.17",
  "hmac 0.13.0",
  "jiff",
+ "opensecond-capability",
+ "opensecond-durable",
+ "opensecond-fleet",
+ "opensecond-rebac",
+ "opensecond-scope",
+ "opensecond-vault",
  "regex",
  "serde",
  "serde_json",
@@ -3459,8 +3323,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-durable"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
 name = "opensecond-env"
 version = "0.1.0"
+
+[[package]]
+name = "opensecond-fleet"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-focus"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-ground"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "opensecond-hands"
@@ -3506,9 +3412,30 @@ dependencies = [
 name = "opensecond-identity"
 version = "0.1.0"
 dependencies = [
- "bayt-identity",
  "ed25519-dalek",
+ "opensecond-runtime-identity",
  "serde_json",
+]
+
+[[package]]
+name = "opensecond-install"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-perceive"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -3516,13 +3443,13 @@ name = "opensecond-plugin-beliefs"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bunyan-ground",
- "bunyan-revision",
  "futures-util",
  "jiff",
  "opensecond-api",
  "opensecond-core",
+ "opensecond-ground",
  "opensecond-plugin-sdk",
+ "opensecond-revision",
  "regex",
  "sea-orm",
  "serde",
@@ -3558,16 +3485,42 @@ name = "opensecond-plugin-compact"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bunyan-compact",
  "futures-util",
  "jiff",
  "opensecond-api",
+ "opensecond-compact",
  "opensecond-core",
  "opensecond-plugin-sdk",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-plugin-connectors"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "opensecond-api",
+ "opensecond-connector-core",
+ "opensecond-connector-github",
+ "opensecond-connector-runtime",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "rustls",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
  "utoipa",
  "utoipa-axum",
 ]
@@ -3596,13 +3549,13 @@ name = "opensecond-plugin-focus"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bayt-durable",
- "bunyan-focus",
  "futures-util",
  "garde",
  "jiff",
  "opensecond-api",
  "opensecond-core",
+ "opensecond-durable",
+ "opensecond-focus",
  "opensecond-plugin-sdk",
  "serde",
  "serde_json",
@@ -3632,32 +3585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opensecond-plugin-jisr"
-version = "0.1.0"
-dependencies = [
- "axum",
- "futures-util",
- "garde",
- "jisr-core",
- "jisr-github",
- "jisr-runtime",
- "opensecond-api",
- "opensecond-core",
- "opensecond-plugin-sdk",
- "rustls",
- "sea-orm",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "url",
- "utoipa",
- "utoipa-axum",
-]
-
-[[package]]
 name = "opensecond-plugin-memory"
 version = "0.1.0"
 dependencies = [
@@ -3681,12 +3608,12 @@ name = "opensecond-plugin-perceive"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bunyan-perceive",
  "futures-util",
  "garde",
  "jiff",
  "opensecond-api",
  "opensecond-core",
+ "opensecond-perceive",
  "opensecond-plugin-sdk",
  "reqwest",
  "rustls",
@@ -3725,18 +3652,30 @@ name = "opensecond-plugin-wake"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bunyan-wake",
  "futures-util",
  "jiff",
  "opensecond-api",
  "opensecond-core",
  "opensecond-plugin-sdk",
+ "opensecond-wake",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "utoipa",
  "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-rebac"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
 ]
 
 [[package]]
@@ -3778,6 +3717,15 @@ dependencies = [
  "url",
  "webpki-roots",
  "yamux",
+]
+
+[[package]]
+name = "opensecond-revision"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
@@ -3828,6 +3776,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-runtime-identity"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "data-encoding",
+ "ed25519-dalek",
+ "form_urlencoded",
+ "getrandom 0.2.17",
+ "idna",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "opensecond-scope"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "opensecond-sealed"
 version = "0.1.0"
 dependencies = [
@@ -3850,10 +3824,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
- "bayt-agent-turn",
- "bayt-durable",
- "bayt-fleet",
- "bayt-vault",
  "clap",
  "flate2",
  "form_urlencoded",
@@ -3863,25 +3833,29 @@ dependencies = [
  "jiff",
  "jsonschema",
  "opensecond-acp",
+ "opensecond-agent-turn",
  "opensecond-api",
  "opensecond-client",
  "opensecond-core",
  "opensecond-db",
+ "opensecond-durable",
  "opensecond-env",
+ "opensecond-fleet",
  "opensecond-identity",
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
  "opensecond-plugin-compact",
+ "opensecond-plugin-connectors",
  "opensecond-plugin-dark",
  "opensecond-plugin-focus",
  "opensecond-plugin-health",
- "opensecond-plugin-jisr",
  "opensecond-plugin-memory",
  "opensecond-plugin-perceive",
  "opensecond-plugin-sdk",
  "opensecond-plugin-wake",
  "opensecond-runner",
  "opensecond-sealed",
+ "opensecond-vault",
  "qrcode",
  "regex",
  "reqwest",
@@ -3911,6 +3885,32 @@ dependencies = [
  "yamux",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "opensecond-vault"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=a31488fc1e299eac075e2a96b2a6cb44ac242e37#a31488fc1e299eac075e2a96b2a6cb44ac242e37"
+dependencies = [
+ "argon2",
+ "chacha20poly1305",
+ "data-encoding",
+ "hkdf",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "opensecond-wake"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

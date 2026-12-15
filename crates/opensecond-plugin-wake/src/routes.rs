@@ -3,9 +3,9 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use bunyan_wake::Confusion;
 use opensecond_api::error::ErrorBody;
 use opensecond_plugin_sdk::PluginError;
+use opensecond_wake::Confusion;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

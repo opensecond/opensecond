@@ -107,7 +107,7 @@ pub fn validate_exemptions(
 /// ```
 #[must_use]
 pub fn target_matches(pattern: &str, target: &str) -> bool {
-    bayt_capability::target_matches(pattern, target)
+    opensecond_capability::target_matches(pattern, target)
 }
 
 /// Whether `agent`'s step of `kind` reaching `targets` is exempt: every target matches one of

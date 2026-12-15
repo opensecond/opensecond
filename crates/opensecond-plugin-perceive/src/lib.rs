@@ -1,5 +1,5 @@
 //! Built-in OpenSecond microkernel plugin (`ADR 0042` Phase 2d) wrapping zero-I/O
-//! [`bunyan_perceive`] with decoupled `perceive-1.7b` `v2` manifest and
+//! [`opensecond_perceive`] with decoupled `perceive-1.7b` `v2` manifest and
 //! `calibration.json` loading, streaming `SHA-256` verification, and clean [`PerceiveBackend`]
 //! seams for local `llama-server` and `Hosted Perceive` endpoints.
 
@@ -73,7 +73,7 @@ pub const PERCEIVE_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Perceive"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Calibrated dual-track conversational perception wrapping bunyan-perceive with \
+        "Calibrated dual-track conversational perception wrapping opensecond-perceive with \
                   v2 manifest/calibration loading and Local/Hosted backend seams.",
     ),
     capabilities: Cow::Borrowed(PERCEIVE_CAPABILITIES),
@@ -86,7 +86,7 @@ pub const PERCEIVE_MANIFEST: PluginManifest = PluginManifest {
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_perceive_tables.sql");
 
-/// Built-in OpenSecond microkernel plugin wrapping [`bunyan_perceive`].
+/// Built-in OpenSecond microkernel plugin wrapping [`opensecond_perceive`].
 #[derive(Clone, Debug, Default)]
 pub struct PerceivePlugin {
     service: PerceiveService,

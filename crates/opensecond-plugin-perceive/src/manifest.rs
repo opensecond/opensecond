@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bunyan_perceive::{ConfidenceFeature, ConformalThresholds, PlattCalibrator};
+use opensecond_perceive::{ConfidenceFeature, ConformalThresholds, PlattCalibrator};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -374,7 +374,7 @@ impl CalibrationArtifact {
         }
     }
 
-    /// Converts loaded Platt parameters into a [`bunyan_perceive::PlattCalibrator`].
+    /// Converts loaded Platt parameters into a [`opensecond_perceive::PlattCalibrator`].
     ///
     /// # Errors
     ///
@@ -385,9 +385,9 @@ impl CalibrationArtifact {
             .map_err(|err| ManifestError::Invalid(err.to_string()))
     }
 
-    /// Converts loaded `tau_low` / `tau_high` values into [`bunyan_perceive::ConformalThresholds`].
+    /// Converts loaded `tau_low` / `tau_high` values into [`opensecond_perceive::ConformalThresholds`].
     ///
-    /// Note: sets `calibration_n` to at least `1` so `bunyan_perceive::decide_cascade` honors
+    /// Note: sets `calibration_n` to at least `1` so `opensecond_perceive::decide_cascade` honors
     /// the loaded conformal cutoffs immediately.
     ///
     /// # Errors

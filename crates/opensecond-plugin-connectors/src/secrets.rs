@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{PoisonError, RwLock};
 
-use jisr_core::{BoxFuture, SecretError, SecretStore, TenantKey};
+use opensecond_connector_core::{BoxFuture, SecretError, SecretStore, TenantKey};
 
 /// Validates that `name` is a safe POSIX/Windows environment variable identifier.
 pub(crate) fn is_valid_env_var_name(name: &str) -> bool {

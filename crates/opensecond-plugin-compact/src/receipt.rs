@@ -2,7 +2,7 @@
 //! shape Developer Mode's Lab lists (`compact:<room>:<message>` under the Compact stage). No
 //! message text is ever kept.
 
-use bunyan_compact::TriggerAction;
+use opensecond_compact::TriggerAction;
 use opensecond_core::room_context::TurnUsage;
 use serde::{Deserialize, Serialize};
 

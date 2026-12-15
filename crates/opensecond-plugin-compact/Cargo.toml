@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-plugin-compact"
-description = "Built-in Compact plugin wrapping zero-I/O bunyan-compact: per-turn observation masking and a predicted net-saving trigger for resuming a session versus starting fresh from a checkpoint, scored in shadow first, with tokens per turn and cache hit rate kept for before/after."
+description = "Built-in Compact plugin wrapping zero-I/O opensecond-compact: per-turn observation masking and a predicted net-saving trigger for resuming a session versus starting fresh from a checkpoint, scored in shadow first, with tokens per turn and cache hit rate kept for before/after."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
-bunyan-compact = { workspace = true }
+opensecond-compact = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

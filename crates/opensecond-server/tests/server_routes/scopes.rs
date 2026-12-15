@@ -481,7 +481,7 @@ async fn a_mention_runs_only_that_agent_on_its_lane_and_agents_stop_at_the_hop_l
     .await;
     let said = until(&app, room, |m| {
         m.iter()
-            .any(|m| m.text == bayt_agent_turn::AGENTS_PAUSED_LINE)
+            .any(|m| m.text == opensecond_agent_turn::AGENTS_PAUSED_LINE)
     })
     .await;
     let agent_replies = said
@@ -490,7 +490,7 @@ async fn a_mention_runs_only_that_agent_on_its_lane_and_agents_stop_at_the_hop_l
         .count();
     assert_eq!(
         agent_replies,
-        usize::try_from(bayt_agent_turn::MAX_AGENT_HOPS).unwrap(),
+        usize::try_from(opensecond_agent_turn::MAX_AGENT_HOPS).unwrap(),
         "{said:#?}"
     );
     app.settle().await;

@@ -1,8 +1,8 @@
-//! Multi-agent turns over `bayt-agent-turn` (ADR 0045 Section 4): who answers a message in a
+//! Multi-agent turns over `opensecond-agent-turn` (ADR 0045 Section 4): who answers a message in a
 //! Scope, on which session lane, with which slice of unread messages, and when Agents must stop
 //! answering each other.
 //!
-//! The router itself (`bayt_agent_turn::TurnRouter`) is zero-I/O. This service feeds it what it
+//! The router itself (`opensecond_agent_turn::TurnRouter`) is zero-I/O. This service feeds it what it
 //! reads: the Scope ([`super::scopes`]), its effective roster (with each configured Agent's
 //! session scope), the message log with who wrote what at which hop (`message_hops`) and whom
 //! each message `@mention`s, and the `listen` verdicts. It keeps the read cursors in
@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use bayt_agent_turn as turns;
+use opensecond_agent_turn as turns;
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::scope::{

@@ -1,5 +1,5 @@
 //! Built-in Wake microkernel plugin: a Value of Computation gate on event wakes, from the
-//! zero-I/O [`bunyan_wake`] library.
+//! zero-I/O [`opensecond_wake`] library.
 //!
 //! The server's wake rule decides *when* a room's waiting events are due; before the room
 //! wakes, the kernel asks this plugin's `wake_gate` hook whether the batch is worth a model
@@ -65,7 +65,7 @@ pub const WAKE_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Wake"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Gates event wakes with bunyan-wake's Value of Computation rule: in shadow it keeps a \
+        "Gates event wakes with opensecond-wake's Value of Computation rule: in shadow it keeps a \
          receipt for each batch and learns from the real outcome; active, it holds back what \
          is not worth a turn.",
     ),

@@ -1357,7 +1357,7 @@ impl TalkService {
             .chain(
                 routed
                     .pause_line
-                    .then(|| bayt_agent_turn::AGENTS_PAUSED_LINE.to_owned()),
+                    .then(|| opensecond_agent_turn::AGENTS_PAUSED_LINE.to_owned()),
             )
             .collect();
         if lines.is_empty() && routed.starts.is_empty() && routed.listening.is_empty() {
@@ -1423,7 +1423,7 @@ impl TalkService {
     /// unread slice, its reply (if it has one) goes in the chat at its hop, and its cursor moves
     /// only when it replied or said `NO_REPLY` (a failed or cut-off turn is read again).
     async fn lane_turn(&self, start: crate::services::agent_turns::LaneStart) {
-        use bayt_agent_turn::TurnOutcome;
+        use opensecond_agent_turn::TurnOutcome;
 
         let Some(turns) = self.inner.agent_turns.get().cloned() else {
             return;
@@ -1572,9 +1572,9 @@ impl TalkService {
         let service = self.clone();
         self.inner.tracker.spawn(async move {
             let outcome = if ok {
-                bayt_agent_turn::TurnOutcome::Replied
+                opensecond_agent_turn::TurnOutcome::Replied
             } else {
-                bayt_agent_turn::TurnOutcome::Failed
+                opensecond_agent_turn::TurnOutcome::Failed
             };
             if let Err(error) = turns.finish_own(room, outcome).await {
                 tracing::warn!(%room, %error, "the room's own lane wasn't freed");

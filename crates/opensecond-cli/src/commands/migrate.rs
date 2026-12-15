@@ -1,8 +1,8 @@
 //! `opensecond migrate`: atomic, snapshot-backed, rollback-safe state migration from a prior
 //! directory layout into OpenSecond's three-plane host directories.
 
-use bayt_install::adapters::os::OsHost;
-use bayt_install::{
+use opensecond_install::adapters::os::OsHost;
+use opensecond_install::{
     HostExecutor, MigrationOutcome, MigrationSpec, Platform, execute_migration, plan_migration,
 };
 
@@ -210,8 +210,10 @@ fn emit_outcome(
 
 #[cfg(test)]
 mod tests {
-    use bayt_install::adapters::os::OsHost;
-    use bayt_install::{FakeHost, FileContent, FileMode, HostPath, HostView as _, ServiceStatus};
+    use opensecond_install::adapters::os::OsHost;
+    use opensecond_install::{
+        FakeHost, FileContent, FileMode, HostPath, HostView as _, ServiceStatus,
+    };
 
     use super::*;
     use crate::host_install::{LayoutOverrides, build_app_spec, diagnose_host};
@@ -221,7 +223,7 @@ mod tests {
         platform: Platform,
         root: &std::path::Path,
         include_service: bool,
-    ) -> bayt_install::AppSpec {
+    ) -> opensecond_install::AppSpec {
         let layout = HostLayout::resolve(
             platform,
             &HostEnv {

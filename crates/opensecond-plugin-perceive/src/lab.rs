@@ -3,10 +3,10 @@
 //! thresholds.
 //!
 //! Everything here is zero-I/O over what Perceive already keeps (`decision_json`, the engine
-//! snapshot). [`replay`] is the same rule as [`bunyan_perceive::decide_cascade`] with the two
+//! snapshot). [`replay`] is the same rule as [`opensecond_perceive::decide_cascade`] with the two
 //! cutoffs given directly; the parity test below pins it to the library's.
 
-use bunyan_perceive::{
+use opensecond_perceive::{
     CascadeAction, CascadeConfig, ConformalThresholds, GateRejectionReason, PerceptionDecision,
     PerceptionSnapshot,
 };
@@ -170,7 +170,7 @@ pub fn decision_math(decision_json: &str) -> Option<DecisionMath> {
 }
 
 /// The verdict the cascade reaches for `math` under `thresholds`: the same rule as
-/// [`bunyan_perceive::decide_cascade`], with the cutoffs given directly.
+/// [`opensecond_perceive::decide_cascade`], with the cutoffs given directly.
 #[must_use]
 pub fn replay(math: &DecisionMath, thresholds: &CascadeThresholds) -> Verdict {
     let p = if math.calibrated_confidence.is_finite() {
@@ -199,7 +199,7 @@ pub fn replay(math: &DecisionMath, thresholds: &CascadeThresholds) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use bunyan_perceive::{TokenMarginSignal, decide_cascade};
+    use opensecond_perceive::{TokenMarginSignal, decide_cascade};
 
     use super::*;
 
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_real_decision_replays_to_its_own_verdict_under_the_current_cutoffs() {
-        use bunyan_perceive::{
+        use opensecond_perceive::{
             DeterministicStubModel, OpenProposal, PerceptionEngine, PerceptionEnvelope, ScopeId,
             SenderIdentity, Timestamp,
         };

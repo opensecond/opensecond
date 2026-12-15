@@ -4,8 +4,8 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use jisr_github::WebhookHeaders;
 use opensecond_api::error::ErrorBody;
+use opensecond_connector_github::WebhookHeaders;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

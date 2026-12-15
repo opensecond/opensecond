@@ -4,7 +4,7 @@
 //! Every routing event Focus keeps carries a `gate` object: the shortlisted
 //! frames' Sticky-CRP posteriors and affinities, the new-topic posterior, the frame on top of
 //! the stack before the turn with its prior mass, and the stickiness `kappa` used. That is
-//! everything `bunyan_focus`'s 3-way gate reads, so [`regate`] replays such a receipt exactly:
+//! everything `opensecond_focus`'s 3-way gate reads, so [`regate`] replays such a receipt exactly:
 //! a new `kappa` rescales the top frame's prior (`mass + kappa`) and the posteriors are
 //! renormalized; the attach, new-topic and abstain rules are the router's own. Receipts kept
 //! before the gate object existed are re-gated coarsely (their one posterior against the new
@@ -12,7 +12,7 @@
 
 use std::cmp::Ordering;
 
-use bunyan_focus::{FocusEngine, FocusSnapshot, RouteReceipt, RouterConfig};
+use opensecond_focus::{FocusEngine, FocusSnapshot, RouteReceipt, RouterConfig};
 use serde_json::{Value, json};
 
 /// The router cutoffs the Lab reads and replays.

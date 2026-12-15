@@ -1,10 +1,10 @@
 //! Durable execution bridge mapping OpenSecond tasks, runs, sessions, and Focus items onto
-//! zero-I/O [`bayt_durable`] primitives.
+//! zero-I/O [`opensecond_durable`] primitives.
 //!
 //! This module stays strictly zero-I/O and preserves backwards compatibility with all existing
 //! OpenSecond wire, DB, and API contracts while providing:
 //! - Deterministic projection of OpenSecond [`Task`], [`Live`], [`Run`], [`SessionWork`], and Focus
-//!   stack entries into validated [`bayt_durable::WorkItem`] snapshots.
+//!   stack entries into validated [`opensecond_durable::WorkItem`] snapshots.
 //! - Persistent [`IdempotencyKey`] generation (`stalled:<task_id>:<run_id>`) and
 //!   [`task_missing_handler`] detection for level-triggered stall reconciliation.
 //! - Fenced lease ownership ([`FencedTaskClaim`] and [`TaskClaimRegistry`]) so superseded or
@@ -12,7 +12,8 @@
 
 use std::collections::BTreeMap;
 
-pub use bayt_durable::{
+use jiff::Timestamp;
+pub use opensecond_durable::{
     ApplyReport, ContentDigest, DurableError, DurableSnapshot, FenceError, FenceToken, HolderId,
     ID_MAX_LEN, IdError, IdempotencyKey, Lease, LeaseConfig, LeaseError, LeaseId, ReconcileAction,
     ReconcilePlan, ReconcilePolicy, RetryPolicy, StallKind, SuspendReason, TransitionError, WorkId,
@@ -20,7 +21,6 @@ pub use bayt_durable::{
     complete_work, fail_work, reconcile, release_lease, renew_lease, requeue_failed, resume_work,
     suspend_work,
 };
-use jiff::Timestamp;
 
 use crate::execution::{Execution, ExecutionState, SessionWork};
 use crate::task::live::{Live, LiveState, Run};
@@ -38,7 +38,7 @@ pub fn timestamp_secs(ts: Timestamp) -> u64 {
     u64::try_from(ts.as_second()).unwrap_or(0)
 }
 
-/// Sanitizes an arbitrary label into a valid [`bayt_durable`] identifier segment bounded by
+/// Sanitizes an arbitrary label into a valid [`opensecond_durable`] identifier segment bounded by
 /// `max_len` bytes using only `[a-zA-Z0-9._:/-]`, starting with ASCII alphanumeric, and free of
 /// `..` traversal sequences.
 fn sanitize_id_segment(raw: &str, max_len: usize) -> String {
@@ -1088,7 +1088,7 @@ mod tests {
             Err(DurableError::Lease(LeaseError::AlreadyLeased { .. }))
         ));
 
-        // Expiry at t=1035 -> reclaim via bayt_durable::reconcile.
+        // Expiry at t=1035 -> reclaim via opensecond_durable::reconcile.
         let reclaimed = reg
             .reclaim_expired(ts(1_035), &worker_reclaim_policy())
             .unwrap();

@@ -1,8 +1,8 @@
 //! `opensecond install`: reconcile the three-plane host installation (`binaries`, `hooks`,
-//! and `state`) via `bayt_install` idempotently.
+//! and `state`) via `opensecond_install` idempotently.
 
-use bayt_install::adapters::os::OsHost;
-use bayt_install::{
+use opensecond_install::adapters::os::OsHost;
+use opensecond_install::{
     AppSpec, ConflictPolicy, HostExecutor, Platform, ReconcileOptions, apply_plan,
     reconcile_with_options,
 };
@@ -118,8 +118,8 @@ pub(crate) fn run_with_host<H: HostExecutor>(
 
 #[cfg(test)]
 mod tests {
-    use bayt_install::adapters::os::OsHost;
-    use bayt_install::{FileContent, FileMode, HostView as _};
+    use opensecond_install::adapters::os::OsHost;
+    use opensecond_install::{FileContent, FileMode, HostView as _};
 
     use super::*;
     use crate::host_install::{LayoutOverrides, diagnose_host};
@@ -229,11 +229,11 @@ mod tests {
         let mut host = OsHost::filesystem_only();
         apply_plan(
             &mut host,
-            &[bayt_install::Action::WriteFile {
+            &[opensecond_install::Action::WriteFile {
                 path: legacy_unit.clone(),
                 content: FileContent::inline(b"[Unit]\nDescription=Legacy\n"),
                 mode: FileMode::Regular,
-                sha256: bayt_install::ContentHash::of(b"[Unit]\nDescription=Legacy\n"),
+                sha256: opensecond_install::ContentHash::of(b"[Unit]\nDescription=Legacy\n"),
                 description: "legacy unit".to_owned(),
             }],
         )

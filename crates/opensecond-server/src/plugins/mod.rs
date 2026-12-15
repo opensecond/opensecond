@@ -98,7 +98,7 @@ fn builtin_plugins_around(
             Arc::new(perceive.ground_feed()),
         )),
         Arc::new(perceive),
-        Arc::new(opensecond_plugin_jisr::JisrPlugin::new()),
+        Arc::new(opensecond_plugin_connectors::JisrPlugin::new()),
         Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
     ]

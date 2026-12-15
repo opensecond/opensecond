@@ -6,8 +6,8 @@
 //! What comes out is the shadow scoreboard, what Active mode would have held back (the
 //! always-wake kinds still wake), and the cost constants fitted to the replayed receipts.
 
-use bunyan_wake::FitReport;
 use opensecond_core::{MessageId, RoomId};
+use opensecond_wake::FitReport;
 use serde::{Deserialize, Serialize};
 
 use crate::gate::{Gate, GateConfig, GateEvent, GateInput, Outcome, Verdict, WakeMode};

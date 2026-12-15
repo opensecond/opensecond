@@ -400,7 +400,7 @@ pub struct LabWakeScore {
     pub held: u64,
 }
 
-/// Context compaction (`bunyan-compact`) in the window, including before/after metrics by mode.
+/// Context compaction (`opensecond-compact`) in the window, including before/after metrics by mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
@@ -502,7 +502,7 @@ pub struct LabScoreboard {
     pub beliefs: LabBeliefsScore,
     /// Wakes.
     pub wake: LabWakeScore,
-    /// Context compaction (`bunyan-compact`).
+    /// Context compaction (`opensecond-compact`).
     #[serde(default)]
     pub compact: LabCompactScore,
     /// The owner's labels.

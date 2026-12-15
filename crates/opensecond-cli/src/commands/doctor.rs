@@ -7,18 +7,18 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
-use bayt_install::adapters::os::OsHost;
-use bayt_install::{
-    Diagnostic, DiagnosticKind, DoctorReport, HostPath, HostView, Platform, Severity,
-};
-use bayt_vault::{
-    FindingCode, HostPosture, IsolationBoundary, PostureFinding, PostureReport, RiskLevel,
-    audit_posture,
-};
 use opensecond_api::auth::AuthMode;
 use opensecond_api::ids::RoomId;
 use opensecond_api::machines::{MachineState, WarningLevel};
 use opensecond_api::state::State;
+use opensecond_install::adapters::os::OsHost;
+use opensecond_install::{
+    Diagnostic, DiagnosticKind, DoctorReport, HostPath, HostView, Platform, Severity,
+};
+use opensecond_vault::{
+    FindingCode, HostPosture, IsolationBoundary, PostureFinding, PostureReport, RiskLevel,
+    audit_posture,
+};
 use serde::Serialize;
 
 use crate::args::{DoctorArgs, Global};
@@ -235,7 +235,7 @@ fn run_host_with_options(
     })
 }
 
-/// Audits the host's secrets custody posture via `bayt_vault::audit_posture` without ever reading
+/// Audits the host's secrets custody posture via `opensecond_vault::audit_posture` without ever reading
 /// secret file contents.
 fn inspect_host_vault_posture(
     receipt_path: &HostPath,
@@ -302,7 +302,7 @@ fn inspect_host_vault_posture(
                         format!("Could not parse vault posture manifest `{path}`: {err}"),
                     )
                     .fix(
-                        "Write a valid `bayt_vault::HostPosture` JSON document or remove the corrupt file.",
+                        "Write a valid `opensecond_vault::HostPosture` JSON document or remove the corrupt file.",
                     )));
                 }
             }
@@ -354,7 +354,7 @@ fn path_owner_uid(path: &HostPath) -> Option<u32> {
     }
 }
 
-/// Maps a `bayt_vault::PostureReport` into non-secret CLI `Check` items.
+/// Maps a `opensecond_vault::PostureReport` into non-secret CLI `Check` items.
 pub(crate) fn checks_from_vault_posture(report: &PostureReport) -> Vec<Check> {
     if report.findings.is_empty() {
         if report.privilege_separated {
@@ -414,7 +414,7 @@ fn fix_for_vault_finding(finding: &PostureFinding) -> String {
     }
 }
 
-/// Maps a `bayt_install::DoctorReport` into CLI `Check` items.
+/// Maps a `opensecond_install::DoctorReport` into CLI `Check` items.
 pub(crate) fn checks_from_host_report(
     receipt_path: &HostPath,
     report: &DoctorReport,
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn host_doctor_detects_missing_receipt_clean_install_and_drift() {
-        use bayt_install::{FileContent, apply_plan, reconcile};
+        use opensecond_install::{FileContent, apply_plan, reconcile};
 
         use crate::host_install::{AppSpecRequest, HostLayout, LayoutOverrides, build_app_spec};
         use crate::output::tests::captured;
@@ -1059,12 +1059,12 @@ mod tests {
             .join(&crate::host_install::exe_name(spec.platform, "opensecond"))
             .unwrap();
         std::fs::write(bin_path.as_str(), b"corrupted").unwrap();
-        let unit_artifact = bayt_install::adapters::render_service_artifacts(
+        let unit_artifact = opensecond_install::adapters::render_service_artifacts(
             spec.platform,
             spec.hooks.service.as_ref().unwrap(),
         )
         .into_iter()
-        .find(|art| art.kind == bayt_install::adapters::RenderedArtifactKind::ServiceUnit)
+        .find(|art| art.kind == opensecond_install::adapters::RenderedArtifactKind::ServiceUnit)
         .unwrap();
         std::fs::write(unit_artifact.path.as_str(), b"drifted unit content\n").unwrap();
 
@@ -1085,8 +1085,8 @@ mod tests {
         assert!(drifted_paths.contains(&unit_artifact.path.as_str()));
     }
 
-    fn install_test_host(root: &std::path::Path) -> (OsHost, bayt_install::AppSpec) {
-        use bayt_install::{FileContent, apply_plan, reconcile};
+    fn install_test_host(root: &std::path::Path) -> (OsHost, opensecond_install::AppSpec) {
+        use opensecond_install::{FileContent, apply_plan, reconcile};
 
         use crate::host_install::{AppSpecRequest, HostLayout, LayoutOverrides, build_app_spec};
 

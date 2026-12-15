@@ -1,10 +1,10 @@
 //! Scoped SQLite persistence over `PluginStoreHandle` (`plugin_perceive_*` tables and
 //! `plugin:perceive:*` settings). Never persists secret API keys or model weight blobs.
 
-use bunyan_perceive::{
+use opensecond_core::{MessageId, RoomId};
+use opensecond_perceive::{
     CascadeAction, PerceptionDecision, PerceptionEngine, PerceptionSnapshot, ScopeId,
 };
-use opensecond_core::{MessageId, RoomId};
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SqlParam, SqlRow};
 use serde_json::Value;
 
@@ -32,7 +32,7 @@ pub(crate) const DEFAULT_INFERENCE_TIMEOUT_MS: u64 = 2_500;
 pub(crate) const DEFAULT_MAX_CONTEXT_TOKENS: usize = 240;
 const MAX_DECISIONS_KEPT: usize = 256;
 
-/// Canonical `bunyan_perceive::ScopeId` for an OpenSecond room.
+/// Canonical `opensecond_perceive::ScopeId` for an OpenSecond room.
 #[must_use]
 pub(crate) fn room_scope(room: RoomId) -> ScopeId {
     ScopeId::new(format!("room:{}", room.get()))

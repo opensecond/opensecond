@@ -1,5 +1,5 @@
 //! Built-in OpenSecond microkernel plugin (`ADR 0043` / `ADR 0042` Phase 2e) wrapping
-//! `jisr-core`, `jisr-runtime`, and `jisr-github` with async `sqlx` SQLite persistence as a
+//! `opensecond-connector-core`, `opensecond-connector-runtime`, and `opensecond-connector-github` with async `sqlx` SQLite persistence as a
 //! strictly inbound-only, vendor-neutral connector bridge.
 
 mod bridge;
@@ -26,7 +26,7 @@ use opensecond_plugin_sdk::{
 use crate::hooks::JisrHooks;
 use crate::service::JisrService;
 
-pub use jisr_github::compute_signature_256;
+pub use opensecond_connector_github::compute_signature_256;
 
 /// Canonical plugin identifier for Jisr (`plugin_jisr_*` tables, `/api/plugins/jisr/*` routes).
 pub const JISR_PLUGIN_ID: &str = "jisr";
@@ -66,8 +66,8 @@ pub const JISR_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Jisr Bridges"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Strictly inbound-only external connector bridge wrapping jisr-core, \
-                  jisr-runtime, and jisr-github with SQLite resume.",
+        "Strictly inbound-only external connector bridge wrapping opensecond-connector-core, \
+                  opensecond-connector-runtime, and opensecond-connector-github with SQLite resume.",
     ),
     capabilities: Cow::Borrowed(JISR_CAPABILITIES),
     hooks: Cow::Borrowed(JISR_HOOKS),
@@ -79,7 +79,7 @@ pub const JISR_MANIFEST: PluginManifest = PluginManifest {
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_jisr_tables.sql");
 
-/// Built-in OpenSecond microkernel plugin wrapping `jisr-*` inbound connector primitives.
+/// Built-in OpenSecond microkernel plugin wrapping `opensecond-connector-*` inbound connector primitives.
 #[derive(Clone, Debug, Default)]
 pub struct JisrPlugin {
     service: JisrService,
@@ -158,7 +158,7 @@ mod tests {
     use axum::response::IntoResponse;
     use axum::routing::get;
     use futures_util::future::BoxFuture;
-    use jisr_github::{WebhookHeaders, compute_signature_256};
+    use opensecond_connector_github::{WebhookHeaders, compute_signature_256};
     use opensecond_core::{MessageId, RoomId};
     use opensecond_plugin_sdk::{
         EventPublisher, KernelEventPublisher, PluginEvent, PluginHealthStatus,

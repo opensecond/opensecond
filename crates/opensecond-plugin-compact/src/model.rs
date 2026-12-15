@@ -4,19 +4,19 @@
 //!
 //! At each turn's start, OpenSecond scores whether to resume the agent's transcript or start a
 //! fresh session from a structured checkpoint compiled directly from raw room history with
-//! [`bunyan_compact`]:
+//! [`opensecond_compact`]:
 //!
 //! - **resume**: the warm prefix as it is (cache reads while the cache lives);
 //! - **mask**: the same transcript with tool results older than the observation window
 //!   replaced by stubs (Stage A, *The Complexity Trap*), paying one rewrite;
 //! - **fresh**: a new session holding the base prompt plus a checkpoint, paying one write.
 //!
-//! [`bunyan_compact::evaluate_trigger`] names the action; the turn *fires* only when that
+//! [`opensecond_compact::evaluate_trigger`] names the action; the turn *fires* only when that
 //! action's predicted net saving over the turns left is positive.
 
 use std::collections::HashSet;
 
-use bunyan_compact::{
+use opensecond_compact::{
     CacheLayer, CachePricing, CheckpointId, CompileCheckpointInput, ContextItem,
     DeterministicExtractiveSummarizer, DiskPointer, ItemId, ItemKind, MaskPolicy, ScopeId,
     ScoringConfig, SessionCacheMetrics, SessionId, TaskId, Timestamp, TriggerAction, TriggerConfig,

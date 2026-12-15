@@ -12,11 +12,11 @@
 //!
 //! "Missed" overstates the harm: a deferred batch wakes at most a bucket's 15 minutes later, a
 //! dropped one at the room's next wake (6 hours at most). The fit
-//! ([`bunyan_wake::fit_cost_constants`]) picks `base_cost` and `quiet_hours_penalty` to
+//! ([`opensecond_wake::fit_cost_constants`]) picks `base_cost` and `quiet_hours_penalty` to
 //! minimise `λ_FP · wasted + λ_FN · missed` (`λ_FN = 5`), and both are set against an
 //! equal-budget random gate, whose precision is the base rate of replies.
 
-use bunyan_wake::{Confusion, FitConfig, FitReport, FitSample, fit_cost_constants};
+use opensecond_wake::{Confusion, FitConfig, FitReport, FitSample, fit_cost_constants};
 use serde::Serialize;
 
 use crate::gate::Outcome;

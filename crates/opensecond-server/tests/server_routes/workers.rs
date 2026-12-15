@@ -5,8 +5,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bayt_durable::{DurableError, FenceToken, LeaseConfig, LeaseError};
 use opensecond_core::task::Status;
+use opensecond_durable::{DurableError, FenceToken, LeaseConfig, LeaseError};
 use opensecond_server::services::workers::WorkerError;
 use serde_json::json;
 
@@ -394,7 +394,7 @@ async fn stale_fence_from_superseded_worker_is_rejected_and_cannot_clobber_recla
         Err(DurableError::Lease(LeaseError::AlreadyLeased { .. }))
     ));
 
-    // Advance clock past Worker A's 60s lease TTL and reclaim via bayt_durable::reconcile.
+    // Advance clock past Worker A's 60s lease TTL and reclaim via opensecond_durable::reconcile.
     app.advance_minutes(2);
     assert_eq!(workers.reclaim_expired_claims().unwrap(), 1);
 

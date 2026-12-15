@@ -90,27 +90,27 @@ pub fn mask(text: &str, values: &[String], reference: Option<&str>) -> String {
             .into_owned();
     }
     if !found.is_empty() {
-        let encoded_needles: Vec<bayt_vault::SecretBytes> = found
+        let encoded_needles: Vec<opensecond_vault::SecretBytes> = found
             .iter()
-            .map(|value| bayt_vault::SecretBytes::from_slice(value.as_bytes()))
+            .map(|value| opensecond_vault::SecretBytes::from_slice(value.as_bytes()))
             .collect();
-        let needle_refs: Vec<&bayt_vault::SecretBytes> = encoded_needles.iter().collect();
+        let needle_refs: Vec<&opensecond_vault::SecretBytes> = encoded_needles.iter().collect();
         text = crate::vault::redact_text(&text, &needle_refs);
     }
     text
 }
 
 /// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from `body` via
-/// [`bayt_vault::redact_response`].
+/// [`opensecond_vault::redact_response`].
 #[must_use]
-pub fn redact_response_bytes(body: &[u8], secrets: &[&bayt_vault::SecretBytes]) -> Vec<u8> {
-    bayt_vault::redact_response(body, secrets)
+pub fn redact_response_bytes(body: &[u8], secrets: &[&opensecond_vault::SecretBytes]) -> Vec<u8> {
+    opensecond_vault::redact_response(body, secrets)
 }
 
-/// Defense-in-depth scrubbing combining [`bayt_vault::redact_response`] (raw, `Base64`,
+/// Defense-in-depth scrubbing combining [`opensecond_vault::redact_response`] (raw, `Base64`,
 /// `Base64URL`, and percent-encoded secret echoes) with token-shape [`mask`].
 #[must_use]
-pub fn redact_text_with_secrets(text: &str, secrets: &[&bayt_vault::SecretBytes]) -> String {
+pub fn redact_text_with_secrets(text: &str, secrets: &[&opensecond_vault::SecretBytes]) -> String {
     let scrubbed = crate::vault::redact_text(text, secrets);
     mask(&scrubbed, &[], None)
 }

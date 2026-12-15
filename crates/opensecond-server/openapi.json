@@ -28297,7 +28297,7 @@
       },
       "JisrCapabilitiesView": {
         "type": "object",
-        "description": "Capability flags advertised by an underlying `jisr-core` connector manifest.",
+        "description": "Capability flags advertised by an underlying `opensecond-connector-core` connector manifest.",
         "required": [
           "read",
           "watch",
@@ -29734,7 +29734,7 @@
       },
       "LabCompactScore": {
         "type": "object",
-        "description": "Context compaction (`bunyan-compact`) in the window, including before/after metrics by mode.",
+        "description": "Context compaction (`opensecond-compact`) in the window, including before/after metrics by mode.",
         "properties": {
           "turns": {
             "type": "integer",
@@ -30506,7 +30506,7 @@
           },
           "compact": {
             "$ref": "#/components/schemas/LabCompactScore",
-            "description": "Context compaction (`bunyan-compact`)."
+            "description": "Context compaction (`opensecond-compact`)."
           },
           "labels": {
             "$ref": "#/components/schemas/LabLabelScore",
@@ -34421,7 +34421,7 @@
           },
           "wakeCategory": {
             "type": "string",
-            "description": "Suggested salience bucket for `bunyan-wake`."
+            "description": "Suggested salience bucket for `opensecond-wake`."
           },
           "modelId": {
             "type": "string",

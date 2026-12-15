@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-plugin-wake"
-description = "Built-in Wake microkernel plugin wrapping zero-I/O bunyan-wake: a Value of Computation gate on event wakes, run in shadow against the real NO_REPLY outcomes, with an Ask outcome, forgetting calibration and cost-constant fitting."
+description = "Built-in Wake microkernel plugin wrapping zero-I/O opensecond-wake: a Value of Computation gate on event wakes, run in shadow against the real NO_REPLY outcomes, with an Ask outcome, forgetting calibration and cost-constant fitting."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
-bunyan-wake = { workspace = true }
+opensecond-wake = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

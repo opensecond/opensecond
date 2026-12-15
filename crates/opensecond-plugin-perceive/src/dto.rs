@@ -355,7 +355,7 @@ pub struct PerceiveAnalyzeResponse {
     pub decision: PerceiveDecisionView,
     /// Verified claims cleared into `GroundHandoff::raw_claims`.
     pub accepted_claims: Vec<PerceiveClaimView>,
-    /// Suggested salience bucket for `bunyan-wake`.
+    /// Suggested salience bucket for `opensecond-wake`.
     pub wake_category: String,
     /// Model identifier reported by the backend.
     pub model_id: String,

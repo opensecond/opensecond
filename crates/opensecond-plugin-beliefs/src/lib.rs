@@ -5,10 +5,10 @@
 //!
 //! 1. **Perceive** (wired in by the host as a [`GroundingSource`]) reads each chat turn's
 //!    mentions and claims.
-//! 2. **Ground** ([`bunyan_ground`]) links every thing an ask, a task change or a program's
+//! 2. **Ground** ([`opensecond_ground`]) links every thing an ask, a task change or a program's
 //!    event names (a task, a pull request, a release, a build) to one entity through its
 //!    external key (the Stage 0 fast path, no model), and grounds chat claims the full way.
-//! 3. **Revise** ([`bunyan_revision`]) believes the facts, entrenched by who said them (the
+//! 3. **Revise** ([`opensecond_revision`]) believes the facts, entrenched by who said them (the
 //!    assistant's own claims are held, never believed), and keeps each waiting ask as a
 //!    dependent with one support set per thing it waits on. When the last one falls to a
 //!    structured fact (the task closed, the pull request merged, a newer release out, the
@@ -70,8 +70,8 @@ pub const BELIEFS_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Beliefs"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Grounds what tasks, programs and chat say with bunyan-ground and keeps it true with \
-         bunyan-revision, taking down asks the world already settled.",
+        "Grounds what tasks, programs and chat say with opensecond-ground and keeps it true with \
+         opensecond-revision, taking down asks the world already settled.",
     ),
     capabilities: Cow::Borrowed(BELIEFS_CAPABILITIES),
     hooks: Cow::Borrowed(BELIEFS_HOOKS),

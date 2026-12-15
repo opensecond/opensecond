@@ -1,4 +1,4 @@
-//! Multi-tenant `sqlx` SQLite implementation of `jisr_core::{StateStore, EventSink}`.
+//! Multi-tenant `sqlx` SQLite implementation of `opensecond_connector_core::{StateStore, EventSink}`.
 //!
 //! Uses the workspace `sea_orm::sqlx` SQLite pool (`libsqlite3-sys 0.40.0`) with the canonical
 //! Jisr v1 schema (`jisr_cursors`, `jisr_dedupe`, `jisr_leases`, `jisr_health`, `jisr_events`,
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use jisr_core::{
+use opensecond_connector_core::{
     AttachmentRef, BoxFuture, ConnectionHealth, Cursor, EventSink, ExternalIdentity, HealthStatus,
     Lease, ScopeId, SignalEvent, SignalKind, SinkError, StateStore, StoreError, TenantKey,
     Timestamp,

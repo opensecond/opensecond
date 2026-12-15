@@ -1,5 +1,5 @@
-//! Core stateful `JisrService` coordinating `PluginStoreHandle`, `JisrSqliteStore`, `jisr-github`,
-//! `jisr-runtime`, `EnvOrMemorySecretStore`, `KernelEventPublisher`, and lifecycle hooks.
+//! Core stateful `JisrService` coordinating `PluginStoreHandle`, `JisrSqliteStore`, `opensecond-connector-github`,
+//! `opensecond-connector-runtime`, `EnvOrMemorySecretStore`, `KernelEventPublisher`, and lifecycle hooks.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -8,15 +8,17 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-use jisr_core::{
+use opensecond_connector_core::{
     ConnectionHealth, HealthStatus, PushHint, ScopeId, StateStore as _, TenantKey, Timestamp,
 };
-use jisr_github::{
+use opensecond_connector_github::{
     DEFAULT_TOKEN_SECRET_KEY, DEFAULT_WEBHOOK_SECRET_KEY, GITHUB_SOURCE, GitHubConnector,
     GitHubConnectorConfig, GitHubCursor, GitHubTargetConfig, RepoRef, WebhookError, WebhookHeaders,
     WebhookIngestError, WebhookIngestResult, github_manifest, ingest_webhook, verify_signature_256,
 };
-use jisr_runtime::{ConnectionBinding, JisrRuntime, RuntimeConfig, SyncOutcome};
+use opensecond_connector_runtime::{
+    ConnectionBinding, ConnectorRuntime, RuntimeConfig, SyncOutcome,
+};
 use opensecond_plugin_sdk::{
     ContextFrame, KernelEventPublisher, PluginContext, PluginError, PluginHealth, TurnContextInput,
 };
@@ -911,7 +913,7 @@ impl JisrService {
         config: &JisrConfigView,
         record: &StoredConnectionRecord,
     ) -> Result<
-        JisrRuntime<JisrSqliteStore, EnvOrMemorySecretStore, OpenSecondBridgeSink>,
+        ConnectorRuntime<JisrSqliteStore, EnvOrMemorySecretStore, OpenSecondBridgeSink>,
         JisrOpError,
     > {
         let connector = self.build_github_connector(record)?;
@@ -929,7 +931,7 @@ impl JisrService {
             ..RuntimeConfig::with_worker_id("opensecond-jisr-worker")
         };
 
-        let mut runtime = JisrRuntime::new(
+        let mut runtime = ConnectorRuntime::new(
             runtime_cfg,
             Arc::clone(&runtime_state.sqlite),
             Arc::clone(&self.inner.secrets),

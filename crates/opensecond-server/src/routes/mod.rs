@@ -406,7 +406,7 @@ pub(crate) fn takes_long(path: &str) -> bool {
 }
 
 fn is_hmac_signed_plugin_webhook(plugin_id: &str, method: &Method, path: &str) -> bool {
-    plugin_id == opensecond_plugin_jisr::JISR_PLUGIN_ID
+    plugin_id == opensecond_plugin_connectors::JISR_PLUGIN_ID
         && method == Method::POST
         && (path.starts_with("/webhooks/github/")
             || path.starts_with("/api/plugins/jisr/webhooks/github/"))

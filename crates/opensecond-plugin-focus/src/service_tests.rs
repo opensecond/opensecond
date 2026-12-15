@@ -1,12 +1,12 @@
 //! Turn-routing tests: junk turns never touch Focus, real goals route through the semantic
-//! scorer into `bunyan_focus`, and the hygiene sweep clears legacy word-sliced noise.
+//! scorer into `opensecond_focus`, and the hygiene sweep clears legacy word-sliced noise.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use bunyan_focus::{FocusEngine, FocusFrame, FrameId, ScopeId, Timestamp, TurnRecord};
 use futures_util::future::BoxFuture;
 use opensecond_core::{MessageId, RoomId};
+use opensecond_focus::{FocusEngine, FocusFrame, FrameId, ScopeId, Timestamp, TurnRecord};
 
 use super::*;
 use crate::hygiene::is_ack_title;

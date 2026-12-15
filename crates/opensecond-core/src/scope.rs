@@ -9,11 +9,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bayt_rebac::{
+use jiff::Timestamp;
+use opensecond_rebac::{
     IdError, NamespaceSchema, ObjectRef, RebacError, RelationName, RewriteExpr, SubjectRef,
     TupleKey, TypeName,
 };
-use jiff::Timestamp;
 
 use crate::agents::AgentId;
 use crate::ids::{RoomId, SpaceId};
@@ -399,7 +399,7 @@ pub struct ScopeNode {
     pub participants: Vec<Participant>,
 }
 
-/// Who can view each Scope, computed with `bayt-rebac` from the Scopes, their rosters and
+/// Who can view each Scope, computed with `opensecond-rebac` from the Scopes, their rosters and
 /// their external connections; and audience containment over it.
 ///
 /// A Scope's content may go into another Scope's session only when everyone who can view the

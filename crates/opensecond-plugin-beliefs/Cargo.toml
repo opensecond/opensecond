@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-plugin-beliefs"
-description = "Built-in Beliefs microkernel plugin: grounds what tasks, programs and chat say with bunyan-ground and keeps it true with bunyan-revision, so an ask whose every premise is settled is taken down with a receipt."
+description = "Built-in Beliefs microkernel plugin: grounds what tasks, programs and chat say with opensecond-ground and keeps it true with opensecond-revision, so an ask whose every premise is settled is taken down with a receipt."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
-bunyan-ground = { workspace = true }
-bunyan-revision = { workspace = true }
+opensecond-ground = { workspace = true }
+opensecond-revision = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

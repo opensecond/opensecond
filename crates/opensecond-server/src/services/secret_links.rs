@@ -11,7 +11,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bayt_vault::{SecretBytes, redact_response};
 use jiff::Timestamp;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::secret_link::{
@@ -20,6 +19,7 @@ use opensecond_core::secret_link::{
 };
 use opensecond_core::{Clock, RandomError, RandomSource, RoomId, SecretHash};
 use opensecond_db::{DbError, MessageStore, SecretLinkStore};
+use opensecond_vault::{SecretBytes, redact_response};
 use zeroize::Zeroizing;
 
 /// Minimum secret byte length redacted from chat/notes and response payloads so short tokens never
@@ -226,7 +226,7 @@ impl SecretLinkService {
     }
 
     /// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from
-    /// `body` via [`bayt_vault::redact_response`].
+    /// `body` via [`opensecond_vault::redact_response`].
     #[must_use]
     pub fn redact_bytes(body: &[u8], secrets: &[&SecretBytes]) -> Vec<u8> {
         redact_response(body, secrets)

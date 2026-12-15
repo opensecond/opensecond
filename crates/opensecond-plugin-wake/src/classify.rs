@@ -1,4 +1,4 @@
-//! OpenSecond's events as `bunyan-wake` signals: one source per room and event kind, and a
+//! OpenSecond's events as `opensecond-wake` signals: one source per room and event kind, and a
 //! Tier 1 classifier that reads the kind.
 //!
 //! Every event the wake rule batches has a kind (`[thread]`, `[recheck]`, `[ask]`, ...). The
@@ -6,16 +6,16 @@
 //! assistant is to act on it, whether it needs someone at all (`α`), and how fast waiting
 //! costs. [`KIND_PRIORS`] holds those per kind. The action rates are what the assistant did
 //! with each kind over a week of real event wakes (replied or `NO_REPLY`); they are only
-//! priors, worth [`bunyan_wake::CalibrationConfig::prior_strength`] pseudo-counts, and
+//! priors, worth [`opensecond_wake::CalibrationConfig::prior_strength`] pseudo-counts, and
 //! calibration takes over per room and kind from the first outcomes.
 
-use bunyan_wake::{
+use opensecond_core::RoomId;
+use opensecond_wake::{
     CategoryDistribution, ChannelKind, KnownContext, Signal, SignalClassifier, Tier1Estimate,
     Timestamp,
 };
-use opensecond_core::RoomId;
 
-/// The `bunyan-wake` scope OpenSecond's signals live in. It is the name the saved calibration and
+/// The `opensecond-wake` scope OpenSecond's signals live in. It is the name the saved calibration and
 /// source stats are kept under, so it stays `emberhut` (its name before the rename): a stored
 /// identifier, not branding. Changing it orphans every learned stat.
 pub const SCOPE: &str = "emberhut";
@@ -102,7 +102,7 @@ fn kind_of(signal: &Signal) -> &str {
         .map_or("", |(_, kind)| kind)
 }
 
-/// An event as a `bunyan-wake` signal. Every event goes through Tier 1 (a group message with
+/// An event as a `opensecond-wake` signal. Every event goes through Tier 1 (a group message with
 /// no mention), where [`KindClassifier`] reads its kind.
 #[must_use]
 pub fn signal_of(room: RoomId, event_id: i64, kind: &str, text: &str, at: Timestamp) -> Signal {
@@ -148,7 +148,7 @@ impl SignalClassifier for KindClassifier {
 
 #[cfg(test)]
 mod tests {
-    use bunyan_wake::{CascadeConfig, classify_signal};
+    use opensecond_wake::{CascadeConfig, classify_signal};
 
     use super::*;
 

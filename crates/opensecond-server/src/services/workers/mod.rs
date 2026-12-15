@@ -27,7 +27,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use bayt_durable::{DurableError, FenceToken, Lease, LeaseConfig, LeaseError};
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::durable::{FencedTaskClaim, TaskClaimRegistry, worker_reclaim_policy};
@@ -42,6 +41,7 @@ use opensecond_db::{
     Database, DbError, EventStore, MessageStore, MessageTraceStore, RoomStore, TaskStore,
     WorkerStore,
 };
+use opensecond_durable::{DurableError, FenceToken, Lease, LeaseConfig, LeaseError};
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio_util::sync::CancellationToken;
@@ -361,7 +361,7 @@ impl WorkerService {
         self.live().claims.renew(claim, now)
     }
 
-    /// Reclaims all expired worker leases via [`bayt_durable::reconcile()`], canceling any local
+    /// Reclaims all expired worker leases via [`opensecond_durable::reconcile()`], canceling any local
     /// running handles still holding an expired fence.
     ///
     /// # Errors

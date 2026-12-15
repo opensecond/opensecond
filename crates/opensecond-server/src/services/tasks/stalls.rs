@@ -1,8 +1,8 @@
-//! Level-triggered reconciliation of stalled assistant tasks via [`bayt_durable`].
+//! Level-triggered reconciliation of stalled assistant tasks via [`opensecond_durable`].
 //!
 //! Instead of suppressing pre-existing stalls on the first tick after startup, [`TaskService::wake_stalled`]
-//! maps open candidate tasks into a [`bayt_durable::DurableSnapshot`], evaluates
-//! [`bayt_durable::reconcile()`], and surfaces every [`ReconcileAction::SurfaceStall`]
+//! maps open candidate tasks into a [`opensecond_durable::DurableSnapshot`], evaluates
+//! [`opensecond_durable::reconcile()`], and surfaces every [`ReconcileAction::SurfaceStall`]
 //! (`StallKind::MissingHandler` and `StallKind::UnclaimedPastSla`) idempotently against the
 //! persistent event history (`stalled:<task_id>:<run_id>`). Already-notified stalls emit zero
 //! duplicate wakes across ticks and restarts, while any un-notified stall (including tasks left
@@ -11,9 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bayt_durable::{
-    DurableSnapshot, IdempotencyKey, ReconcileAction, ReconcilePolicy, StallKind, WorkId, reconcile,
-};
 use opensecond_core::RoomId;
 use opensecond_core::durable::{
     DEFAULT_WORKER_LEASE_TTL_SECS, TaskDurableView, stall_idempotency_key, task_has_brief,
@@ -21,6 +18,9 @@ use opensecond_core::durable::{
 };
 use opensecond_core::task::live::{self, RunKind};
 use opensecond_core::task::{RunId, Status, Task, TaskId};
+use opensecond_durable::{
+    DurableSnapshot, IdempotencyKey, ReconcileAction, ReconcilePolicy, StallKind, WorkId, reconcile,
+};
 
 use crate::services::agents::scope::{self, TaskOwner};
 
@@ -39,7 +39,7 @@ pub(super) fn stall_key(task: TaskId, last: Option<&live::Run>) -> String {
 }
 
 impl TaskService {
-    /// Evaluates open assistant tasks through [`bayt_durable::reconcile()`] and wakes each task's
+    /// Evaluates open assistant tasks through [`opensecond_durable::reconcile()`] and wakes each task's
     /// project/agent room once per persistent `(task_id, last_run_id)` stall key.
     ///
     /// Never suppresses pre-existing un-notified stalls across restarts, and never emits duplicate
@@ -85,7 +85,7 @@ impl TaskService {
         let plan = match reconcile(&snapshot, &policy, timestamp_secs(now)) {
             Ok(plan) => plan,
             Err(error) => {
-                tracing::warn!(%error, "bayt-durable stall reconciliation failed");
+                tracing::warn!(%error, "durable stall reconciliation failed");
                 return Ok(0);
             }
         };

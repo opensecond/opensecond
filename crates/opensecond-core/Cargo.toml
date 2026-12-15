@@ -16,12 +16,12 @@ serde = ["dep:serde"]
 
 [dependencies]
 base64 = { workspace = true }
-bayt-capability = { workspace = true }
-bayt-durable = { workspace = true }
-bayt-fleet = { workspace = true }
-bayt-rebac = { workspace = true }
-bayt-vault = { workspace = true }
-bunyan-scope = { workspace = true }
+opensecond-capability = { workspace = true }
+opensecond-durable = { workspace = true }
+opensecond-fleet = { workspace = true }
+opensecond-rebac = { workspace = true }
+opensecond-vault = { workspace = true }
+opensecond-scope = { workspace = true }
 data-encoding = { workspace = true }
 getrandom = { workspace = true, features = ["std"] }
 hmac = { workspace = true }

@@ -1964,7 +1964,7 @@ async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
 
     // Also simulate a pre-fix persisted snapshot where a suspended frame on the stack belongs to
     // a task already marked `done` in DB (without a live hook firing): load_clean prunes it via
-    // bayt_durable::reconcile.
+    // opensecond_durable::reconcile.
     let t4 = create_working("Pre-existing done suspended task").await;
     state
         .tasks()

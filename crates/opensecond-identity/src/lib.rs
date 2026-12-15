@@ -1,7 +1,7 @@
 //! An OpenSecond machine's identity: its Ed25519 key pair, the machine id derived from the public key,
 //! and the statements it signs.
 //!
-//! The types and their encodings are `bayt-identity`'s; this crate binds them to opensecond's
+//! The types and their encodings are `opensecond-runtime-identity`'s; this crate binds them to opensecond's
 //! protocol domain ([`OpenSecond`]): the namespace `opensecond`, which starts every prefix, and the
 //! address pairing links point at.
 //!
@@ -48,9 +48,9 @@
 //!   normal forms, as their text (and [`UnixMillis`] as a number). Deserializing checks them
 //!   as parsing does.
 
-use bayt_identity::{Namespace, ProtocolDomain, scoped};
+use opensecond_runtime_identity::{Namespace, ProtocolDomain, scoped};
 
-pub use bayt_identity::{
+pub use opensecond_runtime_identity::{
     AccountId, AccountIdError, Base64Bytes, CodeHash, DecodeError, Host, HostError, KeyError,
     LocalAddr, LocalAddrError, MachineName, MachineNameError, Nonce, PUBLIC_KEY_LEN,
     PairingLinkError, PairingLinkKey, ProbeKind, ProbeKindError, RandomError, Reached,
@@ -148,11 +148,11 @@ pub fn sealed_confirm(role: Role, slot: u8, handshake_hash: &[u8; 32]) -> Vec<u8
 /// `statement(prefix, fields)` is the ASCII prefix and a `0x00` byte, then each field as a 4-byte
 /// big-endian length followed by its bytes (`docs/api.md`, "Connect").
 pub mod statement {
-    pub use bayt_identity::Statement;
+    pub use opensecond_runtime_identity::Statement;
 
     /// The domain-separation prefixes, one per kind of statement, as `docs/api.md` lists them.
     pub mod prefix {
-        use bayt_identity::statement::Prefixes;
+        use opensecond_runtime_identity::statement::Prefixes;
 
         use crate::OpenSecond;
 

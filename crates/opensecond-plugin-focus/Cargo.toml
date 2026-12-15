@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-plugin-focus"
-description = "Built-in Focus microkernel plugin wrapping zero-I/O bunyan-focus: Grosz & Sidner focus stack, Sticky-CRP 3-way turn routing, dual task-plan DAG, and MCKP context packing."
+description = "Built-in Focus microkernel plugin wrapping zero-I/O opensecond-focus: Grosz & Sidner focus stack, Sticky-CRP 3-way turn routing, dual task-plan DAG, and MCKP context packing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
-bayt-durable = { workspace = true }
-bunyan-focus = { workspace = true }
+opensecond-durable = { workspace = true }
+opensecond-focus = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi", "validate"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

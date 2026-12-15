@@ -126,7 +126,7 @@ pub struct JisrStatusResponse {
     pub stored_events_count: usize,
 }
 
-/// Capability flags advertised by an underlying `jisr-core` connector manifest.
+/// Capability flags advertised by an underlying `opensecond-connector-core` connector manifest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JisrCapabilitiesView {

@@ -1,10 +1,10 @@
 //! The plugin's whole belief state, pure and synchronous, persisted whole after each change:
 //!
-//! - **ground** (bunyan-ground): what things are. Every thing an ask or an event names
+//! - **ground** (opensecond-ground): what things are. Every thing an ask or an event names
 //!   (a task, a pull request, a release, a build) is a mention with an external key, linked to
 //!   its entity by the Stage 0 fast path; chat mentions are grounded the full way (pair
 //!   scoring, predicate matching, time anchoring).
-//! - **revision** (bunyan-revision): what is believed about them. Each ask waiting on the
+//! - **revision** (opensecond-revision): what is believed about them. Each ask waiting on the
 //!   person is a dependent whose support sets are its premises (one per thing it names: that
 //!   task or pull request still open, that release not yet overtaken, that build not yet
 //!   uploaded). When every premise is superseded, the TMS cascade says the ask is settled.
@@ -15,17 +15,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bunyan_ground::{
+use opensecond_core::task::TaskId;
+use opensecond_ground::{
     ClaimAction, EntityType, ExternalKey, GroundEngine, GroundStore, InMemoryGroundStore,
     IngestBatch, Mention, Polarity, RawClaim, RawTemporalExpr,
 };
-use bunyan_revision::{
+use opensecond_plugin_sdk::{GroundingPacket, GroundingPolarity, Speaker};
+use opensecond_revision::{
     Authority, Claim, ClaimId, ClaimStatus, Dependency, InMemoryRevisionStore, InvalidationEvent,
     MAX_SUPPORT_SETS, RevisionEngine, RevisionOutcome, RevisionStore, SlotKey, SourceRef,
     TrustTable,
 };
-use opensecond_core::task::TaskId;
-use opensecond_plugin_sdk::{GroundingPacket, GroundingPolarity, Speaker};
 use serde::{Deserialize, Serialize};
 
 use crate::refs::{Ref, RefKind, Version, premises_in, refs_in};
@@ -181,12 +181,12 @@ impl Default for Beliefs {
     }
 }
 
-fn ground_ts(secs: i64) -> bunyan_ground::Timestamp {
-    bunyan_ground::Timestamp::from_secs(secs)
+fn ground_ts(secs: i64) -> opensecond_ground::Timestamp {
+    opensecond_ground::Timestamp::from_secs(secs)
 }
 
-fn rev_ts(secs: i64) -> bunyan_revision::Timestamp {
-    bunyan_revision::Timestamp::from_unix_secs(secs)
+fn rev_ts(secs: i64) -> opensecond_revision::Timestamp {
+    opensecond_revision::Timestamp::from_unix_secs(secs)
 }
 
 impl Beliefs {
@@ -216,8 +216,8 @@ impl Beliefs {
         format!("{prefix}-{}", self.seq)
     }
 
-    fn scope() -> bunyan_revision::ScopeId {
-        bunyan_revision::ScopeId::new(SCOPE)
+    fn scope() -> opensecond_revision::ScopeId {
+        opensecond_revision::ScopeId::new(SCOPE)
     }
 
     /// The asks watched now, by task.
@@ -225,7 +225,7 @@ impl Beliefs {
         &self.asks
     }
 
-    /// The thing named by `r`, through bunyan-ground's Stage 0 external-key fast path: its
+    /// The thing named by `r`, through opensecond-ground's Stage 0 external-key fast path: its
     /// revision entity. Unknown things are made only when `create` (an ask names them); a
     /// fact about a thing no ask ever named is not kept.
     fn entity(&mut self, r: &Ref, at: i64, create: bool) -> Result<Option<String>, BeliefError> {
@@ -233,7 +233,7 @@ impl Beliefs {
         if !create && !self.entities.contains_key(&key) {
             return Ok(None);
         }
-        let scope = bunyan_ground::ScopeId::new(format!("hut:{}", r.kind.key_kind()));
+        let scope = opensecond_ground::ScopeId::new(format!("hut:{}", r.kind.key_kind()));
         let mention_id = self.next("m");
         let mention = Mention::new(
             mention_id,
@@ -528,10 +528,10 @@ impl Beliefs {
             let entity = format!("chat/{}", grounded.slot.entity.as_str());
             let attribute = grounded.slot.attribute.as_str();
             let slot = match grounded.slot.cardinality {
-                bunyan_ground::Cardinality::Functional => {
+                opensecond_ground::Cardinality::Functional => {
                     SlotKey::functional(Self::scope(), entity, attribute)
                 }
-                bunyan_ground::Cardinality::SetValued => {
+                opensecond_ground::Cardinality::SetValued => {
                     SlotKey::set_valued(Self::scope(), entity, attribute)
                 }
             };
@@ -558,7 +558,7 @@ impl Beliefs {
     /// Believes (or holds) one grounded chat assertion.
     fn believe_chat(
         &mut self,
-        grounded: &bunyan_ground::GroundedClaim,
+        grounded: &opensecond_ground::GroundedClaim,
         slot: SlotKey,
         at: i64,
         source: Source,
@@ -610,8 +610,8 @@ impl Beliefs {
         outcome: &mut ChatOutcome,
     ) -> Result<Vec<Settled>, BeliefError> {
         let authority = match self.trust.admission(source.kind()) {
-            bunyan_revision::Admission::Set(authority) => authority,
-            bunyan_revision::Admission::Hold => {
+            opensecond_revision::Admission::Set(authority) => authority,
+            opensecond_revision::Admission::Hold => {
                 outcome.held += 1;
                 return Ok(Vec::new());
             }
@@ -694,10 +694,10 @@ impl Beliefs {
     }
 }
 
-/// One perceived chat message as a bunyan-ground batch: its mentions (keys in this plugin's
+/// One perceived chat message as a opensecond-ground batch: its mentions (keys in this plugin's
 /// namespace where they name a thing it knows) and its claims.
 fn chat_batch(packet: &GroundingPacket) -> IngestBatch {
-    let scope = bunyan_ground::ScopeId::new(CHAT_SCOPE);
+    let scope = opensecond_ground::ScopeId::new(CHAT_SCOPE);
     let at = ground_ts(packet.observed_at.as_second());
     let tag = format!("c{}", packet.message_id.get());
     let source_ref = format!("message:{}", packet.message_id.get());

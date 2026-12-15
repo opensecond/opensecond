@@ -3,8 +3,8 @@
 //! batch in `plugin_wake_receipts` (the plugin SDK gives plugins parameterised statements on
 //! their own tables only).
 
-use bunyan_wake::WakeStoreSnapshot;
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SqlParam, SqlRow};
+use opensecond_wake::WakeStoreSnapshot;
 use serde_json::Value;
 
 use crate::gate::{GateConfig, GateReceipt, Outcome};

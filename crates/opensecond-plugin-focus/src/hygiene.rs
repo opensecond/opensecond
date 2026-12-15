@@ -7,12 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use bayt_durable::{DurableSnapshot, ReconcileAction, ReconcilePolicy, apply_plan, reconcile};
-use bunyan_focus::{
-    EdgeKind, FocusEngine, FocusError, FocusStatus, FrameId, NodeRef, StepId, Timestamp,
-};
 use opensecond_core::durable::focus_item_to_work_item;
 use opensecond_core::task::{Status as CoreTaskStatus, TaskId};
+use opensecond_durable::{
+    DurableSnapshot, ReconcileAction, ReconcilePolicy, apply_plan, reconcile,
+};
+use opensecond_focus::{
+    EdgeKind, FocusEngine, FocusError, FocusStatus, FrameId, NodeRef, StepId, Timestamp,
+};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::dto::FocusSweepReport;
@@ -23,7 +25,7 @@ pub(crate) const MAX_VISIBLE_CANDIDATES: usize = 5;
 /// Unreinforced candidates expire after this long.
 pub(crate) const CANDIDATE_TTL_SECS: i64 = 3 * 24 * 60 * 60;
 
-/// Prefix `bunyan_focus` gives frames promoted from a candidate without an explicit id —
+/// Prefix `opensecond_focus` gives frames promoted from a candidate without an explicit id —
 /// every frame the old word-slicing extractor promoted.
 const LEGACY_PROMOTED_PREFIX: &str = "frame-cand-";
 
@@ -195,7 +197,7 @@ pub(crate) fn sweep_engine(
     Ok(report)
 }
 
-fn normalize_focus_stack_statuses(snap: &mut bunyan_focus::FocusSnapshot) {
+fn normalize_focus_stack_statuses(snap: &mut opensecond_focus::FocusSnapshot) {
     let top = snap.stack.last().cloned();
     for frame in &mut snap.frames {
         if Some(&frame.id) == top.as_ref() {
@@ -207,7 +209,7 @@ fn normalize_focus_stack_statuses(snap: &mut bunyan_focus::FocusSnapshot) {
 }
 
 /// Prunes terminal (`Done` / `Canceled` / `Completed` / `Archived`) frames from `engine`'s
-/// active and suspended return stack via [`bayt_durable::reconcile()`]
+/// active and suspended return stack via [`opensecond_durable::reconcile()`]
 /// (`ReconcileAction::PruneTerminalFromFocus`).
 ///
 /// Frame metadata and DAG steps are retained on `snap.frames` for history/rollup, while the
@@ -253,7 +255,7 @@ pub(crate) fn prune_terminal_focus_stack(
         return Ok(Vec::new());
     };
     if let Err(error) = apply_plan(&mut durable_snap, &plan, now_secs) {
-        tracing::warn!(%error, "bayt-durable focus reconciliation plan failed to apply");
+        tracing::warn!(%error, "durable focus reconciliation plan failed to apply");
         return Ok(Vec::new());
     }
 
@@ -300,7 +302,7 @@ pub(crate) fn prune_terminal_focus_stack(
 
 #[cfg(test)]
 mod tests {
-    use bunyan_focus::{FocusFrame, FocusStep, ScopeId, StepStatus, TurnRecord};
+    use opensecond_focus::{FocusFrame, FocusStep, ScopeId, StepStatus, TurnRecord};
 
     use super::*;
 
@@ -337,7 +339,10 @@ mod tests {
             false,
         )?;
         engine.add_step(FocusStep::new("task-8-step-1", "task-8", "Do it", t))?;
-        engine.add_edge(bunyan_focus::FocusEdge::dominance("task-7", "task-8"), t)?;
+        engine.add_edge(
+            opensecond_focus::FocusEdge::dominance("task-7", "task-8"),
+            t,
+        )?;
         engine.create_frame(
             FocusFrame::new(FrameId::new("task-9"), scope(), "Empty task", t),
             false,
@@ -361,8 +366,8 @@ mod tests {
         let mut meta = HashMap::new();
         for i in 0..8_u8 {
             let id = format!("cand-{i}");
-            snap.candidates.push(bunyan_focus::CandidateFrame {
-                id: bunyan_focus::CandidateId::new(id.clone()),
+            snap.candidates.push(opensecond_focus::CandidateFrame {
+                id: opensecond_focus::CandidateId::new(id.clone()),
                 scope: scope(),
                 provisional_title: format!("Workstream number {i}"),
                 keywords: BTreeSet::new(),

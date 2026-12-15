@@ -225,23 +225,23 @@ UI surfaces in `apps/desktop` and `apps/mobile` expose explicit, error-isolated 
 | Task core (`TaskService`, core plans, `ApprovalService`, `Guard` approval gates) | **Microkernel Core** | Authoritative state machine and cryptographic/human approval enforcement ([ADR 0015](0015-tasks-projects-and-plan.md), [ADR 0027](0027-agents-and-approvals.md), [ADR 0035](0035-task-plans.md)) |
 | MCP streamable HTTP endpoint, `ToolRegistry`, `HookBus`, `KernelEventBus`, `PluginRegistry` | **Microkernel Core** | Kernel extension substrate |
 | Base messaging & inbound signal transport spine | **Microkernel Core** | Owns outbound approval enforcement and normalized `SignalEvent` emission |
-| Focus management (`opensecond-plugin-focus` wrapping `bunyan-focus`) | **Built-in Plugin** | Attention stack, task-plan DAG, drift detection, and turn scoring live cleanly behind hooks, tools, and `chat.rightRail` |
-| Memory & retrieval adapters (`opensecond-plugin-memory`, e.g., `bunyan-mnemonic`, FTS5/vector strategies) | **Built-in Plugin** | Retrieval algorithms and ranking policies evolve rapidly and benefit from `before_turn_context` + `after_turn` |
+| Focus management (`opensecond-plugin-focus` wrapping `opensecond-focus`) | **Built-in Plugin** | Attention stack, task-plan DAG, drift detection, and turn scoring live cleanly behind hooks, tools, and `chat.rightRail` |
+| Memory & retrieval adapters (`opensecond-plugin-memory`, e.g., `opensecond-mnemonic`, FTS5/vector strategies) | **Built-in Plugin** | Retrieval algorithms and ranking policies evolve rapidly and benefit from `before_turn_context` + `after_turn` |
 | Briefings & digests (`opensecond-plugin-briefings`: meeting prep, nightly rollups, weekly reports) | **Built-in Plugin** | Derived summaries over `TaskReader`, `TurnReader`, and `SignalEvent` streams |
 | External bridges & optional verticals (`jisr` connector adapters, calendar/health integrations, browser/side-apps) | **Built-in / External Plugin** | Optional capabilities per hut; emit `SignalEvent`s and declare `Connections` panels without bloating core |
 
 ---
 
-### Inaugural Reference Plugin: `opensecond-plugin-focus` (wrapping `aboudzein/bunyan` `bunyan-focus`)
+### Inaugural Reference Plugin: `opensecond-plugin-focus` (wrapping `opensecond/cognition` `opensecond-focus`)
 
-`opensecond-plugin-focus` validates all six microkernel primitives end-to-end by pairing OpenSecond's I/O runtime with the pure zero-I/O `bunyan-focus` crate from the public [`aboudzein/bunyan`](https://github.com/aboudzein/bunyan) workspace:
+`opensecond-plugin-focus` validates all six microkernel primitives end-to-end by pairing OpenSecond's I/O runtime with the pure zero-I/O `opensecond-focus` crate from the public [`opensecond/cognition`](https://github.com/opensecond/cognition) workspace:
 
 ```mermaid
 flowchart TD
     Core["Microkernel Core (opensecond-server)"]
     SDK["crates/opensecond-plugin-sdk (OpenSecondPlugin, HookBus, PluginStore, ToolRegistry, KernelEventBus)"]
     Adapter["crates/opensecond-plugin-focus (OpenSecond I/O Adapter)"]
-    Engine["bunyan-focus in aboudzein/bunyan (Zero-I/O Focus Stack, Task-Plan DAG, TurnScorer)"]
+    Engine["opensecond-focus in opensecond/cognition (Zero-I/O Focus Stack, Task-Plan DAG, TurnScorer)"]
     Store["SQLite PluginStore (plugin_focus_stacks, plugin_focus_dag_edges, plugin_focus_turn_scores)"]
     Hooks["HookBus: before_turn_context, after_turn, on_task_event, on_signal_event, wake_gate"]
     Surface["MCP Tools (focus_stack_*) + Axum (/api/plugins/focus/*) + LiveHub SSE"]
@@ -258,12 +258,12 @@ flowchart TD
 
 #### Layer Separation & Rust Interface Sketch
 
-- **Pure domain engine (`bunyan-focus`):** Implements the Focus Stack state machine (push/pop/interrupt/resume depth rules), Task-Plan DAG dependency resolution, coherence/drift scoring math, and pure hexagonal traits (`FocusStore`, `TurnScorer`) with zero database, network, or async runtime dependencies.
+- **Pure domain engine (`opensecond-focus`):** Implements the Focus Stack state machine (push/pop/interrupt/resume depth rules), Task-Plan DAG dependency resolution, coherence/drift scoring math, and pure hexagonal traits (`FocusStore`, `TurnScorer`) with zero database, network, or async runtime dependencies.
 - **OpenSecond adapter (`crates/opensecond-plugin-focus`):** Implements `OpenSecondPlugin` plus `FocusStore` (backed by `PluginStore` tables `plugin_focus_stacks`, `plugin_focus_dag_edges`, `plugin_focus_turn_scores`) and `OpenSecondTurnScorer` (reading turns/tasks through `TurnReader` and `TaskReader`):
 
 ```rust
 pub struct FocusPlugin {
-    engine: bunyan_focus::FocusEngine,
+    engine: opensecond_focus::FocusEngine,
     store: Mutex<Option<SqlFocusStore>>,
     events: Mutex<Option<KernelEventPublisher>>,
 }
@@ -314,17 +314,17 @@ impl OpenSecondPlugin for FocusPlugin {
 #### End-to-End Hook, Tool, Route, and UI Flow
 
 1. **`before_turn_context`:** Queries the room's active Focus Stack and ready DAG frontier from `plugin_focus_*`, formats a compact `ContextFrame` (current focus frame, parent return frame, blocking DAG dependencies, active drift warning) within the assigned token budget, and injects it before `ClaudeAssistant` / `HutAssistant` constructs the turn prompt.
-2. **`after_turn`:** Runs `bunyan_focus::TurnScorer` on the completed turn summary, persists the coherence/drift reading to `plugin_focus_turn_scores`, and emits `PluginEvent { plugin_id: "focus", topic: "stack_updated" | "drift_detected", ... }` to `KernelEventBus` (which pushes an incremental SSE `plugin_event` to `chat.rightRail`).
+2. **`after_turn`:** Runs `opensecond_focus::TurnScorer` on the completed turn summary, persists the coherence/drift reading to `plugin_focus_turn_scores`, and emits `PluginEvent { plugin_id: "focus", topic: "stack_updated" | "drift_detected", ... }` to `KernelEventBus` (which pushes an incremental SSE `plugin_event` to `chat.rightRail`).
 3. **`on_task_event`:** Keeps the Task-Plan DAG (`plugin_focus_dag_edges`) synchronized whenever `TaskService` emits `PlanSet`, `PlanStepUpdated`, `TaskStatusChanged`, or `TaskDone`, automatically surfacing newly unblocked frontier nodes.
 4. **`on_signal_event`:** Scores incoming `SignalEvent`s (`jisr`, messaging news, calendar, wake) against the top of the Focus Stack so low-urgency interruptions defer cleanly while urgent aligned signals surface with stack context.
 5. **MCP tools & HTTP routes:** Registers `focus_stack_push`, `focus_stack_pop`, `focus_stack_status`, `focus_dag_link`, and `focus_drift_report` via `ToolRegistry` (kept distinct from existing `plan::FocusSet` / `plan::FocusDrop` watch-list tools in `crates/opensecond-server/src/mcp/tools/plan.rs`) and exposes `/api/plugins/focus/*` via `OpenApiRouter`.
 6. **UI slots:** Renders the live Focus Stack & DAG Plan Rail in `chat.rightRail`, focus-frontier badges in `task.badge`, quick push/pop/switch actions in `command.palette` (`SpotlightDialog.tsx`), and sensitivity/budget settings in `settings.panel` (`Connections`).
 
-#### Why Keep `bunyan-focus` Zero-I/O and `opensecond-plugin-focus` as the I/O Adapter
+#### Why Keep `opensecond-focus` Zero-I/O and `opensecond-plugin-focus` as the I/O Adapter
 
-- **Testability:** All Focus Stack invariants, DAG cycle/frontier checks, and turn-drift scoring equations run as deterministic in-memory unit tests, property tests, and multi-day simulations inside `bunyan-focus` without SQLite, Tokio timers, or mocked HTTP servers.
-- **Portability:** The identical `bunyan-focus` core can run inside standalone CLI tools, external MCP servers, or WASM visualizers without compiling `sea-orm`, `axum`, or `opensecond-server`.
-- **Clean separation:** Algorithmic tuning in `bunyan-focus` evolves independently of OpenSecond's SQLite migrations, `LiveHub` SSE transport, and Electron/React Native presentation layers.
+- **Testability:** All Focus Stack invariants, DAG cycle/frontier checks, and turn-drift scoring equations run as deterministic in-memory unit tests, property tests, and multi-day simulations inside `opensecond-focus` without SQLite, Tokio timers, or mocked HTTP servers.
+- **Portability:** The identical `opensecond-focus` core can run inside standalone CLI tools, external MCP servers, or WASM visualizers without compiling `sea-orm`, `axum`, or `opensecond-server`.
+- **Clean separation:** Algorithmic tuning in `opensecond-focus` evolves independently of OpenSecond's SQLite migrations, `LiveHub` SSE transport, and Electron/React Native presentation layers.
 
 ---
 
@@ -336,7 +336,7 @@ Rather than pausing product delivery for a big-bang rewrite, OpenSecond adopts t
   - Introduce `crates/opensecond-plugin-sdk`, `PluginRegistry`, `HookBus`, `PluginStore` + `plugin_migrations`, `KernelEventBus`, dynamic `ToolRegistry` (wrapping existing hardcoded tools first), `/api/plugins/<id>/*` sub-router host + `GET /api/plugins`, and `<PluginSlot>` + `ErrorBoundary` hosts in `apps/desktop` and `apps/mobile`.
   - Existing routes, `AppState` fields, and `room_tools()` entries keep running unchanged alongside the new host.
 - **Phase 1 — `opensecond-plugin-focus` Vertical Proof:**
-  - Ship `crates/opensecond-plugin-focus` wrapping `bunyan-focus` as the inaugural built-in plugin exercising all 6 primitives end-to-end.
+  - Ship `crates/opensecond-plugin-focus` wrapping `opensecond-focus` as the inaugural built-in plugin exercising all 6 primitives end-to-end.
   - Measure `before_turn_context` p50/p99 latency, token budget compliance, SSE update latency, and UI slot isolation under real workloads before extracting existing services.
 - **Phase 2 — Incremental Feature Extraction:**
   - Selectively extract loosely coupled features from `crates/opensecond-server/src/services/` into built-in plugins without disrupting live releases:
