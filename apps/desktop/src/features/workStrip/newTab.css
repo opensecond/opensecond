@@ -1,0 +1,118 @@
+/*
+ * The strip's New tab page: a hairline emblem, one search field and calm shortcut rows. Loaded only with its lazy chunk.
+ * Quiet Monochrome like onboarding: focus, selection and the one loud action use the theme's ink, never a hue. Motion is
+ * transform, opacity and stroke-dashoffset on the onboarding spring, and stills under reduced motion.
+ */
+
+.nt-mono {
+  --nt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --eh-focal: var(--eh-text);
+  --eh-focal-soft: var(--eh-control-fill);
+  --eh-focal-text: var(--eh-text);
+  --eh-selected-bg: var(--eh-control-fill);
+  --eh-selected-border: var(--eh-text);
+  --eh-selected-bar: var(--eh-text);
+  --eh-focus-ring: var(--eh-text-muted);
+}
+
+.nt-art {
+  display: block;
+  overflow: visible;
+  color: var(--eh-text);
+}
+
+.nt-spin {
+  transform-origin: 0 0;
+  animation: nt-spin 48s linear infinite;
+}
+
+.nt-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: nt-draw 900ms var(--nt-ease) both;
+  animation-delay: var(--d, 0ms);
+}
+
+.nt-rise {
+  animation: nt-rise 520ms var(--nt-ease) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* The search field: a hairline that turns to ink while it holds the cursor. */
+.nt-field {
+  border: 1px solid var(--eh-border-default);
+  background: var(--eh-input-bg, var(--eh-surface));
+  transition:
+    border-color 160ms var(--nt-ease),
+    box-shadow 160ms var(--nt-ease);
+}
+
+.nt-field:focus-within {
+  border-color: var(--eh-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--eh-text) 7%, transparent);
+}
+
+.nt-row {
+  transition: background-color 120ms var(--nt-ease);
+}
+
+.nt-row[aria-selected="true"] {
+  background: var(--eh-control-fill);
+}
+
+.nt-row[aria-selected="true"] .nt-enter {
+  opacity: 1;
+}
+
+.nt-enter {
+  opacity: 0;
+  transition: opacity 120ms var(--nt-ease);
+}
+
+.nt-kbd {
+  display: inline-flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid var(--eh-border-subtle, var(--eh-border-default));
+  border-radius: 5px;
+  font-family: var(--eh-font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--eh-text-muted);
+}
+
+@keyframes nt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nt-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes nt-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-spin,
+  .nt-draw,
+  .nt-rise {
+    animation: none;
+  }
+
+  .nt-field,
+  .nt-row,
+  .nt-enter {
+    transition: none;
+  }
+}

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { CircularProgressRing, ContextMenu, DropdownMenu, Icon, cn, type MenuEntry } from "@/design-system/index.ts";
-import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { TOP_STRIP_PX } from "@/features/shell/spaces.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { NEW_TAB_ID, closeNewTab, openNewTab } from "./newTab.ts";
 import { CLOSE_TAB_EVENT } from "./WorkStrip.tsx";
 import { useFocusAvailable, type StripItem } from "./workStripItems.ts";
 import {
@@ -65,6 +65,24 @@ const TAB_HIT = "inline-flex h-full min-w-0 items-center gap-1.5 focus-visible:o
 const MINI =
   "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-faint)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]";
 const REVEAL = "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100";
+
+/**
+ * A middle click closes a closable tab, as in a browser (only the tab: never the task behind it). The press itself is
+ * swallowed so Chromium doesn't start its autoscroll on the strip.
+ */
+function middleClose(close: (() => void) | null) {
+  return {
+    onMouseDown: (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    },
+    onAuxClick: (e: MouseEvent) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close?.();
+    },
+  };
+}
 
 /** Rough width of a tab, to decide what fits before the overflow menu. */
 function tabWidth(item: StripItem): number {
@@ -208,6 +226,7 @@ function StripTab({
         data-testid={`work-strip-tab-${item.id}`}
         data-active={active || undefined}
         title={item.kind === "task" ? `${item.title} · ⌥-click or right-click to split beside Chat` : item.title}
+        {...middleClose(() => actions.dismiss(item))}
         className={cn(TAB, active ? "font-semibold" : TAB_IDLE)}
         style={active ? { ...ACTIVE, paddingLeft: 12, paddingRight: 3 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 3 }}
       >
@@ -239,22 +258,55 @@ function StripTab({
   );
 }
 
+/** The strip's New tab: a real tab (hover ×, middle click, ⌘W) whose page searches tasks and opens one in its place. */
+function NewTabTab({ active, onOpen, onClose }: { active: boolean; onOpen: () => void; onClose: () => void }) {
+  return (
+    <div
+      data-testid={`work-strip-tab-${NEW_TAB_ID}`}
+      data-active={active || undefined}
+      title="New tab"
+      {...middleClose(onClose)}
+      className={cn(TAB, active ? "font-semibold" : TAB_IDLE)}
+      style={active ? { ...ACTIVE, paddingLeft: 12, paddingRight: 3 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 3 }}
+    >
+      {active && <Feet />}
+      <button type="button" role="tab" aria-selected={active} aria-label="New tab" onClick={onOpen} className={TAB_HIT}>
+        <Icon name="search" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+        <span className="truncate" style={{ maxWidth: 150 }}>
+          New tab
+        </span>
+      </button>
+      <button
+        type="button"
+        data-testid={`work-strip-close-${NEW_TAB_ID}`}
+        aria-label="Close New tab"
+        title="Close tab"
+        onClick={onClose}
+        className={cn(MINI, REVEAL)}
+      >
+        <Icon name="x" className="h-3 w-3" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export interface StripTabsProps {
   isMac: boolean;
   roomId: number;
   items: StripItem[];
   /** The room's chat is the page open now. */
   onRoom: boolean;
-  /** The item open now: `chat`, a task's item id, or none. */
+  /** The item open now: `chat`, `new-tab`, a task's item id, or none. */
   activeId: string | null;
+  /** A New tab is open on this strip. */
+  newTab: boolean;
 }
 
 /** The open strip's tabs, loaded on first use: see WorkStrip. */
-export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsProps) {
+export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: StripTabsProps) {
+  const store = useWorkspaceStoreApi();
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const issues = useWorkspace((s) => s.state?.issues);
-  const rooms = useWorkspace((s) => s.state?.rooms);
-  const taskThreads = useWorkspace((s) => s.state?.taskThreads);
   const reportPane = useWorkspace((s) => s.reportPane);
   const focusOn = useFocusAvailable();
   const { split } = useRoomStrip(roomId);
@@ -300,6 +352,10 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
   // finishes the task. On Chat it does nothing here, and the Mac's ⌘W closes the window as before.
   useEffect(() => {
     const closeActive = (): boolean => {
+      if (activeId === NEW_TAB_ID) {
+        closeNewTab(store, roomId);
+        return true;
+      }
       if (paired) {
         actions.unsplit();
         return true;
@@ -323,11 +379,11 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
       window.removeEventListener(CLOSE_TAB_EVENT, onEvent);
       window.removeEventListener("keydown", onKey);
     };
-  }, [actions, activeId, isMac, items, paired]);
+  }, [actions, activeId, isMac, items, paired, roomId, store]);
 
   // What fits: the active tab always shows; the rest in order until the width runs out, then "+N".
   const rest = items.filter((i) => i.taskId == null || i.taskId !== (paired ? split : null));
-  const budget = Math.max(0, (width || 1200) - (paired ? 300 : 90) - 48);
+  const budget = Math.max(0, (width || 1200) - (paired ? 300 : 90) - (newTab ? 120 : 0) - 48);
   let used = 0;
   const shown: StripItem[] = [];
   const hidden: StripItem[] = [];
@@ -339,42 +395,28 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
     } else hidden.push(item);
   }
 
-  const pinnable = (issues ?? [])
-    .filter(
-      (i) =>
-        i.owner !== "owner" &&
-        i.status !== "done" &&
-        i.status !== "canceled" &&
-        i.section !== "archived" &&
-        !items.some((it) => it.taskId === i.id) &&
-        agentTaskRoomId(i, rooms ?? [], taskThreads) === roomId,
-    )
-    .slice(0, 8);
+  // The + button's right-click: the extras its old menu held (pin the open report, a new Focus frame).
   const reportId = reportPane ? `report-${reportPane.url}` : null;
-  const addItems: MenuEntry[] = [
-    { kind: "label", id: "pin-label", label: "Pin to this strip" },
-    ...pinnable.map<MenuEntry>((i) => ({
-      id: `pin-${i.id}`,
-      label: `${i.key} ${i.title}`,
-      icon: <Icon name="pin" className="h-3.5 w-3.5" />,
-      onSelect: () => pinToStrip(roomId, { id: `task-${i.id}`, kind: "task", taskId: i.id, title: i.title }),
-    })),
+  const addMenu = (): MenuEntry[] => [
+    {
+      id: "new-tab",
+      label: "New tab",
+      shortcut: isMac ? "⌘T" : "Ctrl+T",
+      icon: <Icon name="plus" className="h-3.5 w-3.5" />,
+      onSelect: () => openNewTab(store, roomId),
+    },
     ...(reportPane && reportId && !items.some((it) => it.id === reportId)
       ? [
           {
             id: "pin-report",
-            label: `Report: ${reportPane.title}`,
+            label: `Pin report: ${reportPane.title}`,
             icon: <Icon name="file-text" className="h-3.5 w-3.5" />,
             onSelect: () => pinToStrip(roomId, { id: reportId, kind: "report", title: reportPane.title, url: reportPane.url }),
           },
         ]
       : []),
-    ...(pinnable.length === 0 && !reportPane
-      ? [{ id: "nothing", label: "Nothing else open in this room", disabled: true, onSelect: () => undefined }]
-      : []),
     ...(focusOn
       ? [
-          { kind: "separator" as const, id: "sep" },
           {
             id: "new-focus",
             label: "New Focus frame…",
@@ -395,6 +437,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
       <div
         data-testid="work-strip-pair"
         data-active="true"
+        {...middleClose(null)}
         className={cn(TAB, "font-semibold")}
         style={{ ...leftActive, paddingLeft: 4, paddingRight: 4, gap: 0 }}
       >
@@ -428,6 +471,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
           aria-label={`Open ${splitItem.title} full`}
           title={`${splitItem.title} · open full`}
           onClick={() => actions.openFull(splitItem.taskId!)}
+          {...middleClose(() => actions.dismiss(splitItem))}
           className={cn(TAB_HIT, "rounded-[var(--eh-radius-sm)] px-2 hover:bg-[var(--eh-nav-hover)]")}
           style={{ height: 22 }}
         >
@@ -437,6 +481,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
     </ContextMenu>
   ) : (
     <div
+      {...middleClose(null)}
       className={cn(TAB, activeId === "chat" ? "font-semibold" : TAB_IDLE)}
       style={
         activeId === "chat" ? { ...leftActive, paddingLeft: 12, paddingRight: 12 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 10 }
@@ -484,6 +529,9 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
             actions={actions}
           />
         ))}
+        {newTab && (
+          <NewTabTab active={activeId === NEW_TAB_ID} onOpen={() => openNewTab(store, roomId)} onClose={() => closeNewTab(store, roomId)} />
+        )}
         {hidden.length > 0 && (
           <DropdownMenu
             aria-label="More in this room"
@@ -507,25 +555,19 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId }: StripTabsP
           />
         )}
       </div>
-      <DropdownMenu
-        align="end"
-        aria-label="Pin to this strip"
-        items={addItems}
-        trigger={({ toggle, ...aria }) => (
-          <button
-            type="button"
-            data-testid="work-strip-add"
-            aria-label="Pin to this strip"
-            title="Pin a task or report · new Focus frame"
-            onClick={toggle}
-            {...aria}
-            className={cn("eh-no-drag", MINI)}
-            style={{ marginBottom: 5, marginRight: 4 }}
-          >
-            <Icon name="plus" className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-      />
+      <ContextMenu items={addMenu} aria-label="New tab and more" className="flex shrink-0">
+        <button
+          type="button"
+          data-testid="work-strip-add"
+          aria-label="New tab"
+          title={`New tab · ${isMac ? "⌘T" : "Ctrl+T"}`}
+          onClick={() => openNewTab(store, roomId)}
+          className={cn("eh-no-drag", MINI)}
+          style={{ marginBottom: 5, marginRight: 4 }}
+        >
+          <Icon name="plus" className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </ContextMenu>
     </div>
   );
 }

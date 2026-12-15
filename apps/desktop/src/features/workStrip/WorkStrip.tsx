@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect } from "react";
 import { TOP_STRIP_PX } from "@/features/shell/spaces.ts";
-import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { NEW_TAB_ID, openNewTab } from "./newTab.ts";
 import { useWorkStripItems } from "./workStripItems.ts";
-import { setStripOpenRoom } from "./workStripStore.ts";
+import { setStripOpenRoom, useRoomStrip } from "./workStripStore.ts";
 
 const StripTabs = lazy(() => import("./StripTabs.tsx").then((m) => ({ default: m.StripTabs })));
 
@@ -13,19 +14,38 @@ export const CLOSE_TAB_EVENT = "opensecond:close-tab";
  * The room's working strip on the window ground above the card (Linear-style): Chat, then the room's Focus stack and
  * live work with their rings, then your pins. The active tab, or the paired Chat ◫ Task capsule while a task is docked,
  * melts into the card. With nothing at work, or off the room's pages, only the window's empty top strip stays. Empty
- * ground stays a window drag area; tabs and buttons don't.
+ * ground stays a window drag area; tabs and buttons don't. ⌘T (Ctrl+T off the Mac) opens a New tab on the strip.
  */
 export function WorkStrip({ isMac }: { isMac: boolean }) {
+  const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   const roomId = useWorkspace((s) => s.activeRoom);
   const { items, routeInRoom } = useWorkStripItems(roomId);
+  const newTabFlag = useRoomStrip(roomId).newTab;
   const onRoom = route.kind === "room" && route.roomId === roomId;
-  const open = items.length > 0 && (onRoom || routeInRoom);
+  const onNewTab = route.kind === "newTab" && route.roomId === roomId;
+  const hasNewTab = newTabFlag || onNewTab;
+  const open = onNewTab || ((items.length > 0 || hasNewTab) && (onRoom || routeInRoom));
 
   useEffect(() => {
     setStripOpenRoom(open ? roomId : null);
   }, [open, roomId]);
   useEffect(() => () => setStripOpenRoom(null), []);
+
+  // ⌘T on the Mac, Ctrl+T elsewhere: a New tab in this channel's strip, or the open one's search field again. Calendar
+  // keeps its own ⌘T (back to today).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.shiftKey || e.altKey || e.repeat || e.key.toLowerCase() !== "t") return;
+      const s = store.getState();
+      if (s.route.kind === "calendar" || s.route.kind === "settings") return;
+      e.preventDefault();
+      openNewTab(store, s.activeRoom);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isMac, store]);
 
   if (!open) {
     return (
@@ -38,10 +58,10 @@ export function WorkStrip({ isMac }: { isMac: boolean }) {
       />
     );
   }
-  const activeId = onRoom ? "chat" : route.kind === "task" ? `task-${route.taskId}` : null;
+  const activeId = onRoom ? "chat" : onNewTab ? NEW_TAB_ID : route.kind === "task" ? `task-${route.taskId}` : null;
   return (
     <Suspense fallback={null}>
-      <StripTabs isMac={isMac} roomId={roomId} items={items} onRoom={onRoom} activeId={activeId} />
+      <StripTabs isMac={isMac} roomId={roomId} items={items} onRoom={onRoom} activeId={activeId} newTab={hasNewTab} />
     </Suspense>
   );
 }
