@@ -1,0 +1,867 @@
+//! Scopes (ADR 0045): one conversation each, stored as a room.
+//!
+//! A Scope is **ongoing** (a Channel, `#` public or `🔒` private, directly under its Space) or
+//! **bounded** (a Thread or a Task, under a parent Scope in the same Space). This module holds
+//! the Scope's own vocabulary (visibility, lifetime, the Agents' participation modes and lane
+//! policies, roster roles), the `scope` type of the access schema
+//! ([`crate::rebac::opensecond_schema`]) and [`Audience`], which answers who can view a Scope
+//! and whether one Scope's content may go into another Scope's session (audience containment).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use bayt_rebac::{
+    IdError, NamespaceSchema, ObjectRef, RebacError, RelationName, RewriteExpr, SubjectRef,
+    TupleKey, TypeName,
+};
+use jiff::Timestamp;
+
+use crate::agents::AgentId;
+use crate::ids::{RoomId, SpaceId};
+use crate::rebac::{
+    AccessError, REL_ADMIN, REL_BANNED, REL_MEMBER, REL_OWNER, REL_PARENT, SpaceAccess, TYPE_AGENT,
+    TYPE_SPACE, TYPE_USER,
+};
+use crate::task::TaskId;
+use crate::wire::wire_enum;
+
+wire_enum! {
+    /// Who can see that a Channel exists.
+    pub enum Visibility {
+        /// A `#` Channel: every member of its Space can see and join it.
+        Public = "public",
+        /// A `🔒` Channel: only its members see that it exists.
+        Private = "private",
+    }
+}
+
+wire_enum! {
+    /// A Scope's lifetime.
+    pub enum ScopeLifetime {
+        /// A Channel: it has no end and sits directly under its Space.
+        Ongoing = "ongoing",
+        /// A Thread or a Task: it exists to finish something, under a parent Scope.
+        Bounded = "bounded",
+    }
+}
+
+wire_enum! {
+    /// When an Agent in a Scope's roster takes a turn.
+    pub enum AgentMode {
+        /// On every new message from a person or an event.
+        Active = "active",
+        /// When the relevance verdict for it and the message says to respond, or it is
+        /// mentioned.
+        Listen = "listen",
+        /// Only when it is `@mention`ed, or it owns the Task the message is in.
+        Mention = "mention",
+    }
+}
+
+wire_enum! {
+    /// Which Session an Agent's turns in a Channel run under.
+    pub enum LanePolicy {
+        /// One Session per Channel (the default).
+        PerChannel = "per_channel",
+        /// One Session across the Space's public Channels. Never for a private Channel, a
+        /// Thread, a Task or a Scope with guests.
+        PerAgent = "per_agent",
+    }
+}
+
+wire_enum! {
+    /// How a participant is in a Scope.
+    pub enum ScopeRole {
+        /// A member: reads and posts, and (for a Channel) its Threads and Tasks too.
+        Member = "member",
+        /// A guest in one bounded Scope only: nothing above it is shared.
+        ThreadGuest = "thread_guest",
+    }
+}
+
+/// The user id the server's owner has in the access schema (`user:owner`).
+pub const OWNER_USER: &str = "owner";
+
+/// The prefix of an external person's user id (`user:ext-<id>`).
+pub const EXTERNAL_USER_PREFIX: &str = "ext-";
+
+/// Namespace type name for Scopes (`scope:<room id>`).
+pub const TYPE_SCOPE: &str = "scope";
+
+/// Written only for a `#` Channel, pointing at its Space.
+pub const REL_PUBLIC_IN: &str = "public_in";
+
+/// Written only for a bounded Scope, pointing at its parent Scope.
+pub const REL_BOUNDED_IN: &str = "bounded_in";
+
+/// A guest in this one bounded Scope.
+pub const REL_THREAD_GUEST: &str = "thread_guest";
+
+/// `(member ∪ thread_guest) − banned`.
+pub const REL_SCOPE_CAN_VIEW: &str = "can_view";
+
+/// `(member ∪ thread_guest) − banned`.
+pub const REL_SCOPE_CAN_POST: &str = "can_post";
+
+/// `admin − banned`.
+pub const REL_SCOPE_CAN_MANAGE: &str = "can_manage";
+
+/// `member − banned`: guests are left out.
+pub const REL_SCOPE_CAN_READ_ANCESTORS: &str = "can_read_ancestors";
+
+/// What may be asked of a Scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScopePermission {
+    /// See that it exists and read it.
+    CanView,
+    /// Post in it.
+    CanPost,
+    /// Rename, archive and change its roster (not read).
+    CanManage,
+    /// Read its ancestors' Cards (members only, never guests).
+    CanReadAncestors,
+}
+
+impl ScopePermission {
+    /// The relation that decides it.
+    #[must_use]
+    pub const fn relation(self) -> &'static str {
+        match self {
+            Self::CanView => REL_SCOPE_CAN_VIEW,
+            Self::CanPost => REL_SCOPE_CAN_POST,
+            Self::CanManage => REL_SCOPE_CAN_MANAGE,
+            Self::CanReadAncestors => REL_SCOPE_CAN_READ_ANCESTORS,
+        }
+    }
+}
+
+/// The `scope` namespace (ADR 0045 Section 3).
+///
+/// # Errors
+///
+/// [`RebacError`] when a name is invalid (never, for these constants).
+pub(crate) fn scope_namespace() -> Result<NamespaceSchema, RebacError> {
+    let rel = RelationName::new;
+    let (parent, public_in, bounded_in) =
+        (rel(REL_PARENT)?, rel(REL_PUBLIC_IN)?, rel(REL_BOUNDED_IN)?);
+    let (owner, admin, member) = (rel(REL_OWNER)?, rel(REL_ADMIN)?, rel(REL_MEMBER)?);
+    let (guest, banned) = (rel(REL_THREAD_GUEST)?, rel(REL_BANNED)?);
+    let not_banned =
+        |base: RewriteExpr| RewriteExpr::exclusion(base, RewriteExpr::computed(banned.clone()));
+    let viewers = || {
+        not_banned(RewriteExpr::union([
+            RewriteExpr::computed(member.clone()),
+            RewriteExpr::computed(guest.clone()),
+        ]))
+    };
+    Ok(NamespaceSchema::new(TypeName::new(TYPE_SCOPE)?)
+        .with_relation(parent.clone(), RewriteExpr::this())?
+        .with_relation(public_in.clone(), RewriteExpr::this())?
+        .with_relation(bounded_in.clone(), RewriteExpr::this())?
+        .with_relation(
+            owner.clone(),
+            RewriteExpr::union([
+                RewriteExpr::this(),
+                RewriteExpr::tuple_to_userset(parent.clone(), owner.clone()),
+            ]),
+        )?
+        .with_relation(
+            admin.clone(),
+            RewriteExpr::union([
+                RewriteExpr::this(),
+                RewriteExpr::computed(owner.clone()),
+                RewriteExpr::tuple_to_userset(parent.clone(), admin.clone()),
+            ]),
+        )?
+        .with_relation(
+            member.clone(),
+            RewriteExpr::union([
+                RewriteExpr::this(),
+                RewriteExpr::computed(owner),
+                RewriteExpr::tuple_to_userset(public_in, member.clone()),
+                RewriteExpr::tuple_to_userset(bounded_in, member.clone()),
+            ]),
+        )?
+        .with_relation(guest.clone(), RewriteExpr::this())?
+        .with_relation(
+            banned.clone(),
+            RewriteExpr::union([
+                RewriteExpr::this(),
+                RewriteExpr::tuple_to_userset(parent, banned.clone()),
+            ]),
+        )?
+        .with_relation(rel(REL_SCOPE_CAN_VIEW)?, viewers())?
+        .with_relation(rel(REL_SCOPE_CAN_POST)?, viewers())?
+        .with_relation(
+            rel(REL_SCOPE_CAN_MANAGE)?,
+            not_banned(RewriteExpr::computed(admin)),
+        )?
+        .with_relation(
+            rel(REL_SCOPE_CAN_READ_ANCESTORS)?,
+            not_banned(RewriteExpr::computed(member)),
+        )?)
+}
+
+/// `scope:<room id>`.
+///
+/// # Errors
+///
+/// [`IdError`] never in practice (a number is a valid id).
+pub fn scope_ref(scope: RoomId) -> Result<ObjectRef, IdError> {
+    ObjectRef::from_parts(TYPE_SCOPE, scope.get().to_string())
+}
+
+/// `space:<id>`, as a Scope's parent.
+///
+/// # Errors
+///
+/// [`IdError`] never in practice.
+pub fn space_object(space: SpaceId) -> Result<ObjectRef, IdError> {
+    ObjectRef::from_parts(TYPE_SPACE, space.get().to_string())
+}
+
+/// The owner, as a subject (`user:owner`).
+///
+/// # Errors
+///
+/// [`IdError`] never in practice.
+pub fn owner_subject() -> Result<SubjectRef, IdError> {
+    SubjectRef::direct(TYPE_USER, OWNER_USER)
+}
+
+/// An external person, as a subject (`user:ext-<id>`).
+///
+/// # Errors
+///
+/// [`IdError`] never in practice.
+pub fn external_subject(connection: i64) -> Result<SubjectRef, IdError> {
+    SubjectRef::direct(TYPE_USER, format!("{EXTERNAL_USER_PREFIX}{connection}"))
+}
+
+/// An Agent, as a subject (`agent:<id>`).
+///
+/// # Errors
+///
+/// [`IdError`] never in practice (agent ids are slugs).
+pub fn agent_scope_subject(agent: &AgentId) -> Result<SubjectRef, IdError> {
+    SubjectRef::direct(TYPE_AGENT, agent.as_str())
+}
+
+/// Where a Scope sits and who can see it, as the server keeps it (`rooms` with its Space,
+/// visibility and kind).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeMeta {
+    /// The room.
+    pub room: RoomId,
+    /// Its Space.
+    pub space: SpaceId,
+    /// `#` or `🔒` (a bounded Scope follows its parent's audience whatever it says).
+    pub visibility: Visibility,
+    /// Ongoing (a Channel) or bounded (a Thread or a Task).
+    pub lifetime: ScopeLifetime,
+    /// Its parent room: Main for top-level rooms in storage, the parent Scope for a bounded one.
+    pub parent: Option<RoomId>,
+    /// The task whose Scope it is.
+    pub task: Option<TaskId>,
+}
+
+impl ScopeMeta {
+    /// Whether this is a Channel.
+    #[must_use]
+    pub fn is_ongoing(&self) -> bool {
+        self.lifetime == ScopeLifetime::Ongoing
+    }
+}
+
+/// One Agent in a Scope's roster (`scope_agents`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RosterEntry {
+    /// The Agent.
+    pub agent: AgentId,
+    /// When it takes a turn.
+    pub mode: AgentMode,
+    /// Its lane policy in this Scope.
+    pub lane_policy: LanePolicy,
+    /// Member, or guest in this one bounded Scope.
+    pub role: ScopeRole,
+    /// Who added it.
+    pub added_by: Option<String>,
+    /// When.
+    pub added_at: Timestamp,
+}
+
+/// A person from outside a Space, let into one of its Scopes (`external_connections`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalConnection {
+    /// Its id (the person's user id is `ext-<id>`).
+    pub id: i64,
+    /// The Space they are outside of.
+    pub space: SpaceId,
+    /// The Scope they are in.
+    pub scope: RoomId,
+    /// How to reach them (an address or a handle).
+    pub address: String,
+    /// Their name, when known.
+    pub name: Option<String>,
+    /// Member of a shared Channel, or guest in one Thread or Task.
+    pub role: ScopeRole,
+    /// Who invited them.
+    pub invited_by: Option<String>,
+    /// When.
+    pub created_at: Timestamp,
+    /// When the invitation was taken back; none while it stands.
+    pub revoked_at: Option<Timestamp>,
+}
+
+impl ExternalConnection {
+    /// Whether the connection still stands.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.revoked_at.is_none()
+    }
+}
+
+/// Why a participant can't be let into a Scope.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ScopeRefusal {
+    /// A guest only goes into a Thread or a Task: sharing a whole Channel means making someone
+    /// a member.
+    #[error("a guest can only join a Thread or a Task; add them to the Channel as a member")]
+    GuestInChannel,
+}
+
+/// Checks that `role` may be held in a Scope of `lifetime`.
+///
+/// # Errors
+///
+/// [`ScopeRefusal::GuestInChannel`] for a guest in an ongoing Scope.
+pub fn check_role(lifetime: ScopeLifetime, role: ScopeRole) -> Result<(), ScopeRefusal> {
+    if lifetime == ScopeLifetime::Ongoing && role == ScopeRole::ThreadGuest {
+        return Err(ScopeRefusal::GuestInChannel);
+    }
+    Ok(())
+}
+
+/// Where a memory lives (ADR 0045 Section 3): an Agent's own, a Scope's, or a Space's.
+///
+/// OpenSecond's memory maps onto it as is: a configured Agent's facts (the `agent-<id>`
+/// category) are its [`MemoryPartition::Agent`]; a Scope's Card, links and transcript (and the
+/// recall over its messages) are its [`MemoryPartition::Scope`]; the owner's profile, every
+/// other fact and the owner's recall are the Personal Space's [`MemoryPartition::Space`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MemoryPartition {
+    /// An Agent's own facts and its recall over its own sessions: never put into another
+    /// Agent's session.
+    Agent(AgentId),
+    /// A Scope's Card, transcript and facts about it: for whoever can view it.
+    Scope(RoomId),
+    /// Facts for a whole Space (for the Personal Space, the owner's profile): for its members,
+    /// never for a session with a guest.
+    Space(SpaceId),
+}
+
+impl MemoryPartition {
+    /// The partition a fact in `category` belongs to, in `space`.
+    #[must_use]
+    pub fn of_fact_category(category: &str, space: SpaceId) -> Self {
+        match AgentId::from_facts_category(category) {
+            Some(agent) => Self::Agent(agent),
+            None => Self::Space(space),
+        }
+    }
+
+    /// Its key: `agent:<id>`, `scope:<id>` or `space:<id>`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Agent(agent) => format!("agent:{agent}"),
+            Self::Scope(scope) => format!("scope:{}", scope.get()),
+            Self::Space(space) => format!("space:{}", space.get()),
+        }
+    }
+}
+
+/// A participant of one Scope, as [`Audience::build`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Participant {
+    /// An Agent in the roster.
+    Agent(AgentId, ScopeRole),
+    /// An external person (by connection id).
+    External(i64, ScopeRole),
+}
+
+/// One Scope with its participants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeNode {
+    /// Where it sits.
+    pub meta: ScopeMeta,
+    /// Who is in it directly.
+    pub participants: Vec<Participant>,
+}
+
+/// Who can view each Scope, computed with `bayt-rebac` from the Scopes, their rosters and
+/// their external connections; and audience containment over it.
+///
+/// A Scope's content may go into another Scope's session only when everyone who can view the
+/// reading Scope can also view the source: `viewers(source) ⊇ viewers(reader)`.
+#[derive(Clone, Debug)]
+pub struct Audience {
+    access: SpaceAccess,
+    viewers: BTreeMap<RoomId, BTreeSet<SubjectRef>>,
+    guests: BTreeSet<RoomId>,
+    meta: BTreeMap<RoomId, ScopeMeta>,
+}
+
+impl Audience {
+    /// Builds the access tuples for `nodes` and computes every Scope's viewers.
+    ///
+    /// The owner owns every Space a Scope is in, and `space_members` are members of theirs
+    /// (an Agent is not a Space member unless it is listed: it sees the Scopes whose roster it
+    /// is in). An ongoing Scope's parent is its Space, and a
+    /// `#` one is also `public_in` it. A bounded Scope's parent is its parent room, and it is
+    /// `bounded_in` it. A guest role on an ongoing Scope is ignored ([`check_role`] refuses it
+    /// when it is written).
+    ///
+    /// # Errors
+    ///
+    /// [`AccessError`] when a tuple can't be written.
+    pub fn build(
+        nodes: impl IntoIterator<Item = ScopeNode>,
+        space_members: impl IntoIterator<Item = (SpaceId, SubjectRef)>,
+    ) -> Result<Self, AccessError> {
+        let nodes: Vec<ScopeNode> = nodes.into_iter().collect();
+        let mut access = SpaceAccess::new()?;
+        let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
+        let mut adds = Vec::new();
+        let spaces: BTreeSet<SpaceId> = nodes.iter().map(|n| n.meta.space).collect();
+        for space in &spaces {
+            adds.push(TupleKey::new(
+                space_object(*space).map_err(RebacError::from)?,
+                rel(REL_OWNER)?,
+                owner_subject().map_err(RebacError::from)?,
+            ));
+        }
+        let mut subjects = BTreeSet::from([owner_subject().map_err(RebacError::from)?]);
+        for (space, member) in space_members {
+            adds.push(TupleKey::new(
+                space_object(space).map_err(RebacError::from)?,
+                rel(REL_MEMBER)?,
+                member.clone(),
+            ));
+            subjects.insert(member);
+        }
+        let ids: BTreeSet<RoomId> = nodes.iter().map(|n| n.meta.room).collect();
+        let mut guests = BTreeSet::new();
+        for node in &nodes {
+            let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
+            let space =
+                SubjectRef::Direct(space_object(node.meta.space).map_err(RebacError::from)?);
+            match (node.meta.lifetime, node.meta.parent) {
+                (ScopeLifetime::Bounded, Some(parent)) if ids.contains(&parent) => {
+                    let parent = SubjectRef::Direct(scope_ref(parent).map_err(RebacError::from)?);
+                    adds.push(TupleKey::new(
+                        scope.clone(),
+                        rel(REL_PARENT)?,
+                        parent.clone(),
+                    ));
+                    adds.push(TupleKey::new(scope.clone(), rel(REL_BOUNDED_IN)?, parent));
+                }
+                _ => {
+                    adds.push(TupleKey::new(
+                        scope.clone(),
+                        rel(REL_PARENT)?,
+                        space.clone(),
+                    ));
+                    if node.meta.visibility == Visibility::Public {
+                        adds.push(TupleKey::new(scope.clone(), rel(REL_PUBLIC_IN)?, space));
+                    }
+                }
+            }
+            for participant in &node.participants {
+                let (subject, role) = match participant {
+                    Participant::Agent(agent, role) => {
+                        (agent_scope_subject(agent).map_err(RebacError::from)?, *role)
+                    }
+                    Participant::External(id, role) => {
+                        (external_subject(*id).map_err(RebacError::from)?, *role)
+                    }
+                };
+                if check_role(node.meta.lifetime, role).is_err() {
+                    continue;
+                }
+                let relation = match role {
+                    ScopeRole::Member => REL_MEMBER,
+                    ScopeRole::ThreadGuest => {
+                        guests.insert(node.meta.room);
+                        REL_THREAD_GUEST
+                    }
+                };
+                adds.push(TupleKey::new(
+                    scope.clone(),
+                    rel(relation)?,
+                    subject.clone(),
+                ));
+                subjects.insert(subject);
+            }
+        }
+        access.write_tuples(adds, [])?;
+        let can_view = rel(REL_SCOPE_CAN_VIEW)?;
+        let mut viewers = BTreeMap::new();
+        for node in &nodes {
+            let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
+            let mut seen = BTreeSet::new();
+            for subject in &subjects {
+                if access
+                    .check_relation(subject, &can_view, &scope, None)?
+                    .allowed
+                {
+                    seen.insert(subject.clone());
+                }
+            }
+            viewers.insert(node.meta.room, seen);
+        }
+        let meta = nodes.into_iter().map(|n| (n.meta.room, n.meta)).collect();
+        Ok(Self {
+            access,
+            viewers,
+            guests,
+            meta,
+        })
+    }
+
+    /// Everyone who can view `scope`; none for a Scope it doesn't know.
+    #[must_use]
+    pub fn viewers(&self, scope: RoomId) -> Option<&BTreeSet<SubjectRef>> {
+        self.viewers.get(&scope)
+    }
+
+    /// What it knows of `scope`.
+    #[must_use]
+    pub fn meta(&self, scope: RoomId) -> Option<&ScopeMeta> {
+        self.meta.get(&scope)
+    }
+
+    /// Whether `scope` has a guest.
+    #[must_use]
+    pub fn has_guests(&self, scope: RoomId) -> bool {
+        self.guests.contains(&scope)
+    }
+
+    /// Whether `subject` holds `permission` on `scope` (false on any evaluation error).
+    #[must_use]
+    pub fn check(&self, subject: &SubjectRef, permission: ScopePermission, scope: RoomId) -> bool {
+        let (Ok(relation), Ok(object)) =
+            (RelationName::new(permission.relation()), scope_ref(scope))
+        else {
+            return false;
+        };
+        self.access
+            .check_relation(subject, &relation, &object, None)
+            .is_ok_and(|outcome| outcome.allowed)
+    }
+
+    /// Audience containment: whether `source`'s content may go into a session in `reader`.
+    /// A Scope always reads itself. An unknown Scope is never contained.
+    #[must_use]
+    pub fn contains(&self, reader: RoomId, source: RoomId) -> bool {
+        if reader == source {
+            return true;
+        }
+        match (self.viewers.get(&reader), self.viewers.get(&source)) {
+            (Some(readers), Some(sources)) => readers.is_subset(sources),
+            _ => false,
+        }
+    }
+
+    /// Whether the Space-wide memory (the owner's profile, the Space's facts) may go into a
+    /// session in `scope`: never when it has a guest or anyone outside the Space can view it.
+    #[must_use]
+    pub fn space_memory_allowed(&self, scope: RoomId) -> bool {
+        if self.has_guests(scope) {
+            return false;
+        }
+        self.viewers.get(&scope).is_some_and(|viewers| {
+            viewers.iter().all(|subject| match subject {
+                SubjectRef::Direct(object) => {
+                    !(object.ty.as_str() == TYPE_USER
+                        && object.id.as_str().starts_with(EXTERNAL_USER_PREFIX))
+                }
+                _ => true,
+            })
+        })
+    }
+
+    /// The memory a session of `agent` in `scope` may recall from: the Agent's own, the
+    /// Scope's, each ancestor's that passes containment, and the Space's when nobody outside
+    /// the Space (no guest) can view the Scope.
+    #[must_use]
+    pub fn memory_partitions(&self, scope: RoomId, agent: &AgentId) -> Vec<MemoryPartition> {
+        let mut partitions = vec![
+            MemoryPartition::Agent(agent.clone()),
+            MemoryPartition::Scope(scope),
+        ];
+        let mut current = self.meta.get(&scope);
+        let mut hops = 0;
+        while let Some(meta) = current
+            && let Some(parent) = meta.parent
+            && hops < crate::tree::MAX_TREE_DEPTH
+        {
+            if parent == meta.room {
+                break;
+            }
+            if self.contains(scope, parent) {
+                partitions.push(MemoryPartition::Scope(parent));
+            }
+            current = self.meta.get(&parent);
+            hops += 1;
+        }
+        if let Some(meta) = self.meta.get(&scope)
+            && self.space_memory_allowed(scope)
+        {
+            partitions.push(MemoryPartition::Space(meta.space));
+        }
+        partitions
+    }
+
+    /// The Scopes `subject` can view, in id order: a private Channel it isn't in is left out.
+    #[must_use]
+    pub fn visible_to(&self, subject: &SubjectRef) -> Vec<RoomId> {
+        self.viewers
+            .iter()
+            .filter(|(_, viewers)| viewers.contains(subject))
+            .map(|(scope, _)| *scope)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(id: &str) -> AgentId {
+        AgentId::parse(id).unwrap()
+    }
+
+    fn channel(id: i64, visibility: Visibility, agents: &[&str]) -> ScopeNode {
+        ScopeNode {
+            meta: ScopeMeta {
+                room: RoomId::new(id),
+                space: SpaceId::PERSONAL,
+                visibility,
+                lifetime: ScopeLifetime::Ongoing,
+                parent: (id != 1).then_some(RoomId::MAIN),
+                task: None,
+            },
+            participants: agents
+                .iter()
+                .map(|a| Participant::Agent(agent(a), ScopeRole::Member))
+                .collect(),
+        }
+    }
+
+    fn thread(id: i64, parent: i64, participants: Vec<Participant>) -> ScopeNode {
+        ScopeNode {
+            meta: ScopeMeta {
+                room: RoomId::new(id),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Public,
+                lifetime: ScopeLifetime::Bounded,
+                parent: Some(RoomId::new(parent)),
+                task: Some(TaskId::new(id)),
+            },
+            participants,
+        }
+    }
+
+    fn world() -> Audience {
+        Audience::build(
+            [
+                channel(1, Visibility::Private, &["main"]),
+                channel(2, Visibility::Public, &["main"]),
+                channel(3, Visibility::Private, &["main", "scribe"]),
+                thread(4, 2, vec![]),
+                thread(5, 2, vec![Participant::External(7, ScopeRole::ThreadGuest)]),
+                thread(
+                    6,
+                    3,
+                    vec![Participant::Agent(agent("critic"), ScopeRole::ThreadGuest)],
+                ),
+            ],
+            [],
+        )
+        .unwrap()
+    }
+
+    fn in_space(mut node: ScopeNode, space: i64) -> ScopeNode {
+        node.meta.space = SpaceId::new(space);
+        node
+    }
+
+    #[test]
+    fn the_schema_has_the_scope_type() {
+        let registry = crate::rebac::opensecond_schema().unwrap();
+        let ty = TypeName::new(TYPE_SCOPE).unwrap();
+        for relation in [
+            REL_PUBLIC_IN,
+            REL_BOUNDED_IN,
+            REL_THREAD_GUEST,
+            REL_SCOPE_CAN_VIEW,
+            REL_SCOPE_CAN_POST,
+            REL_SCOPE_CAN_MANAGE,
+            REL_SCOPE_CAN_READ_ANCESTORS,
+        ] {
+            assert!(
+                registry
+                    .relation(&ty, &RelationName::new(relation).unwrap())
+                    .is_some(),
+                "{relation}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_channel_is_seen_only_by_its_members() {
+        let audience = world();
+        let scribe = agent_scope_subject(&agent("scribe")).unwrap();
+        let owner = owner_subject().unwrap();
+        assert!(audience.check(&scribe, ScopePermission::CanView, RoomId::new(3)));
+        assert!(!audience.check(&scribe, ScopePermission::CanView, RoomId::new(1)));
+        assert!(!audience.check(&scribe, ScopePermission::CanView, RoomId::new(2)));
+        assert!(audience.check(&owner, ScopePermission::CanView, RoomId::new(3)));
+        assert!(audience.check(&owner, ScopePermission::CanManage, RoomId::new(3)));
+        assert_eq!(
+            audience.visible_to(&scribe),
+            [RoomId::new(3), RoomId::new(6)]
+        );
+    }
+
+    #[test]
+    fn a_thread_guest_sees_the_thread_and_nothing_above_it() {
+        let audience = world();
+        let guest = external_subject(7).unwrap();
+        assert!(audience.check(&guest, ScopePermission::CanView, RoomId::new(5)));
+        assert!(audience.check(&guest, ScopePermission::CanPost, RoomId::new(5)));
+        assert!(!audience.check(&guest, ScopePermission::CanReadAncestors, RoomId::new(5)));
+        assert!(!audience.check(&guest, ScopePermission::CanView, RoomId::new(2)));
+        assert!(!audience.check(&guest, ScopePermission::CanView, RoomId::new(4)));
+        let critic = agent_scope_subject(&agent("critic")).unwrap();
+        assert!(audience.check(&critic, ScopePermission::CanView, RoomId::new(6)));
+        assert!(!audience.check(&critic, ScopePermission::CanView, RoomId::new(3)));
+    }
+
+    #[test]
+    fn containment_lets_private_read_public_but_never_the_other_way() {
+        // A shared Space with a second person in it.
+        let dana = SubjectRef::direct(TYPE_USER, "dana").unwrap();
+        let audience = Audience::build(
+            [
+                in_space(channel(10, Visibility::Public, &["main"]), 2),
+                in_space(channel(11, Visibility::Private, &["main"]), 2),
+            ],
+            [(SpaceId::new(2), dana.clone())],
+        )
+        .unwrap();
+        let (public, private) = (RoomId::new(10), RoomId::new(11));
+        assert!(audience.contains(private, public));
+        assert!(!audience.contains(public, private));
+        assert!(audience.check(&dana, ScopePermission::CanView, public));
+        assert!(!audience.check(&dana, ScopePermission::CanView, private));
+        assert!(!audience.visible_to(&dana).contains(&private));
+    }
+
+    #[test]
+    fn main_stays_out_of_a_channel_with_another_agent_in_it() {
+        let audience = world();
+        let (main, public, private) = (RoomId::new(1), RoomId::new(2), RoomId::new(3));
+        // Main is private to the owner and the default agent.
+        assert!(!audience.contains(private, main));
+        assert!(audience.contains(public, main));
+        // The scribe can't view the public Channel, so the private one can't read it either.
+        assert!(!audience.contains(private, public));
+    }
+
+    #[test]
+    fn a_thread_reads_its_parent_until_it_has_a_guest() {
+        let audience = world();
+        assert!(audience.contains(RoomId::new(4), RoomId::new(2)));
+        assert!(!audience.contains(RoomId::new(5), RoomId::new(2)));
+        assert!(!audience.contains(RoomId::new(6), RoomId::new(3)));
+        // Roll-ups still go up: the parent's members can see the Thread.
+        assert!(audience.contains(RoomId::new(2), RoomId::new(5)));
+        assert!(audience.has_guests(RoomId::new(5)));
+        assert!(!audience.space_memory_allowed(RoomId::new(5)));
+        assert!(audience.space_memory_allowed(RoomId::new(4)));
+    }
+
+    #[test]
+    fn memory_stays_in_its_partition() {
+        let audience = world();
+        let main = AgentId::MAIN;
+        let plain = audience.memory_partitions(RoomId::new(4), &main);
+        assert!(plain.contains(&MemoryPartition::Agent(main.clone())));
+        assert!(plain.contains(&MemoryPartition::Scope(RoomId::new(4))));
+        assert!(
+            plain.contains(&MemoryPartition::Scope(RoomId::new(2))),
+            "its parent"
+        );
+        assert!(plain.contains(&MemoryPartition::Space(SpaceId::PERSONAL)));
+        // A Thread with a guest: no parent, no Space memory.
+        let guested = audience.memory_partitions(RoomId::new(5), &main);
+        assert_eq!(
+            guested,
+            [
+                MemoryPartition::Agent(main),
+                MemoryPartition::Scope(RoomId::new(5))
+            ]
+        );
+        assert_eq!(
+            MemoryPartition::of_fact_category("agent-scribe", SpaceId::PERSONAL),
+            MemoryPartition::Agent(agent("scribe"))
+        );
+        assert_eq!(
+            MemoryPartition::of_fact_category("people", SpaceId::PERSONAL).key(),
+            "space:1"
+        );
+    }
+
+    #[test]
+    fn a_guest_is_refused_in_a_channel() {
+        assert_eq!(
+            check_role(ScopeLifetime::Ongoing, ScopeRole::ThreadGuest),
+            Err(ScopeRefusal::GuestInChannel)
+        );
+        assert!(check_role(ScopeLifetime::Bounded, ScopeRole::ThreadGuest).is_ok());
+        let audience =
+            Audience::build([channel(2, Visibility::Public, &[]).tap_guest()], []).unwrap();
+        assert!(!audience.has_guests(RoomId::new(2)));
+    }
+
+    trait TapGuest {
+        fn tap_guest(self) -> Self;
+    }
+
+    impl TapGuest for ScopeNode {
+        fn tap_guest(mut self) -> Self {
+            self.participants
+                .push(Participant::External(9, ScopeRole::ThreadGuest));
+            self
+        }
+    }
+
+    #[test]
+    fn words_round_trip() {
+        for mode in AgentMode::ALL {
+            assert_eq!(AgentMode::parse(mode.as_str()), Some(*mode));
+        }
+        assert_eq!(LanePolicy::parse("per_agent"), Some(LanePolicy::PerAgent));
+        assert_eq!(
+            ScopeRole::parse("thread_guest"),
+            Some(ScopeRole::ThreadGuest)
+        );
+        assert_eq!(Visibility::Private.as_str(), "private");
+        assert_eq!(
+            ScopeLifetime::parse("bounded"),
+            Some(ScopeLifetime::Bounded)
+        );
+    }
+}

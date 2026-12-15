@@ -71,12 +71,39 @@ pub(super) async fn talk(
         request.reply_quote,
         request.quotes,
     );
-    if app
-        .task_threads()
-        .is_thread(room)
-        .await
-        .map_err(|e| ApiError::from(crate::services::task_threads::TaskThreadError::Database(e)))?
-    {
+    let route =
+        app.task_threads().route_for(room).await.map_err(|e| {
+            ApiError::from(crate::services::task_threads::TaskThreadError::Database(e))
+        })?;
+    if let Some(crate::services::task_threads::ThreadRoute::Chat(task)) = route {
+        // A Task's own Scope chats like any Channel: the room's turn pipeline answers it on the
+        // Task's lane, its reply on the room's live stream; the task notes it.
+        let text = request.text.clone();
+        let said = app
+            .talk()
+            .talk_with_files_and_quotes(room, request.text, files, quotes, request.mode)
+            .await?;
+        if let Err(error) = app.tasks().said_in_scope(task, &text).await {
+            tracing::warn!(%room, %error, "the task didn't note what was said in its Scope");
+        }
+        return Ok(Json(TalkReply {
+            ok: true,
+            started: true,
+            id: match &said {
+                crate::services::talk::Said::Posted(message) => {
+                    Some(crate::convert::message_to_api(message.id))
+                }
+                crate::services::talk::Said::Queued(_) => None,
+            },
+            queued: match said {
+                crate::services::talk::Said::Queued(queued) => {
+                    Some(crate::convert::queued_to_api(queued))
+                }
+                crate::services::talk::Said::Posted(_) => None,
+            },
+        }));
+    }
+    if route.is_some() {
         let reply = app
             .task_threads()
             .steer(room, request.text, files, quotes)

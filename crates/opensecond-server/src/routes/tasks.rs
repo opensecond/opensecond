@@ -517,6 +517,12 @@ pub(super) async fn message(
                     })
                     .collect()
             });
+    // The reply goes into the task's own Scope (ADR 0045): its linked session or worker takes
+    // it there, else the Scope's own turn pipeline answers it like any Channel. A reply with
+    // files by path still goes the task's own way.
+    if files.is_empty() {
+        return message_in_scope(&app, id, text).await;
+    }
     match app.tasks().message(id, text, &files).await {
         Ok(reply) => Json(reply).into_response(),
         Err(error) => answer(error),
@@ -643,5 +649,56 @@ pub(super) async fn scheduled(State(app): State<AppState>, _viewer: Viewer) -> R
             tracing::error!(%error, "the scheduled items could not be read");
             ApiError::Internal.into_response()
         }
+    }
+}
+
+/// `POST /api/tasks/{id}/message` without files: into the task's Scope.
+async fn message_in_scope(app: &AppState, id: TaskId, text: &str) -> Response {
+    use opensecond_api::task_message::MessageTo;
+
+    if text.trim().is_empty() {
+        return refusal(StatusCode::BAD_REQUEST, "nothing to send");
+    }
+    let room = match app.tasks().scope_of(id).await {
+        Ok(room) => room,
+        Err(error) => return answer(error),
+    };
+    let route = match app.task_threads().route_for(room).await {
+        Ok(route) => route,
+        Err(error) => return answer(TaskError::Db(error)),
+    };
+    if let Some(crate::services::task_threads::ThreadRoute::Chat(task)) = route {
+        let said = match app
+            .talk()
+            .talk_with_files_and_quotes(room, text.to_owned(), Vec::new(), Vec::new(), None)
+            .await
+        {
+            Ok(said) => said,
+            Err(error) => return ApiError::from(error).into_response(),
+        };
+        if let Err(error) = app.tasks().said_in_scope(task, text).await {
+            tracing::warn!(%room, %error, "the task didn't note what was said in its Scope");
+        }
+        return Json(TaskMessageReply {
+            ok: true,
+            to: MessageTo::Assistant,
+            session: None,
+            queued: Some(matches!(said, crate::services::talk::Said::Queued(_))),
+        })
+        .into_response();
+    }
+    match app
+        .task_threads()
+        .steer(room, text.to_owned(), Vec::new(), Vec::new())
+        .await
+    {
+        Ok(steered) => Json(TaskMessageReply {
+            ok: true,
+            to: steered.to,
+            session: steered.session,
+            queued: Some(steered.queued),
+        })
+        .into_response(),
+        Err(error) => ApiError::from(error).into_response(),
     }
 }

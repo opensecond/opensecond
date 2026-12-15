@@ -1,0 +1,315 @@
+//! Scopes (ADR 0045): making a `#` public or `🔒` private Channel with its Agents
+//! (`POST /api/channels`), a room as a Scope (`GET /api/rooms/{id}/scope`), its roster of
+//! Agents and their modes (`PUT /api/rooms/{id}/agents`), the person's star on it
+//! (`PUT`/`DELETE /api/rooms/{id}/star`), and the people from outside its Space let into it
+//! (`POST /api/rooms/{id}/external`, `DELETE /api/external/{id}`).
+
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use opensecond_api::error::{ErrorBody, OkReply};
+use opensecond_api::scopes::{
+    ExternalConnection, NewChannel, NewExternalConnection, RosterChange, ScopeView,
+};
+use opensecond_core::RoomId;
+
+use crate::app::AppState;
+use crate::error::ApiError;
+use crate::extract::{Invalid, JsonBody, SignedIn, Viewer};
+use crate::services::scopes::ScopeError;
+
+/// Makes a Channel: its name, `#` public or `🔒` private (private when left out), and its
+/// Agents with their modes (the owner's assistant, `active`, when left out).
+#[utoipa::path(
+    post,
+    path = "/api/channels",
+    tag = "rooms",
+    security(("bearer" = [])),
+    request_body = NewChannel,
+    responses(
+        (status = 200, description = "The Channel, as a Scope", body = ScopeView),
+        (
+            status = 400,
+            description = "No name, a name another room has, an unknown visibility, Agent or \
+                mode, or a malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: making a Channel needs one in either mode",
+            body = ErrorBody
+        ),
+    )
+)]
+pub(super) async fn create_channel(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(new) = parse::<NewChannel>(body) else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "say the Channel: { name, visibility, agents }",
+        );
+    };
+    answer(app.scope_routes().create_channel(new).await)
+}
+
+/// A room as a Scope: its Space, visibility, Agents and their modes, whether the person
+/// starred it, and the people from outside its Space let into it.
+#[utoipa::path(
+    get,
+    path = "/api/rooms/{id}/scope",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    responses(
+        (status = 200, description = "The room as a Scope", body = ScopeView),
+        (
+            status = 401,
+            description = "Sign-in is enforced and there is no session",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn get(
+    State(app): State<AppState>,
+    _viewer: Viewer,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    answer(app.scope_routes().view(room).await)
+}
+
+/// Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`)
+/// and lane policy; and, with `visibility`, makes a Channel `#` public or `🔒` private. An Agent
+/// that joins starts reading from now on, not the history.
+#[utoipa::path(
+    put,
+    path = "/api/rooms/{id}/agents",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    request_body = RosterChange,
+    responses(
+        (status = 200, description = "The Scope with its new roster", body = ScopeView),
+        (
+            status = 400,
+            description = "An unknown Agent, mode, lane policy or visibility, a shared lane in a \
+                private Channel, or a malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: changing a roster needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn set_agents(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let Some(change) = parse::<RosterChange>(body) else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "say the roster: { agents: [{ agent, mode }] }",
+        );
+    };
+    answer(app.scope_routes().set_roster(room, change).await)
+}
+
+/// Stars a Scope for the person: it is listed under Starred, in the order starred.
+#[utoipa::path(
+    put,
+    path = "/api/rooms/{id}/star",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    responses(
+        (status = 200, description = "The Scope, starred", body = ScopeView),
+        (
+            status = 401,
+            description = "No signed-in device: starring needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn star(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    starring(app, device, path, true).await
+}
+
+/// Unstars a Scope for the person.
+#[utoipa::path(
+    delete,
+    path = "/api/rooms/{id}/star",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    responses(
+        (status = 200, description = "The Scope, not starred", body = ScopeView),
+        (
+            status = 401,
+            description = "No signed-in device: unstarring needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn unstar(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    starring(app, device, path, false).await
+}
+
+/// Lets someone from outside the Space into a Scope: a guest in a Thread or a Task (the
+/// default; they see that one conversation and nothing above it), or a member of a Channel.
+#[utoipa::path(
+    post,
+    path = "/api/rooms/{id}/external",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    request_body = NewExternalConnection,
+    responses(
+        (status = 200, description = "The connection made", body = ExternalConnection),
+        (
+            status = 400,
+            description = "No address, an unknown role, a guest in a Channel, or a malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: inviting needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn invite(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let Some(new) = parse::<NewExternalConnection>(body) else {
+        return refusal(StatusCode::BAD_REQUEST, "say who: { address, name, role }");
+    };
+    answer(app.scope_routes().invite(room, new).await)
+}
+
+/// Takes an external connection back: the person no longer sees the Scope.
+#[utoipa::path(
+    delete,
+    path = "/api/external/{id}",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The connection's id")),
+    responses(
+        (status = 200, description = "Taken back", body = OkReply),
+        (
+            status = 401,
+            description = "No signed-in device: taking an invitation back needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such standing connection", body = ErrorBody),
+    )
+)]
+pub(super) async fn revoke(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path(id)) = path else {
+        return not_found();
+    };
+    match app.scope_routes().revoke(id).await {
+        Ok(true) => Json(OkReply::OK).into_response(),
+        Ok(false) => not_found(),
+        Err(error) => failure(error),
+    }
+}
+
+async fn starring(
+    app: AppState,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    on: bool,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    answer(app.scope_routes().star(room, on).await)
+}
+
+fn room_of(path: Result<Path<i64>, PathRejection>) -> Option<RoomId> {
+    let Path(id) = path.ok()?;
+    (id > 0).then(|| RoomId::new(id))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(body: Result<JsonBody, Invalid>) -> Option<T> {
+    let JsonBody(value) = body.ok()?;
+    serde_json::from_value::<T>(value).ok()
+}
+
+fn refusal(status: StatusCode, text: impl Into<String>) -> Response {
+    (status, Json(ErrorBody::new(text))).into_response()
+}
+
+fn not_found() -> Response {
+    refusal(StatusCode::NOT_FOUND, "no such room")
+}
+
+fn answer<T: serde::Serialize>(result: Result<T, ScopeError>) -> Response {
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
+fn failure(error: ScopeError) -> Response {
+    match error {
+        ScopeError::NotFound => not_found(),
+        ScopeError::Refused(why) => refusal(StatusCode::BAD_REQUEST, why),
+        ScopeError::Database(error) => {
+            tracing::error!(%error, "a Scope route failed");
+            ApiError::Internal.into_response()
+        }
+    }
+}

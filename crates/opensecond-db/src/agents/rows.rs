@@ -105,6 +105,8 @@ pub(crate) fn agent_row(
         made_room: NotSet,
         created_at: Set(created_at),
         updated_at: Set(millis(now)),
+        // The session scope is changed on its own (`ScopeStore::set_session_scope`).
+        session_scope: NotSet,
     }
 }
 

@@ -24,6 +24,7 @@
 //!
 //! The person's own words are never put inside these blocks: they come after them.
 
+use opensecond_core::agents::AgentId;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -135,10 +136,10 @@ pub fn agent_key(kind: &str, parts: &[&str]) -> String {
     format!("{kind}:{}", &hash[..16])
 }
 
-/// The ledger's lane for `room`'s session.
+/// The ledger's lane for `room`'s own session (the room's own Agent's lane).
 #[must_use]
 pub fn lane(room: RoomId) -> String {
-    format!("room:{}", room.get())
+    crate::services::agent_turns::SessionLane::own(room).ledger_lane()
 }
 
 /// One card a session can be shown.
@@ -609,7 +610,21 @@ impl SessionEnvelope {
             }
             None => None,
         };
+        // The Channels the default Agent can view (a private one it isn't in is left out), and
+        // the owner's profile only where the Space's memory may go (no guest can read it).
+        let mut space_memory = true;
+        if let Some(nodes) = &self.nodes {
+            if let Some(visible) = nodes.visible_to(&AgentId::MAIN).await? {
+                channels.retain(|id, _| *id == room.get() || visible.contains(&RoomId::new(*id)));
+            }
+            space_memory = nodes
+                .memory_partitions(room, &AgentId::MAIN)
+                .await?
+                .iter()
+                .any(|p| matches!(p, opensecond_core::scope::MemoryPartition::Space(_)));
+        }
         let profile = match &self.profile {
+            Some(_) if !space_memory => None,
             Some(profile) => match profile.for_prompt(project).await {
                 Ok(about) => Some(about),
                 Err(error) => {
@@ -763,8 +778,9 @@ impl SessionEnvelope {
         })
     }
 
-    /// Keeps, for `room`'s session `session_id` on `engine`, the prefix it runs with and what
-    /// it has now seen (`seen`: none keeps what it had). An unchanged row is not written.
+    /// Keeps, for the session `session_id` on `engine` running on `lane`, the prefix it runs
+    /// with and what it has now seen (`seen`: none keeps what it had). An unchanged row is not
+    /// written.
     ///
     /// # Errors
     ///
@@ -773,7 +789,7 @@ impl SessionEnvelope {
         &self,
         session_id: &str,
         engine: Engine,
-        room: RoomId,
+        lane: &crate::services::agent_turns::SessionLane,
         prefix: &StaticPrefix,
         seen: Option<&Seen>,
     ) -> Result<(), DbError> {
@@ -790,7 +806,7 @@ impl SessionEnvelope {
             session_id: session_id.to_owned(),
             engine: engine.as_str().to_owned(),
             agent: prefix.agent.clone(),
-            lane: lane(room),
+            lane: lane.ledger_lane(),
             prefix_epoch: epoch,
             prefix_sha256: prefix_sha256(&prefix.text),
             prefix_text: prefix.text.clone(),
@@ -819,12 +835,12 @@ impl SessionEnvelope {
         &self,
         session_id: &str,
         engine: Engine,
-        room: RoomId,
+        lane: &crate::services::agent_turns::SessionLane,
         prefix: &StaticPrefix,
         seen: Option<&Seen>,
     ) {
-        if let Err(error) = self.record(session_id, engine, room, prefix, seen).await {
-            tracing::warn!(%room, session = session_id, %error, "the prefix ledger wasn't written");
+        if let Err(error) = self.record(session_id, engine, lane, prefix, seen).await {
+            tracing::warn!(%lane, session = session_id, %error, "the prefix ledger wasn't written");
         }
     }
 

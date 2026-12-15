@@ -28,6 +28,12 @@ pub(crate) struct Model {
     pub(crate) anchor: Option<i64>,
     /// When the room was archived directly, in milliseconds; none while active.
     pub(crate) archived_at: Option<i64>,
+    /// Its Space (ADR 0045); every room made before Spaces is in the Personal Space (1).
+    pub(crate) space_id: i64,
+    /// `public` (a `#` Channel) or `private` (a `🔒` one).
+    pub(crate) visibility: String,
+    /// `ongoing` (a Channel) or `bounded` (a Thread or a Task).
+    pub(crate) kind: String,
     /// What was said in it.
     #[sea_orm(has_many)]
     pub(crate) messages: HasMany<super::message::Entity>,

@@ -64,6 +64,7 @@ mod room_notifications;
 mod room_target;
 mod runner;
 mod runner_pairing;
+mod scopes;
 mod secret_links;
 mod settings;
 mod settings_pages;
@@ -201,6 +202,12 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(lab::replay))
         .routes(routes!(picker::page, picker::change))
         .routes(routes!(room_notifications::get, room_notifications::patch))
+        .routes(routes!(scopes::create_channel))
+        .routes(routes!(scopes::get))
+        .routes(routes!(scopes::set_agents))
+        .routes(routes!(scopes::star, scopes::unstar))
+        .routes(routes!(scopes::invite))
+        .routes(routes!(scopes::revoke))
         .routes(routes!(nodes::card, nodes::set_card))
         .routes(routes!(nodes::links, nodes::set_link))
         .routes(routes!(nodes::drop_link))

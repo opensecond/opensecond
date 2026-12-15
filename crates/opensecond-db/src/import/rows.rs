@@ -738,6 +738,14 @@ impl ImportStore {
                 task: Set(row.task),
                 anchor: Set(row.anchor),
                 archived_at: Set(None),
+                space_id: Set(opensecond_core::SpaceId::PERSONAL.get()),
+                visibility: Set(if row.id == 1 { "private" } else { "public" }.to_owned()),
+                kind: Set(if row.task.is_some() {
+                    "bounded"
+                } else {
+                    "ongoing"
+                }
+                .to_owned()),
             });
             room::Entity::insert_many(models)
                 .on_conflict(

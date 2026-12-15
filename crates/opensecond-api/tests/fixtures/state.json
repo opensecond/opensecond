@@ -4,7 +4,10 @@
     {
       "id": 1, "name": "Main", "project": null, "goal": null, "active": true, "status": "active", "pausedUntil": null,
       "unread": 0, "needs": 1, "ask": "Pick a name for the example report", "askId": 12, "busy": false, "doing": null,
-      "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false
+      "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false,
+      "space": 1, "visibility": "private", "kind": "ongoing", "starred": true,
+      "agents": [{ "agent": "main", "name": "Main", "mode": "active", "lanePolicy": "per_channel", "role": "member" }],
+      "externalConnections": [{ "id": 1, "room": 1, "address": "guest@example.com", "name": "Guest", "role": "member", "createdAt": "2026-11-24T21:57:53.410Z" }]
     },
     {
       "id": 2, "name": "Room 2", "project": 2, "goal": 1, "active": true, "status": "active", "pausedUntil": null,
@@ -22,6 +25,8 @@
       "last": "Sent a file", "lastAt": "2026-10-02T08:00:00.000Z", "lastMine": true
     }
   ],
+  "starred": [1],
+  "externalConnections": [{ "id": 1, "room": 3, "address": "guest@example.com", "name": "Guest", "role": "thread_guest", "createdAt": "2026-11-24T21:57:53.410Z" }],
   "on": true,
   "busy": true,
   "busySendMode": "queue",

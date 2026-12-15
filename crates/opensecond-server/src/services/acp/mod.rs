@@ -30,6 +30,7 @@ mod transcript;
 mod wire;
 pub mod worker;
 
+use crate::services::agent_turns::SessionLane;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash as _, Hasher as _};
@@ -191,10 +192,12 @@ impl Session {
     }
 }
 
+/// The sessions, by lane. The ACP engine runs rooms' own lanes only (ADR 0045): another
+/// Agent's lane in a room runs on the CLI engine, which takes configured Agents.
 #[derive(Debug, Default)]
 struct Rooms {
-    open: HashMap<RoomId, Session>,
-    busy: HashSet<RoomId>,
+    open: HashMap<SessionLane, Session>,
+    busy: HashSet<SessionLane>,
 }
 
 /// The room assistant on an ACP agent: a session per room.
@@ -340,7 +343,7 @@ impl AcpAssistant {
 
     /// Drops any open in-memory ACP session for `room` so its next turn starts fresh.
     pub fn reset_room_session(&self, room: RoomId) {
-        self.state().open.remove(&room);
+        self.state().open.remove(&SessionLane::own(room));
     }
 
     /// Overrides the directory scanned for local ACP subagent transcripts.
@@ -378,18 +381,19 @@ impl AcpAssistant {
         model: Option<&str>,
     ) -> Result<Option<String>, Failed> {
         let room = turn.room;
+        let lane = turn.lane.clone();
         let token = turn
             .agent_token
             .as_ref()
             .map(|token| token.as_str().to_owned());
         let kept = {
             let mut state = self.state();
-            state.busy.insert(room);
-            state.open.remove(&room)
+            state.busy.insert(lane.clone());
+            state.open.remove(&lane)
         };
         let _busy = Busy {
             assistant: self,
-            room,
+            lane: lane.clone(),
         };
         let mut session = match kept {
             // Its fingerprint is over the bytes it runs with and the token: only a new token
@@ -540,13 +544,13 @@ impl AcpAssistant {
                         .record_logged(
                             &session.id,
                             Engine::Acp,
-                            room,
+                            &lane,
                             &session.prefix,
                             delivery.seen.as_ref(),
                         )
                         .await;
                     session.used_at = self.clock.now();
-                    self.state().open.insert(room, session);
+                    self.state().open.insert(lane.clone(), session);
                     return Ok(reading.reply());
                 }
                 // Stopped: the turn ends without a reply.
@@ -558,13 +562,13 @@ impl AcpAssistant {
                             .record_logged(
                                 &session.id,
                                 Engine::Acp,
-                                room,
+                                &lane,
                                 &session.prefix,
                                 delivery.seen.as_ref(),
                             )
                             .await;
                         session.used_at = self.clock.now();
-                        self.state().open.insert(room, session);
+                        self.state().open.insert(lane.clone(), session);
                     }
                     return Ok(None);
                 }
@@ -1018,8 +1022,8 @@ impl AcpAssistant {
                     .open
                     .iter()
                     .min_by_key(|(_, session)| session.used_at)
-                    .map(|(room, _)| *room);
-                oldest.and_then(|room| state.open.remove(&room))
+                    .map(|(lane, _)| lane.clone());
+                oldest.and_then(|lane| state.open.remove(&lane))
             }
         };
         if let Some(session) = closing {
@@ -1032,15 +1036,15 @@ impl AcpAssistant {
         let now = self.clock.now();
         let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
         let mut state = self.state();
-        let rooms: Vec<RoomId> = state
+        let lanes: Vec<SessionLane> = state
             .open
             .iter()
             .filter(|(_, session)| now.duration_since(session.used_at) >= idle)
-            .map(|(room, _)| *room)
+            .map(|(lane, _)| lane.clone())
             .collect();
-        for room in rooms {
-            if let Some(session) = state.open.remove(&room) {
-                tracing::info!(%room, "an idle ACP session closed");
+        for lane in lanes {
+            if let Some(session) = state.open.remove(&lane) {
+                tracing::info!(%lane, "an idle ACP session closed");
                 drop(session);
             }
         }
@@ -1320,12 +1324,12 @@ enum Heard {
 /// Marks a room in a turn while it lives.
 struct Busy<'a> {
     assistant: &'a AcpAssistant,
-    room: RoomId,
+    lane: SessionLane,
 }
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.assistant.state().busy.remove(&self.room);
+        self.assistant.state().busy.remove(&self.lane);
     }
 }
 

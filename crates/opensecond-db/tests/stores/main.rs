@@ -30,6 +30,7 @@ mod room_links_cards;
 mod room_notifications;
 mod room_tree;
 mod rooms;
+mod scopes;
 mod secret_links;
 mod sessions;
 mod settings;

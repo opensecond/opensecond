@@ -372,6 +372,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
              use it only behind a network that already limits who can connect"
         );
     }
+    // Every task owns a bounded Scope (ADR 0045): tasks made before that get theirs now.
+    match state.tasks().ensure_all_scopes().await {
+        Ok(0) => {}
+        Ok(made) => tracing::info!(made, "gave the tasks made before Scopes their own"),
+        Err(error) => tracing::error!(%error, "the older tasks' Scopes weren't made"),
+    }
     match state.talk().replay().await {
         Ok(0) => {}
         Ok(rooms) => tracing::info!(rooms, "answering again what the last stop cut off"),

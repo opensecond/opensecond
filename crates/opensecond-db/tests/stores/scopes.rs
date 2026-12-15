@@ -1,0 +1,362 @@
+//! Scopes (ADR 0045): rooms as Scopes, rosters, cursors, hops, stars, external connections and
+//! every task's bounded Scope, against a real SQLite database.
+
+use opensecond_core::agents::AgentId;
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::scope::{
+    AgentMode, LanePolicy, RosterEntry, ScopeLifetime, ScopeRefusal, ScopeRole, Visibility,
+};
+use opensecond_core::task::{ProjectId, Who};
+use opensecond_core::{MessageId, RoomId, SpaceId};
+use opensecond_db::{NewChannel, NewExternal, NewTask, ScopeStoreError};
+
+use crate::common::{at, database};
+
+#[expect(clippy::unwrap_used, reason = "a test's fixed ids")]
+fn agent(id: &str) -> AgentId {
+    AgentId::parse(id).unwrap()
+}
+
+fn task(title: &str) -> NewTask {
+    NewTask {
+        title: title.to_owned(),
+        ..NewTask::default()
+    }
+}
+
+#[tokio::test]
+async fn existing_rooms_are_personal_public_channels_and_main_is_private() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let main = scopes.meta(RoomId::MAIN).await.unwrap().unwrap();
+    assert_eq!(main.space, SpaceId::PERSONAL);
+    assert_eq!(main.visibility, Visibility::Private);
+    assert_eq!(main.lifetime, ScopeLifetime::Ongoing);
+    let room = db.rooms().create("api", at(1)).await.unwrap();
+    let meta = scopes.meta(room.id).await.unwrap().unwrap();
+    assert_eq!(meta.visibility, Visibility::Public);
+    assert_eq!(meta.lifetime, ScopeLifetime::Ongoing);
+}
+
+#[tokio::test]
+async fn a_channel_is_made_with_its_agents_and_its_visibility() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let made = scopes
+        .create_channel(
+            NewChannel {
+                name: "launch".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: Visibility::Private,
+                agents: vec![
+                    (AgentId::MAIN, AgentMode::Active),
+                    (agent("scribe"), AgentMode::Mention),
+                ],
+                by: Some("owner".to_owned()),
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let meta = scopes.meta(made.id).await.unwrap().unwrap();
+    assert_eq!(meta.visibility, Visibility::Private);
+    let roster = scopes.roster(made.id).await.unwrap();
+    assert_eq!(roster.len(), 2);
+    assert_eq!(roster[0].agent, AgentId::MAIN);
+    assert_eq!(roster[1].mode, AgentMode::Mention);
+    // A second Channel with the same name is refused.
+    assert!(matches!(
+        scopes
+            .create_channel(
+                NewChannel {
+                    name: "Launch".to_owned(),
+                    space: SpaceId::PERSONAL,
+                    visibility: Visibility::Public,
+                    agents: vec![],
+                    by: None,
+                },
+                at(2),
+            )
+            .await,
+        Err(ScopeStoreError::Room(_))
+    ));
+    scopes
+        .set_visibility(made.id, Visibility::Public)
+        .await
+        .unwrap();
+    assert_eq!(
+        scopes.meta(made.id).await.unwrap().unwrap().visibility,
+        Visibility::Public
+    );
+}
+
+#[tokio::test]
+async fn the_roster_changes_and_refuses_a_guest_in_a_channel() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let room = db.rooms().create("api", at(1)).await.unwrap();
+    let entry = |role| RosterEntry {
+        agent: agent("scribe"),
+        mode: AgentMode::Listen,
+        lane_policy: LanePolicy::PerChannel,
+        role,
+        added_by: None,
+        added_at: at(2),
+    };
+    assert!(matches!(
+        scopes
+            .put_agent(room.id, &entry(ScopeRole::ThreadGuest))
+            .await,
+        Err(ScopeStoreError::Refused(ScopeRefusal::GuestInChannel))
+    ));
+    scopes
+        .put_agent(room.id, &entry(ScopeRole::Member))
+        .await
+        .unwrap();
+    let changed = RosterEntry {
+        mode: AgentMode::Active,
+        ..entry(ScopeRole::Member)
+    };
+    scopes.put_agent(room.id, &changed).await.unwrap();
+    assert_eq!(scopes.roster(room.id).await.unwrap(), [changed]);
+    assert_eq!(scopes.rosters().await.unwrap().len(), 1);
+    assert!(
+        scopes
+            .remove_agent(room.id, &agent("scribe"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !scopes
+            .remove_agent(room.id, &agent("scribe"))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_only_moves_forward_and_hops_are_kept() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let scribe = agent("scribe");
+    let said = db
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::Assistant,
+                text: "done".to_owned(),
+                reply_to: None,
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    assert!(
+        scopes
+            .advance_cursor(RoomId::MAIN, &scribe, MessageId::new(5), at(1))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !scopes
+            .advance_cursor(RoomId::MAIN, &scribe, MessageId::new(3), at(2))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        scopes.cursor(RoomId::MAIN, &scribe).await.unwrap(),
+        Some(MessageId::new(5))
+    );
+    assert_eq!(scopes.cursors().await.unwrap().len(), 1);
+    scopes.record_hop(said.id, &scribe, 2).await.unwrap();
+    let hops = scopes.hops(&[said.id, MessageId::new(999)]).await.unwrap();
+    assert_eq!(hops.get(&said.id), Some(&(scribe, 2)));
+    assert_eq!(hops.len(), 1);
+}
+
+#[tokio::test]
+async fn stars_list_in_the_order_they_were_made() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let room = db.rooms().create("api", at(1)).await.unwrap();
+    assert!(scopes.star("owner", room.id, at(2)).await.unwrap());
+    assert!(scopes.star("owner", RoomId::MAIN, at(3)).await.unwrap());
+    assert!(!scopes.star("owner", room.id, at(4)).await.unwrap());
+    let stars: Vec<RoomId> = scopes
+        .stars("owner")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(stars, [room.id, RoomId::MAIN]);
+    assert_eq!(scopes.stars("someone").await.unwrap(), []);
+    assert!(scopes.unstar("owner", room.id).await.unwrap());
+    assert!(matches!(
+        scopes.star("owner", RoomId::new(999), at(5)).await,
+        Err(ScopeStoreError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_guest_goes_into_a_task_scope_only_and_can_be_revoked() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let made = db
+        .tasks()
+        .create(task("Ship it"), Who::Person, at(1))
+        .await
+        .unwrap();
+    let thread = db.rooms().of_task(made.id).await.unwrap().unwrap();
+    let guest = NewExternal {
+        scope: thread.id,
+        address: "dana@example.com".to_owned(),
+        name: Some("Dana".to_owned()),
+        role: ScopeRole::ThreadGuest,
+        invited_by: Some("owner".to_owned()),
+    };
+    let invited = scopes.invite(guest.clone(), at(2)).await.unwrap();
+    assert_eq!(invited.space, SpaceId::PERSONAL);
+    assert!(matches!(
+        scopes
+            .invite(
+                NewExternal {
+                    scope: RoomId::MAIN,
+                    ..guest
+                },
+                at(3),
+            )
+            .await,
+        Err(ScopeStoreError::Refused(ScopeRefusal::GuestInChannel))
+    ));
+    assert_eq!(scopes.external().await.unwrap().len(), 1);
+    assert!(scopes.revoke(invited.id, at(4)).await.unwrap());
+    assert!(!scopes.revoke(invited.id, at(5)).await.unwrap());
+    assert_eq!(scopes.external().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn every_task_owns_a_bounded_scope_under_its_home() {
+    let (_dir, db) = database().await;
+    let rooms = db.rooms();
+    let tasks = db.tasks();
+    let scopes = db.scopes();
+
+    // No project and no room: under Main.
+    let plain = tasks
+        .create(task("Plain"), Who::Person, at(1))
+        .await
+        .unwrap();
+    let plain_room = rooms.of_task(plain.id).await.unwrap().unwrap();
+    assert_eq!(plain_room.parent, Some(RoomId::MAIN));
+    let meta = scopes.meta(plain_room.id).await.unwrap().unwrap();
+    assert_eq!(meta.lifetime, ScopeLifetime::Bounded);
+    assert_eq!(meta.task, Some(plain.id));
+    assert_eq!(meta.visibility, Visibility::Private, "Main's audience");
+
+    // Made in a room: under it.
+    let api = rooms.create("api", at(2)).await.unwrap();
+    let made_in = tasks
+        .create(
+            NewTask {
+                room: Some(api.id),
+                ..task("In api")
+            },
+            Who::Person,
+            at(3),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rooms.of_task(made_in.id).await.unwrap().unwrap().parent,
+        Some(api.id)
+    );
+
+    // A subtask: under its parent's thread.
+    let sub = tasks
+        .create(
+            NewTask {
+                parent: Some(made_in.id),
+                ..task("Sub")
+            },
+            Who::Person,
+            at(4),
+        )
+        .await
+        .unwrap();
+    let parent_thread = rooms.of_task(made_in.id).await.unwrap().unwrap();
+    assert_eq!(
+        rooms.of_task(sub.id).await.unwrap().unwrap().parent,
+        Some(parent_thread.id)
+    );
+
+    // Its project's room.
+    let project = ProjectId::new(7);
+    let web = rooms.create("web", at(5)).await.unwrap();
+    rooms.set_project(web.id, Some(project)).await.unwrap();
+    let in_project = tasks
+        .create(
+            NewTask {
+                pid: Some(project),
+                ..task("In web")
+            },
+            Who::Person,
+            at(6),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rooms.of_task(in_project.id).await.unwrap().unwrap().parent,
+        Some(web.id)
+    );
+}
+
+#[tokio::test]
+async fn a_legacy_task_gets_its_scope_on_demand() {
+    let (dir, db) = database().await;
+    let tasks = db.tasks();
+    let made = tasks.create(task("Old"), Who::Person, at(1)).await.unwrap();
+    let room = db.rooms().of_task(made.id).await.unwrap().unwrap();
+    // As a task made before every task had a Scope.
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let conn = sea_orm::Database::connect(url.as_str()).await.unwrap();
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &conn,
+        &format!("DELETE FROM rooms WHERE id = {}", room.id.get()),
+    )
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    assert!(db.rooms().of_task(made.id).await.unwrap().is_none());
+    assert_eq!(tasks.ensure_all_threads(at(2)).await.unwrap(), 1);
+    let again = tasks.ensure_thread(made.id, at(3)).await.unwrap().unwrap();
+    assert_eq!(
+        db.rooms().of_task(made.id).await.unwrap().unwrap().id,
+        again
+    );
+    assert_eq!(tasks.ensure_all_threads(at(4)).await.unwrap(), 0);
+    assert!(
+        tasks
+            .ensure_thread(opensecond_core::task::TaskId::new(999), at(5))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn session_scope_defaults_to_per_channel() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    assert_eq!(
+        scopes.session_scope(&AgentId::MAIN).await.unwrap(),
+        LanePolicy::PerChannel
+    );
+    assert!(
+        !scopes
+            .set_session_scope(&agent("nobody"), LanePolicy::PerAgent)
+            .await
+            .unwrap()
+    );
+}

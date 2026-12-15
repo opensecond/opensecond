@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use opensecond_core::RoomId;
-use opensecond_core::agents::{Agent, AgentTool};
+use opensecond_core::agents::{Agent, AgentId, AgentTool};
 use opensecond_db::{AgentStore, DbError};
 use serde_json::Value;
 
@@ -136,7 +136,25 @@ impl AgentRooms {
     /// Whose `room`'s session is; `own` is the server's own MCP server's name, which no agent's
     /// server may take.
     pub(super) async fn of(&self, room: RoomId, own: &str) -> Result<RoomAgent, DbError> {
-        let agent = self.agents.by_room(room).await?;
+        // A Task's or Thread's Scope runs as the Agent of the Channel it was made under.
+        let agent = self.agents.by_scope(room).await?;
+        self.setup(agent, own).await
+    }
+
+    /// Who `agent` runs as in a Scope that is not its own room (ADR 0045): the default Agent,
+    /// or a configured one with its persona, servers and accounts. An Agent the store doesn't
+    /// know is disabled.
+    pub(super) async fn of_agent(&self, agent: &AgentId, own: &str) -> Result<RoomAgent, DbError> {
+        if agent.is_main() {
+            return Ok(RoomAgent::Default);
+        }
+        match self.agents.get(agent).await? {
+            Some(agent) => self.setup(agent, own).await,
+            None => Ok(RoomAgent::Disabled),
+        }
+    }
+
+    async fn setup(&self, agent: Agent, own: &str) -> Result<RoomAgent, DbError> {
         if agent.id.is_main() {
             return Ok(RoomAgent::Default);
         }
@@ -335,7 +353,7 @@ mod tests {
             persona: Some("You help the example team ship.".to_owned()),
             name: "Example helper".to_owned(),
             principal: "Example Ltd".to_owned(),
-            id: opensecond_core::agents::AgentId::parse("client-a").unwrap(),
+            id: AgentId::parse("client-a").unwrap(),
             room: RoomId::new(5),
             ..Agent::main()
         };

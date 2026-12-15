@@ -48,6 +48,7 @@ pub mod room_notifications;
 pub mod room_target;
 pub mod runner;
 pub mod schedule;
+pub mod scope;
 mod secret;
 pub mod secret_link;
 pub mod session;

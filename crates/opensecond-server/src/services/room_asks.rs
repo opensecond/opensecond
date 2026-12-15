@@ -141,6 +141,12 @@ mod tests {
             task: None,
             anchor: None,
             notifications: None,
+            space: None,
+            visibility: None,
+            kind: None,
+            starred: None,
+            agents: None,
+            external_connections: None,
         }
     }
 

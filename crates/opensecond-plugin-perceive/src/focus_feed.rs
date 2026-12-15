@@ -153,12 +153,41 @@ impl<T: FeedItem> MessageFeed<T> {
     }
 
     pub(crate) async fn wait_for(&self, message_id: MessageId, timeout: Duration) -> Option<T> {
+        self.wait_with(message_id, timeout, Self::take).await
+    }
+
+    /// Like [`Self::wait_for`], but leaves the signal on the feed for its consumer.
+    pub(crate) async fn observe(&self, message_id: MessageId, timeout: Duration) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.wait_with(message_id, timeout, Self::peek).await
+    }
+
+    fn peek(&self, message_id: MessageId) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|s| s.message_id() == message_id)
+            .cloned()
+    }
+
+    async fn wait_with(
+        &self,
+        message_id: MessageId,
+        timeout: Duration,
+        get: impl Fn(&Self, MessageId) -> Option<T>,
+    ) -> Option<T> {
         let deadline = Instant::now() + timeout;
         loop {
             let notified = self.notify.notified();
             let mut notified = std::pin::pin!(notified);
             notified.as_mut().enable();
-            if let Some(signal) = self.take(message_id) {
+            if let Some(signal) = get(self, message_id) {
                 return Some(signal);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -166,7 +195,7 @@ impl<T: FeedItem> MessageFeed<T> {
                 return None;
             }
             if tokio::time::timeout(left, notified).await.is_err() {
-                return self.take(message_id);
+                return get(self, message_id);
             }
         }
     }
@@ -197,6 +226,20 @@ impl PerceiveFocusFeed {
         self.service.inference_timeout()
     }
 
+    /// Waits up to `timeout` for the signal about `message_id` and reads it, leaving it on the
+    /// feed for its one consumer: how a second reader (the `listen` participation mode's
+    /// relevance gate, ADR 0045) sees the same signal.
+    pub async fn observe(
+        &self,
+        message_id: MessageId,
+        timeout: Duration,
+    ) -> Option<PerceiveFocusSignal> {
+        self.service
+            .focus_feed_state()
+            .observe(message_id, timeout)
+            .await
+    }
+
     /// Waits up to `timeout` for the signal about `message_id`, taking it off the feed.
     pub async fn wait_for(
         &self,
@@ -225,6 +268,26 @@ mod tests {
             interruption_cue: false,
             calibrated_confidence: 0.9,
         }
+    }
+
+    #[tokio::test]
+    async fn observing_leaves_the_signal_for_its_consumer() {
+        let state = FocusFeedState::default();
+        state.push(signal(3));
+        let seen = state
+            .observe(MessageId::new(3), Duration::from_millis(10))
+            .await;
+        assert_eq!(seen.map(|s| s.message_id), Some(MessageId::new(3)));
+        let taken = state
+            .wait_for(MessageId::new(3), Duration::from_millis(10))
+            .await;
+        assert!(taken.is_some(), "still there for the consumer");
+        assert!(
+            state
+                .observe(MessageId::new(3), Duration::from_millis(10))
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]

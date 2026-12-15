@@ -129,6 +129,9 @@ pub struct Turn {
     pub agent_token: Option<Token>,
     /// Start a fresh agent session instead of resuming the kept one (used by active compaction).
     pub fresh_session: bool,
+    /// The session lane it runs on: the room's own, or another Agent's in the room
+    /// (ADR 0045).
+    pub lane: crate::services::agent_turns::SessionLane,
 }
 
 /// Where a turn actually executed, recorded so reply-time file attachment uses the right host.
@@ -494,10 +497,7 @@ struct Inner {
     /// The rooms' events: those waiting ride along with the owner's next turn in their room.
     events: EventStore,
     learning: LearningService,
-    #[expect(
-        dead_code,
-        reason = "kept for room-level isolation checks if needed alongside NodeService"
-    )]
+    /// The Agents: their names, for the slices of other Agents' turns.
     agents: AgentStore,
     files: FileStore,
     /// The person's messages held back behind a running turn.
@@ -514,6 +514,9 @@ struct Inner {
     turn_usage: OnceLock<crate::services::room_context::RoomContextService>,
     /// What hears each of the owner's messages as soon as it is stored (the guard rails).
     heard: OnceLock<Arc<dyn OwnerHeard>>,
+    /// Routes turns between the Agents of a Scope (ADR 0045); without it every room is its own
+    /// Agent's alone.
+    agent_turns: OnceLock<crate::services::agent_turns::AgentTurns>,
     /// Browser service, used to release a room's browser leases when its turn completes.
     browser: OnceLock<crate::services::browser::BrowserService>,
     /// The owner's messages sent again after they went unanswered, never twice.
@@ -769,6 +772,7 @@ impl TalkService {
                 hooks: OnceLock::new(),
                 turn_usage: OnceLock::new(),
                 heard: OnceLock::new(),
+                agent_turns: OnceLock::new(),
                 browser: OnceLock::new(),
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
@@ -1233,17 +1237,370 @@ impl TalkService {
             .await;
             return Ok(Said::Posted(said));
         }
-        self.start_user_turn(
+        self.route_and_start(
             room,
-            &said,
+            said,
             &resolved_quotes,
             files,
             &stored_files,
             slot,
             mode,
         )
+        .await
+    }
+
+    /// Routes `said` between the room's Agents (ADR 0045), then starts the room's own turn when
+    /// its own Agent answers it, and the other Agents' turns.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the stored message with its quotes, files and turn ticket, as the turn needs"
+    )]
+    async fn route_and_start(
+        &self,
+        room: RoomId,
+        said: Message,
+        resolved_quotes: &[(Message, ReplyQuote)],
+        files: Vec<Attachment>,
+        stored_files: &[StoredFile],
+        slot: Slot,
+        mode: BusySendMode,
+    ) -> Result<Said, TalkError> {
+        let routed = self.route(room, &said).await;
+        if !routed.own_answers {
+            drop(slot);
+            self.post_for_others(room, &said, resolved_quotes, stored_files, routed)
+                .await;
+            return Ok(Said::Posted(said));
+        }
+        self.start_user_turn(
+            room,
+            &said,
+            resolved_quotes,
+            files,
+            stored_files,
+            slot,
+            mode,
+        )
         .await;
+        self.after_routing(room, &said, routed);
         Ok(Said::Posted(said))
+    }
+
+    /// Whether the Space's memory (the owner's profile, facts and recall) may go into a turn in
+    /// `room`: not when someone outside the Space can read it (ADR 0045). Yes without a router.
+    async fn space_memory_allowed(&self, room: RoomId) -> bool {
+        let Some(turns) = self.inner.agent_turns.get() else {
+            return true;
+        };
+        match turns.scopes().snapshot().await {
+            Ok(snapshot) => snapshot
+                .audience()
+                .is_none_or(|audience| audience.space_memory_allowed(room)),
+            Err(error) => {
+                tracing::warn!(%room, %error, "the Scope's audience wasn't read: no Space memory");
+                false
+            }
+        }
+    }
+
+    /// `said` only other Agents answer (it mentions them, or the room's own Agent waits to be
+    /// mentioned): it is in the chat, and the room's own turn doesn't run.
+    async fn post_for_others(
+        &self,
+        room: RoomId,
+        said: &Message,
+        resolved_quotes: &[(Message, ReplyQuote)],
+        stored_files: &[StoredFile],
+        routed: crate::services::agent_turns::Routed,
+    ) {
+        self.mark(&[said.id], None).await;
+        self.push_chat_message(
+            room,
+            None,
+            said,
+            resolved_quotes,
+            stored_files,
+            Vec::new(),
+            None,
+        )
+        .await;
+        self.after_routing(room, said, routed);
+    }
+
+    /// Routes `said`, just written in `room`, between the room's Agents; the room's own Agent
+    /// alone when there is no router or it fails.
+    async fn route(&self, room: RoomId, said: &Message) -> crate::services::agent_turns::Routed {
+        let Some(turns) = self.inner.agent_turns.get() else {
+            return crate::services::agent_turns::Routed::own_only();
+        };
+        match turns.route(room, said).await {
+            Ok(routed) => routed,
+            Err(error) => {
+                tracing::warn!(%room, message = %said.id, %error, "the Agents' turns weren't routed");
+                crate::services::agent_turns::Routed::own_only()
+            }
+        }
+    }
+
+    /// Acts on what routing `said` decided besides the room's own turn: the lines for the person
+    /// (an Agent to add, the agents paused), other Agents' turns, and `listen` Agents' gate.
+    fn after_routing(
+        &self,
+        room: RoomId,
+        said: &Message,
+        routed: crate::services::agent_turns::Routed,
+    ) {
+        let lines: Vec<String> = routed
+            .asks
+            .iter()
+            .cloned()
+            .chain(
+                routed
+                    .pause_line
+                    .then(|| bayt_agent_turn::AGENTS_PAUSED_LINE.to_owned()),
+            )
+            .collect();
+        if lines.is_empty() && routed.starts.is_empty() && routed.listening.is_empty() {
+            return;
+        }
+        let service = self.clone();
+        let said = said.clone();
+        self.inner.tracker.spawn(async move {
+            for line in lines {
+                service.note_line(room, line).await;
+            }
+            for start in routed.starts {
+                service.spawn_lane_turn(start);
+            }
+            if routed.listening.is_empty() {
+                return;
+            }
+            let Some(turns) = service.inner.agent_turns.get() else {
+                return;
+            };
+            match turns.listen(room, &said, &routed.listening).await {
+                Ok(starts) => starts
+                    .into_iter()
+                    .for_each(|start| service.spawn_lane_turn(start)),
+                Err(error) => tracing::warn!(%room, %error, "the listening Agents weren't routed"),
+            }
+        });
+    }
+
+    /// A line from the server in `room`'s chat, with no turn.
+    async fn note_line(&self, room: RoomId, text: String) {
+        match self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Event,
+                    text,
+                    reply_to: None,
+                },
+                self.inner.clock.now(),
+            )
+            .await
+        {
+            Ok(line) => {
+                self.push_chat_message(room, None, &line, &[], &[], Vec::new(), None)
+                    .await;
+            }
+            Err(error) => tracing::warn!(%room, %error, "a line for the Agents wasn't written"),
+        }
+    }
+
+    /// Runs another Agent's turn on its own lane, then the turns it leads to.
+    fn spawn_lane_turn(&self, start: crate::services::agent_turns::LaneStart) {
+        let service = self.clone();
+        self.inner
+            .tracker
+            .spawn(async move { service.lane_turn(start).await });
+    }
+
+    /// One turn of another Agent than the room's own, on its own lane (ADR 0045): it reads its
+    /// unread slice, its reply (if it has one) goes in the chat at its hop, and its cursor moves
+    /// only when it replied or said `NO_REPLY` (a failed or cut-off turn is read again).
+    async fn lane_turn(&self, start: crate::services::agent_turns::LaneStart) {
+        use bayt_agent_turn::TurnOutcome;
+
+        let Some(turns) = self.inner.agent_turns.get().cloned() else {
+            return;
+        };
+        let room = start.room;
+        let prompt = self.lane_prompt(&turns, &start).await;
+        let turn = Turn {
+            room,
+            said: start.trigger.clone(),
+            history: Vec::new(),
+            files: Vec::new(),
+            stopping: self.inner.stopping.child_token(),
+            prompt,
+            from_owner: start.trigger.author == Author::User,
+            interrupt: CancellationToken::new(),
+            agent_token: self.inner.tokens.for_room(room).ok(),
+            fresh_session: false,
+            lane: start.lane.clone(),
+        };
+        // Its steps stay off the room's live value, which the room's own turn shows.
+        let sink = LiveSink::new(LiveHub::default(), room).with_private(self.inner.private.clone());
+        let assistant = Arc::clone(&self.inner.assistant);
+        let answered = self
+            .inner
+            .tracker
+            .spawn(async move { assistant.respond(turn, sink).await })
+            .await;
+        let outcome = match answered {
+            Ok(Ok(Some(text))) if !text.trim().is_empty() && text.trim() != NO_REPLY => {
+                match self.commit_lane_reply(&turns, &start, text.trim()).await {
+                    Ok(()) => TurnOutcome::Replied,
+                    Err(error) => {
+                        tracing::warn!(%room, agent = %start.agent, %error, "an Agent's reply wasn't kept");
+                        TurnOutcome::Failed
+                    }
+                }
+            }
+            Ok(Ok(_)) => TurnOutcome::NoReply,
+            Ok(Err(error)) if error.is_cut_off() => TurnOutcome::Interrupted,
+            Ok(Err(error)) => {
+                tracing::warn!(%room, agent = %start.agent, error = %error_chain(&error), "an Agent's turn failed");
+                TurnOutcome::Failed
+            }
+            Err(_) => TurnOutcome::Failed,
+        };
+        match turns.finish(&start.key, outcome).await {
+            Ok(next) => next.into_iter().for_each(|next| self.spawn_lane_turn(next)),
+            Err(error) => tracing::warn!(%room, %error, "an Agent's lane wasn't freed"),
+        }
+    }
+
+    /// The prompt of a lane turn: its slice, each line with who wrote it.
+    async fn lane_prompt(
+        &self,
+        turns: &crate::services::agent_turns::AgentTurns,
+        start: &crate::services::agent_turns::LaneStart,
+    ) -> String {
+        let names: BTreeMap<_, _> = self
+            .inner
+            .agents
+            .list()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|agent| (agent.id, agent.name))
+            .collect();
+        let ids: Vec<MessageId> = start.slice.iter().map(|m| m.id).collect();
+        let hops = turns.scopes().store().hops(&ids).await.unwrap_or_default();
+        let name = match self.inner.rooms.get(start.room).await {
+            Ok(Some(room)) => room.name,
+            _ => String::from("this conversation"),
+        };
+        crate::services::agent_turns::slice_prompt(start, &name, &names, &hops)
+    }
+
+    /// Keeps a lane turn's reply: in the chat, at its hop, then routed (it may mention another
+    /// Agent).
+    async fn commit_lane_reply(
+        &self,
+        turns: &crate::services::agent_turns::AgentTurns,
+        start: &crate::services::agent_turns::LaneStart,
+        text: &str,
+    ) -> Result<(), TalkError> {
+        let room = start.room;
+        let masked = opensecond_core::guard::key_mask::mask(text, &[], None);
+        let reply = self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Assistant,
+                    text: masked,
+                    reply_to: None,
+                },
+                self.inner.clock.now(),
+            )
+            .await?;
+        turns
+            .record_hop(reply.id, &start.agent, start.reply_hop)
+            .await?;
+        self.push_chat_message(room, None, &reply, &[], &[], Vec::new(), None)
+            .await;
+        let routed = self.route(room, &reply).await;
+        if routed.own_answers {
+            self.wake_own(room, &reply);
+        }
+        self.after_routing(room, &reply, routed);
+        Ok(())
+    }
+
+    /// The room's own Agent takes a turn on another Agent's `message` that mentions it, on the
+    /// room's own turns (after any running one).
+    fn wake_own(&self, room: RoomId, message: &Message) {
+        if self.is_draining() {
+            return;
+        }
+        let Ok(slot) = self.reserve(room) else {
+            return;
+        };
+        let start = Start {
+            prompt: format!(
+                "Another agent in this conversation mentioned you:\n{}\n\nAnswer it here if it \
+                 needs you; otherwise answer NO_REPLY.",
+                message.text
+            ),
+            from_owner: false,
+            doing: READING.to_owned(),
+            marks: Vec::new(),
+            replay: false,
+            verified_sender: None,
+        };
+        let ticket = self.enqueue_system(room);
+        let turn = self.clone();
+        let message = message.clone();
+        self.inner
+            .tracker
+            .spawn(async move { turn.run(message, Vec::new(), slot, start, ticket).await });
+    }
+
+    /// After the room's own Agent's turn: its lane is free, its reply (at its hop) is routed.
+    fn own_turn_ended(&self, room: RoomId, trigger: MessageId, reply: Option<MessageId>, ok: bool) {
+        let Some(turns) = self.inner.agent_turns.get().cloned() else {
+            return;
+        };
+        let service = self.clone();
+        self.inner.tracker.spawn(async move {
+            let outcome = if ok {
+                bayt_agent_turn::TurnOutcome::Replied
+            } else {
+                bayt_agent_turn::TurnOutcome::Failed
+            };
+            if let Err(error) = turns.finish_own(room, outcome).await {
+                tracing::warn!(%room, %error, "the room's own lane wasn't freed");
+            }
+            let Some(reply) = reply else {
+                return;
+            };
+            let hop = turns.reply_hop(trigger).await.unwrap_or(1);
+            if hop > 1 {
+                let own = turns
+                    .scopes()
+                    .snapshot()
+                    .await
+                    .map_or(opensecond_core::agents::AgentId::MAIN, |snapshot| {
+                        snapshot.own_agent(room)
+                    });
+                if let Err(error) = turns.record_hop(reply, &own, hop).await {
+                    tracing::warn!(%room, %error, "a reply's hop wasn't kept");
+                }
+            }
+            let Ok(Some(message)) = service.inner.messages.get(reply).await else {
+                return;
+            };
+            let routed = service.route(room, &message).await;
+            service.after_routing(room, &message, routed);
+        });
     }
 
     #[expect(
@@ -2026,6 +2383,14 @@ impl TalkService {
         }
     }
 
+    /// Routes each message between the Agents of its Scope (ADR 0045): the room's own Agent
+    /// answers on the room's turns as before, every other Agent on its own lane.
+    pub fn use_agent_turns(&self, turns: crate::services::agent_turns::AgentTurns) {
+        if self.inner.agent_turns.set(turns).is_err() {
+            tracing::warn!("the Agents' turns are routed already");
+        }
+    }
+
     /// Binds [`crate::services::room_target::RoomTargetService`] so offline hut pins hold messages
     /// in waiting instead of falling back to the server.
     pub fn use_targets(&self, targets: crate::services::room_target::RoomTargetService) {
@@ -2350,10 +2715,12 @@ impl TalkService {
             room,
             turn_id,
         };
+        let said_id = said.id;
         let ended = match self.answer(said, files, &start, turn_id, interrupt).await {
             Ok(ended) => ended,
             Err(error) => {
                 tracing::error!(%room, error = %error_chain(&error), "a turn failed");
+                self.own_turn_ended(room, said_id, None, false);
                 self.inner
                     .live
                     .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
@@ -2472,6 +2839,7 @@ impl TalkService {
             interrupt,
             agent_token,
             fresh_session,
+            lane: crate::services::agent_turns::SessionLane::own(room),
         };
         let interrupt_token = turn.interrupt.clone();
         // On a task of its own, so a panicking assistant ends its turn rather than the server's
@@ -2564,7 +2932,12 @@ impl TalkService {
         let input = self
             .turn_context_input(room, message_id, prompt_preview)
             .await;
-        let frames = hooks.before_turn_context(&input).await;
+        let mut frames = hooks.before_turn_context(&input).await;
+        if !self.space_memory_allowed(room).await {
+            // The owner's memory is the Space's: never in a Scope someone outside it can read.
+            frames
+                .retain(|frame| frame.source_plugin != opensecond_plugin_memory::MEMORY_PLUGIN_ID);
+        }
         let plugin_context = crate::plugins::format_context_frames(&frames);
         if plugin_context.is_empty() {
             prompt
@@ -2680,6 +3053,7 @@ impl TalkService {
                 tools,
             );
             self.inner.activity.note(QUIET_TURN_LINE).await?;
+            self.own_turn_ended(room, prompt_message_id, None, true);
             return Ok(Ended::Settled);
         }
         if text.is_empty() && outgoing.is_empty() {
@@ -2701,6 +3075,7 @@ impl TalkService {
                 .activity
                 .note("Turn ended without a reply")
                 .await?;
+            self.own_turn_ended(room, prompt_message_id, None, !interrupted);
             return Ok(Ended::Settled);
         }
         let reply_preview =
@@ -2718,6 +3093,7 @@ impl TalkService {
                     reply_preview,
                     tool_count,
                 );
+                self.own_turn_ended(room, prompt_message_id, Some(reply_message_id), true);
                 Ok(Ended::Settled)
             }
             Err(error) => {

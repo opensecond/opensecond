@@ -82,6 +82,7 @@ mod fake_workers;
 mod worker_common;
 
 mod cards_and_links;
+mod containment;
 mod context_budget;
 mod mcp_tools;
 mod rollups;

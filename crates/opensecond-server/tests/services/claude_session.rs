@@ -253,6 +253,7 @@ async fn the_session_is_kept_between_turns_and_resumed_after_a_restart() {
         interrupt: tokio_util::sync::CancellationToken::new(),
         agent_token: None,
         fresh_session: false,
+        lane: opensecond_server::services::agent_turns::SessionLane::own(RoomId::MAIN),
     };
     let answer = opensecond_server::services::talk::Assistant::respond(
         &restarted,

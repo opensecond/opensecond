@@ -71,6 +71,7 @@ mod room_links;
 mod room_notifications;
 mod rooms;
 mod runs;
+mod scopes;
 mod secret_links;
 mod sessions;
 mod settings;
@@ -143,6 +144,7 @@ pub use room_links::{RoomLinkStore, StoredRoomLink};
 pub use room_notifications::{RoomNotificationStore, StoredRoomNotificationPrefs};
 pub use rooms::{NewThreadRoom, RoomStore, RoomStoreError, ThreadStats};
 pub use runs::RunStore;
+pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
 pub use settings::{
@@ -521,6 +523,13 @@ impl Database {
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
         SpaceStore::new(self.conn.clone())
+    }
+
+    /// Scopes (ADR 0045): rooms as Scopes, their rosters of Agents, read cursors, stars and
+    /// external connections.
+    #[must_use]
+    pub fn scopes(&self) -> ScopeStore {
+        ScopeStore::new(self.conn.clone())
     }
 
     /// Distilled node cards (`room_cards`).

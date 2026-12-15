@@ -157,6 +157,13 @@ impl BuiltinAi {
         drop(self.inner.local.set(feed));
     }
 
+    /// Perceive's feed, when the built-in plugins gave it: the `listen` Agents' relevance gate
+    /// reads it too (ADR 0045).
+    #[must_use]
+    pub fn local_feed(&self) -> Option<PerceiveFocusFeed> {
+        self.inner.local.get().cloned()
+    }
+
     /// Ember Lite, as this setting reaches it.
     #[must_use]
     pub fn lite(&self) -> &EmberLite {

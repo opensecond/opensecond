@@ -98,6 +98,7 @@ struct Inner {
     refs: MessageRefStore,
     family: FamilyStore,
     agents: AgentStore,
+    scopes: crate::services::scopes::ScopeService,
     clock: Arc<dyn Clock>,
     /// The last roll-up each task posted: an identical one right after it is not posted again.
     last_rollups: Mutex<BTreeMap<TaskId, LastRollup>>,
@@ -125,6 +126,7 @@ impl NodeService {
                 refs: db.message_refs(),
                 family: db.family(),
                 agents: db.agents(),
+                scopes: crate::services::scopes::ScopeService::new(db, Arc::clone(&clock)),
                 clock,
                 last_rollups: Mutex::new(BTreeMap::new()),
             }),
@@ -479,6 +481,12 @@ impl NodeService {
         let all_links = self.inner.links.all().await?;
         let core_links: Vec<CoreLink> = all_links.iter().filter_map(to_core_link).collect();
         tree.check_read(reader, target, &core_links)?;
+        if reader != target && !self.contains(reader, target).await? {
+            return Err(NodeError::Refused(
+                "this conversation's audience can't read that one: someone here can't see it"
+                    .to_owned(),
+            ));
+        }
         let clamped_limit = limit.clamp(1, 50);
         let page = match around {
             Some(anchor_id) => {
@@ -629,14 +637,112 @@ impl NodeService {
             .anchor_reply_chain(current, budget.max_anchor_chain)
             .await?;
 
-        Ok(ContextInput {
+        let mut input = ContextInput {
             own_card,
             parent_card,
             main_card,
             anchor_chain,
             linked_cards,
             recent_messages,
+        };
+        self.contain(room, &mut input).await?;
+        Ok(input)
+    }
+
+    /// Audience containment (ADR 0045 Section 3): leaves out of `room`'s context every Card
+    /// whose Scope someone who can view `room` can't view. A Scope with a guest keeps its own
+    /// Card, its anchor message and its own messages only. Without an audience (it could not
+    /// be built), everything but its own is left out.
+    async fn contain(&self, room: RoomId, input: &mut ContextInput) -> Result<(), DbError> {
+        let snapshot = self.inner.scopes.snapshot().await?;
+        let Some(audience) = snapshot.audience() else {
+            input.parent_card = None;
+            input.main_card = None;
+            input.linked_cards.clear();
+            input.anchor_chain.clear();
+            return Ok(());
+        };
+        let keep = |card: &Option<CardEntry>| {
+            card.as_ref()
+                .is_some_and(|c| audience.contains(room, c.room))
+        };
+        if !keep(&input.parent_card) {
+            input.parent_card = None;
+        }
+        if !keep(&input.main_card) {
+            input.main_card = None;
+        }
+        input
+            .linked_cards
+            .retain(|linked| audience.contains(room, linked.card.room));
+        if audience.has_guests(room) {
+            let anchor = input.anchor_chain.pop();
+            input.anchor_chain = anchor.into_iter().collect();
+        }
+        Ok(())
+    }
+
+    /// The memory a session of `agent` in `room` may recall from (ADR 0045 Section 3): its
+    /// own, the Scope's and its contained ancestors', and the Space's when nobody outside it
+    /// can view the Scope. Without an audience, only the Agent's own and the Scope's.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn memory_partitions(
+        &self,
+        room: RoomId,
+        agent: &opensecond_core::agents::AgentId,
+    ) -> Result<Vec<opensecond_core::scope::MemoryPartition>, DbError> {
+        use opensecond_core::scope::MemoryPartition;
+
+        Ok(match self.inner.scopes.snapshot().await?.audience() {
+            Some(audience) => audience.memory_partitions(room, agent),
+            None => vec![
+                MemoryPartition::Agent(agent.clone()),
+                MemoryPartition::Scope(room),
+            ],
         })
+    }
+
+    /// The Channels `agent` can view (a `🔒` one it isn't in is left out); none when the
+    /// audience can't be built.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn visible_to(
+        &self,
+        agent: &opensecond_core::agents::AgentId,
+    ) -> Result<Option<BTreeSet<RoomId>>, DbError> {
+        let Ok(subject) = opensecond_core::scope::agent_scope_subject(agent) else {
+            return Ok(None);
+        };
+        Ok(self
+            .inner
+            .scopes
+            .snapshot()
+            .await?
+            .audience()
+            .map(|audience| audience.visible_to(&subject).into_iter().collect()))
+    }
+
+    /// Whether `source`'s content may go into a session in `reader` (audience containment).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn contains(&self, reader: RoomId, source: RoomId) -> Result<bool, DbError> {
+        if reader == source {
+            return Ok(true);
+        }
+        Ok(self
+            .inner
+            .scopes
+            .snapshot()
+            .await?
+            .audience()
+            .is_some_and(|audience| audience.contains(reader, source)))
     }
 
     async fn anchor_reply_chain(
@@ -720,7 +826,8 @@ impl NodeService {
         trigger: RollupTrigger,
         summary_hint: &str,
     ) -> Result<(), DbError> {
-        let Some(thread_room) = self.inner.rooms.of_task(task_id).await? else {
+        // A task's Scope nobody has used yet rolls nothing up: its task speaks for itself.
+        let Some(thread_room) = self.inner.rooms.live_thread_of(task_id).await? else {
             return Ok(());
         };
         let Some(task) = self.inner.tasks.get(task_id).await? else {
