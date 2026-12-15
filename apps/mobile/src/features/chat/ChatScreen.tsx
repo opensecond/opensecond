@@ -66,6 +66,9 @@ import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
+import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
+import { assistantName, isBounded, rosterName } from "./channels";
+import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
 import { headerItems } from "@/navigation/headerButtons";
@@ -255,6 +258,59 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       ) : null,
     [thread, islandShown, islandKeys.length, islandThreads, room],
   );
+  // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [invitingOutside, setInvitingOutside] = useState(false);
+  const openRoster = useCallback(() => setRosterOpen(true), []);
+  const queryClient = useQueryClient();
+  const roster = useMemo(() => current?.agents ?? [], [current?.agents]);
+  const assistant = assistantName(data);
+  const guests = useMemo(
+    () => current?.externalConnections ?? (data?.externalConnections ?? []).filter((c) => c.room === room),
+    [current?.externalConnections, data?.externalConnections, room],
+  );
+  const mentionables = useCallback(
+    (query: string) => mentionCandidates(query, roster, guests, data?.agents, assistant),
+    [roster, guests, data?.agents, assistant],
+  );
+  const mentionHandles = useMemo(
+    () => roster.map((a) => handleOf(rosterName(a, data?.agents, assistant))).concat(roster.map((a) => a.agent)),
+    [roster, data?.agents, assistant],
+  );
+  const rosterPill = useMemo(
+    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster }),
+    [emberLiteActive, roster.length, openRoster],
+  );
+  const bounded = thread !== null || (current ? isBounded(current) : false);
+  const addToRoster = useCallback(
+    (c: MentionCandidate) =>
+      Alert.alert(`Add ${c.name} to ${bounded ? "this thread" : `#${current?.name ?? "this channel"}`}?`, undefined, [
+        { text: "Not now", style: "cancel" },
+        {
+          text: "Add",
+          onPress: () =>
+            inBackground(
+              api.scopes
+                .setRoster(room, {
+                  agents: [
+                    ...roster
+                      .filter((a) => a.role !== "thread_guest")
+                      .map((a) => ({
+                        agent: a.agent,
+                        mode: a.mode,
+                        lanePolicy: a.lanePolicy === "per_agent" ? ("per_agent" as const) : ("per_channel" as const),
+                      })),
+                    { agent: c.id, mode: "active" as const },
+                  ],
+                })
+                .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.allStates }))
+                .catch((error: unknown) => Alert.alert("Couldn't add it", error instanceof Error ? error.message : undefined)),
+              "ChatScreen: add to roster",
+            ),
+        },
+      ]),
+    [bounded, current?.name, room, roster, queryClient],
+  );
   useChatHeader(
     navigation,
     name,
@@ -274,6 +330,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     thread ? () => openRoom(thread.parent) : undefined,
     thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : undefined,
     islandRing,
+    rosterPill,
   );
 
   // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
@@ -496,6 +553,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           keyboardOffset={tabBar}
           insets={{ top: topInset, bottom: bottomInset }}
           waiting={waiting}
+          mentionHandles={mentionHandles}
         />
       )}
       {connectionStatus ? (
@@ -615,8 +673,28 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           disabled={waiting !== undefined || (emberLiteActive && liteSending)}
           hidden={waiting !== undefined}
           onQuickNote={() => navigation.navigate("QuickNote")}
+          mentionables={emberLiteActive ? undefined : mentionables}
+          onMentionOutside={addToRoster}
+          onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
         />
       </KeyboardStickyView>
+      <RosterSheet
+        visible={rosterOpen}
+        onClose={() => setRosterOpen(false)}
+        room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
+        agents={data?.agents}
+        assistant={assistant}
+        onInviteOutside={() => {
+          setRosterOpen(false);
+          setInvitingOutside(true);
+        }}
+      />
+      <AddExternalSheet
+        visible={invitingOutside}
+        onClose={() => setInvitingOutside(false)}
+        rooms={current ? [current] : []}
+        initialRoom={room}
+      />
       <RuntimeSheet
         visible={runtimeOpen}
         room={room}
@@ -707,6 +785,7 @@ function useChatHeader(
   onBackToParent?: () => void,
   onOpenThreadTask?: () => void,
   islandRing?: ReactElement | null,
+  roster?: { count: number; onPress: () => void } | null,
 ) {
   const { colors, radius, spacing } = useTheme();
   const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
@@ -790,6 +869,32 @@ function useChatHeader(
         />
       </Pressable>
     );
+    // The Agents in this Channel, as a pill with their count: a tap opens the roster sheet.
+    const agentsLabel = roster ? `Agents in this channel, ${roster.count}` : "";
+    const agentsPill = roster ? (
+      <Pressable
+        onPress={roster.onPress}
+        testID="room-agents-pill"
+        accessibilityRole="button"
+        accessibilityLabel={agentsLabel}
+        hitSlop={ios ? 8 : undefined}
+        style={({ pressed }) => [
+          styles.agentsPill,
+          {
+            borderColor: colors.border,
+            backgroundColor: colors.surfaceRaised,
+            borderRadius: radius.pill,
+            marginRight: ios ? spacing.md : spacing.xs,
+            opacity: pressed ? 0.72 : 1,
+          },
+        ]}
+      >
+        <Icon name="people-outline" size={15} color={colors.text} />
+        <Text variant="caption" weight="600" style={styles.tabular}>
+          {roster.count}
+        </Text>
+      </Pressable>
+    ) : null;
     const leftState = chatHeaderLeftState(thread && onBackToParent ? thread : null, unreadOtherRooms);
     navigation.setOptions({
       // The title is a button with its chevron, centred as on iOS. Android's toolbar starts a custom title at its left,
@@ -860,6 +965,18 @@ function useChatHeader(
             unstable_headerRightItems: () =>
               headerItems(
                 [
+                  ...(roster
+                    ? [
+                        {
+                          id: "room-agents",
+                          symbol: "person.2" as const,
+                          label: agentsLabel,
+                          onPress: roster.onPress,
+                          count: roster.count,
+                          badge: { color: colors.onAccent, background: colors.accent },
+                        },
+                      ]
+                    : []),
                   ...(agent
                     ? [
                         {
@@ -901,6 +1018,7 @@ function useChatHeader(
             headerRight: () => (
               <View style={styles.actions}>
                 {livePill}
+                {agentsPill}
                 {approvals}
                 {roomNotifications}
                 {nodeDetails}
@@ -931,6 +1049,7 @@ function useChatHeader(
     onBackToParent,
     onOpenThreadTask,
     islandRing,
+    roster,
   ]);
 }
 
@@ -943,6 +1062,15 @@ const styles = StyleSheet.create({
   hidden: { opacity: 0 },
   accessory: { gap: 8, paddingHorizontal: 12 },
   actions: { flexDirection: "row", alignItems: "center" },
+  agentsPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  tabular: { fontVariant: ["tabular-nums"] },
   roomsBtn: {
     flexDirection: "row",
     alignItems: "center",

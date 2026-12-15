@@ -10,6 +10,7 @@ import { QuoteCard } from "./QuoteCard.tsx";
 import { hasQuoteComment } from "./quoteTargets.ts";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
 import type { ComposerTarget } from "./composerTarget.ts";
+import { useComposerMentions } from "./useComposerMentions.tsx";
 
 const EMPTY_ATTACHMENTS: readonly ComposerAttachment[] = [];
 const EMPTY_REPLIES: readonly ReplyTarget[] = [];
@@ -223,6 +224,14 @@ export function Composer({
         .sendMessage(roomKey)
         .catch(() => undefined);
   };
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const assignInput = (node: HTMLTextAreaElement | null) => {
+    textareaRef.current = node;
+    if (typeof inputRef === "function") inputRef(node);
+    else if (inputRef && typeof inputRef === "object") (inputRef as { current: HTMLTextAreaElement | null }).current = node;
+  };
+  const mentions = useComposerMentions({ roomId, draft, setDraft, textareaRef });
+
   // Dictation lands after a pause: read the newest draft then, not the one it started with.
   const latestDraftRef = useRef(draft);
   useEffect(() => {
@@ -605,18 +614,31 @@ export function Composer({
 
   const input = (
     <Textarea
-      ref={inputRef}
+      ref={assignInput}
       data-testid="composer-input"
       aria-label={target?.label ?? `Message ${roomName}`}
       placeholder={resolvedPlaceholder}
       rows={1}
       maxRows={8}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onSubmitEnter={() => {
-        // A room's own send settles empty drafts and uploads itself; a target only hears a ready message.
-        if (!target || canSubmit) send();
+      onChange={(e) => {
+        setDraft(e.target.value);
+        mentions.track(e.target.value, e.target.selectionStart);
       }}
+      onSelect={(e) => mentions.track(e.currentTarget.value, e.currentTarget.selectionStart)}
+      onBlur={() => mentions.close()}
+      onKeyDown={(e) => {
+        mentions.onKeyDown(e);
+      }}
+      aria-expanded={mentions.open || undefined}
+      onSubmitEnter={
+        mentions.open
+          ? undefined
+          : () => {
+              // A room's own send settles empty drafts and uploads itself; a target only hears a ready message.
+              if (!target || canSubmit) send();
+            }
+      }
       className={cn(
         "eh-composer-input min-w-0 flex-1 gap-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:focus:ring-0",
         stacked && "eh-composer-tall",
@@ -658,8 +680,10 @@ export function Composer({
       */}
       <div
         data-testid="composer-shell"
-        className="eh-composer-plane mx-auto flex w-full max-w-column flex-col rounded-[var(--eh-radius-composer)] bg-[var(--eh-composer-bg)]"
+        className="eh-composer-plane relative mx-auto flex w-full max-w-column flex-col rounded-[var(--eh-radius-composer)] bg-[var(--eh-composer-bg)]"
       >
+        {mentions.popup}
+        {mentions.chips}
         {replies.length > 0 && (
           <div data-testid="composer-reply-strip" className="flex items-start gap-2 px-3 pt-3 pb-0.5">
             <div
@@ -758,6 +782,7 @@ export function Composer({
           </>
         )}
       </div>
+      {mentions.dialogs}
     </div>
   );
 }

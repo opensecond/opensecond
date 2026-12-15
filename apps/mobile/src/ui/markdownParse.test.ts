@@ -80,6 +80,17 @@ describe("tableCells", () => {
 });
 
 describe("parseInline", () => {
+  it("makes an @mention a chip with chat refs on, never an address or one in code", () => {
+    expect(parseInline("ask @Client-Desk now", { taskRefs: true })).toEqual([
+      { text: "ask " },
+      { text: "@Client-Desk", mention: true },
+      { text: " now" },
+    ]);
+    expect(parseInline("mail dana@example.com", { taskRefs: true })).toEqual([{ text: "mail dana@example.com" }]);
+    expect(parseInline("`@scribe`", { taskRefs: true })).toEqual([{ text: "@scribe", code: true }]);
+    expect(parseInline("ask @scribe")).toEqual([{ text: "ask @scribe" }]);
+  });
+
   it("styles bold, italics and code", () => {
     expect(parseInline("a **b** _c_ *d* `e*f`")).toEqual([
       { text: "a " },

@@ -1,0 +1,90 @@
+import type { Instant } from "./common.ts";
+
+/**
+ * Channels, Threads and Tasks as Scopes (ADR 0045). Every field these add to a room is optional: a server one phase behind
+ * sends none of them, and the apps then show its rooms as private Channels with no roster.
+ */
+
+/** `#` (every Space member can see it) or `🔒` (only its members know it exists). */
+export type ChannelVisibility = "public" | "private";
+
+/** `ongoing`: a Channel. `bounded`: a Thread or a Task. */
+export type ScopeKind = "ongoing" | "bounded";
+
+/** When an Agent in a roster answers: every message, only reads along, or only when `@mention`ed. */
+export type AgentMode = "active" | "listen" | "mention";
+
+/** `per_channel`: its own session here. `per_agent`: one session across the Space's public Channels. */
+export type LanePolicy = "per_channel" | "per_agent";
+
+/** `member` of the Scope, or `thread_guest` in this one Thread or Task only. */
+export type ScopeRole = "member" | "thread_guest";
+
+/** One Agent in a Scope's roster. */
+export interface ScopeAgent {
+  /** The Agent's id (`main` for the owner's assistant). */
+  agent: string;
+  name?: string | null;
+  mode: AgentMode;
+  /** A `LanePolicy`; a newer server may send others. */
+  lanePolicy: string;
+  /** A `ScopeRole`; a newer server may send others. */
+  role: string;
+}
+
+/** A person from outside a Space, let into one of its Scopes. */
+export interface ExternalConnection {
+  id: number;
+  room: number;
+  address: string;
+  name?: string | null;
+  /** A `ScopeRole`; a newer server may send others. */
+  role: string;
+  createdAt: Instant;
+}
+
+/** `GET /api/rooms/{id}/scope` and the answer of every Scope change. */
+export interface ScopeView {
+  room: number;
+  name: string;
+  space: number;
+  visibility: ChannelVisibility;
+  kind: ScopeKind;
+  task?: number | null;
+  parent?: number | null;
+  starred: boolean;
+  agents: ScopeAgent[];
+  externalConnections: ExternalConnection[];
+}
+
+/** One Agent to put in a roster. */
+export interface RosterAgent {
+  agent: string;
+  /** `active` when left out. */
+  mode?: AgentMode;
+  /** `per_channel` when left out. */
+  lanePolicy?: LanePolicy;
+}
+
+/** `POST /api/channels`. */
+export interface NewChannel {
+  name: string;
+  /** Private when left out. */
+  visibility?: ChannelVisibility;
+  /** The owner's assistant (`active`) when empty. */
+  agents: RosterAgent[];
+}
+
+/** `PUT /api/rooms/{id}/agents`: the whole roster, replacing the one there. */
+export interface RosterChange {
+  agents: RosterAgent[];
+  visibility?: ChannelVisibility;
+}
+
+/** `POST /api/rooms/{id}/external`. */
+export interface NewExternalConnection {
+  address: string;
+  name?: string;
+  /** `thread_guest` (the default) or `member`. */
+  role?: ScopeRole;
+}

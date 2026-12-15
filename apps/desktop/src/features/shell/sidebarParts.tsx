@@ -7,7 +7,7 @@ import { TOP_STRIP_PX } from "./spaces.ts";
 
 const GROUP_KEY_PREFIX = "opensecond:sidebar-group:";
 
-function readGroupOpen(id: string, fallback: boolean): boolean {
+export function readGroupOpen(id: string, fallback: boolean): boolean {
   try {
     const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(GROUP_KEY_PREFIX + id);
     return stored === null ? fallback : stored === "true";
@@ -16,7 +16,7 @@ function readGroupOpen(id: string, fallback: boolean): boolean {
   }
 }
 
-function writeGroupOpen(id: string, open: boolean): void {
+export function writeGroupOpen(id: string, open: boolean): void {
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(GROUP_KEY_PREFIX + id, open ? "true" : "false");
   } catch {

@@ -5,6 +5,8 @@ import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
 import { Button, EmptyState, IconButton, Icon } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { replyingToLine } from "@/features/shell/channels.ts";
+import { useMentionNames } from "./useComposerMentions.tsx";
 import type { ConnectionMode, FailedOutgoing, ReplyTarget } from "@/state/workspaceStore.ts";
 import { EventBatch } from "./EventBatch.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
@@ -89,6 +91,7 @@ export function MessageList({
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
+  const mentionInfo = useMentionNames(roomId);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -302,8 +305,16 @@ export function MessageList({
   // One-tap answers only ever show under the room's latest message, an answer, with nothing failed after it.
   const last = messages[messages.length - 1];
   const quickId = last && !last.mine && !last.event && last.suggestedReplies?.length && failedSends.length === 0 ? last.id : null;
+  const replyLine = (msg: ChatMsg): string | null => {
+    if (msg.mine || msg.event) return null;
+    const at = messages.indexOf(msg);
+    const prev = at > 0 ? messages[at - 1] : undefined;
+    return prev?.mine ? replyingToLine(prev.text, mentionInfo.agentNames, "you") : null;
+  };
   const renderBubble = (msg: ChatMsg) => (
     <MessageBubble
+      mentions={mentionInfo.names}
+      replyingTo={replyLine(msg)}
       message={msg}
       authorLabel={authorLabel}
       isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}

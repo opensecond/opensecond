@@ -65,8 +65,8 @@ export function MoreScreen({ navigation }: TabScreenProps<"More">) {
           key="rooms"
           icon="albums-outline"
           iconWeight="duotone"
-          title="Rooms"
-          subtitle="Main and a room per project"
+          title="Channels"
+          subtitle="Your channels, threads and agents"
           onPress={() => navigation.navigate("Rooms")}
         />
       </Section>

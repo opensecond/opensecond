@@ -49,7 +49,7 @@ export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Not
           <PushRow key="push" />
         </Section>
 
-        <Section title="Rooms" subtitle="Tap a room to customize delivery mode, urgency, sound, preview privacy, and custom icon.">
+        <Section title="Channels" subtitle="Tap a channel to customize delivery mode, urgency, sound, preview privacy, and custom icon.">
           {orderedRooms.length === 0 ? (
             <View key="empty" style={{ padding: spacing.lg }}>
               <Text tone="secondary">No rooms available yet.</Text>

@@ -14,6 +14,7 @@ import { machineEndpoints } from "./endpoints/machines";
 import { noteEndpoints } from "./endpoints/notes";
 import { providerEndpoints } from "./endpoints/providers";
 import { roomNotificationEndpoints } from "./endpoints/roomNotifications";
+import { scopeEndpoints } from "./endpoints/scopes";
 import { sessionEndpoints } from "./endpoints/sessions";
 import { settingsEndpoints } from "./endpoints/settings";
 import { stateEndpoints } from "./endpoints/state";
@@ -52,6 +53,7 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     approvals: approvalEndpoints(http),
     notes: noteEndpoints(http),
     roomNotifications: roomNotificationEndpoints(http),
+    scopes: scopeEndpoints(http),
     providers: providerEndpoints(http),
   };
 }
@@ -79,6 +81,7 @@ export {
 } from "./server";
 export { createHealthCheck, healthTimeoutMs, type HealthCheck } from "./health";
 export { ApiError, StorageError } from "./errors";
+export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { isServerPath, type Fetch, type UploadFile } from "./fetch";
 export {
   contractWords,

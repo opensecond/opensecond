@@ -1,0 +1,199 @@
+import { useMemo, useState } from "react";
+import type { AgentMode, RosterAgent, ScopeAgent } from "@/api/types.ts";
+import { DropdownMenu, Icon, LivingEmberMark, Popover, SegmentedControl, Tooltip, cn } from "@/design-system/index.ts";
+import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
+import {
+  AGENT_MODE_LABEL,
+  channelVisibility,
+  isBoundedScope,
+  roomRoster,
+  rosterName,
+  spaceAgents,
+  type SpaceAgent,
+} from "@/features/shell/channels.ts";
+import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { useScopeActions } from "@/features/shell/useScopeActions.ts";
+import { fireAndForget } from "@/features/phase3Data.ts";
+import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+
+const MODES = (["active", "listen", "mention"] as const).map((m) => ({
+  value: m,
+  label: m === "mention" ? "Mention" : AGENT_MODE_LABEL[m],
+}));
+
+function AgentFace({ agent, size = 20 }: { agent: { id: string; name: string }; size?: number }) {
+  if (agent.id === "main") return <LivingEmberMark size={size} state="idle" />;
+  return (
+    <span
+      style={{ width: size, height: size }}
+      className="inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--eh-surface)] bg-[var(--eh-control-fill)] text-micro font-semibold text-[var(--eh-text-secondary)]"
+    >
+      {agent.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+const toRoster = (entries: readonly ScopeAgent[]): RosterAgent[] =>
+  entries.map((e) => ({ agent: e.agent, mode: e.mode, lanePolicy: e.lanePolicy === "per_agent" ? "per_agent" : "per_channel" }));
+
+/**
+ * The Channel header's Agents: an avatar stack that opens the roster. Each Agent with its mode (Active, Listen, Mention
+ * only), its lane, Remove; `+ Add agent`; and in a Thread or Task, `Invite someone outside…`.
+ */
+export function AgentRosterPopover({ roomId }: { roomId: number }) {
+  const state = useWorkspace((s) => s.state);
+  const room = state?.rooms?.find((r) => r.id === roomId);
+  const actions = useScopeActions();
+  const [inviting, setInviting] = useState(false);
+  const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
+  const agents = useMemo(() => spaceAgents(state, mainRoom), [state, mainRoom]);
+  const roster = roomRoster(room);
+  const bounded = room ? isBoundedScope(room) : false;
+  const isPrivate = room ? channelVisibility(room) === "private" : true;
+  const guests = room?.externalConnections ?? [];
+  const missing = agents.filter((a) => !roster.some((r) => r.agent === a.id));
+  const faces: SpaceAgent[] = roster.map((r) => ({ id: r.agent, name: rosterName(r, agents), room: 0, enabled: true }));
+
+  const save = (next: RosterAgent[]) => fireAndForget(actions.setRoster(roomId, next));
+  const setMode = (agent: string, mode: AgentMode) => save(toRoster(roster).map((r) => (r.agent === agent ? { ...r, mode } : r)));
+  const remove = (agent: string) => save(toRoster(roster).filter((r) => r.agent !== agent));
+  const add = (agent: string) => save([...toRoster(roster), { agent, mode: "active" }]);
+
+  return (
+    <>
+      <Popover
+        align="start"
+        trigger={({ toggle, ...aria }) => (
+          <Tooltip content="Agents in this channel">
+            <button
+              type="button"
+              data-testid="room-roster-pill"
+              aria-label={`Agents: ${faces.map((f) => f.name).join(", ")}`}
+              onClick={toggle}
+              {...aria}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-light)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-secondary)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+            >
+              <span className="flex -space-x-1.5">
+                {faces.slice(0, 3).map((f) => (
+                  <AgentFace key={f.id} agent={f} size={18} />
+                ))}
+              </span>
+              <span className="tabular-nums">{faces.length + guests.length}</span>
+            </button>
+          </Tooltip>
+        )}
+        className="w-[380px] p-0"
+      >
+        {(close) => (
+          <div data-testid="room-roster" className="flex flex-col">
+            <div className="flex items-center justify-between border-b border-[var(--eh-border-light)] px-3.5 py-2.5">
+              <span className="text-list font-semibold text-[var(--eh-text)]">Agents</span>
+              <span className="text-caption text-[var(--eh-text-muted)]">
+                {bounded ? "This thread" : isPrivate ? "Private channel" : "Public channel"}
+              </span>
+            </div>
+            <ul className="flex flex-col py-1">
+              {roster.map((entry) => {
+                const name = rosterName(entry, agents);
+                const shared = entry.lanePolicy === "per_agent";
+                return (
+                  <li key={entry.agent} data-testid={`roster-agent-${entry.agent}`} className="flex flex-col gap-1.5 px-3.5 py-2">
+                    <div className="flex items-center gap-2">
+                      <AgentFace agent={{ id: entry.agent, name }} />
+                      <span className="min-w-0 flex-1 truncate text-list font-medium text-[var(--eh-text)]">{name}</span>
+                      {entry.role === "thread_guest" && <span className="text-caption text-[var(--eh-text-muted)]">Guest</span>}
+                      <Tooltip content={`Remove ${name}`}>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${name}`}
+                          disabled={roster.length <= 1}
+                          onClick={() => remove(entry.agent)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] disabled:opacity-40"
+                        >
+                          <Icon name="x" className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                    <div className="flex items-center gap-2 pl-7">
+                      <SegmentedControl
+                        aria-label={`${name} mode`}
+                        size="sm"
+                        value={entry.mode}
+                        onChange={(mode) => setMode(entry.agent, mode)}
+                        options={MODES}
+                      />
+                      <span
+                        title={isPrivate && !shared ? "A private channel keeps its own session." : undefined}
+                        className={cn("truncate text-caption", shared ? "text-[var(--eh-text-secondary)]" : "text-[var(--eh-text-muted)]")}
+                      >
+                        {shared ? "Shared across channels" : "This channel"}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+              {guests.map((g) => (
+                <li key={`g-${g.id}`} data-testid={`roster-person-${g.id}`} className="flex items-center gap-2 px-3.5 py-2">
+                  <Icon name="user" className="h-4 w-4 text-[var(--eh-text-muted)]" />
+                  <span className="min-w-0 flex-1 truncate text-list text-[var(--eh-text)]">{g.name?.trim() || g.address}</span>
+                  <span className="text-caption text-[var(--eh-text-muted)]">{g.role === "thread_guest" ? "Guest" : "External"}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${g.name ?? g.address}`}
+                    onClick={() => fireAndForget(actions.removeExternal(roomId, g.id))}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
+                  >
+                    <Icon name="x" className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-col gap-px border-t border-[var(--eh-border-light)] p-1.5">
+              <DropdownMenu
+                align="start"
+                aria-label="Add agent"
+                items={
+                  missing.length > 0
+                    ? missing.map((a) => ({
+                        id: a.id,
+                        label: a.name,
+                        icon: <Icon name="bot" className="h-3.5 w-3.5" />,
+                        onSelect: () => add(a.id),
+                      }))
+                    : [{ kind: "label" as const, id: "none", label: "Every Agent is here" }]
+                }
+                trigger={({ toggle, ...aria }) => (
+                  <button
+                    type="button"
+                    data-testid="roster-add-agent"
+                    onClick={toggle}
+                    {...aria}
+                    className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-secondary)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                  >
+                    <Icon name="plus" className="h-3.5 w-3.5" />
+                    Add agent
+                  </button>
+                )}
+              />
+              {bounded && (
+                <button
+                  type="button"
+                  data-testid="roster-invite-outside"
+                  onClick={() => {
+                    close();
+                    setInviting(true);
+                  }}
+                  className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-secondary)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                >
+                  <Icon name="user-plus" className="h-3.5 w-3.5" />
+                  Invite someone outside…
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Popover>
+      <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
+    </>
+  );
+}

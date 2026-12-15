@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsPrivacyPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
@@ -185,7 +185,7 @@ describe("Per-room notification UI & Settings overview", () => {
       </div>,
     );
 
-    // Preview rooms show chosen geometries (2, 3, 4), a glyph badge (7) and an automatic geometry (6); a muted room says so
+    // Channel rows show # (public) or a lock (private), not their icons; a muted channel says so
     act(() =>
       store.setState({
         roomNotificationsByRoom: {
@@ -194,10 +194,9 @@ describe("Per-room notification UI & Settings overview", () => {
         },
       }),
     );
-    expect(screen.getByTestId("sidebar-room-2").querySelector("[data-shape]")).toHaveAttribute("data-shape", "orbit");
-    expect(screen.getByTestId("sidebar-room-3").querySelector("[data-shape]")).toHaveAttribute("data-shape", "hex");
-    expect(screen.getByTestId("sidebar-room-6").querySelector("[data-testid='room-icon-default']")).toHaveAttribute("data-shape", "quad");
-    expect(screen.getAllByTestId("room-icon-badge").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("sidebar-room-2")).toHaveAttribute("data-visibility", "public");
+    expect(screen.getByTestId("sidebar-room-3")).toHaveAttribute("data-visibility", "public");
+    expect(screen.getByTestId("sidebar-room-6")).toHaveAttribute("data-visibility", "private");
     expect(screen.getByLabelText("Muted")).toBeInTheDocument();
 
     // Select room 2 (Important only, Time-Sensitive, Chime, orbit geometry) and click Send test inside modal
@@ -222,8 +221,11 @@ describe("Per-room notification UI & Settings overview", () => {
   it("picks a geometry and tint in the modal, previews it live, and saves it; automatic geometry stores no icon", async () => {
     const { store } = renderWithStore(<WorkspaceHeader isMac={false} />, (s) => s.getState().selectRoom(6));
 
-    // Room 6 has no icon: the header shows its automatic geometry and opens the picker.
-    expect(screen.getByTestId("room-header-icon").querySelector("[data-shape]")).toHaveAttribute("data-shape", "quad");
+    // Room 6 has no icon: the header shows its private-channel lock and opens the picker.
+    expect(within(screen.getByTestId("room-header-icon")).getByTestId("room-header-visibility")).toHaveAttribute(
+      "aria-label",
+      "Private channel",
+    );
     fireEvent.click(screen.getByTestId("room-header-icon"));
     expect(screen.getByTestId("room-geometry-picker")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Geometry" })).toHaveAttribute("aria-checked", "true");
@@ -257,7 +259,7 @@ describe("Per-room notification UI & Settings overview", () => {
   it("opens the room icon picker from a sidebar room's context menu", () => {
     renderWithStore(<WorkspaceSidebar isMac={false} />);
     fireEvent.contextMenu(screen.getByTestId("sidebar-room-3"));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Room icon & notifications/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Channel icon & notifications/ }));
     expect(screen.getByText("Room icon & notifications · Design System")).toBeInTheDocument();
     expect(screen.getByTestId("room-geometry-hex")).toHaveAttribute("aria-pressed", "true");
   });

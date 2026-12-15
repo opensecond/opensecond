@@ -37,7 +37,7 @@ export function navDrawerGroups(): { groups: DrawerGroup[]; footer: DrawerItem }
           { id: "chat", label: "Chat", icon: "chatbubble-outline", target: { kind: "tab", tab: "Chat" } },
           { id: "needs", label: "Needs you", icon: "hand-left-outline", target: { kind: "tab", tab: "NeedsYou" } },
           { id: "tasks", label: "Tasks", icon: "checkbox-outline", target: { kind: "tab", tab: "Tasks" } },
-          { id: "rooms", label: "Rooms", icon: "chatbubbles-outline", target: { kind: "screen", screen: "Rooms" } },
+          { id: "rooms", label: "Channels", icon: "chatbubbles-outline", target: { kind: "screen", screen: "Rooms" } },
         ],
       },
       {

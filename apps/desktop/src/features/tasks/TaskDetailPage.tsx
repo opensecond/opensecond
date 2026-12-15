@@ -37,6 +37,7 @@ import {
 } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { assistantName } from "@/features/shell/channels.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
@@ -104,7 +105,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const { pushToast } = useToast();
 
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const emberName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Ember");
+  const emberName = useWorkspace((s) => assistantName(s.state));
   const taskLive = useWorkspace((s) => s.taskLiveById[taskId]);
   const storeIssues = useWorkspace((s) => s.state?.issues ?? EMPTY_ISSUES);
   const storeProjects = useWorkspace((s) => s.state?.projects ?? EMPTY_PROJECTS);
@@ -148,6 +149,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const briefSectionRef = useRef<HTMLDivElement | null>(null);
   const lastLiveUpdatedRef = useRef<string | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const [wide, setWide] = useState(false);
 
   const refreshTaskAndSessions = useCallback(() => {
@@ -283,12 +285,10 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     return [...byId.values()];
   }, [fetchedSessions, isPreview, storeMySessions, storeSessions, task, taskId]);
 
+  // Every task has its own Scope (`threadRoom`): its chat posts there like any Channel. Older servers may not send one.
   const threadRoomId = task ? (task.threadRoom ?? task.thread?.room ?? null) : null;
-  // Where the one composer sends: the run picked with its Reply; else the task's thread; else its running (or newest) run.
+  // A run picked with its Reply takes the next message; everything else goes into the task's Scope.
   const replyRun = replyTo ? (linkedSessions.find((s) => s.id === replyTo) ?? null) : null;
-  const sendRun =
-    replyRun ??
-    (threadRoomId === null ? (linkedSessions.find((s) => s.status?.toLowerCase() === "running") ?? linkedSessions[0] ?? null) : null);
 
   const patchLocalTask = (patch: Partial<TaskPage>) => {
     setFetchedPage((prev) => {
@@ -598,45 +598,54 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     });
   };
 
+  // Follow the conversation to its end: at once after a send, and while it streams if the person is already near the end.
+  const scrollToEnd = (force: boolean) => {
+    const el = canvasScrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 240;
+    if (!force && !near) return;
+    if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: force ? "smooth" : "auto" });
+    else el.scrollTop = el.scrollHeight;
+  };
+
+  /**
+   * One way to talk to a task, the same as a Channel: the words show at once as the person's bubble, then go into the
+   * task's Scope, whose turn streams back live into the conversation. A run picked with its Reply gets them instead (the
+   * bubble stays). A server without task Scopes takes them as a task message.
+   */
   const handleSendReply = async () => {
     const text = replyText.trim();
     if (!text && replyFiles.length === 0) return;
+    const files = [...replyFiles];
+    const at = new Date().toISOString();
+    const localId = -Date.now();
+    setLocalThreadMsgs((prev) => [
+      ...prev,
+      { id: localId, mine: true, text, time: "Now", at, files: files.length > 0 ? files : undefined },
+    ]);
+    setReplyText("");
+    replyAttachments.clear();
+    requestAnimationFrame(() => scrollToEnd(true));
+    if (!client) return;
     setSendingReply(true);
     try {
-      if (sendRun) {
-        if (client) {
-          await client.sendToSession(sendRun.id, text, replyFiles);
-        } else {
-          setLocalThreadMsgs((prev) => [
-            ...prev,
-            { id: -Date.now(), mine: true, text, time: "Just now", at: new Date().toISOString(), files: replyFiles },
-          ]);
-        }
-        pushToast({ tone: "success", title: "Sent", description: task.key });
+      if (replyRun) {
+        await client.sendToSession(replyRun.id, text, files);
       } else if (threadRoomId !== null) {
-        let msgId = -Date.now();
-        if (client) {
-          const reply = await client.steerThread(threadRoomId, { text, files: replyFiles });
-          if (reply?.message) msgId = reply.message;
+        const reply = await client.postTalk({ room: threadRoomId, text, files });
+        // The server's own id: its copy on the live stream then replaces this bubble instead of doubling it.
+        const serverId = reply?.id;
+        if (typeof serverId === "number") {
+          setLocalThreadMsgs((prev) => prev.map((m) => (m.id === localId ? { ...m, id: serverId } : m)));
         }
-        setLocalThreadMsgs((prev) => [
-          ...prev,
-          { id: msgId, mine: true, text, time: "Just now", at: new Date().toISOString(), files: replyFiles },
-        ]);
-        pushToast({ tone: "success", title: "Sent", description: task.key });
       } else {
-        if (client) {
-          await client.messageTask(task.id, { text, files: replyFiles });
-        }
-        patchLocalTask({
-          history: [...(task.history ?? []), { at: new Date().toISOString(), who: "owner", text }],
-        });
-        pushToast({ tone: "success", title: "Sent", description: task.key });
+        await client.messageTask(task.id, { text, files });
       }
-      setReplyText("");
-      replyAttachments.clear();
     } catch (err: unknown) {
-      pushToast({ tone: "danger", title: "Could not message task", description: err instanceof Error ? err.message : "Error" });
+      // Not sent: take the bubble back and give the words back to the composer.
+      setLocalThreadMsgs((prev) => prev.filter((m) => m.id !== localId));
+      setReplyText(text);
+      pushToast({ tone: "danger", title: "Could not send", description: err instanceof Error ? err.message : "Error" });
     } finally {
       setSendingReply(false);
     }
@@ -1114,6 +1123,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       replyTo={replyRun?.id ?? null}
       onReplyTo={setReplyTo}
       localThreadMessages={localThreadMsgs}
+      onTimelineGrow={() => scrollToEnd(false)}
       history={shownDialogue}
       artifacts={[]}
       subtasks={task.subtasks ?? []}
@@ -1352,7 +1362,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       {/* Split workspace: the output canvas and the conversation on the left, the sticky rail on the right; one column when narrow. */}
       <div ref={bodyRef} data-testid="task-workspace" data-layout={wide ? "split" : "stacked"} className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={canvasScrollRef} data-testid="task-canvas-scroll" className="min-h-0 flex-1 overflow-y-auto">
             <div data-testid="task-canvas" className="mx-auto flex max-w-[800px] flex-col gap-6 px-8 pb-10 pt-6">
               {titleBlock}
               {canvas}

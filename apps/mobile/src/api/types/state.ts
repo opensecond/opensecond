@@ -6,6 +6,7 @@ import type { BrowserInfo, ChromePairing, ChromeProfile } from "./browser";
 import type { BusySendMode, ChatMsg, Live, PinnedMessage, QueuedMessage, RoomContextUsage } from "./chat";
 import type { NodeCard, NodeLink } from "./node";
 import type { RoomNotificationPrefs } from "./roomNotifications";
+import type { ExternalConnection, ScopeAgent, ScopeKind, ScopeVisibility } from "./scopes";
 import type { TargetBadge } from "./roomTarget";
 import type { Day, Instant, Reply } from "./common";
 import type { Author } from "../wire";
@@ -57,6 +58,18 @@ export interface RoomRow {
   anchor?: number | null;
   /** Per-room notification preferences when customised; absent when defaults apply or on older servers. */
   notifications?: RoomNotificationPrefs | null;
+  /** Its Space (`1`: the Personal Space). Left out by older servers, which show every room as a private Channel. */
+  space?: number | null;
+  /** `public` (a `#` Channel) or `private` (a lock Channel). */
+  visibility?: ScopeVisibility | null;
+  /** `ongoing` (a Channel) or `bounded` (a Thread or a Task). */
+  kind?: ScopeKind | null;
+  /** Whether you starred it. */
+  starred?: boolean | null;
+  /** Its Agents and their modes. */
+  agents?: ScopeAgent[] | null;
+  /** The people from outside its Space let into it. */
+  externalConnections?: ExternalConnection[] | null;
 }
 
 /** A project. priority: 0 none, 1 urgent … 4 low; health comes from its hard deadlines. */
@@ -382,4 +395,8 @@ export interface OpenSecondState {
   roomContext?: RoomContextUsage | null;
   /** Whether to show the conversation context window indicator in rooms (`true` by default on older servers). */
   showContextIndicator?: boolean | null;
+  /** The Scopes you starred, in the order you starred them. Left out by older servers. */
+  starred?: number[] | null;
+  /** Every standing external connection: people from outside a Space let into one of its Scopes. */
+  externalConnections?: ExternalConnection[] | null;
 }

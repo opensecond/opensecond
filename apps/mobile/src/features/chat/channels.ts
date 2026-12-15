@@ -1,0 +1,133 @@
+import type { AgentMode, AgentRow, ExternalConnection, OpenSecondState, RoomRow, ScopeAgent, ScopeVisibility } from "@/api";
+import { customEmberName } from "@/features/ember/name";
+import { isArchived, isMain, isPaused, isTaskThread } from "./rooms";
+
+/** How the Channels section is sorted: by name (the default), or the newest activity first. */
+export type ChannelSort = "name" | "recent";
+/** Which Channels it shows: all of them, or only those with something unread. */
+export type ChannelShow = "all" | "unread";
+
+/** The name the owner's assistant goes by: the one you gave it, else "Your assistant". */
+export function assistantName(state: Pick<OpenSecondState, "emberName"> | undefined): string {
+  return customEmberName(state)?.trim() || "Your assistant";
+}
+
+/** A Channel's reach; an older server sends none, and every room there is private (its owner is its only person). */
+export function visibilityOf(room: Pick<RoomRow, "visibility">): ScopeVisibility {
+  return room.visibility === "public" ? "public" : "private";
+}
+
+/** A Thread or a Task: a bounded Scope, never a row of the Channels section. */
+export function isBounded(room: RoomRow): boolean {
+  return room.kind === "bounded" || isTaskThread(room);
+}
+
+/** Whether a row reads as unread: bold. A muted, paused or archived one never does. */
+export function isUnread(room: RoomRow, muted = false): boolean {
+  return room.unread > 0 && !muted && !isPaused(room) && !isArchived(room);
+}
+
+/**
+ * The Channels section's rows: every ongoing room that isn't Main or an agent's own, archived ones left out; filtered by
+ * name as you type, sorted A→Z (public and private mixed) or by the newest activity, and with only the unread ones when
+ * asked. Paused ones come last, under their own fold (`paused`).
+ */
+export function channelRows(
+  rooms: readonly RoomRow[],
+  options: { sort?: ChannelSort; show?: ChannelShow; filter?: string; mainId?: number } = {},
+): { channels: RoomRow[]; paused: RoomRow[] } {
+  const q = (options.filter ?? "").trim().toLowerCase();
+  const kept = rooms.filter(
+    (r) =>
+      !isBounded(r) &&
+      !isArchived(r) &&
+      r.id !== options.mainId &&
+      (q === "" || r.name.toLowerCase().includes(q)) &&
+      (options.show !== "unread" || r.unread > 0),
+  );
+  const byName = (a: RoomRow, b: RoomRow) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const byRecent = (a: RoomRow, b: RoomRow) => (Date.parse(b.lastAt ?? "") || 0) - (Date.parse(a.lastAt ?? "") || 0) || byName(a, b);
+  const order = [...kept].sort(options.sort === "recent" ? byRecent : byName);
+  return {
+    channels: order.filter((r) => r.active || isMain(r)),
+    paused: order.filter((r) => !r.active && !isMain(r)),
+  };
+}
+
+/** Starred, in the order you starred them (the state's `starred`), else each row's own `starred`; Threads and Tasks too. */
+export function starredRows(rooms: readonly RoomRow[], starred: readonly number[] | null | undefined): RoomRow[] {
+  const byId = new Map(rooms.map((r) => [r.id, r]));
+  if (starred && starred.length > 0) return starred.map((id) => byId.get(id)).filter((r): r is RoomRow => r !== undefined);
+  return rooms.filter((r) => r.starred === true);
+}
+
+/** One person from outside the Space, with every Scope they are in. */
+export interface ExternalPerson {
+  key: string;
+  name: string;
+  address: string;
+  scopes: { connection: ExternalConnection; room: RoomRow | undefined }[];
+}
+
+/**
+ * The External connections section: each person from outside (by address), with the Channels, Threads and Tasks they
+ * were let into; from the state's list, else from the rooms' own. Sorted by name.
+ */
+export function externalPeople(connections: readonly ExternalConnection[] | null | undefined, rooms: readonly RoomRow[]): ExternalPerson[] {
+  const all = connections ?? rooms.flatMap((r) => r.externalConnections ?? []);
+  const byRoom = new Map(rooms.map((r) => [r.id, r]));
+  const people = new Map<string, ExternalPerson>();
+  for (const connection of all) {
+    const key = connection.address.trim().toLowerCase();
+    const person = people.get(key) ?? {
+      key,
+      name: connection.name?.trim() || connection.address,
+      address: connection.address,
+      scopes: [],
+    };
+    if (!person.scopes.some((s) => s.connection.id === connection.id)) {
+      person.scopes.push({ connection, room: byRoom.get(connection.room) });
+    }
+    people.set(key, person);
+  }
+  return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A new Channel's name as Slack writes one: lowercase, words joined with `-`, nothing else. */
+export function channelSlug(typed: string): string {
+  return typed
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]+/g, "")
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 80);
+}
+
+/** The words for an Agent's mode, as the roster shows them. */
+export const MODE_LABEL: Record<AgentMode, string> = { active: "Active", listen: "Listen", mention: "Mention" };
+
+/** What each mode does, in one line. */
+export const MODE_LINE: Record<AgentMode, string> = {
+  active: "Answers every message",
+  listen: "Reads along, answers when it matters",
+  mention: "Answers only when @mentioned",
+};
+
+/** An Agent's mode from the wire; an unknown one reads as Active. */
+export function modeOf(agent: Pick<ScopeAgent, "mode">): AgentMode {
+  return agent.mode === "listen" || agent.mode === "mention" ? agent.mode : "active";
+}
+
+/** A roster Agent's name: its own, else the Space's agent of that id, else the assistant's for `main`, else its id. */
+export function rosterName(agent: Pick<ScopeAgent, "agent" | "name">, agents: readonly AgentRow[] | null | undefined, assistant: string) {
+  const given = agent.name?.trim();
+  if (agent.agent === "main") return given && given !== "Main" ? given : assistant;
+  return given || agents?.find((a) => a.id === agent.agent)?.name || agent.agent;
+}
+
+/** A room's roster, from the state; empty from an older server. */
+export function rosterOf(room: RoomRow | undefined): ScopeAgent[] {
+  return room?.agents ?? [];
+}

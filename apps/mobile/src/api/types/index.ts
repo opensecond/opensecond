@@ -18,6 +18,7 @@ export type * from "./providers";
 export type * from "./picker";
 export type * from "./roomNotifications";
 export type * from "./roomTarget";
+export type * from "./scopes";
 export type * from "./sessions";
 export type * from "./settings";
 export type * from "./state";

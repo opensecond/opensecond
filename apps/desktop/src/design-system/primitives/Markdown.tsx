@@ -11,6 +11,8 @@ export interface MarkdownProps {
   inverted?: boolean;
   taskRefs?: boolean;
   resolveTaskTitle?: (taskId: number) => string | undefined;
+  /** Names that `@name` turns into a mention chip (the Agents and people in the conversation). */
+  mentions?: readonly string[];
   className?: string;
 }
 
@@ -19,6 +21,7 @@ interface InlineRenderContext {
   inverted: boolean;
   taskRefs: boolean;
   resolveTaskTitle?: (taskId: number) => string | undefined;
+  mentionMatcher?: RegExp | null;
 }
 
 const ALLOWED_URL_RE = /^(https?:\/\/|mailto:|opensecond:\/\/|\/|#)/i;
@@ -32,7 +35,48 @@ function safeHref(raw: string): string | null {
   return null;
 }
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `@name` for any of the names, longest first, not glued to a word before or after it. */
+export function mentionMatcher(names: readonly string[] | undefined): RegExp | null {
+  const clean = [...new Set((names ?? []).map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (clean.length === 0) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}_])@(${clean.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}_])`, "giu");
+}
+
 function renderTextWithTaskRefs(text: string, keyPrefix: string, ctx: InlineRenderContext): ReactNode {
+  if (!ctx.mentionMatcher) return renderTaskRefs(text, keyPrefix, ctx);
+  const matcher = new RegExp(ctx.mentionMatcher.source, ctx.mentionMatcher.flags);
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(matcher)) {
+    const idx = match.index;
+    if (idx === undefined) continue;
+    if (idx > cursor)
+      nodes.push(
+        <Fragment key={`${keyPrefix}-t-${cursor}`}>{renderTaskRefs(text.slice(cursor, idx), `${keyPrefix}-${cursor}`, ctx)}</Fragment>,
+      );
+    nodes.push(
+      <span
+        key={`${keyPrefix}-mention-${idx}`}
+        data-testid="mention-chip"
+        className={cn(
+          "inline-flex items-baseline rounded-[5px] px-1 py-[0.5px] text-[0.95em] font-medium",
+          ctx.inverted ? "bg-white/15 text-current" : "bg-[var(--eh-accent-soft)] text-[var(--eh-accent)]",
+        )}
+      >
+        {match[0]}
+      </span>,
+    );
+    cursor = idx + match[0].length;
+  }
+  if (cursor === 0) return renderTaskRefs(text, keyPrefix, ctx);
+  if (cursor < text.length)
+    nodes.push(<Fragment key={`${keyPrefix}-t-${cursor}`}>{renderTaskRefs(text.slice(cursor), `${keyPrefix}-${cursor}`, ctx)}</Fragment>);
+  return nodes;
+}
+
+function renderTaskRefs(text: string, keyPrefix: string, ctx: InlineRenderContext): ReactNode {
   if (!ctx.taskRefs) return text;
   const matcher = new RegExp(TASK_REF_RE.source, "gu");
   const nodes: ReactNode[] = [];
@@ -414,9 +458,12 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
 }
 
 /** AST-rendered GFM Markdown with sanitized KaTeX math, native DOM text selection, and zero raw HTML injection. */
-export function Markdown({ source, onOpenLink, inverted = false, taskRefs = false, resolveTaskTitle, className }: MarkdownProps) {
+export function Markdown({ source, onOpenLink, inverted = false, taskRefs = false, resolveTaskTitle, mentions, className }: MarkdownProps) {
   const tokens = useMemo(() => markdownLexer.lexer(source), [source]);
-  const ctx: InlineRenderContext = { onOpenLink, inverted, taskRefs, resolveTaskTitle };
+  const mentionKey = mentions?.join("\u0000") ?? "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the names, not the array's identity
+  const matcher = useMemo(() => mentionMatcher(mentions), [mentionKey]);
+  const ctx: InlineRenderContext = { onOpenLink, inverted, taskRefs, resolveTaskTitle, mentionMatcher: matcher };
 
   return <div className={cn("select-text break-words text-body leading-[1.68]", className)}>{renderBlocks(tokens, "md", ctx)}</div>;
 }

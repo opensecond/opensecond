@@ -509,7 +509,7 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
 
     // The Live Activity card takes over, headed by the step under way; the one action is Stop.
     const liveCard = await screen.findByTestId("task-live-activity");
-    expect(liveCard).toHaveTextContent("Ember is working");
+    expect(liveCard).toHaveTextContent("Your assistant is working");
     expect(liveCard).toHaveTextContent(/Write overview|Drafting guide sections/);
     expect(screen.getByTestId("task-primary-action")).toHaveTextContent("Stop");
     expect(screen.getByTestId("task-status-badge")).toHaveTextContent("Working");
@@ -761,11 +761,10 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
             ),
           );
         }
-        if (url.pathname === "/api/rooms/9802/steer") {
+        // The task's chat posts into its own Scope, like any Channel.
+        if (url.pathname === "/api/talk") {
           steerCalls.push(body);
-          return Promise.resolve(
-            new Response(JSON.stringify({ ok: true, room: 9802, task: 980, message: 502, to: "session" }), { status: 200 }),
-          );
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, started: true, id: 502 }), { status: 200 }));
         }
         return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
       }),
@@ -800,7 +799,10 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     await waitFor(() => {
       expect(steerCalls).toHaveLength(1);
     });
-    expect(steerCalls[0]).toMatchObject({ text: "Continue verifying traces" });
+    expect(steerCalls[0]).toMatchObject({ room: 9802, text: "Continue verifying traces" });
+    // The words show at once as the person's bubble, with no toast in their place.
+    expect(within(screen.getByTestId("task-unified-thread")).getByText("Continue verifying traces")).toBeInTheDocument();
+    expect(screen.queryByText("Sent")).not.toBeInTheDocument();
 
     // The running run is open in place in the thread; its Reply points the one composer at it
     expect(await screen.findByText("Session step ready")).toBeInTheDocument();
@@ -811,6 +813,8 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
       expect(sessionSendCalls).toHaveLength(1);
     });
     expect(sessionSendCalls[0]).toMatchObject({ text: "Check build logs" });
+    // A Reply to a run keeps the person's words in view.
+    expect(within(screen.getByTestId("task-unified-thread")).getByText("Check build logs")).toBeInTheDocument();
   });
 
   it("counts live agent work once: running assistant tasks, then device runs no such task covers", () => {

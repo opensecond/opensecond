@@ -5,7 +5,7 @@ describe("navigation drawer", () => {
   it("opens with the flat primary group, then the quiet Tools group, and Settings at the foot", () => {
     const { groups, footer } = navDrawerGroups();
     expect(groups.map((g) => g.title ?? null)).toEqual([null, "Tools"]);
-    expect(groups[0]!.items.map((i) => i.label)).toEqual(["Chat", "Needs you", "Tasks", "Rooms"]);
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(["Chat", "Needs you", "Tasks", "Channels"]);
     expect(footer).toMatchObject({ label: "Settings", target: { kind: "screen", screen: "Settings" } });
   });
 

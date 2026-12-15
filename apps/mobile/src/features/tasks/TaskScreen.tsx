@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Alert, Linking, Pressable, StyleSheet, View, type ScrollViewInstance } from "react-native";
+import { Alert, Linking, Pressable, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
 import { type Issue, type Plan, type RoomRow, type TaskArtifact } from "@/api";
 import { mainRoom } from "@/config";
 import { inBackground } from "@/log";
@@ -78,6 +78,9 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
   const pull = usePullRefresh(page.refetch);
   const scroll = useRef<ScrollViewInstance>(null);
   const askAt = useRef(0);
+  // Where the conversation ends on the page: a send and a streaming answer scroll there.
+  const chatAt = useRef({ y: 0, height: 0 });
+  const { height: windowHeight } = useWindowDimensions();
   const sessionsAt = useRef(0);
   const plans = useTaskPlans();
   const full = page.data;
@@ -301,14 +304,25 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
         <ResultCard state={live} text={result} callouts={resultCallouts(result)} files={files} media={media} onOpenFile={openFile} />
         {live === "waiting" ? decisionPanel : null}
         {task.status !== "canceled" ? (
-          <View style={{ gap: spacing.sm }}>
+          <View
+            style={{ gap: spacing.sm }}
+            onLayout={(e) => (chatAt.current = { y: e.nativeEvent.layout.y, height: e.nativeEvent.layout.height })}
+          >
             <SectionHeading>{live === "waiting" && decision ? "Or answer in your own words" : "Conversation"}</SectionHeading>
             <TaskReply
               task={task}
+              threadRoom={threadRoom}
               history={history}
               moments={said}
               placeholder={composerPlaceholder(live)}
               onSent={() => setTimeout(() => inBackground(page.refetch(), "TaskScreen: refetch"), 1_000)}
+              onGrow={() =>
+                // After the layout that grew it: the conversation's end sits just above the keyboard's reach.
+                setTimeout(() => {
+                  const { y, height } = chatAt.current;
+                  scroll.current?.scrollTo({ y: Math.max(y + height - windowHeight * 0.6, 0), animated: true });
+                }, 60)
+              }
             />
           </View>
         ) : null}

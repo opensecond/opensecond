@@ -15,7 +15,7 @@ export interface Pending {
   note: string | null;
   /** Not sent: a tap sends it again. */
   failed: boolean;
-  /** Preserved so retrying a failed send hits `/api/rooms/{id}/steer` again. */
+  /** Sent from a Task's or Thread's Scope (kept with a retry). */
   isThread?: boolean;
 }
 
@@ -24,7 +24,7 @@ export interface Draft {
   files: ChatFile[];
   reply?: ChatQuote | null;
   quotes?: readonly ChatQuote[];
-  /** True when sending from a task thread room's composer (routes through steerThread). */
+  /** True when sending from a Task's or Thread's Scope; it goes the same way as a Channel's (`/api/talk`). */
   isThread?: boolean;
 }
 
@@ -88,14 +88,11 @@ export function createTalkStore({ api, chat, onSent, lostMs = 45_000 }: TalkDeps
         }, lostMs);
         try {
           const quoteWire = quotesToWire(sent.quotes);
-          let started: boolean;
-          if (draft.isThread) {
-            started = !(await api.chat.steerThread(room, { text, files: sent.files, ...quoteWire })).queued;
-          } else {
-            const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
-            // Queued behind the running turn, it shows in the tray, not as a bubble, until its turn starts.
-            started = reply.started && reply.queued === undefined;
-          }
+          // A Task's or Thread's Scope too: the server routes it (its Scope's own turn, or the task's run or worker),
+          // so the message lands in its conversation like any Channel's.
+          const reply = await api.chat.talk({ text, files: sent.files, room, ...quoteWire });
+          // Queued behind the running turn, it shows in the tray, not as a bubble, until its turn starts.
+          const started = reply.started && reply.queued === undefined;
           if (!started) update(room, sent, null);
         } catch (cause) {
           const reason = cause instanceof ApiError && !cause.unreachable ? cause.message : "can't reach OpenSecond";
