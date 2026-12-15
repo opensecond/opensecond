@@ -268,7 +268,7 @@ async fn ensure_tracked_session_task(
 }
 
 impl TaskStore {
-    /// The bounded Scope of task `id`, made now under the room [`insert_home_thread`] picks when
+    /// The bounded Scope of task `id`, made now under the room `insert_home_thread` picks when
     /// the task has none (a task made before every task had one). `None` when there is no such
     /// task.
     ///
