@@ -12,10 +12,10 @@ publish.workspace = true
 
 [features]
 # Serialize and Deserialize for the keys, ids, signatures and normal forms, as their text.
-serde = ["bayt-identity/serde"]
+serde = ["opensecond-runtime-identity/serde"]
 
 [dependencies]
-bayt-identity = { workspace = true }
+opensecond-runtime-identity = { workspace = true }
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true }

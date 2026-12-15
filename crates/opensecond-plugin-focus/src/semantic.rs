@@ -1,4 +1,4 @@
-//! Semantic turn extraction feeding `bunyan_focus` routing.
+//! Semantic turn extraction feeding `opensecond_focus` routing.
 //!
 //! Focus never slices raw user prose into frames or candidates. Each turn goes through three
 //! tiers, and only a calibrated, validated reading of it reaches the Sticky-CRP router:
@@ -13,18 +13,18 @@
 //!    stays manual, agent-tool and task driven.
 //!
 //! [`SemanticTurnScorer`] and [`SemanticCandidateExtractor`] then hand the reading to
-//! `bunyan_focus` through its `TurnScorer` / `CandidateSignalExtractor` ports.
+//! `opensecond_focus` through its `TurnScorer` / `CandidateSignalExtractor` ports.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
-use bunyan_focus::{
+use futures_util::future::BoxFuture;
+use opensecond_core::{MessageId, RoomId};
+use opensecond_focus::{
     CandidateSignal, CandidateSignalExtractor, FocusFrame, FocusStatus, FrameTurnScore, Timestamp,
     TurnRecord, TurnScorer, tokenize,
 };
-use futures_util::future::BoxFuture;
-use opensecond_core::{MessageId, RoomId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -796,7 +796,7 @@ fn read_lift(signal: &LiftedTurnSignal, frames: &[FocusFrame]) -> LiftReading {
     })
 }
 
-/// `bunyan_focus` [`TurnScorer`] reading affinities off a validated [`TurnExtraction`].
+/// `opensecond_focus` [`TurnScorer`] reading affinities off a validated [`TurnExtraction`].
 #[derive(Clone, Copy, Debug)]
 pub struct SemanticTurnScorer<'a> {
     extraction: &'a TurnExtraction,
@@ -841,7 +841,7 @@ impl TurnScorer for SemanticTurnScorer<'_> {
     }
 }
 
-/// `bunyan_focus` [`CandidateSignalExtractor`] taking its title and keywords from the
+/// `opensecond_focus` [`CandidateSignalExtractor`] taking its title and keywords from the
 /// synthesized reading, never from the raw turn.
 #[derive(Clone, Copy, Debug)]
 pub struct SemanticCandidateExtractor<'a> {
@@ -885,7 +885,7 @@ impl CandidateSignalExtractor for SemanticCandidateExtractor<'_> {
 /// Frames listed for the extractor: the active one and up to `limit` suspended ones.
 pub(crate) fn frame_briefs(
     frames: &[FocusFrame],
-    stack: &[bunyan_focus::FrameId],
+    stack: &[opensecond_focus::FrameId],
     steps: &BTreeMap<String, Vec<StepBrief>>,
     limit: usize,
 ) -> (Option<FrameBrief>, Vec<FrameBrief>) {
@@ -911,7 +911,7 @@ pub(crate) fn frame_briefs(
 
 #[cfg(test)]
 mod tests {
-    use bunyan_focus::{FrameId, ScopeId};
+    use opensecond_focus::{FrameId, ScopeId};
 
     use super::*;
 

@@ -1,8 +1,8 @@
 //! `opensecond uninstall`: receipt-driven reverse teardown preserving Plane 3 user data and
 //! secrets by default (`KeepData`), or purging all Plane 3 directories with `--purge-data`.
 
-use bayt_install::adapters::os::OsHost;
-use bayt_install::{
+use opensecond_install::adapters::os::OsHost;
+use opensecond_install::{
     HostExecutor, HostPath, Platform, UninstallMode, apply_plan, plan_uninstall_from_path,
 };
 
@@ -90,14 +90,16 @@ pub(crate) fn run_with_host<H: HostExecutor>(
 
 #[cfg(test)]
 mod tests {
-    use bayt_install::adapters::os::OsHost;
-    use bayt_install::{Action, ContentHash, FileContent, FileMode, HostView as _, reconcile};
+    use opensecond_install::adapters::os::OsHost;
+    use opensecond_install::{
+        Action, ContentHash, FileContent, FileMode, HostView as _, reconcile,
+    };
 
     use super::*;
     use crate::host_install::{AppSpecRequest, HostLayout, LayoutOverrides, build_app_spec};
     use crate::output::tests::captured;
 
-    fn install_fixture(root: &std::path::Path, host: &mut OsHost) -> bayt_install::AppSpec {
+    fn install_fixture(root: &std::path::Path, host: &mut OsHost) -> opensecond_install::AppSpec {
         let layout = HostLayout::resolve(
             Platform::current(),
             &HostEnv {

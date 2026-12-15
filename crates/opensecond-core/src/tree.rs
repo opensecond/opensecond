@@ -1,7 +1,7 @@
 //! One conversation tree across Main, top-level rooms, and task threads (ADR 0038), kept as a
-//! thin adapter over [`bunyan_scope`] (ADR 0045).
+//! thin adapter over [`opensecond_scope`] (ADR 0045).
 //!
-//! The tree itself lives in `bunyan_scope::ScopeTree`, which is rooted at Spaces. This module maps
+//! The tree itself lives in `opensecond_scope::ScopeTree`, which is rooted at Spaces. This module maps
 //! OpenSecond's rooms onto it with no change in behavior:
 //! - every room belongs to the Personal Space ([`SpaceId::PERSONAL`]), whose home Channel is
 //!   [`RoomId::MAIN`], so Main is still above every room and receives every roll-up;
@@ -14,29 +14,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bunyan_scope::{
+use jiff::Timestamp;
+use opensecond_scope::{
     BoundedKind, ContextLabels, Lifetime, LinkEdge, Parent, ScopeNode, ScopeRefusal, ScopeTree,
 };
-use jiff::Timestamp;
 
 use crate::ids::{MessageId, RoomId, SpaceId};
 use crate::room::Room;
 use crate::task::TaskId;
 
-pub use bunyan_scope::{
+pub use opensecond_scope::{
     Budget, CARD_MAX_CHARS, CardRefusal, ContextMessage, DEFAULT_BUDGET_CHARS, LINK_NOTE_MAX_CHARS,
     LinkKind, MAX_ANCHOR_REPLY_CHAIN, MAX_LINKED_CARDS, MAX_RECENT_MESSAGES, MAX_TREE_DEPTH,
     validate_card,
 };
 
 /// A validated link ready to persist, with canonicalized endpoints for symmetric links.
-pub type NormalizedLink = bunyan_scope::ScopeLink<RoomId>;
+pub type NormalizedLink = opensecond_scope::ScopeLink<RoomId>;
 
 /// Recipients that should receive a notification when a source node emits a roll-up.
-pub type RollupTargets = bunyan_scope::RollupTargets<RoomId>;
+pub type RollupTargets = opensecond_scope::RollupTargets<RoomId>;
 
 /// Deterministic context block assembled within [`Budget`], together with selection metadata.
-pub type AssembledContext = bunyan_scope::AssembledContext<RoomId>;
+pub type AssembledContext = opensecond_scope::AssembledContext<RoomId>;
 
 /// The section headings OpenSecond's prompts have always used, so assembled text stays the same.
 const LABELS: ContextLabels = ContextLabels {
@@ -109,9 +109,9 @@ pub enum LinkRefusal {
     ScopeRule(String),
 }
 
-impl From<bunyan_scope::LinkRefusal<RoomId>> for LinkRefusal {
-    fn from(value: bunyan_scope::LinkRefusal<RoomId>) -> Self {
-        use bunyan_scope::LinkRefusal as Scope;
+impl From<opensecond_scope::LinkRefusal<RoomId>> for LinkRefusal {
+    fn from(value: opensecond_scope::LinkRefusal<RoomId>) -> Self {
+        use opensecond_scope::LinkRefusal as Scope;
         match value {
             Scope::SelfLink(room) => Self::SelfLink(room),
             Scope::MissingScope(room) => Self::MissingRoom(room),
@@ -144,9 +144,9 @@ pub enum ReadRefusal {
     ScopeRule(String),
 }
 
-impl From<bunyan_scope::ReadRefusal<RoomId>> for ReadRefusal {
-    fn from(value: bunyan_scope::ReadRefusal<RoomId>) -> Self {
-        use bunyan_scope::ReadRefusal as Scope;
+impl From<opensecond_scope::ReadRefusal<RoomId>> for ReadRefusal {
+    fn from(value: opensecond_scope::ReadRefusal<RoomId>) -> Self {
+        use opensecond_scope::ReadRefusal as Scope;
         match value {
             Scope::UnknownScope(room) => Self::UnknownNode(room),
             Scope::NotAllowed { reader, target } => Self::NotAllowed { reader, target },
@@ -594,8 +594,8 @@ pub struct CardEntry {
 }
 
 impl CardEntry {
-    fn to_scope(&self) -> bunyan_scope::CardEntry<RoomId, Timestamp> {
-        bunyan_scope::CardEntry {
+    fn to_scope(&self) -> opensecond_scope::CardEntry<RoomId, Timestamp> {
+        opensecond_scope::CardEntry {
             scope: self.room,
             name: self.name.clone(),
             summary: self.summary.clone(),
@@ -633,8 +633,8 @@ pub struct ContextInput {
 }
 
 impl ContextInput {
-    fn to_scope(&self) -> bunyan_scope::ContextInput<RoomId, Timestamp> {
-        bunyan_scope::ContextInput {
+    fn to_scope(&self) -> opensecond_scope::ContextInput<RoomId, Timestamp> {
+        opensecond_scope::ContextInput {
             own_card: self.own_card.as_ref().map(CardEntry::to_scope),
             parent_card: self.parent_card.as_ref().map(CardEntry::to_scope),
             home_card: self.main_card.as_ref().map(CardEntry::to_scope),
@@ -642,7 +642,7 @@ impl ContextInput {
             linked_cards: self
                 .linked_cards
                 .iter()
-                .map(|linked| bunyan_scope::LinkedCardEntry {
+                .map(|linked| opensecond_scope::LinkedCardEntry {
                     card: linked.card.to_scope(),
                     kind: linked.kind,
                     note: linked.note.clone(),
@@ -661,7 +661,7 @@ impl ContextInput {
 /// rendered oldest-first).
 #[must_use]
 pub fn assemble_context(input: &ContextInput, budget: &Budget) -> AssembledContext {
-    bunyan_scope::assemble_context_with(&input.to_scope(), budget, &LABELS)
+    opensecond_scope::assemble_context_with(&input.to_scope(), budget, &LABELS)
 }
 
 /// Whether `room` belongs in the top-level room switcher (`task` is empty).

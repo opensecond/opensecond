@@ -1,4 +1,4 @@
-//! End-to-end integration tests for `opensecond-plugin-jisr` (`ADR 0043` / `ADR 0042` Phase 2e)
+//! End-to-end integration tests for `opensecond-plugin-connectors` (`ADR 0043` / `ADR 0042` Phase 2e)
 //! in a standalone test binary so `tests/server` and `tests/server_routes` unwind tables stay
 //! well below macOS linker limits.
 #![expect(
@@ -27,12 +27,12 @@ use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKind, PluginsPage};
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl};
-use opensecond_plugin_jisr::dto::{
+use opensecond_plugin_connectors::dto::{
     JisrConfigView, JisrConnectionView, JisrConnectorsResponse, JisrDeleteConnectionResponse,
     JisrEventsResponse, JisrHealthBand, JisrStatusResponse, JisrStorageMode, JisrSyncOutcomeKind,
     JisrSyncResponse, JisrWebhookResponse, JisrWebhookStatus,
 };
-use opensecond_plugin_jisr::{JISR_PLUGIN_ID, JisrPlugin, compute_signature_256};
+use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin, compute_signature_256};
 use opensecond_plugin_sdk::TurnContextInput;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;

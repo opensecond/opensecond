@@ -1,4 +1,4 @@
-//! Stateful service coordinating `bunyan_focus::FocusEngine`, scoped SQLite persistence,
+//! Stateful service coordinating `opensecond_focus::FocusEngine`, scoped SQLite persistence,
 //! capability-gated kernel readers, and `KernelEventPublisher`.
 
 use std::borrow::Cow;
@@ -6,11 +6,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use bunyan_focus::{
-    CandidateId, EdgeKind, FocusEdge, FocusEngine, FocusError, FocusFrame, FocusStatus, FocusStep,
-    FrameId, LexicalTurnScorer, NodeRef, RouteDecision, RouteReceipt, ScopeId, StepId, StepStatus,
-    Timestamp as FocusTimestamp, TurnRecord, TurnScorer as _, estimate_tokens,
-};
 use jiff::Timestamp as JiffTimestamp;
 use opensecond_core::RoomId;
 use opensecond_core::execution::task_room;
@@ -18,6 +13,11 @@ use opensecond_core::task::Status as CoreTaskStatus;
 use opensecond_core::task::plan::StepState;
 use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::tree::{RoomTree, TreeNode};
+use opensecond_focus::{
+    CandidateId, EdgeKind, FocusEdge, FocusEngine, FocusError, FocusFrame, FocusStatus, FocusStep,
+    FrameId, LexicalTurnScorer, NodeRef, RouteDecision, RouteReceipt, ScopeId, StepId, StepStatus,
+    Timestamp as FocusTimestamp, TurnRecord, TurnScorer as _, estimate_tokens,
+};
 use opensecond_plugin_sdk::{
     ContextFrame, PluginContext, PluginError, PluginHealth, RoomSummary, SignalEvent,
     TaskLifecycleEvent, TaskLifecycleKind, TaskPlanStepSummary, TaskSummary, TurnCompletedEvent,
@@ -59,7 +59,7 @@ const EXTRACTION_SUSPENDED_FRAMES: usize = 6;
 /// Most characters of the assistant's last reply shown to the extractor.
 const EXTRACTION_REPLY_CHARS: usize = 600;
 
-/// `bunyan_focus` promotes a candidate after this many reinforcements; Focus sets it out of
+/// `opensecond_focus` promotes a candidate after this many reinforcements; Focus sets it out of
 /// reach and decides promotion itself, from the semantic reading.
 const SEMANTIC_PROMOTION_THRESHOLD: usize = 1_000;
 
@@ -92,7 +92,7 @@ pub(crate) struct SemanticRoute {
     pub(crate) gate: Value,
 }
 
-/// Routes one validated reading through `bunyan_focus` Sticky-CRP with the semantic scorer
+/// Routes one validated reading through `opensecond_focus` Sticky-CRP with the semantic scorer
 /// and candidate extractor; none when the reading may not change Focus.
 pub(crate) fn route_semantic_turn(
     engine: &mut FocusEngine,
@@ -846,7 +846,7 @@ impl FocusService {
         self.state_view(room, &engine, &meta, now).await
     }
 
-    /// `before_turn_context`: packs Focus stack & DAG context within budget using `bunyan_focus` MCKP.
+    /// `before_turn_context`: packs Focus stack & DAG context within budget using `opensecond_focus` MCKP.
     pub(crate) async fn before_turn_context(
         &self,
         input: &TurnContextInput,
@@ -901,7 +901,7 @@ impl FocusService {
     }
 
     /// `after_turn`: reads the owner's turn through the semantic tiers (Perceive, structured
-    /// extractor, abstain); a validated reading is routed by `bunyan_focus` Sticky-CRP, the
+    /// extractor, abstain); a validated reading is routed by `opensecond_focus` Sticky-CRP, the
     /// snapshot persisted and a `PluginEvent` (`stack_updated` | `candidate_created` |
     /// `abstained`) emitted. Abstentions never change Focus state.
     pub(crate) async fn after_turn(&self, event: &TurnCompletedEvent) -> Result<(), PluginError> {
@@ -2110,7 +2110,7 @@ fn frame_origin(id: &FrameId) -> &'static str {
 
 fn build_return_stack(
     engine: &FocusEngine,
-    progress: &BTreeMap<FrameId, bunyan_focus::FrameProgress>,
+    progress: &BTreeMap<FrameId, opensecond_focus::FrameProgress>,
 ) -> Vec<FocusStackEntryView> {
     engine
         .focus_stack()
@@ -2134,7 +2134,7 @@ fn build_return_stack(
 
 fn build_frame_views(
     engine: &FocusEngine,
-    progress: &BTreeMap<FrameId, bunyan_focus::FrameProgress>,
+    progress: &BTreeMap<FrameId, opensecond_focus::FrameProgress>,
     now: FocusTimestamp,
 ) -> Vec<FocusFrameView> {
     let activations = engine.activations(now);

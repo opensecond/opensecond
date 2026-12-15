@@ -368,7 +368,7 @@ pub(crate) fn wake(row: &WakeReceiptRow) -> Receipt {
     }
 }
 
-/// A Compact receipt: what `bunyan-compact`'s trigger decided for one turn, with the token,
+/// A Compact receipt: what `opensecond-compact`'s trigger decided for one turn, with the token,
 /// cache and USD numbers behind it (`None` when the row carries no stored receipt).
 pub(crate) fn compact(row: &CompactTurnRow) -> Option<Receipt> {
     let raw = row.receipt_json.as_deref()?;

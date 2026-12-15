@@ -1,5 +1,5 @@
 //! Zero-I/O fleet health, admission control, and capability-aware placement bridge onto
-//! [`bayt_fleet`].
+//! [`opensecond_fleet`].
 //!
 //! This module stays strictly zero-I/O and preserves backwards compatibility with OpenSecond's
 //! existing `/api/machines` wire contract while supplying:
@@ -15,7 +15,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use bayt_fleet::{
+use jiff::Timestamp;
+pub use opensecond_fleet::{
     AdminMode, AdmissionState, CapabilityTag, ConfigError, ContentDigest,
     DEFAULT_ACCEPTABLE_PAUSE_MS, DEFAULT_EWMA_ALPHA, DEFAULT_INITIAL_INTERVAL_MS,
     DEFAULT_MIN_STD_DEV_MS, DEFAULT_OFFLINE_THRESHOLD, DEFAULT_SUSPECT_THRESHOLD,
@@ -26,7 +27,6 @@ pub use bayt_fleet::{
     WorkloadId, WorkloadRequirements, erfc, evaluate_admission, ewma_step, phi_from_stats,
     place_workload, reconcile_node, reconnect_delay_ms,
 };
-use jiff::Timestamp;
 
 use crate::machine;
 
@@ -36,7 +36,7 @@ pub fn timestamp_ms(ts: Timestamp) -> u64 {
     u64::try_from(ts.as_millisecond()).unwrap_or(0)
 }
 
-/// Sanitizes an arbitrary label into a valid [`bayt_fleet`] identifier segment bounded by
+/// Sanitizes an arbitrary label into a valid [`opensecond_fleet`] identifier segment bounded by
 /// `max_len` bytes using `[a-zA-Z0-9._:/-]`, starting with ASCII alphanumeric and free of `..`.
 fn sanitize_id_segment(raw: &str, max_len: usize) -> String {
     if max_len == 0 {

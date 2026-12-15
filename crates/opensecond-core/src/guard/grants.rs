@@ -82,13 +82,13 @@ pub enum StepKind {
 
 impl StepKind {
     /// Maps this step classification (with its label `what` and page `page`) onto a
-    /// [`bayt_capability::EffectClass`].
+    /// [`opensecond_capability::EffectClass`].
     #[must_use]
-    pub fn effect_class(self, what: &str, page: &str) -> bayt_capability::EffectClass {
+    pub fn effect_class(self, what: &str, page: &str) -> opensecond_capability::EffectClass {
         match self {
             Self::Hard => {
-                let raised = bayt_capability::raise_effect_parts(
-                    &bayt_capability::EffectClass::ExternalSend,
+                let raised = opensecond_capability::raise_effect_parts(
+                    &opensecond_capability::EffectClass::ExternalSend,
                     Some(what),
                     page,
                     false,
@@ -96,24 +96,24 @@ impl StepKind {
                 if raised.is_fixed_core() {
                     raised
                 } else {
-                    bayt_capability::EffectClass::AccountSecurity
+                    opensecond_capability::EffectClass::AccountSecurity
                 }
             }
             Self::Said => {
                 if to_people(what) || personal_page(page) {
-                    bayt_capability::EffectClass::ExternalSend
+                    opensecond_capability::EffectClass::ExternalSend
                 } else {
-                    bayt_capability::EffectClass::PublicPublish
+                    opensecond_capability::EffectClass::PublicPublish
                 }
             }
-            Self::Ordinary => bayt_capability::EffectClass::Custom("other".to_owned()),
+            Self::Ordinary => opensecond_capability::EffectClass::Custom("other".to_owned()),
         }
     }
 }
 
-/// Maps a step (`what` on `page`) directly into its [`bayt_capability::EffectClass`].
+/// Maps a step (`what` on `page`) directly into its [`opensecond_capability::EffectClass`].
 #[must_use]
-pub fn effect_class(what: &str, page: &str) -> bayt_capability::EffectClass {
+pub fn effect_class(what: &str, page: &str) -> opensecond_capability::EffectClass {
     kind(what, page).effect_class(what, page)
 }
 
@@ -122,7 +122,7 @@ pub fn effect_class(what: &str, page: &str) -> bayt_capability::EffectClass {
 pub fn hard(what: &str, page: &str) -> bool {
     let strip = |raw: &str| -> String {
         raw.chars()
-            .filter(|c| !bayt_capability::is_invisible(*c))
+            .filter(|c| !opensecond_capability::is_invisible(*c))
             .collect()
     };
     let clean_what = strip(what);

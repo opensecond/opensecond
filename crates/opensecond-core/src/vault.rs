@@ -1,5 +1,5 @@
 //! Zero-I/O cryptographic secret custody, non-exportable credential brokering, response redaction,
-//! and host posture auditing bridged onto [`bayt_vault`].
+//! and host posture auditing bridged onto [`opensecond_vault`].
 //!
 //! This module keeps OpenSecond's pure domain-core boundary (explicit [`RandomSource`] and
 //! [`Timestamp`], zero filesystem/network I/O) and preserves backwards compatibility with existing
@@ -16,7 +16,8 @@
 
 use std::collections::BTreeSet;
 
-pub use bayt_vault::{
+use jiff::Timestamp;
+pub use opensecond_vault::{
     Argon2Params, BrokerError, BrokerRequest, CloudSlot, ContentDigest, CounterKind, CryptoError,
     DEK_AAD_TAG, DataEncryptionKey, DeviceId, DeviceKeyEnvelope, DevicePublicKey, DeviceSecretKey,
     FindingCode, HostPosture, HttpMethod, ID_MAX_LEN, IdError, InjectedRequest, InjectionMode,
@@ -30,7 +31,6 @@ pub use bayt_vault::{
     prepare_outbound, reconcile_sync, redact_response, rewrap_dek, seal_secret, unseal_secret,
     unwrap_kek_for_device, verify_and_plan_sync, wrap_kek_for_device,
 };
-use jiff::Timestamp;
 
 use crate::providers::InstanceId;
 use crate::random::{self, RandomError, RandomSource};

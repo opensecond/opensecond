@@ -261,14 +261,14 @@ fn grants_strip_invisible_chars_and_map_to_effect_classes() {
     assert_eq!(grants::kind("Reset p\u{200D}assword", ""), StepKind::Hard);
     assert_eq!(
         grants::effect_class("Pay now", ""),
-        bayt_capability::EffectClass::Payment
+        opensecond_capability::EffectClass::Payment
     );
     assert_eq!(
         grants::effect_class("Send", "https://mail.google.com/mail/u/0"),
-        bayt_capability::EffectClass::ExternalSend
+        opensecond_capability::EffectClass::ExternalSend
     );
     assert_eq!(
         grants::effect_class("Publish", ""),
-        bayt_capability::EffectClass::PublicPublish
+        opensecond_capability::EffectClass::PublicPublish
     );
 }

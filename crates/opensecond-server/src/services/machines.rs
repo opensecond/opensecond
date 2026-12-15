@@ -9,10 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bayt_fleet::{
-    CapabilityTag, FleetError, FleetEvent, PlacementError, PlacementOutcome, WorkloadId,
-    WorkloadRequirements,
-};
 use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_core::Clock;
@@ -23,6 +19,10 @@ use opensecond_core::machine::{
     state_with_fleet, status, summary, warnings,
 };
 use opensecond_db::{DbError, MachineStore, StoredSample, ThreadStore, UsageStore};
+use opensecond_fleet::{
+    CapabilityTag, FleetError, FleetEvent, PlacementError, PlacementOutcome, WorkloadId,
+    WorkloadRequirements,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -168,7 +168,7 @@ impl MachineService {
         out
     }
 
-    /// Returns the point-in-time `bayt-fleet` snapshot for `machine`, if registered.
+    /// Returns the point-in-time `opensecond-fleet` snapshot for `machine`, if registered.
     #[must_use]
     pub fn fleet_snapshot(&self, machine: &str) -> Option<FleetNodeSnapshot> {
         let now = self.clock.now();
@@ -176,7 +176,7 @@ impl MachineService {
         self.fleet_snapshot_at(machine, now)
     }
 
-    /// Returns point-in-time `bayt-fleet` snapshots across all registered runner machines.
+    /// Returns point-in-time `opensecond-fleet` snapshots across all registered runner machines.
     #[must_use]
     pub fn fleet_snapshots(&self) -> Vec<FleetNodeSnapshot> {
         let now = self.clock.now();
@@ -193,7 +193,7 @@ impl MachineService {
             .collect()
     }
 
-    /// Drives level-triggered `bayt-fleet` reconciliation at the current clock timestamp.
+    /// Drives level-triggered `opensecond-fleet` reconciliation at the current clock timestamp.
     #[must_use]
     pub fn fleet_reconcile(&self) -> Vec<FleetEvent> {
         self.reconcile_fleet_at(self.clock.now())
@@ -284,7 +284,7 @@ impl MachineService {
         Ok(events)
     }
 
-    /// Tracks an active runner session workload on `machine` in `bayt-fleet`.
+    /// Tracks an active runner session workload on `machine` in `opensecond-fleet`.
     ///
     /// # Errors
     ///

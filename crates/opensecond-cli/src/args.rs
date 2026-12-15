@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use bayt_install::Browser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use opensecond_api::tasks::TaskStatus;
+use opensecond_install::Browser;
 
 use crate::host_install::LayoutOverrides;
 
@@ -316,7 +316,7 @@ pub(crate) struct DoctorArgs {
     /// Path to Plane 3 runtime state directory containing `install-receipt.json`.
     #[arg(long, value_name = "DIR")]
     pub(crate) state_dir: Option<PathBuf>,
-    /// Path to the host secrets directory to audit with `bayt-vault` posture checks.
+    /// Path to the host secrets directory to audit with `opensecond-vault` posture checks.
     #[arg(long, value_name = "DIR")]
     pub(crate) secrets_dir: Option<PathBuf>,
 }

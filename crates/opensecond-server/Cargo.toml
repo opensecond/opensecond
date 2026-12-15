@@ -18,10 +18,10 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 axum = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio", "tracing", "ws"] }
 base64 = { workspace = true }
-bayt-agent-turn = { workspace = true }
-bayt-durable = { workspace = true }
-bayt-fleet = { workspace = true }
-bayt-vault = { workspace = true }
+opensecond-agent-turn = { workspace = true }
+opensecond-durable = { workspace = true }
+opensecond-fleet = { workspace = true }
+opensecond-vault = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 form_urlencoded = { workspace = true }
 flate2 = { workspace = true, features = ["rust_backend"] }
@@ -83,7 +83,7 @@ opensecond-plugin-compact = { workspace = true }
 opensecond-plugin-dark = { workspace = true }
 opensecond-plugin-focus = { workspace = true }
 opensecond-plugin-health = { workspace = true }
-opensecond-plugin-jisr = { workspace = true }
+opensecond-plugin-connectors = { workspace = true }
 opensecond-plugin-memory = { workspace = true }
 opensecond-plugin-perceive = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

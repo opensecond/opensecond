@@ -1,6 +1,6 @@
 //! The things a line of text names by a stable key, read without a model: tasks (this
 //! server's keys), pull requests, releases and builds. Each becomes a mention with an
-//! external key for bunyan-ground's Stage 0 fast path, so the same thing named in an ask and in
+//! external key for opensecond-ground's Stage 0 fast path, so the same thing named in an ask and in
 //! an event lands on the same entity.
 
 use std::cmp::Ordering;

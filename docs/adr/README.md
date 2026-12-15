@@ -46,6 +46,6 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0040](0040-electron-desktop-and-design-system.md) | Electron desktop and foundational Design System | Accepted |
 | [0041](0041-three-plane-infrastructure-ux.md) | Three-plane desktop infrastructure UX: Machines, Activity, Connections, and System Health | Accepted |
 | [0042](0042-microkernel-plugin-architecture.md) | Microkernel and built-in plugin architecture (with Focus as inaugural plugin) | Proposed |
-| [0043](0043-jisr-connector-bridge.md) | Jisr external connector bridge (`opensecond-plugin-jisr`) | Proposed |
+| [0043](0043-jisr-connector-bridge.md) | Jisr external connector bridge (`opensecond-plugin-connectors`) | Proposed |
 | [0044](0044-unified-session-execution.md) | One session primitive: a device, a workspace and a policy, and one list of the work going on | Proposed |
-| [0045](0045-spaces-scopes-agents-and-turns.md) | Spaces, Scopes, Agents and turns: one ontology, `bunyan-scope` and `bayt-agent-turn`, a static prompt prefix, and Slack-style Channels | Proposed |
+| [0045](0045-spaces-scopes-agents-and-turns.md) | Spaces, Scopes, Agents and turns: one ontology, `opensecond-scope` and `opensecond-agent-turn`, a static prompt prefix, and Slack-style Channels | Proposed |

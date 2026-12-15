@@ -1,4 +1,4 @@
-//! Stateful Perceive service coordinating zero-I/O `bunyan_perceive::PerceptionEngine`,
+//! Stateful Perceive service coordinating zero-I/O `opensecond_perceive::PerceptionEngine`,
 //! decoupled `calibration.json` / `SHA-256` manifest loading, `PerceiveBackend` (`LocalLlamaCpp`
 //! / `HostedHttp`), scoped SQLite persistence, and `KernelEventPublisher`.
 
@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-use bunyan_perceive::{
+use jiff::Timestamp as JiffTimestamp;
+use opensecond_core::RoomId;
+use opensecond_perceive::{
     CascadeAction, CascadeConfig, ConfidenceFeature, ConformalThresholds, DecisionId,
     DeterministicKeyExtractor, OpenProposal, PerceiveError, PerceptionEngine, PerceptionEnvelope,
     PlattCalibrator, RecentTurn, ScopeId, SenderIdentity, Timestamp as PerceiveTimestamp,
     export_gbnf_grammar, export_json_schema,
 };
-use jiff::Timestamp as JiffTimestamp;
-use opensecond_core::RoomId;
 use opensecond_plugin_sdk::{
     ContextFrame, GroundingPacket, PluginContext, PluginError, PluginHealth, Speaker,
     TurnCompletedEvent, TurnContextInput, TurnMessageSummary, TurnOutcome,
@@ -89,7 +89,7 @@ impl PerceiveTelemetry {
         }
     }
 
-    fn record_decision(&self, decision: &bunyan_perceive::PerceptionDecision) {
+    fn record_decision(&self, decision: &opensecond_perceive::PerceptionDecision) {
         self.total_decisions.fetch_add(1, Ordering::Relaxed);
         match decision.cascade_action {
             CascadeAction::AcceptLocal => {
@@ -558,7 +558,7 @@ impl PerceiveService {
         &self,
         event: &TurnCompletedEvent,
         recent: &[TurnMessageSummary],
-        decision: &bunyan_perceive::PerceptionDecision,
+        decision: &opensecond_perceive::PerceptionDecision,
     ) {
         self.inner
             .focus_feed
@@ -588,7 +588,7 @@ impl PerceiveService {
         scope: &ScopeId,
         envelope: &PerceptionEnvelope,
         calibration: Option<&CalibrationArtifact>,
-    ) -> Result<bunyan_perceive::LiftRequest, String> {
+    ) -> Result<opensecond_perceive::LiftRequest, String> {
         let lock = self.scope_lock(scope);
         let _guard = lock.lock().await;
         let mut engine = persistence
@@ -610,11 +610,11 @@ impl PerceiveService {
         message_id: Option<opensecond_core::MessageId>,
         scope: &ScopeId,
         envelope: &PerceptionEnvelope,
-        raw_output: &bunyan_perceive::RawModelOutput,
+        raw_output: &opensecond_perceive::RawModelOutput,
         calibration: Option<&CalibrationArtifact>,
         updated_at_secs: i64,
         persist: bool,
-    ) -> Result<bunyan_perceive::PerceptionDecision, String> {
+    ) -> Result<opensecond_perceive::PerceptionDecision, String> {
         let lock = self.scope_lock(scope);
         let _guard = lock.lock().await;
         let mut engine = persistence
@@ -673,7 +673,7 @@ impl PerceiveService {
     fn publish_decision_event(
         &self,
         room: Option<RoomId>,
-        decision: &bunyan_perceive::PerceptionDecision,
+        decision: &opensecond_perceive::PerceptionDecision,
     ) {
         let view = crate::store::decision_to_view(decision);
         let topic = if view.requires_escalation {
@@ -972,7 +972,7 @@ impl PerceiveService {
 
     pub(crate) fn grammar_payload() -> PerceiveGrammarResponse {
         PerceiveGrammarResponse {
-            schema_version: bunyan_perceive::WIRE_SCHEMA_VERSION,
+            schema_version: opensecond_perceive::WIRE_SCHEMA_VERSION,
             recommended_model_id: RECOMMENDED_MODEL_ID.to_owned(),
             recommended_model_version: RECOMMENDED_MODEL_VERSION.to_owned(),
             recommended_quantizations: RECOMMENDED_QUANTIZATIONS
@@ -1152,7 +1152,7 @@ fn build_api_envelope(
 }
 
 fn build_analyze_response(
-    decision: &bunyan_perceive::PerceptionDecision,
+    decision: &opensecond_perceive::PerceptionDecision,
 ) -> PerceiveAnalyzeResponse {
     let accepted_claims = decision
         .fan_out

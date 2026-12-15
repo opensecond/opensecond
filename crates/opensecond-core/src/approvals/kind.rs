@@ -1,6 +1,6 @@
 //! What an approval is for.
 
-use bayt_capability::EffectClass;
+use opensecond_capability::EffectClass;
 
 use crate::wire::wire_enum;
 
@@ -50,7 +50,7 @@ impl ActionKind {
         )
     }
 
-    /// Maps this wire-level [`ActionKind`] into its [`bayt_capability::EffectClass`].
+    /// Maps this wire-level [`ActionKind`] into its [`opensecond_capability::EffectClass`].
     #[must_use]
     pub fn to_effect_class(self) -> EffectClass {
         match self {
@@ -69,7 +69,7 @@ impl ActionKind {
         }
     }
 
-    /// Maps a [`bayt_capability::EffectClass`] back to an [`ActionKind`], or `None` for local or
+    /// Maps a [`opensecond_capability::EffectClass`] back to an [`ActionKind`], or `None` for local or
     /// unrecognized custom effect classes.
     #[must_use]
     pub fn from_effect_class(class: &EffectClass) -> Option<Self> {
@@ -169,7 +169,9 @@ mod tests {
             ActionKind::Secret,
             ActionKind::AccountSecurity,
         ] {
-            assert!(bayt_capability::is_fixed_core(&core.to_effect_class()));
+            assert!(opensecond_capability::is_fixed_core(
+                &core.to_effect_class()
+            ));
         }
     }
 }

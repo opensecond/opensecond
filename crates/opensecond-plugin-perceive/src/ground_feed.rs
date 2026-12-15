@@ -23,11 +23,11 @@ pub(crate) fn packet_from_decision(
     message_id: MessageId,
     speaker: Speaker,
     observed_at: jiff::Timestamp,
-    decision: &bunyan_perceive::PerceptionDecision,
+    decision: &opensecond_perceive::PerceptionDecision,
 ) -> Option<GroundingPacket> {
     if !matches!(
         decision.cascade_action,
-        bunyan_perceive::CascadeAction::AcceptLocal
+        opensecond_perceive::CascadeAction::AcceptLocal
     ) {
         return None;
     }
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn an_accepted_reading_becomes_a_packet_and_a_backchannel_does_not() {
-        use bunyan_perceive::{
+        use opensecond_perceive::{
             DeterministicStubModel, OpenProposal, PerceptionEngine, PerceptionEnvelope,
             SenderIdentity, Timestamp,
         };

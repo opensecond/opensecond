@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-pub use bayt_capability::CanonicalDisplay;
+pub use opensecond_capability::CanonicalDisplay;
 
 /// Whether `c` changes how text reads without showing itself: a format character (`Cf`)
 /// or non-printable control character.
@@ -19,7 +19,7 @@ pub use bayt_capability::CanonicalDisplay;
 /// ```
 #[must_use]
 pub fn is_invisible(c: char) -> bool {
-    bayt_capability::is_invisible(c)
+    opensecond_capability::is_invisible(c)
 }
 
 /// `text` with every invisible character written out as `[U+XXXX]`.
@@ -32,18 +32,18 @@ pub fn is_invisible(c: char) -> bool {
 /// ```
 #[must_use]
 pub fn visible(text: &str) -> Cow<'_, str> {
-    bayt_capability::escape_invisible(text)
+    opensecond_capability::escape_invisible(text)
 }
 
 /// Builds a canonical display for `request` with all invisible and control characters escaped.
 #[must_use]
-pub fn canonical_display(request: &bayt_capability::EffectRequest) -> CanonicalDisplay {
+pub fn canonical_display(request: &opensecond_capability::EffectRequest) -> CanonicalDisplay {
     CanonicalDisplay::from_request(request)
 }
 
 #[cfg(test)]
 mod tests {
-    use bayt_capability::{EffectClass, EffectRequest, PrincipalId};
+    use opensecond_capability::{EffectClass, EffectRequest, PrincipalId};
 
     use super::*;
 

@@ -14,7 +14,7 @@ function makePerceiveDescriptor(enabled = true): PluginDescriptor {
     name: "Perceive",
     version: "0.1.0",
     description:
-      "Calibrated dual-track conversational perception wrapping bunyan-perceive with v2 manifest/calibration loading and Local/Hosted backend seams.",
+      "Calibrated dual-track conversational perception wrapping opensecond-perceive with v2 manifest/calibration loading and Local/Hosted backend seams.",
     enabled,
     defaultEnabled: true,
     capabilities: [

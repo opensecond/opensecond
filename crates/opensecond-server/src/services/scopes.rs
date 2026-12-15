@@ -82,7 +82,7 @@ impl ScopeSnapshot {
         self.external.iter().filter(move |c| c.scope == room)
     }
 
-    /// Who can view what, with `bayt-rebac`; none (and a warning) when it can't be built.
+    /// Who can view what, with `opensecond-rebac`; none (and a warning) when it can't be built.
     #[must_use]
     pub fn audience(&self) -> Option<Audience> {
         let nodes = self.metas.values().map(|meta| ScopeNode {

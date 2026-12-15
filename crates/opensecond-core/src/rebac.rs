@@ -1,5 +1,5 @@
 //! Zero-I/O Zanzibar-style relationship-based access control (`ReBAC`) for OpenSecond spaces,
-//! rooms, and tasks bridged onto [`bayt_rebac`] and [`bayt_capability`].
+//! rooms, and tasks bridged onto [`opensecond_rebac`] and [`opensecond_capability`].
 //!
 //! This module preserves OpenSecond's pure domain-core boundary (zero filesystem/network I/O, no
 //! ambient wall clock, no global state) while providing:
@@ -12,17 +12,17 @@
 //! - Attenuated, time-bounded, use-limited, revocable share links ([`ShareLedger`], [`ShareGrant`])
 //!   with constant-time SHA-256 token verification and tracked tuple cleanup on revocation.
 //! - A fail-closed `can_approve` bridge ([`SpaceAccess::resolve_approver_authority`],
-//!   [`SpaceAccess::can_approve_action`], [`SpaceAccess::grant_elevation`]) connecting `bayt-rebac`
-//!   membership + witness proofs with [`bayt_capability`] authority tiers, [`fixed_core`] content
+//!   [`SpaceAccess::can_approve_action`], [`SpaceAccess::grant_elevation`]) connecting `opensecond-rebac`
+//!   membership + witness proofs with [`opensecond_capability`] authority tiers, [`fixed_core`] content
 //!   raising, and [`ElevationLifecycle`] single-use grant minting.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use bayt_capability::{
+use opensecond_capability::{
     Authority, CapabilityGrant, ElevationError, ElevationLifecycle, GrantId, PrincipalId,
 };
-pub use bayt_rebac::{
+pub use opensecond_rebac::{
     CheckError, CheckOutcome, ContentDigest, DEFAULT_MAX_DEPTH, DEFAULT_MAX_NODES, EvalConfig,
     Evaluator, IdError, NamespaceSchema, ObjectId, ObjectRef, ProofWitness, RebacError,
     RelationName, RewriteExpr, SchemaError, SchemaRegistry, ShareError, ShareGrant, ShareGrantSpec,
@@ -255,22 +255,22 @@ impl fmt::Display for ShareRole {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AccessError {
-    /// Underlying `bayt-rebac` identifier, schema, check, or share error.
+    /// Underlying `opensecond-rebac` identifier, schema, check, or share error.
     #[error(transparent)]
     Rebac(#[from] RebacError),
     /// Approval policy failed OpenSecond fixed-core validation.
     #[error(transparent)]
     Policy(#[from] PolicyError),
-    /// `bayt-capability` elevation state-machine failure.
+    /// `opensecond-capability` elevation state-machine failure.
     #[error(transparent)]
     Elevation(#[from] ElevationError),
-    /// A `user:<id>` object identifier could not be converted into a canonical `bayt-capability`
+    /// A `user:<id>` object identifier could not be converted into a canonical `opensecond-capability`
     /// [`PrincipalId`].
     #[error("user identifier {user_id:?} is not a valid capability principal: {reason}")]
     InvalidCapabilityPrincipal {
         /// Original user object identifier.
         user_id: String,
-        /// Validation reason reported by `bayt-capability`.
+        /// Validation reason reported by `opensecond-capability`.
         reason: String,
     },
     /// An OpenSecond [`AgentId`] or [`ApproverId`] could not be parsed as a [`PrincipalId`].
@@ -278,7 +278,7 @@ pub enum AccessError {
     InvalidPolicyPrincipal {
         /// Original identifier string.
         id: String,
-        /// Validation reason reported by `bayt-capability`.
+        /// Validation reason reported by `opensecond-capability`.
         reason: String,
     },
     /// Share issuer does not hold [`Permission::CanManage`] on the target object.
@@ -343,7 +343,7 @@ pub enum ApprovalDenyReason {
     /// Subject is not a direct human `user:<id>` principal (for example, an `agent:` or wildcard).
     NonHumanPrincipal,
     /// Subject holds [`Permission::CanApprove`] in the graph, but lacks the required
-    /// [`bayt_capability::Authority`] tier (for example, `Issuer` cannot approve a fixed-core
+    /// [`opensecond_capability::Authority`] tier (for example, `Issuer` cannot approve a fixed-core
     /// `Owner` action).
     InsufficientAuthority {
         /// Minimum authority required by the capability policy.
@@ -373,7 +373,7 @@ impl fmt::Display for ApprovalDenyReason {
 }
 
 /// Cryptographically inspectable witness proving a decider holds both `ReBAC` approval rights and
-/// sufficient [`bayt_capability::Authority`].
+/// sufficient [`opensecond_capability::Authority`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApprovalProof {
     /// Authority tier conferred onto the decider by the `ReBAC` graph.
@@ -440,7 +440,7 @@ pub struct ActionApprovalQuery<'a> {
 }
 
 /// Result of [`SpaceAccess::can_approve_action`], combining OpenSecond's raised kind and effective
-/// approver with the `ReBAC` + `bayt-capability` [`ApprovalDecision`].
+/// approver with the `ReBAC` + `opensecond-capability` [`ApprovalDecision`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionApprovalOutcome {
     /// Effective [`ActionKind`] after [`fixed_core::raise`].
@@ -811,7 +811,7 @@ pub fn opensecond_schema() -> Result<SchemaRegistry, RebacError> {
 }
 
 /// Zero-I/O OpenSecond `ReBAC` engine managing relationship tuples, monotonic `Zookie` snapshots,
-/// attenuated share links, and the `can_approve` <-> `bayt-capability` authority bridge.
+/// attenuated share links, and the `can_approve` <-> `opensecond-capability` authority bridge.
 #[derive(Clone, Debug)]
 pub struct SpaceAccess {
     schema: SchemaRegistry,
@@ -1429,7 +1429,7 @@ impl SpaceAccess {
         Ok((count, zookie))
     }
 
-    /// Bridges a `bayt-rebac` `can_approve` check on `resource` onto a [`bayt_capability::Authority`]
+    /// Bridges a `opensecond-rebac` `can_approve` check on `resource` onto a [`opensecond_capability::Authority`]
     /// tier against the live store.
     ///
     /// - Rejects any subject failing [`Permission::CanApprove`] (`NotRebacApprover`).
@@ -1573,14 +1573,14 @@ impl SpaceAccess {
     }
 
     /// Evaluates whether `query.decider` can approve an OpenSecond agent action on `query.resource`
-    /// under OpenSecond's [`fixed_core`] rules, [`bayt_capability::PolicyTable`], and the `bayt-rebac`
+    /// under OpenSecond's [`fixed_core`] rules, [`opensecond_capability::PolicyTable`], and the `opensecond-rebac`
     /// relationship graph.
     ///
     /// # Errors
     ///
     /// Returns [`AccessError::Policy`] if `query.policies` violates fixed-core constraints,
     /// [`AccessError::InvalidPolicyPrincipal`] if an agent/approver id is invalid for
-    /// `bayt-capability`, or [`AccessError`] on stale snapshot / evaluation failure.
+    /// `opensecond-capability`, or [`AccessError`] on stale snapshot / evaluation failure.
     pub fn can_approve_action(
         &self,
         query: &ActionApprovalQuery<'_>,
@@ -1849,7 +1849,7 @@ fn parse_policy_principal(raw: &str) -> Result<PrincipalId, AccessError> {
 
 #[cfg(test)]
 mod tests {
-    use bayt_capability::{
+    use opensecond_capability::{
         DEFAULT_GRANTED_TTL_SECS, DEFAULT_PENDING_TTL_SECS, Decision, EffectClass, EffectRequest,
         PolicyTable, ReferenceMonitor, ScopeId,
     };
@@ -2826,6 +2826,9 @@ mod tests {
         access
             .deny_elevation(&mut lifecycle2, &nadia, &task, T0 + 13, z)
             .unwrap();
-        assert_eq!(lifecycle2.state(), bayt_capability::ElevationState::Denied);
+        assert_eq!(
+            lifecycle2.state(),
+            opensecond_capability::ElevationState::Denied
+        );
     }
 }

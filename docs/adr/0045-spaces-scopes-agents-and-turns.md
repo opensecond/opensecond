@@ -79,7 +79,7 @@ The code has four primitives and no others for this concern.
 | Primitive | What it is | Where it lives |
 | --- | --- | --- |
 | `Space` | A container for people, agents and Scopes. It is the boundary for membership, external access, memory and billing. The Personal Space always exists. Every external agent's area (today's desktop Space) is a Space too. | `spaces` table; `space:<id>` in ReBAC |
-| `Scope` | One conversation: its messages, Card, links, roster and unread state. It is **ongoing** or **bounded**. | `rooms` table (kept as the name in storage); `bunyan_scope::ScopeTree`; `scope:<id>` in ReBAC |
+| `Scope` | One conversation: its messages, Card, links, roster and unread state. It is **ongoing** or **bounded**. | `rooms` table (kept as the name in storage); `opensecond_scope::ScopeTree`; `scope:<id>` in ReBAC |
 | `Agent` | A participant that takes turns: the owner's assistant (the ember), and every configured agent (ADR 0027). It has its own memory partition. | `opensecond_core::agents::Agent`, `AgentId`; `agent:<id>` in ReBAC |
 | `Session` | One model conversation run for one Agent on one lane (Section 4), with a frozen prefix (Section 5). It is ADR 0044's `SessionSpec` together with its lane. | `prefix_ledger` (new), the kept-session settings, the runner's sessions |
 
@@ -123,23 +123,23 @@ renamed. New code says Scope. `ScopeId` in the server is `RoomId`.
 
 ### Section 2. Crates and modules
 
-The three library families stay as they are and are used as they are: `aboudzein/bunyan`
-(context and cognition), `aboudzein/bayt` (systems, identity, access and durability) and
-`aboudzein/jisr` (connectors, already wired by ADR 0043). This ADR adds **two** crates. Both are
+The three library families stay as they are and are used as they are: `opensecond/cognition`
+(context and cognition), `opensecond/runtime` (systems, identity, access and durability) and
+`opensecond/connectors` (connectors, already wired by ADR 0043). This ADR adds **two** crates. Both are
 pure Rust with zero I/O: no filesystem, no network, no clock (time is an argument), no global
 state, and deterministic for the same inputs. Their adapters live in OpenSecond.
 
 | Crate | Repository | What it holds | Used by |
 | --- | --- | --- | --- |
-| `bunyan-scope` (new) | `aboudzein/bunyan` | the Scope tree, extracted from `crates/opensecond-core/src/tree.rs` and made generic | `opensecond-core::tree` (a thin adapter) |
-| `bayt-agent-turn` (new) | `aboudzein/bayt` | multi-agent turn routing: who answers, on which lane, with which slice of messages, and when to stop | `opensecond-server` (a new `services::agent_turns`) |
-| `bayt-rebac` | `aboudzein/bayt` | relationship-based access (exists) | `opensecond_core::rebac`, with new relations (Section 3) |
-| `bunyan-perceive` | `aboudzein/bunyan` | the cheap relevance verdict (exists, `opensecond-plugin-perceive`) | `listen` mode's gate (Section 4) |
-| `bunyan-mnemonic` | `aboudzein/bunyan` | memory keyed by `ScopeId` (exists in the repository, not yet a dependency) | memory partitions (Section 3), wired in Phase 5 |
-| `bunyan-compact` | `aboudzein/bunyan` | resume, mask or fresh (exists, `opensecond-plugin-compact`) | uses Scope Cards as cold-reset boundaries (Section 5) |
-| `jisr-*` | `aboudzein/jisr` | inbound connectors (exists) | unchanged; they stay in Connections (ADR 0041), not in External connections |
+| `opensecond-scope` (new) | `opensecond/cognition` | the Scope tree, extracted from `crates/opensecond-core/src/tree.rs` and made generic | `opensecond-core::tree` (a thin adapter) |
+| `opensecond-agent-turn` (new) | `opensecond/runtime` | multi-agent turn routing: who answers, on which lane, with which slice of messages, and when to stop | `opensecond-server` (a new `services::agent_turns`) |
+| `opensecond-rebac` | `opensecond/runtime` | relationship-based access (exists) | `opensecond_core::rebac`, with new relations (Section 3) |
+| `opensecond-perceive` | `opensecond/cognition` | the cheap relevance verdict (exists, `opensecond-plugin-perceive`) | `listen` mode's gate (Section 4) |
+| `opensecond-mnemonic` | `opensecond/cognition` | memory keyed by `ScopeId` (exists in the repository, not yet a dependency) | memory partitions (Section 3), wired in Phase 5 |
+| `opensecond-compact` | `opensecond/cognition` | resume, mask or fresh (exists, `opensecond-plugin-compact`) | uses Scope Cards as cold-reset boundaries (Section 5) |
+| `jisr-*` | `opensecond/connectors` | inbound connectors (exists) | unchanged; they stay in Connections (ADR 0041), not in External connections |
 
-**`bunyan-scope`.** This crate takes what `opensecond_core::tree` does today and makes it
+**`opensecond-scope`.** This crate takes what `opensecond_core::tree` does today and makes it
 independent of OpenSecond's ids.
 
 - It is generic over a Space id and a Scope id: `ScopeTree<Sp, Sc>`, `ScopeNode<Sp, Sc>` with
@@ -157,23 +157,23 @@ independent of OpenSecond's ids.
 - `RoomTree::root_room` becomes `top_channel`: a bounded Scope's nearest ongoing ancestor. ADR
   0044's `task_room` keeps its rule on top of it.
 - `opensecond-core::tree` keeps its public API (`RoomTree`, `TreeNode`, `assemble_context`,
-  `in_switcher`, `switcher_rooms`) as an adapter over `bunyan_scope` with `RoomId` and
+  `in_switcher`, `switcher_rooms`) as an adapter over `opensecond_scope` with `RoomId` and
   `SpaceId`. Main is the Personal Space's home Channel, so code that asks for
   `RoomId::MAIN` still gets it.
 - `may_read` stays structural. Whether an Agent or person may read a node is the structural
   answer **and** ReBAC's (Section 3). The crate does not know about people.
 
-**`bayt-agent-turn`.** This crate decides turns and nothing else. Its input is the roster, the
+**`opensecond-agent-turn`.** This crate decides turns and nothing else. Its input is the roster, the
 incoming message, each Agent's cursor, the open lanes and (for `listen`) the perception verdicts
 the server already computed. Its output is a list of decisions: `Start { lane, agent, slice }`,
 `Queue { lane }`, or `Skip { agent, reason }`. It never calls a model, a database or
-`bunyan-perceive` itself. Section 4 is its contract.
+`opensecond-perceive` itself. Section 4 is its contract.
 
 **Both crates ship with their explainer.** Each crate ships with:
 
 - an illustrated explainer on `craftnotes.dev` in English and in right-to-left Arabic:
   `bunyan.craftnotes.dev/scope/` (`site/src/content/modules/scope.mdx` and `scope.ar.mdx` in
-  `aboudzein/bunyan`) and `bayt.craftnotes.dev/agent-turn/` (the same pair in `aboudzein/bayt`),
+  `opensecond/cognition`) and `bayt.craftnotes.dev/agent-turn/` (the same pair in `opensecond/runtime`),
   opening with a worked case before any theory, like the existing modules;
 - its glossary terms in both languages (`site/src/content/glossary/*.yaml`), at least *Space*,
   *ongoing Scope*, *bounded Scope*, *Scope Card*, *audience containment*, *lane key*,
@@ -187,7 +187,7 @@ English. Arabic is only on the site's `/ar/` pages.
 the per-turn deltas) and its `prefix_ledger` stay in the server. They read the database and the
 profile, so they are I/O by nature, and nothing outside OpenSecond needs them.
 
-### Section 3. Visibility and isolation with `bayt-rebac`
+### Section 3. Visibility and isolation with `opensecond-rebac`
 
 `opensecond_schema()` gains a `scope` type, and `room:<id>` tuples migrate to `scope:<id>`.
 `task:<id>` stays for the task record (approvals, ADR 0027) with its `parent` pointing at its
@@ -218,8 +218,8 @@ Scope. Visibility follows these rules.
   them through **+ Add external people**, writes `scope:<thread>#thread_guest@user:<id>` (or
   `@agent:<id>`). A guest can view and post in that one bounded Scope only. Nothing is
   inherited upwards: the guest does not see the parent Channel, its other Threads, the Space's
-  Channels, or the Space's memory. The guest is never given a `bunyan-scope` ancestor walk. A
-  link for an external person is a `bayt-rebac` share link (`ShareLedger`: attenuated, expiring,
+  Channels, or the Space's memory. The guest is never given a `opensecond-scope` ancestor walk. A
+  link for an external person is a `opensecond-rebac` share link (`ShareLedger`: attenuated, expiring,
   revocable), which turns into the `thread_guest` tuple when it is redeemed. Revoking it removes
   the tuple. A `thread_guest` on an ongoing Scope is refused: sharing a whole Channel means making
   someone a member.
@@ -237,11 +237,11 @@ when everyone who can view the reading Scope can also view the source:
   its anchor message (which the guest can see) and its own messages. Its roll-ups still go up to
   the parent, because the parent's members can see the Thread.
 
-`bunyan_scope::readable_nodes` gives the structural set, the server removes the nodes that fail
+`opensecond_scope::readable_nodes` gives the structural set, the server removes the nodes that fail
 containment, and only then calls `assemble_context`.
 
 **Memory partitions (`agent#memory_owner`).** Memory is split three ways and keyed in
-`bunyan-mnemonic` by a partition id.
+`opensecond-mnemonic` by a partition id.
 
 | Partition | Holds | Who may read and write |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ guests. The owner's facts today (ADR 0016, 0034) become the Personal Space's par
 ember's Agent partition. A configured agent's facts (`fact_set` in its room, ADR 0027) become
 its Agent partition, which is what ADR 0027 already promised ("Your memory is your facts").
 
-### Section 4. The `bayt-agent-turn` contract
+### Section 4. The `opensecond-agent-turn` contract
 
 **Roster and participation modes.** Each Scope has a roster: `scope_agents (scope, agent, mode,
 lane_policy, added_by, added_at)`. A mode says when an Agent takes a turn.
@@ -263,7 +263,7 @@ lane_policy, added_by, added_at)`. A mode says when an Agent takes a turn.
 | Mode | Takes a turn when | Default for |
 | --- | --- | --- |
 | `active` | every new message from a person or an event in the Scope | the ember in its home Channel and in Channels the owner creates; an Agent in its direct Channel |
-| `listen` | the server's `bunyan-perceive` verdict for that Agent and message is `respond` (the plugin's calibrated threshold), or it is mentioned | Agents added to a busy Channel |
+| `listen` | the server's `opensecond-perceive` verdict for that Agent and message is `respond` (the plugin's calibrated threshold), or it is mentioned | Agents added to a busy Channel |
 | `mention` | it is `@mention`ed, or it is the Agent that owns the Task the message is in | Agents added to a Channel by default |
 
 **Mention precedence.** These rules are applied in order, and the first that matches decides.
@@ -314,13 +314,13 @@ Different Agents in one Channel run in parallel on their own lanes.
 
 **Loop guard.** Every message carries `hop`. A person's message or an event has `hop = 0`. An
 Agent's reply to a slice whose newest trigger had hop `h` has hop `h + 1`. An Agent's message can
-wake another Agent only while `hop < MAX_AGENT_HOPS` (3). At the limit, `bayt-agent-turn` returns
+wake another Agent only while `hop < MAX_AGENT_HOPS` (3). At the limit, `opensecond-agent-turn` returns
 `Skip { reason: HopLimit }`, and the Scope shows one line, `Agents paused here: reply to go on`.
 A person's next message resets the count. Also, no more than `MAX_AGENT_TURNS_PER_TRIGGER` (8)
 Agent turns are started from one person's message across all hops.
 
 **What stays.** The wake rule (ADR 0014), `NO_REPLY`, roll-ups (ADR 0038) and the hourly ceiling
-are applied by the server before `bayt-agent-turn` is asked. An event addressed to a Scope wakes
+are applied by the server before `opensecond-agent-turn` is asked. An event addressed to a Scope wakes
 its `active` Agents like a message with hop 0.
 
 ### Section 5. The static-prefix caching law
@@ -379,7 +379,7 @@ changes only when the token changes (a server restart issues a new one), and in 
 session is resumed with the same prompt bytes. A card, rule, profile or room change is a delta
 on the next `session/prompt` and never closes the session.
 
-**`bunyan-compact` resets at Cards.** The compact plugin's `fresh` action starts a new
+**`opensecond-compact` resets at Cards.** The compact plugin's `fresh` action starts a new
 `session_id` whose prefix is the same static bytes (a cache hit at once). Its boot envelope
 holds the Scope Card as the checkpoint's head and only the messages after the Card's
 `updated_at` from `compile_session_checkpoint`. A Card is the clean boundary: nothing older than
@@ -454,9 +454,9 @@ optional, and an older app shows Channels as rooms.
 | --- | --- |
 | 1 | This ADR. |
 | 2 | The static prefix in the server: `services::session_envelope` with the boot envelope and the deltas, the `prefix_ledger` table, the slimmed `ClaudeAssistant::system_prompt`, frozen bytes on `--resume` and ACP `session/resume`, and the ACP fingerprint over the frozen prefix and token only, with the tests in Section 5. It needs nothing else from this ADR and ships first, because it saves the most. |
-| 3 | `bunyan-scope` in `aboudzein/bunyan`, with its `craftnotes.dev` explainer (EN and AR), glossary terms and index entry. `opensecond-core::tree` becomes its adapter, with no change in behaviour: every existing `tree.rs` test passes against it. The `spaces` table, with the Personal Space and Main as its home Channel. |
-| 4 | `bayt-agent-turn` in `aboudzein/bayt`, with its explainer, glossary terms and index entry, and property tests for the precedence rules, the cursor's at-least-once behaviour, single flight and the hop limit. |
-| 5 | Server wiring: SQLite migrations (`rooms.space`, `rooms.visibility`, `scope_agents`, `agent_cursors`, `scope_stars`), the `scope` type and relations in `opensecond_schema()`, `services::agent_turns` over `bayt-agent-turn`, lanes in place of one session per room, audience containment in context assembly, `bunyan-mnemonic` partitions, and `listen` mode through the Perceive plugin. |
+| 3 | `opensecond-scope` in `opensecond/cognition`, with its `craftnotes.dev` explainer (EN and AR), glossary terms and index entry. `opensecond-core::tree` becomes its adapter, with no change in behaviour: every existing `tree.rs` test passes against it. The `spaces` table, with the Personal Space and Main as its home Channel. |
+| 4 | `opensecond-agent-turn` in `opensecond/runtime`, with its explainer, glossary terms and index entry, and property tests for the precedence rules, the cursor's at-least-once behaviour, single flight and the hop limit. |
+| 5 | Server wiring: SQLite migrations (`rooms.space`, `rooms.visibility`, `scope_agents`, `agent_cursors`, `scope_stars`), the `scope` type and relations in `opensecond_schema()`, `services::agent_turns` over `opensecond-agent-turn`, lanes in place of one session per room, audience containment in context assembly, `opensecond-mnemonic` partitions, and `listen` mode through the Perceive plugin. |
 | 6 | Desktop and mobile: the Channels sidebar (Starred, External connections with `+ Add external people`, Channels with `+`, filter and `⋮`, `#` and `🔒`, bold unread), the Agents section, the Channel roster sheet, and the `@mention` typeahead. |
 
 ## Consequences
@@ -466,7 +466,7 @@ optional, and an older app shows Channels as rooms.
   lists instead of adding words.
 - Several Agents can work in one Channel, each on its own lane, without loops. A Task always has
   its own lane, so ADR 0044's claim rule and the worker gate do not change.
-- Private Channels and thread guests are real access rules, enforced by `bayt-rebac` and by
+- Private Channels and thread guests are real access rules, enforced by `opensecond-rebac` and by
   audience containment in every context path. The cost is that each context assembly does one
   more ReBAC check per candidate Scope. This is bounded by `MAX_LINKED_CARDS` and the ancestor
   depth.
@@ -483,5 +483,5 @@ optional, and an older app shows Channels as rooms.
 - `rooms`, `RoomId` and the routes keep their names, so nothing in the API breaks. The price is
   that the storage name (room) and the domain name (Scope) differ. This ADR is where that is
   written down.
-- `bunyan-mnemonic` becomes a dependency in Phase 5. Until then, memory works as ADR 0016 and
+- `opensecond-mnemonic` becomes a dependency in Phase 5. Until then, memory works as ADR 0016 and
   ADR 0034 describe, with the profile delivered by the boot envelope from Phase 2 on.

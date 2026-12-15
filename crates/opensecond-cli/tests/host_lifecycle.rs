@@ -275,7 +275,7 @@ fn native_messaging_manifest_install_doctor_and_uninstall() {
 fn doctor_host_reports_vault_posture_for_plaintext_secrets_vs_isolated_boundary() {
     use std::collections::BTreeSet;
 
-    use bayt_vault::{HostPosture, IsolationBoundary};
+    use opensecond_vault::{HostPosture, IsolationBoundary};
 
     let cli = Cli::new();
     let planes = Planes::new();

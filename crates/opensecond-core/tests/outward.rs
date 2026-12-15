@@ -1116,7 +1116,7 @@ fn safe_git_config_allowlist_passes_and_dangerous_flags_and_curl_writes_stay_hel
 fn local_dotnet_and_cargo_compute_classify_clear_while_real_outward_requires_elevation() {
     let remotes = NoRemotes(HOME.to_owned());
     let monitor = outward::default_command_monitor().unwrap();
-    let worker = bayt_capability::PrincipalId::new("worker-1").unwrap();
+    let worker = opensecond_capability::PrincipalId::new("worker-1").unwrap();
     let now = 1_800_000_000_u64;
 
     for local in [
@@ -1134,7 +1134,7 @@ fn local_dotnet_and_cargo_compute_classify_clear_while_real_outward_requires_ele
         );
         assert_eq!(
             outward::classify_command(local, Some("/srv/app"), &remotes),
-            bayt_capability::EffectClass::LocalCompute,
+            opensecond_capability::EffectClass::LocalCompute,
             "{local}"
         );
         let decision = outward::evaluate_command(
@@ -1149,10 +1149,12 @@ fn local_dotnet_and_cargo_compute_classify_clear_while_real_outward_requires_ele
         assert!(
             matches!(
                 decision,
-                bayt_capability::Decision::Allow(bayt_capability::Authorization::Autonomous {
-                    effective_class: bayt_capability::EffectClass::LocalCompute,
-                    ..
-                })
+                opensecond_capability::Decision::Allow(
+                    opensecond_capability::Authorization::Autonomous {
+                        effective_class: opensecond_capability::EffectClass::LocalCompute,
+                        ..
+                    }
+                )
             ),
             "expected autonomous LocalCompute for `{local}`, got {decision:?}"
         );
@@ -1161,22 +1163,28 @@ fn local_dotnet_and_cargo_compute_classify_clear_while_real_outward_requires_ele
     for (cmd, expected_class) in [
         (
             "git push origin main",
-            bayt_capability::EffectClass::CodePush,
+            opensecond_capability::EffectClass::CodePush,
         ),
         (
             "gh pr merge 12 --merge",
-            bayt_capability::EffectClass::CodeMerge,
+            opensecond_capability::EffectClass::CodeMerge,
         ),
         (
             "dotnet run ops/deploy.cs",
-            bayt_capability::EffectClass::Deploy,
+            opensecond_capability::EffectClass::Deploy,
         ),
         (
             "dotnet run tools/deploy/deploy.cs -- prod-cc --execute",
-            bayt_capability::EffectClass::Deploy,
+            opensecond_capability::EffectClass::Deploy,
         ),
-        ("./deploy.sh prod", bayt_capability::EffectClass::Deploy),
-        ("cargo publish", bayt_capability::EffectClass::PublicPublish),
+        (
+            "./deploy.sh prod",
+            opensecond_capability::EffectClass::Deploy,
+        ),
+        (
+            "cargo publish",
+            opensecond_capability::EffectClass::PublicPublish,
+        ),
     ] {
         assert_eq!(
             outward::classify_command(cmd, Some("/srv/app"), &remotes),
@@ -1195,9 +1203,9 @@ fn local_dotnet_and_cargo_compute_classify_clear_while_real_outward_requires_ele
         assert!(
             matches!(
                 decision,
-                bayt_capability::Decision::Elevate(ref elev)
+                opensecond_capability::Decision::Elevate(ref elev)
                     if elev.effective_class == expected_class
-                        && elev.required_authority == bayt_capability::Authority::Owner
+                        && elev.required_authority == opensecond_capability::Authority::Owner
             ),
             "expected Owner elevation for `{cmd}`, got {decision:?}"
         );

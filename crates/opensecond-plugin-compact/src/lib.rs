@@ -1,12 +1,12 @@
 //! Built-in Compact microkernel plugin: per-turn observation masking and a predicted
-//! net-saving trigger wrapping [`bunyan_compact`], scored in shadow mode by default.
+//! net-saving trigger wrapping [`opensecond_compact`], scored in shadow mode by default.
 //!
-//! - **Shadow** (the default): every turn start builds [`bunyan_compact::ContextItem`] entries
+//! - **Shadow** (the default): every turn start builds [`opensecond_compact::ContextItem`] entries
 //!   from the room transcript and recorded tool outputs, runs Stage A observation masking and
-//!   [`bunyan_compact::evaluate_trigger`], and keeps a receipt without altering the session.
+//!   [`opensecond_compact::evaluate_trigger`], and keeps a receipt without altering the session.
 //! - **Active** (gated behind the 1-week shadow gate unless forced): when a cold reset is
 //!   predicted to yield positive net savings, compiles a zero-drift structured checkpoint via
-//!   [`bunyan_compact::compile_checkpoint_with_summarizer`] and requests a fresh session for
+//!   [`opensecond_compact::compile_checkpoint_with_summarizer`] and requests a fresh session for
 //!   the turn.
 //! - **Off**: scores nothing and requests no resets.
 //!
@@ -60,7 +60,7 @@ pub const COMPACT_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Compact"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Scores context bloat per turn with bunyan-compact's Stage A observation masking and \
+        "Scores context bloat per turn with opensecond-compact's Stage A observation masking and \
          predicted net-saving trigger in shadow mode by default; when active, starts fresh \
          sessions from anti-drift checkpoints.",
     ),

@@ -491,7 +491,7 @@ pub fn state_of(
     (state, Some(age))
 }
 
-/// A machine's state at `now`, combining OpenSecond's raw sample rules with [`bayt_fleet`]
+/// A machine's state at `now`, combining OpenSecond's raw sample rules with [`opensecond_fleet`]
 /// Phi accrual liveness, hysteresis admission, and administrative cordon/drain modes.
 #[must_use]
 pub fn state_with_fleet(

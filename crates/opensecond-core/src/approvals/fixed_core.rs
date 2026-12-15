@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use bayt_capability::{Authority, PolicyTable, PrincipalId, raise_effect_parts};
+use opensecond_capability::{Authority, PolicyTable, PrincipalId, raise_effect_parts};
 
 use super::approver::Approver;
 use super::kind::ActionKind;
@@ -75,7 +75,7 @@ fn authority_of(approver: &Approver) -> Option<Authority> {
     }
 }
 
-/// Builds a validated [`bayt_capability::PolicyTable`] for `agent` from `policies`, locking
+/// Builds a validated [`opensecond_capability::PolicyTable`] for `agent` from `policies`, locking
 /// the default agent (`main`) to [`Authority::Owner`] and preserving all fixed-core floors.
 ///
 /// # Errors
@@ -94,7 +94,7 @@ pub fn policy_table(agent: &AgentId, policies: &[Policy]) -> Result<PolicyTable,
         table
             .set_rule(policy.kind.to_effect_class(), authority)
             .map_err(|err| match err {
-                bayt_capability::PolicyError::DuplicateEffect(_) => {
+                opensecond_capability::PolicyError::DuplicateEffect(_) => {
                     PolicyError::Duplicate(policy.kind)
                 }
                 _ => PolicyError::FixedCore(policy.kind),

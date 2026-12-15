@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
-use bunyan_compact::TriggerAction;
+use opensecond_compact::TriggerAction;
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_plugin_sdk::{
     PluginContext, PluginError, PluginHealth, SessionCompactAction, TurnCompletedEvent,

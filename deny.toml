@@ -50,10 +50,10 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
-    # MIT/Apache-2.0 zero-I/O bunyan-focus and bunyan-perceive libraries pinned by immutable rev per ADR 0042.
-    "https://github.com/aboudzein/bunyan",
-    # MIT/Apache-2.0 inbound connector libraries (jisr-core, jisr-runtime, jisr-github) pinned by immutable rev per ADR 0043.
-    "https://github.com/aboudzein/jisr",
-    # MIT/Apache-2.0 zero-I/O bayt-identity library (keys, ids and signed statements) pinned by immutable rev.
-    "https://github.com/aboudzein/bayt",
+    # MIT/Apache-2.0 zero-I/O opensecond-focus and opensecond-perceive libraries pinned by immutable rev per ADR 0042.
+    "https://github.com/opensecond/cognition",
+    # MIT/Apache-2.0 inbound connector libraries (opensecond-connector-core, opensecond-connector-runtime, opensecond-connector-github) pinned by immutable rev per ADR 0043.
+    "https://github.com/opensecond/connectors",
+    # MIT/Apache-2.0 zero-I/O opensecond-runtime-identity library (keys, ids and signed statements) pinned by immutable rev.
+    "https://github.com/opensecond/runtime",
 ]

@@ -8,12 +8,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use bunyan_wake::WakeStoreSnapshot;
 use opensecond_core::Clock;
 use opensecond_plugin_sdk::{
     PluginContext, PluginError, PluginHealth, TurnCompletedEvent, TurnOutcome, WakeGateAction,
     WakeGateInput, WakePostedEvent,
 };
+use opensecond_wake::WakeStoreSnapshot;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::gate::{
@@ -161,7 +161,7 @@ impl WakeGateService {
         Ok(())
     }
 
-    pub(crate) fn sources(&self) -> Vec<bunyan_wake::SourceStats> {
+    pub(crate) fn sources(&self) -> Vec<opensecond_wake::SourceStats> {
         self.gate().sources()
     }
 

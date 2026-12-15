@@ -1,14 +1,16 @@
-//! Commit-after-persist `EventSink` and `Clock` adapters bridging `jisr-core` / `jisr-runtime`
-//! / `jisr-github` into OpenSecond's `KernelEventBus` and `before_turn_context` ring buffer.
+//! Commit-after-persist `EventSink` and `Clock` adapters bridging `opensecond-connector-core` / `opensecond-connector-runtime`
+//! / `opensecond-connector-github` into OpenSecond's `KernelEventBus` and `before_turn_context` ring buffer.
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use jisr_core::{BoxFuture, EventSink, SignalEvent, SignalKind, SinkError, Timestamp};
-use jisr_github::GitHubClock;
-use jisr_runtime::Clock as JisrClock;
+use opensecond_connector_core::{
+    BoxFuture, EventSink, SignalEvent, SignalKind, SinkError, Timestamp,
+};
+use opensecond_connector_github::GitHubClock;
+use opensecond_connector_runtime::Clock as JisrClock;
 use opensecond_core::Clock as CoreClock;
 use opensecond_plugin_sdk::KernelEventPublisher;
 use serde_json::json;
@@ -18,7 +20,7 @@ use crate::sqlite_store::JisrSqliteStore;
 
 const RECENT_RING_CAPACITY: usize = 128;
 
-/// Adapts OpenSecond's [`CoreClock`] to both `jisr-runtime` and `jisr-github` clock traits.
+/// Adapts OpenSecond's [`CoreClock`] to both `opensecond-connector-runtime` and `opensecond-connector-github` clock traits.
 #[derive(Clone)]
 pub(crate) struct KernelJisrClock {
     inner: Arc<dyn CoreClock>,

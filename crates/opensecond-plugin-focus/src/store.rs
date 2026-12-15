@@ -1,7 +1,7 @@
 //! Scoped SQLite persistence over `PluginStoreHandle` (`plugin_focus_*` tables).
 
-use bunyan_focus::{FocusEngine, FocusSnapshot, ScopeId};
 use opensecond_core::RoomId;
+use opensecond_focus::{FocusEngine, FocusSnapshot, ScopeId};
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SignalEvent, SqlParam, SqlRow};
 use serde_json::Value;
 
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::dto::FocusSignalView;
 use crate::hygiene::CandidateMeta;
 
-/// Builds the canonical `bunyan_focus::ScopeId` for an OpenSecond room.
+/// Builds the canonical `opensecond_focus::ScopeId` for an OpenSecond room.
 #[must_use]
 pub(crate) fn room_scope(room: RoomId) -> ScopeId {
     ScopeId::new(format!("room:{}", room.get()))

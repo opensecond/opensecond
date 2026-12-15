@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use bayt_vault::{MaskedHint, SecretBytes, redact_response};
+use opensecond_vault::{MaskedHint, SecretBytes, redact_response};
 
 use super::InstanceId;
 
@@ -235,7 +235,7 @@ pub fn hint(secret: &str) -> String {
     }
 }
 
-/// Derives a [`MaskedHint`] for a secret string using [`bayt_vault`], without keeping plaintext in
+/// Derives a [`MaskedHint`] for a secret string using [`opensecond_vault`], without keeping plaintext in
 /// the hint type.
 #[must_use]
 pub fn masked_hint(secret: &str) -> MaskedHint {
@@ -249,7 +249,7 @@ pub fn masked_hint_bytes(secret: &SecretBytes) -> MaskedHint {
 }
 
 /// Scrubs raw, `Base64`, `Base64URL`, and percent-encoded occurrences of `secrets` from an
-/// arbitrary response byte buffer via [`bayt_vault::redact_response`].
+/// arbitrary response byte buffer via [`opensecond_vault::redact_response`].
 #[must_use]
 pub fn redact_secrets(body: &[u8], secrets: &[&SecretBytes]) -> Vec<u8> {
     redact_response(body, secrets)
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(masked_hint("short").as_str(), "<secret:5 bytes>");
 
         let b64 = data_encoding::BASE64.encode(secret_text.as_bytes());
-        let pct = bayt_vault::percent_encode_rfc3986(secret_text.as_bytes(), true);
+        let pct = opensecond_vault::percent_encode_rfc3986(secret_text.as_bytes(), true);
         let log_line = format!("raw={secret_text} b64={b64} pct={pct} ok=1");
         assert_eq!(
             redact_text(&log_line, &[&secret]),

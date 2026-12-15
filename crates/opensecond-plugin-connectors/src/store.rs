@@ -1,7 +1,7 @@
 //! Scoped SQLite persistence over `PluginStoreHandle` (`plugin_jisr_connections` table and
 //! `plugin:jisr:config` setting). Never stores API tokens or webhook signing secrets.
 
-use jisr_core::TenantKey;
+use opensecond_connector_core::TenantKey;
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SqlParam, SqlRow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

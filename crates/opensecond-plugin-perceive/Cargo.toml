@@ -1,6 +1,6 @@
 [package]
 name = "opensecond-plugin-perceive"
-description = "Built-in Perceive microkernel plugin (ADR 0042 Phase 2d) wrapping zero-I/O bunyan-perceive with decoupled v2 manifest/calibration loading, SHA-256 verification, and LocalLlamaCpp / HostedHttp backend seams."
+description = "Built-in Perceive microkernel plugin (ADR 0042 Phase 2d) wrapping zero-I/O opensecond-perceive with decoupled v2 manifest/calibration loading, SHA-256 verification, and LocalLlamaCpp / HostedHttp backend seams."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query"] }
-bunyan-perceive = { workspace = true }
+opensecond-perceive = { workspace = true }
 opensecond-api = { workspace = true, features = ["openapi"] }
 opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }

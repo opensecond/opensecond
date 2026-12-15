@@ -1,5 +1,5 @@
 //! Inaugural OpenSecond microkernel plugin (`ADR 0042` Phase 1) wrapping zero-I/O
-//! [`bunyan_focus`] with scoped SQLite persistence, all 4 lifecycle hooks, 6 dynamic MCP tools,
+//! [`opensecond_focus`] with scoped SQLite persistence, all 4 lifecycle hooks, 6 dynamic MCP tools,
 //! typed `OpenApiRouter` routes under `/api/plugins/focus/*`, and live `KernelEventBus` SSE
 //! emission.
 
@@ -127,7 +127,7 @@ pub const FOCUS_MANIFEST: PluginManifest = PluginManifest {
 const MIGRATION_0001: &str = include_str!("../migrations/0001_focus_tables.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_focus_candidate_meta.sql");
 
-/// Built-in OpenSecond microkernel plugin wrapping [`bunyan_focus`].
+/// Built-in OpenSecond microkernel plugin wrapping [`opensecond_focus`].
 #[derive(Clone, Debug, Default)]
 pub struct FocusPlugin {
     service: FocusService,

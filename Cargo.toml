@@ -25,10 +25,10 @@ opensecond-identity = { path = "crates/opensecond-identity" }
 opensecond-plugin-beliefs = { path = "crates/opensecond-plugin-beliefs" }
 opensecond-plugin-briefings = { path = "crates/opensecond-plugin-briefings" }
 opensecond-plugin-compact = { path = "crates/opensecond-plugin-compact" }
+opensecond-plugin-connectors = { path = "crates/opensecond-plugin-connectors" }
 opensecond-plugin-dark = { path = "crates/opensecond-plugin-dark" }
 opensecond-plugin-focus = { path = "crates/opensecond-plugin-focus" }
 opensecond-plugin-health = { path = "crates/opensecond-plugin-health" }
-opensecond-plugin-jisr = { path = "crates/opensecond-plugin-jisr" }
 opensecond-plugin-memory = { path = "crates/opensecond-plugin-memory" }
 opensecond-plugin-perceive = { path = "crates/opensecond-plugin-perceive" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
@@ -36,24 +36,24 @@ opensecond-plugin-wake = { path = "crates/opensecond-plugin-wake" }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
 opensecond-server = { path = "crates/opensecond-server" }
 
-bunyan-ground = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-revision = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-focus = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-perceive = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-wake = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-compact = { git = "https://github.com/aboudzein/bunyan", rev = "ae536448c91bfb10a0c414143611bb63700a85a5", default-features = false }
-bunyan-scope = { git = "https://github.com/aboudzein/bunyan", rev = "4eafc96383609916332dfd52985ee785cb7ebce9", default-features = false }
-jisr-core = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
-jisr-github = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
-jisr-runtime = { git = "https://github.com/aboudzein/jisr", rev = "e9be524e04114940a2948a76854516854c365209", default-features = false }
-bayt-identity = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-install = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-agent-turn = { git = "https://github.com/aboudzein/bayt", rev = "663c8f5b96eb3429596199cc6f1e297e3d8c2273", default-features = false }
-bayt-capability = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-durable = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-fleet = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-rebac = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
-bayt-vault = { git = "https://github.com/aboudzein/bayt", rev = "dbc5310ee0af8e04077881f78da82cd1d94b0be3", default-features = false }
+opensecond-ground = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-revision = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-focus = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-wake = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-compact = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-scope = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
+opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
+opensecond-connector-runtime = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
+opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-fleet = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-rebac = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-vault = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
 anyhow = "1.0.100"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

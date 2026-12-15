@@ -7,11 +7,11 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bunyan_perceive::{
+use futures_util::future::BoxFuture;
+use opensecond_perceive::{
     DeterministicStubModel, GeneratedToken, LiftRequest, ModelMeta, PerceptionModel as _,
     RawModelOutput, TopTokenLogprob,
 };
-use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -96,7 +96,7 @@ pub enum BackendError {
     InvalidResponse(String),
 }
 
-/// Async inference seam connecting zero-I/O `bunyan-perceive` to local `llama.cpp` or
+/// Async inference seam connecting zero-I/O `opensecond-perceive` to local `llama.cpp` or
 /// Hosted Perceive endpoints.
 pub trait PerceiveBackend: Send + Sync + fmt::Debug + 'static {
     /// Backend category implemented by this instance.
@@ -146,7 +146,7 @@ impl PerceiveBackend for DisabledBackend {
     }
 }
 
-/// In-memory deterministic backend wrapping [`bunyan_perceive::DeterministicStubModel`] for
+/// In-memory deterministic backend wrapping [`opensecond_perceive::DeterministicStubModel`] for
 /// integration tests and deterministic replays.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StubPerceiveBackend;
@@ -715,7 +715,7 @@ mod tests {
     use axum::extract::State;
     use axum::http::HeaderMap;
     use axum::routing::{get, post};
-    use bunyan_perceive::{
+    use opensecond_perceive::{
         PerceptionEngine, PerceptionEnvelope, ScopeId, SenderIdentity, Timestamp,
         extract_token_margin_signal,
     };

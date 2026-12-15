@@ -1,4 +1,4 @@
-//! Host lifecycle integration built on `bayt-install`: OpenSecond's three-plane
+//! Host lifecycle integration built on `opensecond-install`: OpenSecond's three-plane
 //! `AppSpec` layout across Linux, macOS, and Windows, receipt-driven `doctor`
 //! inspection, and atomic migration planning.
 
@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bayt_install::adapters::{launchd, native_messaging, systemd};
-use bayt_install::error::PlanError;
-use bayt_install::{
+use opensecond_install::adapters::{launchd, native_messaging, systemd};
+use opensecond_install::error::PlanError;
+use opensecond_install::{
     Action, AppId, AppSpec, BinaryPlane, Browser, BrowserTarget, CliShimSpec, DataTransfer,
     Diagnostic, DiagnosticKind, DoctorReport, FileContent, FileMode, HooksPlane, HostPath,
     HostView, InstallReceipt, LegacyUnitSpec, ManagedEntryKind, ManagedExecutable, ManagedTarget,
@@ -404,7 +404,7 @@ pub(crate) fn exe_name(platform: Platform, base: &str) -> String {
 pub(crate) fn resolve_host_path(path: &Path) -> Result<HostPath, CliError> {
     match HostPath::from_std_path(path) {
         Ok(host_path) => Ok(host_path),
-        Err(bayt_install::PathError::NotAbsolute { .. }) => {
+        Err(opensecond_install::PathError::NotAbsolute { .. }) => {
             let cwd = std::env::current_dir().map_err(|err| {
                 CliError::failed(format!("cannot determine current directory: {err}"))
             })?;
@@ -457,7 +457,7 @@ pub(crate) fn resolve_optional_server_content(
         .transpose()
 }
 
-/// Formats one `bayt_install::Action` as a concise human-readable line.
+/// Formats one `opensecond_install::Action` as a concise human-readable line.
 pub(crate) fn describe_action(action: &Action) -> String {
     match action {
         Action::EnsureDir { path, mode } => format!("ensure dir {path} ({mode})"),
@@ -677,7 +677,7 @@ pub(crate) fn diagnose_host(
     };
 
     let spec = spec_from_receipt(&receipt)?;
-    let mut report = bayt_install::doctor(&spec, host).map_err(|err| map_plan_error(&err))?;
+    let mut report = opensecond_install::doctor(&spec, host).map_err(|err| map_plan_error(&err))?;
     inspect_receipt_native_messaging(&receipt, host, &mut report)?;
     Ok(report)
 }
@@ -736,7 +736,7 @@ pub(crate) fn build_migration_spec(
     })
 }
 
-/// Converts a `bayt_install::PlanError` into a `CliError` with an actionable fix hint.
+/// Converts a `opensecond_install::PlanError` into a `CliError` with an actionable fix hint.
 pub(crate) fn map_plan_error(err: &PlanError) -> CliError {
     match err {
         PlanError::Validation(_) => CliError::usage(err.to_string()),
@@ -750,7 +750,7 @@ pub(crate) fn map_plan_error(err: &PlanError) -> CliError {
     }
 }
 
-/// Converts a `bayt_install::UninstallError` into a `CliError`.
+/// Converts a `opensecond_install::UninstallError` into a `CliError`.
 pub(crate) fn map_uninstall_error(err: &UninstallError) -> CliError {
     match err {
         UninstallError::MissingReceipt { .. } => CliError::new(Exit::NotFound, err.to_string())
@@ -761,7 +761,7 @@ pub(crate) fn map_uninstall_error(err: &UninstallError) -> CliError {
     }
 }
 
-/// Converts a `bayt_install::MigrateError` into a `CliError`.
+/// Converts a `opensecond_install::MigrateError` into a `CliError`.
 pub(crate) fn map_migrate_error(err: &MigrateError) -> CliError {
     match err {
         MigrateError::InvalidSpec { .. } | MigrateError::Validation(_) => {
@@ -1083,7 +1083,7 @@ fn inspect_receipt_native_messaging(
                 severity: Severity::Error,
                 kind: DiagnosticKind::MissingFile {
                     path: nm.manifest_path.clone(),
-                    plane: bayt_install::Plane::Hooks,
+                    plane: opensecond_install::Plane::Hooks,
                     entry_kind: ManagedEntryKind::NativeMessagingManifest,
                 },
                 message: format!(
@@ -1258,7 +1258,7 @@ fn join_host(base: &HostPath, rel: &str) -> Result<HostPath, CliError> {
 
 #[cfg(test)]
 mod tests {
-    use bayt_install::{
+    use opensecond_install::{
         FakeHost, MigrationOutcome, ServiceStatus, UninstallMode, apply_plan, doctor,
         execute_migration, plan_uninstall_from_path, reconcile,
     };

@@ -1,6 +1,6 @@
 [package]
-name = "opensecond-plugin-jisr"
-description = "Built-in Jisr inbound connector bridge microkernel plugin (ADR 0043 / ADR 0042 Phase 2e) wrapping jisr-core, jisr-runtime, and jisr-github with sqlx SQLite persistence."
+name = "opensecond-plugin-connectors"
+description = "Built-in inbound connector bridge microkernel plugin (ADR 0043 / ADR 0042 Phase 2e) wrapping opensecond-connector-core, opensecond-connector-runtime, and opensecond-connector-github with sqlx SQLite persistence."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,9 +17,9 @@ opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 garde = { workspace = true, features = ["derive"] }
-jisr-core = { workspace = true }
-jisr-github = { workspace = true }
-jisr-runtime = { workspace = true }
+opensecond-connector-core = { workspace = true }
+opensecond-connector-github = { workspace = true }
+opensecond-connector-runtime = { workspace = true }
 sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 rustls = { workspace = true, features = ["ring", "std"] }
 serde = { workspace = true, features = ["derive"] }
