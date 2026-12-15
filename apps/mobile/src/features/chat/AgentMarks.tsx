@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
+import Svg, { Circle, Path } from "react-native-svg";
 import Animated, {
   Easing,
   cancelAnimation,
@@ -14,6 +15,7 @@ import Animated, {
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { helperHueColor, type HelperGlyph } from "./agentSurfaces";
+import { MAIN_AGENT_ID, agentInitial, liveRowText } from "./liveAgents";
 
 const GRID = [0, 1, 2];
 
@@ -60,8 +62,97 @@ export function LiveMark({ working = true }: { working?: boolean }) {
   );
 }
 
-/** One phase word with a 2.2s linear breath beside the live mark. Never a timer. */
-export function PhaseWord({ label }: { label: string }) {
+/**
+ * A quiet breathing ring around an Agent's emblem while it runs a live turn: a hairline in the text colour that swells
+ * and fades over 2.4s; still (at a steady mid opacity) when motion is reduced.
+ */
+export function ActivityRing({ size, reduced }: { size: number; reduced: boolean }) {
+  const { colors } = useTheme();
+  const breath = useSharedValue(0);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(breath);
+      breath.value = 0.5;
+      return;
+    }
+    breath.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+        withTiming(0, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+      ),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(breath);
+  }, [reduced, breath]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.28 + breath.value * 0.5,
+    transform: [{ scale: 1 + breath.value * 0.1 }],
+  }));
+  const ring = size + 6;
+  return (
+    <Animated.View
+      testID="agent-activity-ring"
+      pointerEvents="none"
+      style={[
+        styles.ring,
+        { width: ring, height: ring, borderRadius: ring / 2, left: -3, top: -3, borderColor: colors.textSecondary },
+        style,
+      ]}
+    />
+  );
+}
+
+/** The person's assistant's mark, drawn in the text colour: the eclipse, a disc and its crescent. */
+function AssistantMark({ size }: { size: number }) {
+  const { colors } = useTheme();
+  return (
+    <Svg width={size} height={size} viewBox="-54 -54 108 108" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Circle cx={-14} cy={0} r={35} fill={colors.text} />
+      <Path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" fill={colors.text} />
+    </Svg>
+  );
+}
+
+/**
+ * An Agent's compact emblem: the assistant's monochrome mark, or another Agent's initial on a neutral disc; with a
+ * breathing ring while it runs a live turn.
+ */
+export function AgentEmblem({ id, name, size = 18, active = false }: { id: string; name: string; size?: number; active?: boolean }) {
+  const { colors } = useTheme();
+  const reduced = useReducedMotion();
+  return (
+    <View testID={`agent-emblem-${id}`} style={{ width: size, height: size }} importantForAccessibility="no-hide-descendants">
+      {active ? <ActivityRing size={size} reduced={reduced} /> : null}
+      {id === MAIN_AGENT_ID ? (
+        <View style={[styles.emblem, { width: size, height: size, borderRadius: size / 2 }]}>
+          <AssistantMark size={Math.round(size * 0.86)} />
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.emblem,
+            {
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: colors.controlFill,
+              borderColor: colors.border,
+              borderWidth: StyleSheet.hairlineWidth,
+            },
+          ]}
+        >
+          <Text tone="secondary" weight="600" style={{ fontSize: Math.max(9, Math.round(size * 0.5)), lineHeight: size }}>
+            {agentInitial(name)}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** One phase word with a 2.2s linear breath beside the live mark, or beside the working Agent's emblem and name. */
+export function PhaseWord({ label, agent }: { label: string; agent?: { id: string; name: string } | null }) {
   const reduced = useReducedMotion();
   const glow = useSharedValue(1);
   useEffect(() => {
@@ -78,6 +169,32 @@ export function PhaseWord({ label }: { label: string }) {
     return () => cancelAnimation(glow);
   }, [reduced, glow]);
   const style = useAnimatedStyle(() => ({ opacity: glow.value }));
+  if (agent) {
+    return (
+      <View
+        testID="phase-word"
+        style={styles.row}
+        accessibilityRole="text"
+        accessibilityLabel={`Working: ${liveRowText(agent.name, label)}`}
+        accessibilityLiveRegion="polite"
+      >
+        <AgentEmblem id={agent.id} name={agent.name} active />
+        <View style={[styles.row, styles.shrink, { gap: 0 }]}>
+          <Text testID="phase-agent" variant="chat" weight="600" numberOfLines={1} style={styles.name}>
+            {agent.name}
+          </Text>
+          <Text variant="chat" tone="tertiary">
+            {" · "}
+          </Text>
+          <Animated.View style={[styles.shrink, style]}>
+            <Text variant="chat" tone="secondary" numberOfLines={1}>
+              {label}
+            </Text>
+          </Animated.View>
+        </View>
+      </View>
+    );
+  }
   return (
     <View
       testID="phase-word"
@@ -134,4 +251,7 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   disc: { width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  emblem: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  ring: { position: "absolute", borderWidth: 1.25 },
+  name: { flexShrink: 0, maxWidth: "60%" },
 });

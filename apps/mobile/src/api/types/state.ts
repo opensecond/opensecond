@@ -46,6 +46,8 @@ export interface RoomRow {
   busy: boolean;
   /** Its status line while OpenSecond works in it. */
   doing?: string | null;
+  /** The Agents taking a turn there now, by id: its own and any working on their own lanes beside it. */
+  working?: string[];
   last?: string | null;
   lastAt?: Instant | null;
   lastMine?: boolean | null;

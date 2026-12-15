@@ -581,6 +581,25 @@
   animation: eh-live-wave 2s ease-in-out infinite;
 }
 
+/* An Agent at work: a thin neutral ring that breathes around its emblem. Reduced motion leaves it still and visible. */
+@keyframes eh-agent-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+
+.eh-agent-ring {
+  border: 1.5px solid var(--eh-text-secondary);
+  opacity: 0.6;
+  animation: eh-agent-breathe 2.4s ease-in-out infinite;
+}
+
 @keyframes eh-rise-in {
   from {
     opacity: 0;

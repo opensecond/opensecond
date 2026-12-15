@@ -14,7 +14,17 @@ import {
 import { Alert, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useBottomTabBarHeight } from "react-native-bottom-tabs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { taskKey, type AgentRow, type ChatFile, type ChatMsg, type ChatQuote, type OpenSecondState, type ThreadMeta } from "@/api";
+import { useReducedMotion } from "react-native-reanimated";
+import {
+  taskKey,
+  type AgentRow,
+  type ChatFile,
+  type ChatMsg,
+  type ChatQuote,
+  type Live,
+  type OpenSecondState,
+  type ThreadMeta,
+} from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible, waitingWords } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -31,6 +41,8 @@ import type { TabScreenProps } from "@/navigation/types";
 import { api, chatStore, liteStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import {
+  useActiveAgentIds,
+  useLiveTurns,
   useChat,
   useConnection,
   useFallback,
@@ -68,6 +80,8 @@ import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
 import { assistantName, isBounded, rosterName } from "./channels";
+import { ActivityRing } from "./AgentMarks";
+import { liveAgentLabel, workingRosterIds } from "./liveAgents";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
@@ -277,9 +291,21 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     () => roster.map((a) => handleOf(rosterName(a, data?.agents, assistant))).concat(roster.map((a) => a.agent)),
     [roster, data?.agents, assistant],
   );
+  // Who is working here now, each Agent apart: the Channel's own turn first, then the others beside it.
+  const liveTurnsHere = useLiveTurns(room, here ? data?.live : null);
+  const laneTurns = useMemo(() => liveTurnsHere.filter((t) => t !== live), [liveTurnsHere, live]);
+  const activeKeys = useActiveAgentIds(room, here ? data?.live : null);
+  const ownAgentId = agent?.id ?? null;
+  const workingHere = useMemo(() => workingRosterIds(activeKeys, ownAgentId), [activeKeys, ownAgentId]);
+  const agentNames = useMemo(
+    () => ({ assistant, ownAgent: ownAgentId, agents: data?.agents, roster }),
+    [assistant, ownAgentId, data?.agents, roster],
+  );
+  const ownLiveAgent = useMemo(() => liveAgentLabel(live, agentNames), [live, agentNames]);
+  const laneAgent = useCallback((lane: Live) => liveAgentLabel(lane, agentNames), [agentNames]);
   const rosterPill = useMemo(
-    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster }),
-    [emberLiteActive, roster.length, openRoster],
+    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster, working: workingHere.size }),
+    [emberLiteActive, roster.length, openRoster, workingHere.size],
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
@@ -534,6 +560,9 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           startedAt={live?.startedAt ?? null}
           turnId={live?.turn ?? null}
           handedOffId={handedOffId}
+          agent={ownLiveAgent}
+          lanes={laneTurns}
+          laneAgent={laneAgent}
           hasEarlier={here && data?.earlier === true && !complete}
           onLoadEarlier={() => chatStore.getState().loadEarlier(room)}
           onReply={handleReply}
@@ -684,6 +713,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
         agents={data?.agents}
         assistant={assistant}
+        working={workingHere}
         onInviteOutside={() => {
           setRosterOpen(false);
           setInvitingOutside(true);
@@ -785,7 +815,7 @@ function useChatHeader(
   onBackToParent?: () => void,
   onOpenThreadTask?: () => void,
   islandRing?: ReactElement | null,
-  roster?: { count: number; onPress: () => void } | null,
+  roster?: { count: number; onPress: () => void; working?: number } | null,
 ) {
   const { colors, radius, spacing } = useTheme();
   const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
@@ -870,7 +900,8 @@ function useChatHeader(
       </Pressable>
     );
     // The Agents in this Channel, as a pill with their count: a tap opens the roster sheet.
-    const agentsLabel = roster ? `Agents in this channel, ${roster.count}` : "";
+    const busyAgents = roster?.working ?? 0;
+    const agentsLabel = roster ? `Agents in this channel, ${roster.count}${busyAgents > 0 ? `, ${busyAgents} working now` : ""}` : "";
     const agentsPill = roster ? (
       <Pressable
         onPress={roster.onPress}
@@ -893,6 +924,7 @@ function useChatHeader(
         <Text variant="caption" weight="600" style={styles.tabular}>
           {roster.count}
         </Text>
+        {busyAgents > 0 ? <WorkingDot /> : null}
       </Pressable>
     ) : null;
     const leftState = chatHeaderLeftState(thread && onBackToParent ? thread : null, unreadOtherRooms);
@@ -1053,6 +1085,19 @@ function useChatHeader(
   ]);
 }
 
+/** A small dot in the text colour with a breathing ring while an Agent in the Channel works (still when motion is reduced). */
+function WorkingDot() {
+  const { colors } = useTheme();
+  const reduced = useReducedMotion();
+  return (
+    <View testID="room-agents-working" style={styles.workingDot}>
+      <View style={[styles.workingCore, { backgroundColor: colors.text }]}>
+        <ActivityRing size={5} reduced={reduced} />
+      </View>
+    </View>
+  );
+}
+
 const ios = Platform.OS === "ios";
 /** UIBarButtonItem badges, and the glass a custom header view gets wrapped in, are iOS 26's. */
 const nativeBarItems = ios && Number.parseInt(String(Platform.Version), 10) >= 26;
@@ -1071,6 +1116,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   tabular: { fontVariant: ["tabular-nums"] },
+  workingDot: { width: 8, height: 8, marginLeft: 2, alignItems: "center", justifyContent: "center" },
+  workingCore: { width: 5, height: 5, borderRadius: 2.5 },
   roomsBtn: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { Live } from "@/api";
+import { OWN_LIVE_KEY, activeAgentIds, createLiveStore, liveAgentKey, liveTurns } from "@/state/live";
+
+const ROOM = 7;
+
+function lane(agentId: string, agentName: string, turn: number, doing = "Thinking"): Live {
+  return { text: "", doing, turn, agentId, agentName, startedAt: "2026-12-16T09:00:00Z" };
+}
+
+/** A Channel whose own assistant works while two other Agents work beside it. */
+function busyChannel() {
+  const store = createLiveStore();
+  store.getState().setFollowing(ROOM, true);
+  store.getState().applySnapshot(ROOM, {
+    seq: 1,
+    live: { text: "", doing: "Thinking", turn: 3, agentId: "main", agentName: "Main" },
+    lanes: [lane("analyst", "Research Analyst", 4), lane("release-ops", "Release Ops", 5)],
+  });
+  return store;
+}
+
+describe("live lanes", () => {
+  it("keeps two Agents streaming at once apart, and apart from the Channel's own turn", () => {
+    const store = busyChannel();
+    const s = store.getState();
+    s.applyStep(ROOM, { turn: 4, seq: 2, doing: "Reading files", agentId: "analyst" });
+    s.applyStep(ROOM, { turn: 5, seq: 3, doing: "Verifying build", agentId: "release-ops" });
+    s.applyDelta(ROOM, { turn: 4, seq: 4, start: true, text: "Three risks", agentId: "analyst" });
+    s.applyThink(ROOM, { turn: 5, seq: 5, start: true, text: "Checking the pipeline", agentId: "release-ops" });
+    s.applyDelta(ROOM, { turn: 3, seq: 6, start: true, text: "Hello", agentId: "main" });
+
+    const now = store.getState();
+    expect(now.lanes[ROOM]?.analyst).toMatchObject({ doing: "Reading files", text: "Three risks", turn: 4 });
+    expect(now.lanes[ROOM]?.analyst?.thinking ?? null).toBeNull();
+    expect(now.lanes[ROOM]?.["release-ops"]).toMatchObject({ doing: "Verifying build", text: "", thinking: "Checking the pipeline" });
+    // The own turn (named `main`) stays the own turn, never a lane, and no lane's words leak into it.
+    expect(now.byRoom[ROOM]).toMatchObject({ text: "Hello", doing: "Thinking", turn: 3, agentId: "main" });
+
+    expect(liveTurns(now, ROOM).map(liveAgentKey)).toEqual(["main", "analyst", "release-ops"]);
+    expect([...activeAgentIds(now, ROOM)]).toEqual(["main", "analyst", "release-ops"]);
+  });
+
+  it("ends only the lane a turn_end names, and leaves the own turn and its ended mark alone", () => {
+    const store = busyChannel();
+    store.getState().endTurn(ROOM, 99, "analyst");
+    expect(Object.keys(store.getState().lanes[ROOM] ?? {})).toEqual(["analyst", "release-ops"]);
+    store.getState().endTurn(ROOM, 4, "analyst");
+    const s = store.getState();
+    expect(Object.keys(s.lanes[ROOM] ?? {})).toEqual(["release-ops"]);
+    expect(s.byRoom[ROOM]?.turn).toBe(3);
+    expect(s.lastEndedTurn[ROOM]).toBeUndefined();
+  });
+
+  it("hands a lane's reply off by its turn, leaving the others running", () => {
+    const store = busyChannel();
+    expect(store.getState().handOff(ROOM, 5, 501, "release-ops")).toBe(true);
+    const s = store.getState();
+    expect(s.lanes[ROOM]?.["release-ops"]).toBeUndefined();
+    expect(s.lanes[ROOM]?.analyst).toBeDefined();
+    expect(s.byRoom[ROOM]).not.toBeNull();
+    expect(s.handedOffId[ROOM]).toBe(501);
+  });
+
+  it("takes a snapshot as the Channel whole: the lanes it names and none other", () => {
+    const store = busyChannel();
+    store.getState().applyDelta(ROOM, { turn: 4, seq: 2, start: true, text: "Three risks so far", agentId: "analyst" });
+    store.getState().applySnapshot(ROOM, { seq: 3, live: null, lanes: [lane("analyst", "Research Analyst", 4, "Comparing notes")] });
+    const s = store.getState();
+    expect(s.byRoom[ROOM]).toBeNull();
+    expect(Object.keys(s.lanes[ROOM] ?? {})).toEqual(["analyst"]);
+    // The same turn keeps the longer text it already streamed.
+    expect(s.lanes[ROOM]?.analyst).toMatchObject({ doing: "Comparing notes", text: "Three risks so far" });
+    expect(liveTurns(s, ROOM).map(liveAgentKey)).toEqual(["analyst"]);
+  });
+
+  it("reads an older server's events, with no Agent, as the own turn exactly as before", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(ROOM, true);
+    store.getState().applySnapshot(ROOM, { seq: 1, live: { text: "", doing: "Thinking", turn: 2 } });
+    store.getState().applyDelta(ROOM, { turn: 2, seq: 2, start: true, text: "Hi" });
+    store.getState().applyStep(ROOM, { turn: 2, seq: 3, doing: "Reading files" });
+    const s = store.getState();
+    expect(s.lanes[ROOM] ?? {}).toEqual({});
+    expect(s.byRoom[ROOM]).toMatchObject({ text: "Hi", doing: "Reading files" });
+    expect([...activeAgentIds(s, ROOM)]).toEqual([OWN_LIVE_KEY]);
+    store.getState().endTurn(ROOM, 2);
+    expect(store.getState().byRoom[ROOM]).toBeNull();
+    expect(store.getState().lastEndedTurn[ROOM]).toBe(2);
+  });
+
+  it("routes an event naming an Agent with no lane to the own turn", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(ROOM, true);
+    store.getState().applyStep(ROOM, { turn: 8, seq: 1, doing: "Reading files", agentId: "scribe" });
+    expect(store.getState().byRoom[ROOM]?.doing).toBe("Reading files");
+    expect(store.getState().lanes[ROOM] ?? {}).toEqual({});
+  });
+
+  it("drops the lanes when the stream goes away, and shows none from a poll", () => {
+    const store = busyChannel();
+    store.getState().setFollowing(ROOM, false);
+    const s = store.getState();
+    expect(s.lanes[ROOM]).toEqual({});
+    expect(liveTurns(s, ROOM, { text: "", doing: "Thinking", turn: 9 }).map(liveAgentKey)).toEqual([OWN_LIVE_KEY]);
+  });
+});

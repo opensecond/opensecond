@@ -17,6 +17,7 @@ use opensecond_api::task_message::{MessageTo, TaskMessageReply};
 use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::message::{Author, HistoryQuery, Message};
+use opensecond_core::session::Session;
 use opensecond_core::task::Who;
 use opensecond_db::{Database, NewTask};
 use opensecond_server::services::agent_turns::SessionLane;
@@ -493,5 +494,213 @@ async fn a_mention_runs_only_that_agent_on_its_lane_and_agents_stop_at_the_hop_l
         usize::try_from(opensecond_agent_turn::MAX_AGENT_HOPS).unwrap(),
         "{said:#?}"
     );
+    app.settle().await;
+}
+
+/// Reads a `/api/live` stream's named events as they come.
+struct NamedEvents {
+    body: axum::body::Body,
+    buffer: String,
+}
+
+impl NamedEvents {
+    async fn open(app: &TestApp, session: &Session, room: RoomId, v: u8) -> Self {
+        let response = app
+            .send(
+                Call::get(&format!("/api/live?room={}&v={v}", room.get()))
+                    .token(session)
+                    .request(),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+        Self {
+            body: response.into_body(),
+            buffer: String::new(),
+        }
+    }
+
+    /// The next named event: its name and its JSON.
+    async fn next(&mut self) -> (String, serde_json::Value) {
+        use http_body_util::BodyExt as _;
+        loop {
+            if let Some(end) = self.buffer.find("\n\n") {
+                let block: String = self.buffer.drain(..end + 2).collect();
+                let mut name = None;
+                let mut data = Vec::new();
+                for line in block.lines() {
+                    if let Some(n) = line.strip_prefix("event: ") {
+                        name = Some(n.to_owned());
+                    } else if let Some(d) = line.strip_prefix("data: ") {
+                        data.push(d);
+                    }
+                }
+                if let Some(name) = name
+                    && !data.is_empty()
+                {
+                    return (name, serde_json::from_str(&data.join("\n")).unwrap());
+                }
+                continue;
+            }
+            let frame = tokio::time::timeout(Duration::from_secs(10), self.body.frame())
+                .await
+                .unwrap_or_else(|_| panic!("an event within 10 s"))
+                .unwrap_or_else(|| panic!("the stream is open"))
+                .unwrap();
+            if let Ok(chunk) = frame.into_data() {
+                self.buffer.push_str(std::str::from_utf8(&chunk).unwrap());
+            }
+        }
+    }
+
+    /// Events up to and including the first that `last` matches.
+    async fn until(
+        &mut self,
+        last: impl Fn(&str, &serde_json::Value) -> bool,
+    ) -> Vec<(String, serde_json::Value)> {
+        let mut seen = Vec::new();
+        loop {
+            let (name, data) = self.next().await;
+            let done = last(&name, &data);
+            seen.push((name, data));
+            if done {
+                return seen;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_agents_turn_streams_on_its_own_named_lane_to_v4_streams_only() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    scribe(&app, "analyst", "Research Analyst").await;
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "product-launch",
+            "visibility": "public",
+            "agents": [
+                { "agent": "main" },
+                { "agent": "analyst", "mode": "mention" },
+            ],
+        })))
+        .await
+        .read_as();
+    let room = RoomId::new(made.room.get());
+    let mut v4 = NamedEvents::open(&app, &session, room, 4).await;
+    let mut v3 = NamedEvents::open(&app, &session, room, 3).await;
+    assert_eq!(v4.next().await.0, "snapshot");
+    assert_eq!(v3.next().await.0, "snapshot");
+
+    app.assistant
+        .answers(&["Reading files", "Comparing notes"], Some("Three risks."));
+    app.assistant.hold();
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room.get(), "text": "@analyst size the risks" })),
+    )
+    .await;
+
+    // Held at its first step: the v4 stream shows it on the Analyst's lane, by name.
+    let running = v4
+        .until(|name, data| name == "step" && data["doing"] == "Reading files")
+        .await;
+    let (_, step) = running.last().unwrap();
+    assert_eq!(step["agentId"], "analyst");
+    assert_eq!(step["agentName"], "Research Analyst");
+    let lane_turn = step["turn"].as_u64().unwrap();
+    assert!(
+        running.iter().any(|(name, data)| name == "snapshot"
+            && data["lanes"][0]["agentId"] == "analyst"
+            && data["live"].is_null()),
+        "{running:#?}"
+    );
+    // A v4 stream opened now starts with the running lane; a v3 one starts without it.
+    let (name, snap) = NamedEvents::open(&app, &session, room, 4)
+        .await
+        .next()
+        .await;
+    assert_eq!(name, "snapshot");
+    assert_eq!(snap["lanes"][0]["agentName"], "Research Analyst");
+    assert_eq!(snap["lanes"][0]["doing"], "Reading files");
+    let (_, old) = NamedEvents::open(&app, &session, room, 3)
+        .await
+        .next()
+        .await;
+    assert!(old.get("lanes").is_none(), "{old}");
+    // The rooms list says which Agents are working where, for the sidebar's pulse.
+    let state: State = app
+        .call(
+            Call::get("/api/state")
+                .query(&format!("room={}", room.get()))
+                .token(&session),
+        )
+        .await
+        .read_as();
+    let row = state
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == room.get())
+        .unwrap();
+    assert!(row.busy);
+    assert_eq!(row.working, vec!["analyst".to_owned()]);
+
+    app.assistant.release();
+    let ended = v4.until(|name, _| name == "turn_end").await;
+    let (_, end) = ended.last().unwrap();
+    assert_eq!(end["turn"].as_u64(), Some(lane_turn));
+    assert_eq!(end["agentId"], "analyst");
+    assert_eq!(end["reason"], "replied");
+    let (_, reply) = ended
+        .iter()
+        .find(|(name, data)| name == "chat_message" && data["message"]["text"] == "Three risks.")
+        .unwrap();
+    assert_eq!(reply["agentId"], "analyst");
+    assert_eq!(reply["turn"].as_u64(), Some(lane_turn));
+    assert_eq!(end["messageId"], reply["message"]["id"]);
+
+    // The v3 stream got the reply but never the lane's steps or its end.
+    let old = v3
+        .until(|name, data| name == "chat_message" && data["message"]["text"] == "Three risks.")
+        .await;
+    assert!(
+        old.iter()
+            .all(|(name, _)| name == "chat_message" || name == "queue" || name == "rooms"),
+        "{old:#?}"
+    );
+    app.settle().await;
+}
+
+#[tokio::test]
+async fn the_rooms_own_turn_names_its_agent_on_the_stream() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let mut v4 = NamedEvents::open(&app, &session, RoomId::MAIN, 4).await;
+    assert_eq!(v4.next().await.0, "snapshot");
+    app.assistant.answers(&["Thinking it over"], Some("Hello."));
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": RoomId::MAIN.get(), "text": "Hi" })),
+    )
+    .await;
+    let seen = v4.until(|name, _| name == "turn_end").await;
+    // From the turn's start on (a step said before it, reading the message, may come first).
+    let begun = seen
+        .iter()
+        .position(|(name, data)| name == "snapshot" && data["live"]["turn"].as_u64().is_some())
+        .unwrap();
+    for (name, data) in &seen[begun..] {
+        if matches!(name.as_str(), "snapshot" | "step" | "turn_end") {
+            assert_eq!(
+                data["agentId"]
+                    .as_str()
+                    .or(data["live"]["agentId"].as_str()),
+                Some("main"),
+                "{name}: {data}"
+            );
+        }
+    }
+    assert!(seen.iter().any(|(name, _)| name == "step"), "{seen:#?}");
     app.settle().await;
 }

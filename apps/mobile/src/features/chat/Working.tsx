@@ -39,6 +39,8 @@ export interface WorkingProps {
   startedAt?: string | null;
   turnId?: number | null;
   hasStreamText?: boolean;
+  /** The Agent whose turn this is: its emblem and name lead the phase word. */
+  agent?: { id: string; name: string } | null;
 }
 
 /**
@@ -54,6 +56,7 @@ export function Working({
   thinkingHeading = null,
   turnId = null,
   hasStreamText = false,
+  agent = null,
 }: WorkingProps) {
   const { spacing, colors, radius } = useTheme();
   const reduced = useReducedMotion();
@@ -84,7 +87,7 @@ export function Working({
     <Animated.View layout={reduced ? undefined : LinearTransition.duration(160)} style={{ paddingVertical: spacing.xs, gap: 6 }}>
       <View style={[styles.row, { gap: spacing.sm }]}>
         <View style={[styles.shrink, styles.fill]}>
-          <PhaseWord label={label} />
+          <PhaseWord label={label} agent={agent} />
         </View>
         {canExpand && badgeText !== null && (
           <Pressable

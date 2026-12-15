@@ -11,7 +11,7 @@
     },
     {
       "id": 2, "name": "Room 2", "project": 2, "goal": 1, "active": true, "status": "active", "pausedUntil": null,
-      "unread": 2, "needs": 0, "ask": null, "askId": null, "busy": true, "doing": "Reading the example files",
+      "unread": 2, "needs": 0, "ask": null, "askId": null, "busy": true, "doing": "Reading the example files", "working": ["main"],
       "last": "Can you look at the example?", "lastAt": "2026-11-24T21:50:00.000Z", "lastMine": true
     },
     {
@@ -45,7 +45,7 @@
   "queued": [
     { "id": 44, "text": "Also check the release notes", "fullText": "Also check the release notes", "at": "2026-11-24T21:51:00.000Z" }
   ],
-  "live": { "text": "", "doing": "Reading the example files", "thinking": "Checking the example files", "startedAt": "2026-11-24T21:50:00.000Z", "turn": 1 },
+  "live": { "text": "", "doing": "Reading the example files", "thinking": "Checking the example files", "startedAt": "2026-11-24T21:50:00.000Z", "turn": 1, "agentId": "main", "agentName": "Main" },
   "push": true,
   "unread": true,
   "pending": 3,

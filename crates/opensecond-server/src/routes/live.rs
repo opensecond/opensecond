@@ -12,8 +12,8 @@ use futures_util::Stream;
 use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::live::{
-    DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, Live, LiveDelta, LiveEvent, LiveSnapshot,
-    LiveThink, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery,
+    DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent,
+    LiveSnapshot, LiveThink, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery,
     RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT,
 };
 use opensecond_api::room_context::{ROOM_CONTEXT_EVENT, RoomContextEvent};
@@ -29,7 +29,7 @@ use crate::app::AppState;
 use crate::convert::room_to_api;
 use crate::error::ApiError;
 use crate::extract::{RoomParam, Viewer};
-use crate::services::live::LiveHub;
+use crate::services::live::{LiveHub, Streamed};
 
 /// Asks proxies (nginx) not to buffer the stream.
 const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
@@ -106,18 +106,14 @@ pub(super) async fn live(
     let room = app.state().resolve(asked).await?;
     let live_stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> =
         match v {
-            Some(LIVE_STREAM_V2) => Box::pin(events_sequenced(
-                app.live().clone(),
-                room,
-                app.stopping().clone(),
-                false,
-            )),
-            Some(LIVE_STREAM_V3) => Box::pin(events_sequenced(
-                app.live().clone(),
-                room,
-                app.stopping().clone(),
-                true,
-            )),
+            Some(version @ (LIVE_STREAM_V2 | LIVE_STREAM_V3 | LIVE_STREAM_V4)) => {
+                Box::pin(events_sequenced(
+                    app.live().clone(),
+                    room,
+                    app.stopping().clone(),
+                    StreamVersion(version),
+                ))
+            }
             _ => Box::pin(events(app.live().subscribe(room), app.stopping().clone())),
         };
     let live_and_approvals = futures_util::stream::select(
@@ -168,25 +164,49 @@ pub(super) async fn live(
     Ok(([NO_BUFFERING], Sse::new(events).keep_alive(keep_alive)))
 }
 
+/// What a sequenced stream's version carries.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StreamVersion(pub(super) u8);
+
+impl StreamVersion {
+    /// `plan` and `subagent` events (`?v=3` and later).
+    const fn v3(self) -> bool {
+        self.0 >= LIVE_STREAM_V3
+    }
+
+    /// Other Agents' live turns beside the room's own (`?v=4` and later).
+    const fn lanes(self) -> bool {
+        self.0 >= LIVE_STREAM_V4
+    }
+
+    /// `snapshot` as this version sends it: without lanes before `?v=4`.
+    fn snapshot(self, mut snap: LiveSnapshot) -> RoomStreamEvent {
+        if !self.lanes() {
+            snap.lanes.clear();
+        }
+        RoomStreamEvent::Snapshot(Box::new(snap))
+    }
+}
+
 enum Coalesced {
     Delta(LiveDelta),
     Think(LiveThink),
 }
 
-/// Sequenced v2/v3 room events with ~30 ms coalescing for consecutive `delta`/`think` chunks and
+/// Sequenced v2/v3/v4 room events with ~30 ms coalescing for consecutive `delta`/`think` chunks and
 /// automatic snapshot recovery on broadcast lag.
 pub(super) fn events_sequenced(
     hub: LiveHub,
     room: RoomId,
     stopping: CancellationToken,
-    include_v3: bool,
+    version: StreamVersion,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = mpsc::channel::<Event>(128);
     // Subscribe before the response goes out, never inside the spawned relay: an event published
     // between the reply and the relay's first poll would otherwise be lost to this stream.
     let subscribed = hub.subscribe_v2(room);
     tokio::spawn(relay_sequenced(
-        hub, room, stopping, tx, include_v3, subscribed,
+        hub, room, stopping, tx, version, subscribed,
     ));
     futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|event| (Ok(event), rx))
@@ -198,11 +218,11 @@ async fn relay_sequenced(
     room: RoomId,
     stopping: CancellationToken,
     tx: mpsc::Sender<Event>,
-    include_v3: bool,
-    (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<RoomStreamEvent>),
+    version: StreamVersion,
+    (initial, mut bcast): (LiveSnapshot, broadcast::Receiver<Streamed>),
 ) {
     if tx
-        .send(stream_event(&RoomStreamEvent::Snapshot(Box::new(initial))))
+        .send(stream_event(&version.snapshot(initial)))
         .await
         .is_err()
     {
@@ -240,7 +260,7 @@ async fn relay_sequenced(
                     &mut buffered,
                     &mut deadline,
                     &mut bcast,
-                    include_v3,
+                    version,
                 )
                 .await
                 {
@@ -256,15 +276,25 @@ async fn relay_sequenced(
     reason = "sequential relay loop state for coalescing and lag snapshot recovery"
 )]
 async fn handle_sequenced_recv(
-    recv: Result<RoomStreamEvent, broadcast::error::RecvError>,
+    recv: Result<Streamed, broadcast::error::RecvError>,
     hub: &LiveHub,
     room: RoomId,
     tx: &mpsc::Sender<Event>,
     buffered: &mut Option<Coalesced>,
     deadline: &mut Option<tokio::time::Instant>,
-    bcast: &mut broadcast::Receiver<RoomStreamEvent>,
-    include_v3: bool,
+    bcast: &mut broadcast::Receiver<Streamed>,
+    version: StreamVersion,
 ) -> bool {
+    let recv = match recv {
+        // Another Agent's turn: only a stream that keeps a live turn per Agent hears of it.
+        Ok(Streamed { lane: true, .. }) if !version.lanes() => return true,
+        Ok(Streamed {
+            event: RoomStreamEvent::Snapshot(snap),
+            ..
+        }) => Ok(version.snapshot(*snap)),
+        Ok(Streamed { event, .. }) => Ok(event),
+        Err(error) => Err(error),
+    };
     match recv {
         Ok(RoomStreamEvent::Delta(delta)) => match buffered {
             Some(Coalesced::Delta(prev)) if !delta.start && prev.turn == delta.turn => {
@@ -303,7 +333,7 @@ async fn handle_sequenced_recv(
                 true
             }
         },
-        Ok(RoomStreamEvent::Plan(_) | RoomStreamEvent::Subagent(_)) if !include_v3 => true,
+        Ok(RoomStreamEvent::Plan(_) | RoomStreamEvent::Subagent(_)) if !version.v3() => true,
         Ok(other) => {
             *deadline = None;
             if let Some(prev) = buffered.take()
@@ -318,9 +348,7 @@ async fn handle_sequenced_recv(
             *deadline = None;
             let (snap, fresh) = hub.subscribe_v2(room);
             *bcast = fresh;
-            tx.send(stream_event(&RoomStreamEvent::Snapshot(Box::new(snap))))
-                .await
-                .is_ok()
+            tx.send(stream_event(&version.snapshot(snap))).await.is_ok()
         }
         Err(broadcast::error::RecvError::Closed) => {
             if let Some(prev) = buffered.take() {
@@ -522,7 +550,7 @@ mod tests {
             hub.clone(),
             room,
             CancellationToken::new(),
-            true,
+            StreamVersion(LIVE_STREAM_V3),
         ));
         hub.push_queue(room, Vec::new());
         for what in ["the snapshot", "the queue event"] {

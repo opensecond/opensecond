@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Alert, Pressable, SectionList, StyleSheet, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import type { AgentRow, RoomRow } from "@/api";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { isRoomMuted } from "@/features/notifications/model";
@@ -17,7 +18,9 @@ import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { minTap, useTheme } from "@/theme";
 import { ActionSheet, Face, Icon, Loading, Screen, Text, TextField, type IconName, type SheetAction } from "@/ui";
+import { ActivityRing } from "./AgentMarks";
 import { AddExternalSheet, CreateChannelSheet, RosterSheet, ScopeMark } from "./ChannelSheets";
+import { workingAgentsAnywhere } from "./liveAgents";
 import {
   assistantName,
   channelRows,
@@ -91,6 +94,8 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const gone = useActions((s) => s.gone);
   const notifState = useRoomNotificationsStore((s) => s);
   const all = useMemo(() => state.data?.rooms ?? [], [state.data?.rooms]);
+  // Every Agent taking a turn anywhere, its own Channel or another's: the Agents section marks them working.
+  const workingAgents = useMemo(() => workingAgentsAnywhere(all), [all]);
   const split = useMemo(() => splitAgentRooms(all, state.data?.agents), [all, state.data?.agents]);
   const agentOf = useMemo(() => new Map(split.agents.map((a) => [a.room.id, a.agent])), [split.agents]);
   // From what the Needs you tab counts, so the rows' counts add up to its badge (the server's one count when it sends it).
@@ -186,6 +191,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
                   room={item.room}
                   agent={item.agent}
                   main={item.main === true}
+                  working={item.main === true ? workingAgents.has("main") : item.agent ? workingAgents.has(item.agent.id) : false}
                   needs={needs.get(item.room.id) ?? 0}
                   current={item.room.id === room}
                   muted={isRoomMuted(prefs)}
@@ -482,6 +488,7 @@ function ChannelLine({
   room,
   agent,
   main,
+  working = false,
   needs,
   current,
   muted,
@@ -492,6 +499,8 @@ function ChannelLine({
   room: RoomRow;
   agent?: AgentRow;
   main: boolean;
+  /** Its Agent is taking a turn somewhere now (in its own Channel or beside another's). */
+  working?: boolean;
   needs: number;
   current: boolean;
   muted: boolean;
@@ -502,6 +511,8 @@ function ChannelLine({
   const { colors, radius, spacing } = useTheme();
   const tint = useEmberTint();
   const off = agent?.enabled === false;
+  const reduced = useReducedMotion();
+  const busy = room.busy || ((main || agent !== undefined) && working);
   const unread = isUnread(room, muted) && !off;
   const quiet = isPaused(room) || isArchived(room);
   const markColor = unread ? colors.text : colors.textSecondary;
@@ -509,14 +520,14 @@ function ChannelLine({
     room.name,
     agent || main ? "agent" : isBounded(room) ? "thread" : room.visibility === "public" ? "public channel" : "private channel",
     muted ? "muted" : null,
-    room.busy ? "working" : null,
+    busy ? "working" : null,
     off ? "off" : null,
     unread ? "unread" : null,
     needs > 0 && !quiet ? `${needs} need you` : null,
   ]
     .filter(Boolean)
     .join(", ");
-  const presence = room.busy ? colors.working : off ? null : colors.statusSuccess;
+  const presence = busy ? colors.working : off ? null : colors.statusSuccess;
   return (
     <Pressable
       onPress={onPress}
@@ -538,6 +549,7 @@ function ChannelLine({
       ]}
     >
       <View style={styles.mark}>
+        {busy && (main || agent) ? <ActivityRing size={22} reduced={reduced} /> : null}
         {main ? (
           <Face size={20} tint={tint} />
         ) : agent ? (

@@ -134,6 +134,7 @@ mod tests {
             ask_id: None,
             busy: false,
             doing: None,
+            working: Vec::new(),
             last: None,
             last_at: None,
             last_mine: false,

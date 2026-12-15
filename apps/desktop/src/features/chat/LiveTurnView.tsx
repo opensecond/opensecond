@@ -3,11 +3,15 @@ import type { Live, LiveActivityGroup } from "@/api/types.ts";
 import { LIVE_STEP_KIND } from "@/api/wire.ts";
 import { Markdown, cn, useTheme, Icon } from "@/design-system/index.ts";
 import { CHAT_PROSE, helperIdentity, helperStatusWord, phaseWord } from "./agent/agentSurfaces.ts";
+import { AgentEmblem } from "./agent/AgentEmblem.tsx";
+import type { LiveAgentLabel } from "./agent/liveAgents.ts";
 import { HelperChip, PhaseWord } from "./agent/ThreadMarks.tsx";
 import { TextPacer } from "./pacer.ts";
 
 export interface LiveTurnViewProps {
   live: Live;
+  /** Whose turn it is: its emblem and name lead the phase word (`Research Analyst · Reading files`). */
+  agent?: LiveAgentLabel | null;
   onOpenLink: (href: string) => void;
   resolveTaskTitle?: (taskId: number) => string | undefined;
 }
@@ -31,7 +35,7 @@ function groupIcon(kind: LiveActivityGroup["kind"]) {
 }
 
 /** The working turn: one phase word, helper chips, an optional step trail, and the frame-paced reply stream. */
-export function LiveTurnView({ live, onOpenLink, resolveTaskTitle }: LiveTurnViewProps) {
+export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: LiveTurnViewProps) {
   const { reducedMotion } = useTheme();
   const [trailOpen, setTrailOpen] = useState(false);
   const pacerRef = useRef<TextPacer | null>(null);
@@ -68,10 +72,25 @@ export function LiveTurnView({ live, onOpenLink, resolveTaskTitle }: LiveTurnVie
   const detailCount = groups.length > 0 ? groups.length : visibleSteps.length;
 
   return (
-    <div data-testid="live-turn-spine" className="flex w-full flex-col gap-3">
-      {/* One shimmering phase word beside the quiet live mark; no timer while working. */}
+    <div data-testid="live-turn-spine" data-agent={agent?.id} className="flex w-full flex-col gap-3">
+      {/* One shimmering phase word beside the quiet live mark (or whose turn it is); no timer while working. */}
       <div className="flex items-center gap-2">
-        <PhaseWord label={label} testId="live-turn-phase" className="min-w-0 flex-1" />
+        <PhaseWord
+          label={label}
+          testId="live-turn-phase"
+          className="min-w-0 flex-1"
+          lead={
+            agent ? (
+              <span data-testid="live-turn-agent" className="inline-flex min-w-0 shrink-0 items-center gap-[8px]">
+                <AgentEmblem id={agent.id} name={agent.name} size={18} active />
+                <span className="max-w-[16rem] truncate text-chat font-medium text-[var(--eh-text-secondary)]">{agent.name}</span>
+                <span aria-hidden="true" className="text-chat text-[var(--eh-text-faint)]">
+                  ·
+                </span>
+              </span>
+            ) : undefined
+          }
+        />
         {hasDetails && (
           <button
             type="button"

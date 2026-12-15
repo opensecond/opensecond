@@ -21,11 +21,24 @@ export function LiveMark({ working, size = 20, className }: { working: boolean; 
   );
 }
 
-/** One shimmering phase word beside the live mark. There is deliberately no timer. */
-export function PhaseWord({ label, className, testId = "phase-word" }: { label: string; className?: string; testId?: string }) {
+/**
+ * One shimmering phase word beside the live mark. There is deliberately no timer. `lead` (an Agent's emblem and name)
+ * takes the live mark's place, so a row says whose phase it is: `Research Analyst · Reading files`.
+ */
+export function PhaseWord({
+  label,
+  className,
+  testId = "phase-word",
+  lead,
+}: {
+  label: string;
+  className?: string;
+  testId?: string;
+  lead?: ReactNode;
+}) {
   return (
     <div data-testid={testId} role="status" aria-live="polite" className={cn("inline-flex min-w-0 items-center gap-[8px]", className)}>
-      <LiveMark working />
+      {lead ?? <LiveMark working />}
       <span data-slot="phase" className="eh-phase-shimmer min-w-0 truncate text-chat">
         {label}
       </span>

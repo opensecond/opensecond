@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { ChatMsg, PinnedMessage, QueuedMessage } from "@/api/types.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import type { ChatMsg, Live, PinnedMessage, QueuedMessage } from "@/api/types.ts";
 import { useToast, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
@@ -16,7 +16,8 @@ import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
 import { LivePlanDock } from "./LivePlanDock.tsx";
 import { ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland.tsx";
 import { useRoomIsland } from "./roomIslandStore.ts";
-import { MessageList } from "./MessageList.tsx";
+import { MessageList, type AttributedLive } from "./MessageList.tsx";
+import { liveAgentOf } from "./agent/liveAgents.ts";
 import { QueuedMessagesTray } from "./QueuedMessagesTray.tsx";
 import { ReportSplitPane } from "./ReportSplitPane.tsx";
 import { TraceDrawer } from "./TraceDrawer.tsx";
@@ -25,6 +26,7 @@ const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
 const EMPTY_QUEUED: readonly QueuedMessage[] = [];
 const EMPTY_FAILED: readonly FailedOutgoing[] = [];
+const EMPTY_LANES: Readonly<Record<string, Live>> = {};
 export interface ChatRoomViewProps {
   roomId: number;
   isMac: boolean;
@@ -42,6 +44,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const pinned = useWorkspace((s) => s.pinnedByRoom[roomId] ?? EMPTY_PINNED);
   const queued = useWorkspace((s) => s.queuedByRoom[roomId] ?? EMPTY_QUEUED);
   const liveTurn = useWorkspace((s) => s.liveTurn);
+  const liveLanes = useWorkspace((s) => (s.liveState.following[roomId] ? s.liveState.lanes[roomId] : undefined) ?? EMPTY_LANES);
   const failedSends = useWorkspace((s) => s.failedSends[roomId] ?? EMPTY_FAILED);
   const hasEarlier = useWorkspace((s) => Boolean(s.roomHasEarlier[roomId]));
   const loadingEarlier = useWorkspace((s) => Boolean(s.loadingEarlier[roomId]));
@@ -89,8 +92,13 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const roomName = (agent?.room === roomId ? agent.name : room?.name) ?? (roomId === 1 ? "OpenSecond" : `Room #${roomId}`);
   const authorLabel = agent?.name ?? state?.emberName?.name ?? "Ember";
   const isWorking = Boolean(liveTurn || (state?.room === roomId && state.busy));
+  // Each Agent's live turn with whose it is: the room's own first, then the others working beside it.
+  const liveTurns = useMemo<AttributedLive[]>(() => {
+    const lanes = Object.values(liveLanes).sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0));
+    return [...(liveTurn ? [liveTurn] : []), ...lanes].map((live) => ({ live, agent: liveAgentOf(live, state, roomId) }));
+  }, [liveTurn, liveLanes, state, roomId]);
   const pinnedIds = new Set(pinned.map((p) => p.id));
-  const isEmptyRoom = messages.length === 0 && !liveTurn && failedSends.length === 0;
+  const isEmptyRoom = messages.length === 0 && liveTurns.length === 0 && failedSends.length === 0;
   // With the room's strip open above the card, live work lives there: nothing floats over the chat.
   const hasIsland = useRoomIsland(roomId).visible && !stripOpen;
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -197,6 +205,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   messages={messages}
                   pinnedIds={pinnedIds}
                   liveTurn={liveTurn}
+                  liveTurns={liveTurns}
                   failedSends={failedSends}
                   hasEarlier={hasEarlier}
                   loadingEarlier={loadingEarlier}

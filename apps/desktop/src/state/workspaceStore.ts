@@ -762,7 +762,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
             }
             case "chat_message": {
               const msg = evt.payload.message;
-              ls.handOff(room, evt.payload.turn, msg.id);
+              ls.handOff(room, evt.payload.turn, msg.id, evt.payload.agentId);
               const cur = store.getState();
               const isInactiveWindow = typeof document !== "undefined" && (document.hidden || !document.hasFocus());
               const isOtherRoom = cur.route.kind !== "room" || cur.activeRoom !== room;
@@ -793,7 +793,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
               break;
             }
             case "turn_end":
-              ls.endTurn(room, evt.payload.turn);
+              ls.endTurn(room, evt.payload.turn, evt.payload.agentId);
               store
                 .getState()
                 .refreshRoomState(room)

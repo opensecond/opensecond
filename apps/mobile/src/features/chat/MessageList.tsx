@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { KeyboardChatScrollView, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
-import type { ChatMsg, LiveActivityGroup, LiveStep, LiveSubagent, TaskStatus } from "@/api";
+import type { ChatMsg, Live, LiveActivityGroup, LiveStep, LiveSubagent, TaskStatus } from "@/api";
 import { inBackground } from "@/log";
 import type { Pending } from "@/state/talk";
 import { useTheme } from "@/theme";
@@ -37,6 +37,8 @@ import { Welcome } from "./Welcome";
 import { Working } from "./Working";
 
 type Item = Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" };
+
+const NO_LANES: readonly Live[] = [];
 
 export interface MessageListProps {
   /** The room on screen: another one opens at its newest message. */
@@ -69,6 +71,12 @@ export interface MessageListProps {
   turnId?: number | null;
   /** Id of the message that was just morphed atomically from the live stream. */
   handedOffId?: number | null;
+  /** The Agent whose turn the live row above shows: its emblem and name lead the phase word. */
+  agent?: { id: string; name: string } | null;
+  /** Other Agents' live turns running beside the Channel's own, each shown as its own row under it. */
+  lanes?: readonly Live[];
+  /** Names a lane's Agent. */
+  laneAgent?: (live: Live) => { id: string; name: string };
   hasEarlier: boolean;
   onLoadEarlier: () => Promise<void>;
   onReply: (m: ChatMsg) => void;
@@ -125,6 +133,9 @@ export function MessageList(props: MessageListProps) {
     startedAt = null,
     turnId = null,
     handedOffId = null,
+    agent = null,
+    lanes = NO_LANES,
+    laneAgent,
     hasEarlier,
     onLoadEarlier,
     onLink,
@@ -282,11 +293,11 @@ export function MessageList(props: MessageListProps) {
   const hasStreamText = liveText.trim() !== "";
   const items = useMemo<Item[]>(() => {
     const top: Item[] = [];
-    if (working || hasStreamText || (pending && !delivered && pending.note === null && !pending.failed))
+    if (working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed))
       top.push({ kind: "working", key: "working" });
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
     return [...top, ...[...rows].reverse()];
-  }, [rows, pending, delivered, working, hasStreamText]);
+  }, [rows, pending, delivered, working, hasStreamText, lanes.length]);
 
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   const seenLatest = useRef(latest);
@@ -378,19 +389,43 @@ export function MessageList(props: MessageListProps) {
       case "working":
         return (
           <View style={{ gap: spacing.xs }}>
-            <Working
-              doing={doing}
-              doingSeq={doingSeq}
-              steps={steps}
-              groups={groups}
-              subagents={subagents}
-              thinking={thinking}
-              thinkingHeading={thinkingHeading}
-              startedAt={startedAt}
-              turnId={turnId}
-              hasStreamText={hasStreamText}
-            />
+            {working || hasStreamText || lanes.length === 0 ? (
+              <Working
+                doing={doing}
+                doingSeq={doingSeq}
+                steps={steps}
+                groups={groups}
+                subagents={subagents}
+                thinking={thinking}
+                thinkingHeading={thinkingHeading}
+                startedAt={startedAt}
+                turnId={turnId}
+                hasStreamText={hasStreamText}
+                agent={agent}
+              />
+            ) : null}
             {hasStreamText ? <StreamingBubble text={liveText} turnId={turnId} onLink={onLink} /> : null}
+            {/* Other Agents working beside it: one attributed row each, stacked in the order they started. */}
+            {lanes.map((lane) => {
+              const laneText = lane.text.trim() !== "";
+              return (
+                <View key={`lane-${lane.agentId ?? ""}-${lane.turn ?? 0}`} testID="live-lane" style={{ gap: spacing.xs }}>
+                  <Working
+                    doing={lane.doing}
+                    steps={lane.steps}
+                    groups={lane.groups}
+                    subagents={lane.subagents}
+                    thinking={lane.thinking ?? null}
+                    thinkingHeading={lane.thinkingHeading ?? null}
+                    startedAt={lane.startedAt ?? null}
+                    turnId={lane.turn ?? null}
+                    hasStreamText={laneText}
+                    agent={laneAgent ? laneAgent(lane) : { id: lane.agentId ?? "", name: lane.agentName ?? lane.agentId ?? "" }}
+                  />
+                  {laneText ? <StreamingBubble text={lane.text} turnId={lane.turn ?? null} onLink={onLink} /> : null}
+                </View>
+              );
+            })}
           </View>
         );
       case "pending":

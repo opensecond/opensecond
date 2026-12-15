@@ -4,7 +4,7 @@ import { ToastProvider, ThemeProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import type { ChatMsg, Live } from "@/api/types.ts";
-import { MessageList } from "./MessageList.tsx";
+import { MessageList, type AttributedLive } from "./MessageList.tsx";
 
 // jsdom has no layout: the scroller gets a fake geometry, and frames and resize callbacks run only when a test says so.
 let frames = new Map<number, FrameRequestCallback>();
@@ -57,7 +57,7 @@ function live(text: string): Live {
   return { turn: 7, doing: "Writing…", text };
 }
 
-function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | null }) {
+function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | null; liveTurns?: AttributedLive[] }) {
   return (
     <ThemeProvider initialReducedMotion>
       <ToastProvider>
@@ -69,6 +69,7 @@ function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | 
             messages={props.messages ?? baseMessages}
             pinnedIds={new Set()}
             liveTurn={props.liveTurn === undefined ? live("Thinking") : props.liveTurn}
+            liveTurns={props.liveTurns}
             failedSends={[]}
             hasEarlier={false}
             loadingEarlier={false}
@@ -274,5 +275,37 @@ describe("MessageList stick-to-bottom", () => {
     view.rerender(list({ messages: [...baseMessages, reply, mine], liveTurn: null }));
     expect(geo.scrollTop).toBe(bottom());
     expect(latestButton()).not.toBeInTheDocument();
+  });
+});
+
+describe("MessageList agent-attributed live turns", () => {
+  it("stacks one attributed row per Agent working in the channel, the room's own first", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(
+      list({
+        liveTurn: null,
+        liveTurns: [
+          { live: { turn: 3, doing: null, text: "" }, agent: { id: "main", name: "Your assistant" } },
+          { live: { turn: 4, doing: "Reading files", text: "" }, agent: { id: "analyst", name: "Research Analyst" } },
+          { live: { turn: 5, doing: "Verifying build", text: "" }, agent: { id: "release-ops", name: "Release Ops" } },
+        ],
+      }),
+    );
+    const rows = screen.getAllByTestId("live-turn-spine");
+    expect(rows.map((r) => r.getAttribute("data-agent"))).toEqual(["main", "analyst", "release-ops"]);
+    // The emblem's initial is drawn, not read: the row says the name, a dot, then the phase word.
+    const said = rows.map((r) => r.querySelector('[data-testid="live-turn-phase"]')?.textContent?.replace(/\s+/g, " ").trim());
+    expect(said[0]).toBe("Your assistant·Thinking");
+    expect(said[1]).toMatch(/Research Analyst·Reading files$/);
+    expect(said[2]).toMatch(/Release Ops·Verifying build$/);
+    // Each emblem breathes while its Agent works.
+    expect(screen.getByTestId("agent-emblem-analyst")).toHaveAttribute("data-active", "true");
+  });
+
+  it("still shows an unattributed live turn alone when no list of turns is given", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(list({ liveTurn: live("Half") }));
+    expect(screen.getAllByTestId("live-turn-spine")).toHaveLength(1);
+    expect(screen.queryByTestId("live-turn-agent")).not.toBeInTheDocument();
   });
 });

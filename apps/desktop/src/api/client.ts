@@ -192,7 +192,7 @@ import type {
   WhatsAppSwitched,
 } from "./types.ts";
 import { needsSignIn, type AuthHandler } from "./sessionKeeper.ts";
-import { LIVE_STREAM_V3, LOOKING_HEADER, SESSION_TASK_ROUTE, SSE_EVENTS, TASK_PATH } from "./wire.ts";
+import { LIVE_STREAM_V4, LOOKING_HEADER, SESSION_TASK_ROUTE, SSE_EVENTS, TASK_PATH } from "./wire.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -683,7 +683,7 @@ export class OpenSecondApiClient {
       try {
         resetIdle();
         const token = this.getAccessToken();
-        const res = await this.fetchFn(this.resolveUrl("/api/live", { room, v: LIVE_STREAM_V3 }), {
+        const res = await this.fetchFn(this.resolveUrl("/api/live", { room, v: LIVE_STREAM_V4 }), {
           headers: this.headers({ Accept: "text/event-stream" }, token),
           signal: idleController.signal,
         });

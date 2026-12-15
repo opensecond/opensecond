@@ -26,6 +26,11 @@ pub const LIVE_STREAM_V2: u8 = 2;
 /// Query parameter version (`?v=3`) for the sequenced v3 room live stream (with checklists,
 /// grouped activity summaries, and live subagents).
 pub const LIVE_STREAM_V3: u8 = 3;
+/// Query parameter version (`?v=4`) for the sequenced v4 room live stream: v3 plus the live
+/// turns of every other Agent working in the room at the same time ([`LiveSnapshot::lanes`] and
+/// events whose [`LiveDelta::agent_id`] names that Agent). Older versions see only the room's own
+/// Agent, so a client that keeps one live turn per room is never overwritten by another's.
+pub const LIVE_STREAM_V4: u8 = 4;
 
 /// SSE `event:` name for a v2 full live snapshot (sent on connect and after lag).
 pub const SNAPSHOT_EVENT: &str = "snapshot";
@@ -91,6 +96,12 @@ pub struct Live {
     /// Latest conversation context window usage while this turn is running, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<crate::room_context::RoomContextUsage>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(rename = "agentId", default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(rename = "agentName", default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// One step of a turn, as the assistant's activity trail shows it.
@@ -443,6 +454,10 @@ pub struct LiveSnapshot {
     pub seq: u64,
     /// Current live turn state, or `None` when idle.
     pub live: Option<Live>,
+    /// The live turns of the room's other Agents running beside its own (`?v=4` only), each
+    /// naming its Agent in [`Live::agent_id`]; left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lanes: Vec<Live>,
 }
 
 /// Incremental assistant text delta on the v2 stream.
@@ -459,6 +474,12 @@ pub struct LiveDelta {
     pub start: bool,
     /// Text chunk to append.
     pub text: String,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// Incremental thinking summary delta on the v2 stream.
@@ -478,6 +499,12 @@ pub struct LiveThink {
     /// Optional short heading extracted from the thinking block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading: Option<String>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// Step trail and status line update on the v2/v3 stream.
@@ -498,6 +525,12 @@ pub struct LiveStepEvent {
     /// Purposeful grouped work summaries folded from [`Self::steps`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<LiveActivityGroup>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// Structured live checklist update on the v3 stream (`event: plan`).
@@ -515,6 +548,12 @@ pub struct LivePlanEvent {
     /// Current ordered checklist items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<LivePlanItem>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// Live helper subagents update on the v3 stream (`event: subagent`).
@@ -529,6 +568,12 @@ pub struct LiveSubagentEvent {
     /// Active and completed subagents in this turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<LiveSubagent>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// Committed room chat message pushed over the v2/v3 stream.
@@ -541,6 +586,12 @@ pub struct LiveMessageEvent {
     pub turn: Option<u64>,
     /// The persisted chat message.
     pub message: ChatMessage,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 open_enum! {
@@ -583,6 +634,12 @@ pub struct LiveTurnEnd {
     /// Committed reply message id when `reason` is [`TurnEndReason::Replied`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<MessageId>,
+    /// The Agent whose turn this is (`main` for the owner's assistant), when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// That Agent's name, as the apps show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// One typed event of the v2/v3 room live stream (`GET /api/live?v=2` or `?v=3`).
@@ -708,6 +765,7 @@ mod tests {
                 turn: Some(7),
                 ..Live::default()
             }),
+            lanes: Vec::new(),
         };
         let snap_json = serde_json::to_string(&snap).unwrap();
         assert!(snap_json.contains("startedAt"), "{snap_json}");
@@ -721,6 +779,8 @@ mod tests {
             seq: 5,
             start: true,
             text: "Hello".to_owned(),
+            agent_id: None,
+            agent_name: None,
         };
         assert_eq!(
             serde_json::from_str::<LiveDelta>(&serde_json::to_string(&delta).unwrap()).unwrap(),
@@ -733,6 +793,8 @@ mod tests {
             start: false,
             text: "Checking".to_owned(),
             heading: Some("Checking".to_owned()),
+            agent_id: None,
+            agent_name: None,
         };
         assert_eq!(
             serde_json::from_str::<LiveThink>(&serde_json::to_string(&think).unwrap()).unwrap(),
@@ -745,6 +807,8 @@ mod tests {
             doing: Some("Reading".to_owned()),
             steps: Vec::new(),
             groups: Vec::new(),
+            agent_id: None,
+            agent_name: None,
         };
         assert_eq!(
             serde_json::from_str::<LiveStepEvent>(&serde_json::to_string(&step).unwrap()).unwrap(),
@@ -756,6 +820,8 @@ mod tests {
             seq: 10,
             reason: TurnEndReason::Replied,
             message_id: Some(MessageId::new(42)),
+            agent_id: None,
+            agent_name: None,
         };
         let end_json = serde_json::to_string(&end).unwrap();
         assert!(end_json.contains("messageId"), "{end_json}");
@@ -783,6 +849,8 @@ mod tests {
                     removed: 0,
                 }],
             }],
+            agent_id: None,
+            agent_name: None,
         };
         let step_json = serde_json::to_string(&step).unwrap();
         assert!(step_json.contains("stepIds"), "{step_json}");
@@ -801,6 +869,8 @@ mod tests {
                 status: LivePlanStatus::InProgress,
                 active_label: Some("Inspecting live handler".to_owned()),
             }],
+            agent_id: None,
+            agent_name: None,
         };
         let plan_json = serde_json::to_string(&plan).unwrap();
         assert!(plan_json.contains("activeLabel"), "{plan_json}");
@@ -824,6 +894,8 @@ mod tests {
                 started_at: Some(Timestamp::from("2026-11-30T22:00:05Z".to_owned())),
                 finished_at: None,
             }],
+            agent_id: None,
+            agent_name: None,
         };
         let subagent_json = serde_json::to_string(&subagent).unwrap();
         assert!(subagent_json.contains("conversationId"), "{subagent_json}");
@@ -843,5 +915,52 @@ mod tests {
                 .to_query(),
             "room=2&v=3"
         );
+    }
+
+    #[test]
+    fn agent_attribution_is_optional_and_camel_cased_on_the_wire() {
+        // An older server's frames (no Agent) still read.
+        let old: LiveDelta = serde_json::from_str(r#"{"turn":3,"seq":4,"text":"Hi"}"#).unwrap();
+        assert_eq!(old.agent_id, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("agent"));
+
+        let think = LiveThink {
+            turn: 3,
+            seq: 5,
+            start: true,
+            text: "Weighing".to_owned(),
+            heading: None,
+            agent_id: Some("analyst".to_owned()),
+            agent_name: Some("Research Analyst".to_owned()),
+        };
+        let json = serde_json::to_string(&think).unwrap();
+        assert!(
+            json.contains(r#""agentId":"analyst""#)
+                && json.contains(r#""agentName":"Research Analyst""#),
+            "{json}"
+        );
+
+        let snap = LiveSnapshot {
+            seq: 9,
+            live: Some(Live {
+                agent_id: Some("main".to_owned()),
+                ..Live::default()
+            }),
+            lanes: vec![Live {
+                doing: Some("Verifying build".to_owned()),
+                turn: Some(4),
+                agent_id: Some("release-ops".to_owned()),
+                agent_name: Some("Release Ops".to_owned()),
+                ..Live::default()
+            }],
+        };
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(json.contains(r#""lanes":[{"#), "{json}");
+        assert!(json.contains(r#""agentId":"release-ops""#), "{json}");
+        assert_eq!(serde_json::from_str::<LiveSnapshot>(&json).unwrap(), snap);
+        // No lanes: the snapshot reads as before.
+        let bare: LiveSnapshot = serde_json::from_str(r#"{"seq":1,"live":null}"#).unwrap();
+        assert_eq!(bare.lanes, Vec::new());
+        assert!(!serde_json::to_string(&bare).unwrap().contains("lanes"));
     }
 }

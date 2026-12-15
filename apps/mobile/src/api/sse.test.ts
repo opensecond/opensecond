@@ -77,7 +77,7 @@ describe("followRoomLive", () => {
     expect(seen).toEqual([{ text: "", doing: "Checking the Mac" }, null, { text: "", doing: "Again" }]);
     expect(connections).toEqual([true, false, true, false]);
     expect(server.to("/api/live")[0]!.url.searchParams.get("room")).toBe("3");
-    expect(server.to("/api/live")[0]!.url.searchParams.get("v")).toBe("3");
+    expect(server.to("/api/live")[0]!.url.searchParams.get("v")).toBe("4");
   });
 
   it("decodes v3 plan, subagent, and grouped step stream events", async () => {

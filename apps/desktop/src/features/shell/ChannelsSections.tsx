@@ -14,6 +14,8 @@ import {
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
+import { AgentEmblem } from "@/features/chat/agent/AgentEmblem.tsx";
+import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddExternalPeopleDialog, CreateChannelDialog } from "./ChannelDialogs.tsx";
 import {
@@ -168,26 +170,21 @@ function ScopeRow({
   );
 }
 
-/** A presence dot: the living mark while a turn runs, a plain dot when idle, a hollow one when off. */
+/** An Agent's emblem with a presence dot: a breathing ring and a full dot while it takes a turn anywhere, a faint dot when idle, a hollow one when off. */
 function AgentAvatar({ agent, busy }: { agent: SpaceAgent; busy: boolean }) {
   return (
     <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
-      {agent.id === "main" ? (
-        <LivingEmberMark size={16} state={busy ? "working" : "idle"} />
-      ) : (
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded-[5px] bg-[var(--eh-control-fill)] text-micro font-semibold text-[var(--eh-text-secondary)]">
-          {agent.name.slice(0, 1).toUpperCase()}
-        </span>
-      )}
+      <AgentEmblem id={agent.id} name={agent.name} size={16} active={busy} />
       {agent.id !== "main" && (
         <span
           aria-hidden="true"
+          data-slot="presence"
           className={cn(
             "absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-[var(--eh-sidebar-bg,var(--eh-bg))]",
             !agent.enabled
               ? "border border-[var(--eh-text-faint)] bg-transparent"
               : busy
-                ? "bg-[var(--eh-focal)]"
+                ? "bg-[var(--eh-text)]"
                 : "bg-[var(--eh-text-faint)]",
           )}
         />
@@ -240,6 +237,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
   const starred = useMemo(() => starredRooms(state), [state]);
   const people = useMemo(() => externalConnections(state), [state]);
   const agents = useMemo(() => sidebarAgents(state, channels, mainRoomId), [state, channels, mainRoomId]);
+  const workingAgents = useWorkingAgents();
   const rows = useMemo(
     () => filterChannels(sortChannels(channels, sort), query, show, activeRoom),
     [activeRoom, channels, query, show, sort],
@@ -519,14 +517,26 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
               const room = roomsById.get(agent.room);
               // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
               const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
-              const busy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
+              const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
+              // A turn it takes in a Channel other than its own direct one (on its own lane, or as a Channel's own Agent).
+              const elsewhere = (workingAgents.get(agent.id) ?? []).filter((id) => id !== agent.room);
+              const busy = homeBusy || elsewhere.length > 0;
+              const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
               const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
+              const subtitle = homeBusy
+                ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
+                : elsewhereName
+                  ? `Working in #${elsewhereName}`
+                  : busy
+                    ? "Working…"
+                    : undefined;
               return (
                 <NavRow
                   key={agent.id}
                   data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
+                  data-working={busy ? "true" : undefined}
                   title={<span className={cn(unread ? "font-semibold text-[var(--eh-text)]" : undefined)}>{agent.name}</span>}
-                  subtitle={busy ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…") : undefined}
+                  subtitle={subtitle}
                   leading={<AgentAvatar agent={agent} busy={busy} />}
                   selected={direct && isOpen(agent.room)}
                   onClick={() => open(agent.room)}

@@ -31,6 +31,8 @@ fn reads_the_state_fixture() {
             thinking: Some("Checking the example files".to_owned()),
             started_at: Some(Timestamp::from("2026-11-24T21:50:00.000Z".to_owned())),
             turn: Some(1),
+            agent_id: Some("main".to_owned()),
+            agent_name: Some("Main".to_owned()),
             ..Live::default()
         })
     );
@@ -39,6 +41,8 @@ fn reads_the_state_fixture() {
     assert_eq!(room.name, "Room 2");
     assert_eq!(room.project, Some(ProjectId::new(2)));
     assert!(room.busy && room.last_mine);
+    assert_eq!(room.working, ["main"]);
+    assert_eq!(state.rooms[0].working, Vec::<String>::new());
     assert_eq!(room.unread, 2);
     assert_eq!(state.rooms[0].ask_id, Some(TaskId::new(12)));
     assert!(state.rooms[2].is_paused());

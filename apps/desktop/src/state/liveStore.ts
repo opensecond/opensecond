@@ -13,8 +13,14 @@ import type {
   LiveThink,
 } from "@/api/types.ts";
 
+/** The key a live turn is kept under in its room: its Agent, or `assistant` when the server does not name one. */
+export const OWN_LIVE_KEY = "assistant";
+
 export interface LiveState {
+  /** Each room's own live turn (its own Agent's), as every older caller reads it. */
   byRoom: Record<number, Live | null>;
+  /** Other Agents' live turns running beside the room's own, by Agent id (`?v=4` streams only). */
+  lanes: Record<number, Record<string, Live>>;
   following: Record<number, boolean>;
   doingSeq: Record<number, number>;
   thinkingHeading: Record<number, string | null>;
@@ -28,8 +34,48 @@ export interface LiveState {
   applyStep: (room: number, step: LiveStepEvent) => void;
   applyPlan: (room: number, plan: LivePlanEvent) => void;
   applySubagent: (room: number, event: LiveSubagentEvent) => void;
-  handOff: (room: number, turn: number | null | undefined, messageId: number) => boolean;
-  endTurn: (room: number, turn: number) => void;
+  handOff: (room: number, turn: number | null | undefined, messageId: number, agentId?: string | null) => boolean;
+  endTurn: (room: number, turn: number, agentId?: string | null) => void;
+}
+
+/** The key `live` is kept under in its room: its Agent's id, or `assistant` when unnamed. */
+export function liveAgentKey(live: Pick<Live, "agentId"> | null | undefined): string {
+  return live?.agentId?.trim() || OWN_LIVE_KEY;
+}
+
+/** The lane an event names, when that Agent has one running in the room. */
+function laneFor(s: LiveState, room: number, agentId: string | null | undefined): Live | null {
+  if (!agentId) return null;
+  return s.lanes[room]?.[agentId] ?? null;
+}
+
+function withLane(s: LiveState, room: number, agentId: string, live: Live | null): Pick<LiveState, "lanes"> {
+  const current = { ...(s.lanes[room] ?? {}) };
+  if (live === null) delete current[agentId];
+  else current[agentId] = live;
+  return { lanes: { ...s.lanes, [room]: current } };
+}
+
+/** A snapshot's value of a turn merged over what the stream already showed of the same turn. */
+function mergeSnapshotLive(prev: Live | null, raw: Live, heading: string | null): Live {
+  if (!prev || !(raw.turn == null || prev.turn == null || prev.turn === raw.turn)) return raw;
+  return {
+    ...raw,
+    text: raw.text.length >= prev.text.length ? raw.text : prev.text,
+    thinking:
+      (raw.thinking?.length ?? 0) >= (prev.thinking?.length ?? 0) ? (raw.thinking ?? prev.thinking ?? null) : (prev.thinking ?? null),
+    thinkingHeading: raw.thinkingHeading ?? prev.thinkingHeading ?? heading,
+    startedAt: raw.startedAt ?? prev.startedAt,
+    plan: raw.plan && raw.plan.length > 0 ? raw.plan : (prev.plan ?? []),
+    groups: raw.groups && raw.groups.length > 0 ? raw.groups : (prev.groups ?? []),
+    subagents: raw.subagents && raw.subagents.length > 0 ? raw.subagents : (prev.subagents ?? []),
+  };
+}
+
+function sameLanes(a: Record<string, Live> | undefined, b: Record<string, Live>): boolean {
+  const ka = Object.keys(a ?? {});
+  const kb = Object.keys(b);
+  return ka.length === kb.length && kb.every((k) => sameLive(a?.[k] ?? null, b[k] ?? null));
 }
 
 function emptyLive(turn: number): Live {
@@ -116,6 +162,8 @@ export function sameLive(a: Live | null, b: Live | null): boolean {
     (a.thinkingHeading ?? null) === (b.thinkingHeading ?? null) &&
     (a.startedAt ?? null) === (b.startedAt ?? null) &&
     (a.turn ?? null) === (b.turn ?? null) &&
+    (a.agentId ?? null) === (b.agentId ?? null) &&
+    (a.agentName ?? null) === (b.agentName ?? null) &&
     sameSteps(a.steps, b.steps) &&
     samePlan(a.plan, b.plan) &&
     sameGroups(a.groups, b.groups) &&
@@ -127,6 +175,7 @@ export function sameLive(a: Live | null, b: Live | null): boolean {
 export function createLiveStore() {
   return createStore<LiveState>()((set) => ({
     byRoom: {},
+    lanes: {},
     following: {},
     doingSeq: {},
     thinkingHeading: {},
@@ -152,6 +201,7 @@ export function createLiveStore() {
       set((s) => ({
         following: { ...s.following, [room]: following },
         byRoom: following ? s.byRoom : { ...s.byRoom, [room]: null },
+        lanes: following || !s.lanes[room] ? s.lanes : { ...s.lanes, [room]: {} },
         thinkingHeading: following ? s.thinkingHeading : { ...s.thinkingHeading, [room]: null },
       })),
 
@@ -159,30 +209,25 @@ export function createLiveStore() {
       set((s) => {
         const prev = s.byRoom[room] ?? null;
         const raw = snapshot.live;
-        const next: Live | null =
-          raw === null
-            ? null
-            : prev && (raw.turn == null || prev.turn == null || prev.turn === raw.turn)
-              ? {
-                  ...raw,
-                  text: raw.text.length >= prev.text.length ? raw.text : prev.text,
-                  thinking:
-                    (raw.thinking?.length ?? 0) >= (prev.thinking?.length ?? 0)
-                      ? (raw.thinking ?? prev.thinking ?? null)
-                      : (prev.thinking ?? null),
-                  thinkingHeading: raw.thinkingHeading ?? prev.thinkingHeading ?? s.thinkingHeading[room] ?? null,
-                  startedAt: raw.startedAt ?? prev.startedAt,
-                  plan: raw.plan && raw.plan.length > 0 ? raw.plan : (prev.plan ?? []),
-                  groups: raw.groups && raw.groups.length > 0 ? raw.groups : (prev.groups ?? []),
-                  subagents: raw.subagents && raw.subagents.length > 0 ? raw.subagents : (prev.subagents ?? []),
-                }
-              : raw;
-        if (sameLive(prev, next)) return s;
+        const next: Live | null = raw === null ? null : mergeSnapshotLive(prev, raw, s.thinkingHeading[room] ?? null);
+        // A snapshot is the room whole: the lanes it names, and none other.
+        const prevLanes = s.lanes[room];
+        const nextLanes: Record<string, Live> = {};
+        for (const lane of snapshot.lanes ?? []) {
+          const key = liveAgentKey(lane);
+          nextLanes[key] = mergeSnapshotLive(prevLanes?.[key] ?? null, lane, null);
+        }
+        const lanesChanged = !sameLanes(prevLanes, nextLanes);
+        const ownChanged = !sameLive(prev, next);
+        if (!ownChanged && !lanesChanged) return s;
+        const lanes = lanesChanged ? { lanes: { ...s.lanes, [room]: nextLanes } } : {};
+        if (!ownChanged) return lanes;
         const seq = s.doingSeq[room] ?? 1;
         const doingChanged = (prev?.doing ?? null) !== (next?.doing ?? null);
         const nextHeading =
           next === null ? null : next.thinkingHeading !== undefined ? (next.thinkingHeading ?? null) : (s.thinkingHeading[room] ?? null);
         return {
+          ...lanes,
           byRoom: { ...s.byRoom, [room]: next },
           doingSeq: doingChanged ? { ...s.doingSeq, [room]: seq + 1 } : s.doingSeq,
           thinkingHeading: { ...s.thinkingHeading, [room]: nextHeading },
@@ -191,6 +236,12 @@ export function createLiveStore() {
 
     applyDelta: (room, delta) =>
       set((s) => {
+        const lane = laneFor(s, room, delta.agentId);
+        if (lane) {
+          const base = mergeTurnBase(lane, delta.turn);
+          const text = delta.start ? delta.text : `${base.text}${delta.text}`;
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: delta.turn, text });
+        }
         const base = mergeTurnBase(s.byRoom[room], delta.turn);
         const text = delta.start ? delta.text : `${base.text}${delta.text}`;
         return { byRoom: { ...s.byRoom, [room]: { ...base, turn: delta.turn, text } } };
@@ -198,6 +249,13 @@ export function createLiveStore() {
 
     applyThink: (room, think) =>
       set((s) => {
+        const lane = laneFor(s, room, think.agentId);
+        if (lane) {
+          const base = mergeTurnBase(lane, think.turn);
+          const thinking = think.start ? think.text : `${base.thinking ?? ""}${think.text}`;
+          const thinkingHeading = think.start ? (think.heading ?? null) : (think.heading ?? base.thinkingHeading ?? null);
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: think.turn, thinking, thinkingHeading });
+        }
         const base = mergeTurnBase(s.byRoom[room], think.turn);
         const thinking = think.start ? think.text : `${base.thinking ?? ""}${think.text}`;
         const nextHeading = think.start ? (think.heading ?? null) : (think.heading ?? s.thinkingHeading[room] ?? null);
@@ -209,6 +267,17 @@ export function createLiveStore() {
 
     applyStep: (room, step) =>
       set((s) => {
+        const lane = laneFor(s, room, step.agentId);
+        if (lane) {
+          const base = mergeTurnBase(lane, step.turn);
+          return withLane(s, room, liveAgentKey(lane), {
+            ...base,
+            turn: step.turn,
+            doing: step.doing ?? null,
+            steps: step.steps ?? [],
+            groups: step.groups ?? base.groups ?? [],
+          });
+        }
         const base = mergeTurnBase(s.byRoom[room], step.turn);
         const nextDoing = step.doing ?? null;
         const doingChanged = (base.doing ?? null) !== nextDoing;
@@ -230,19 +299,35 @@ export function createLiveStore() {
 
     applyPlan: (room, plan) =>
       set((s) => {
+        const lane = laneFor(s, room, plan.agentId);
+        if (lane) {
+          const base = mergeTurnBase(lane, plan.turn);
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: plan.turn, plan: plan.items });
+        }
         const base = mergeTurnBase(s.byRoom[room], plan.turn);
         return { byRoom: { ...s.byRoom, [room]: { ...base, turn: plan.turn, plan: plan.items } } };
       }),
 
     applySubagent: (room, event) =>
       set((s) => {
+        const lane = laneFor(s, room, event.agentId);
+        if (lane) {
+          const base = mergeTurnBase(lane, event.turn);
+          return withLane(s, room, liveAgentKey(lane), { ...base, turn: event.turn, subagents: event.subagents });
+        }
         const base = mergeTurnBase(s.byRoom[room], event.turn);
         return { byRoom: { ...s.byRoom, [room]: { ...base, turn: event.turn, subagents: event.subagents } } };
       }),
 
-    handOff: (room, turn, messageId) => {
+    handOff: (room, turn, messageId, agentId) => {
       let handedOff = false;
       set((s) => {
+        const lane = laneFor(s, room, agentId);
+        if (lane) {
+          if (turn == null || (lane.turn != null && lane.turn !== turn)) return s;
+          handedOff = true;
+          return { ...withLane(s, room, liveAgentKey(lane), null), handedOffId: { ...s.handedOffId, [room]: messageId } };
+        }
         const current = s.byRoom[room] ?? null;
         const matchesTurn = turn !== undefined && turn !== null && current !== null && (current.turn == null || current.turn === turn);
         if (!matchesTurn) return s;
@@ -259,8 +344,14 @@ export function createLiveStore() {
       return handedOff;
     },
 
-    endTurn: (room, turn) =>
+    endTurn: (room, turn, agentId) =>
       set((s) => {
+        const lane = laneFor(s, room, agentId);
+        if (lane) {
+          // Another Agent's turn ended: only its lane goes; the room's own turn and its ended mark stay.
+          if (lane.turn != null && lane.turn !== turn) return s;
+          return withLane(s, room, liveAgentKey(lane), null);
+        }
         const current = s.byRoom[room] ?? null;
         const newerTurnActive = current !== null && current.turn != null && current.turn > turn;
         const prevEnded = s.lastEndedTurn[room];
@@ -291,6 +382,22 @@ export function liveLine(s: LiveState, room: number, polled: Live | null | undef
   if (s.following[room]) return s.byRoom[room] ?? null;
   if (polled == null || isStalePolledLive(s, room, polled)) return null;
   return polled;
+}
+
+/**
+ * Every live turn in `room`, each Agent's apart: the room's own (as {@link liveLine} gives it) first, then the other
+ * Agents' lanes in the order they started.
+ */
+export function liveTurns(s: LiveState, room: number, polled?: Live | null): Live[] {
+  const own = liveLine(s, room, polled);
+  const lanes = s.following[room] ? Object.values(s.lanes[room] ?? {}) : [];
+  lanes.sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0));
+  return own ? [own, ...lanes] : lanes;
+}
+
+/** The Agents running a live turn in `room` now, by {@link liveAgentKey}. */
+export function activeAgentIds(s: LiveState, room: number, polled?: Live | null): Set<string> {
+  return new Set(liveTurns(s, room, polled).map(liveAgentKey));
 }
 
 export function isRoomWorking(
