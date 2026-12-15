@@ -207,13 +207,16 @@ describe("OnboardingFlow · Step 1 zero-card welcome", () => {
     const welcome = screen.getByTestId("onboarding-step-welcome");
     expect(welcome.querySelectorAll("button")).toHaveLength(2);
     expect(screen.getByTestId("onboarding-get-started")).toHaveTextContent("Get started");
-    expect(screen.getByTestId("onboarding-get-started").className).toContain("bg-[var(--eh-brand)]!");
+    // Quiet Monochrome: inside onboarding the primary action, selection and focus take the theme's ink, not indigo.
+    expect(screen.getByTestId("onboarding-flow")).toHaveClass("ob-mono");
+    expect(screen.getByTestId("onboarding-get-started").className).toContain("bg-[var(--eh-cta)]");
+    expect(screen.getByTestId("onboarding-welcome-orbit")).toContainElement(screen.getByTestId("eclipse-mark"));
     expect(welcome).toHaveTextContent("Already use OpenSecond on another computer? Connect");
     expect(screen.getByTestId("onboarding-connect-link")).toHaveTextContent(/^Connect$/);
     expect(screen.queryByText(/^or$/i)).toBeNull();
     expect(screen.getByText("Nothing leaves this computer until you choose")).toBeInTheDocument();
     expect(screen.getByTestId("onboarding-step-bars")).toHaveAttribute("aria-label", "Step 1 of 3");
-    // The official eclipse mark, not the Ember mascot.
+    // The official eclipse mark, not the old mascot.
     expect(screen.getByRole("img", { name: "OpenSecond" })).toContainElement(screen.getByTestId("eclipse-mark"));
     expect(screen.queryByTestId("ember-mark")).toBeNull();
     expect(screen.queryByTestId("onboarding-back")).toBeNull();
@@ -284,8 +287,9 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
     const visual = screen.getByTestId("onboarding-reconnect-visual");
     expect(visual).toHaveTextContent("This computer");
     expect(visual).toHaveTextContent("OpenSecond server");
-    // A calm single column: the eclipse mark, one vertical stack of uniform sign-in buttons, no Provider toggle.
-    expect(step).toContainElement(screen.getByTestId("eclipse-mark"));
+    // A calm single column: the sealed-link diagram, one vertical stack of uniform sign-in buttons, no Provider toggle.
+    expect(step).toContainElement(visual);
+    expect(visual).toHaveAttribute("role", "img");
     const panel = screen.getByTestId("cloud-account-panel");
     expect(panel).toHaveAttribute("data-layout", "stack");
     expect(screen.getByTestId("cloud-signin-buttons").className).toContain("flex-col");
@@ -353,6 +357,9 @@ describe("OnboardingFlow · Step 2 Smart Match", () => {
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
     expect(savedPayloads).toEqual([{ provider: "claude" }]);
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
+    // The First Chat says which AI is connected; no toast lands on top of the composer.
+    expect(window.localStorage.getItem("opensecond.firstChat.brain")).toBe("Claude Code");
+    expect(screen.queryByText("Claude Code connected")).toBeNull();
     store.getState().dispose();
   });
 
@@ -392,6 +399,15 @@ describe("OnboardingFlow · Step 2 Smart Match", () => {
     expect(screen.getByTestId("onboarding-choice-api-key")).toHaveTextContent("100% Private / Bring your own");
     expect(screen.getByTestId("onboarding-choice-api-key")).toHaveTextContent("Local Ollama on this device or an API key");
     expect(screen.queryByTestId("onboarding-step-detected")).toBeNull();
+
+    // The hero shows the picked option's scene; each option names its scene so hovering it can preview it.
+    const hero = screen.getByTestId("onboarding-brain-hero");
+    expect(hero).toHaveAttribute("data-scene", "lite");
+    expect(screen.getByTestId("onboarding-choice-api-key")).toHaveAttribute("data-intent", "api_key");
+    expect(hero.querySelector('[data-scene="api_key"]')).toHaveAttribute("data-on", "false");
+    fireEvent.click(screen.getByTestId("onboarding-choice-subscription"));
+    expect(hero).toHaveAttribute("data-scene", "subscription");
+    expect(hero.querySelector('[data-scene="subscription"]')).toHaveAttribute("data-on", "true");
     store.getState().dispose();
   });
 
@@ -417,7 +433,7 @@ describe("OnboardingFlow · Step 2 Smart Match", () => {
     const bridge = getDesktopBridge();
     window.opensecond = { ...bridge, account: { ...bridge.account, getStatus: () => Promise.resolve(signedOut) } };
     const { store } = await openIntentCards(fetchImpl, "lite");
-    const box = await screen.findByTestId("ember-lite-signin-box");
+    const box = await screen.findByTestId("lite-signin-box");
     expect(box).toHaveTextContent("unlock the free starter AI");
     expect(await screen.findByTestId("cloud-signin-apple")).toBeInTheDocument();
     expect(screen.queryByTestId("onboarding-start-lite-btn")).toBeNull();
@@ -480,10 +496,10 @@ describe("OnboardingFlow · Step 2 Smart Match", () => {
     };
 
     const { store } = await openIntentCards(combinedFetch, "lite");
-    const quotaCard = await screen.findByTestId("ember-lite-quota-card");
+    const quotaCard = await screen.findByTestId("lite-quota-card");
     expect(quotaCard).toHaveTextContent("5 of 50 free OpenSecond Lite messages remaining");
     expect(quotaCard).toHaveTextContent("Starter");
-    expect(await screen.findByTestId("ember-lite-upgrade-nudge")).toHaveTextContent("Claude, OpenAI, Gemini, or Ollama");
+    expect(await screen.findByTestId("lite-upgrade-nudge")).toHaveTextContent("Claude, OpenAI, Gemini, or Ollama");
 
     fireEvent.click(screen.getByTestId("onboarding-start-lite-btn"));
     await waitFor(() => {

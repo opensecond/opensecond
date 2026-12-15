@@ -10,9 +10,11 @@ import {
   QUIET_THEME_OPTIONS,
   useTheme,
   useToast,
-  type IconName,
 } from "@/design-system/index.ts";
+import { firstChatBrain } from "@/features/onboarding/firstChat.ts";
+import { ChipGlyph, PhoneHandoffArt, delay } from "@/features/onboarding/onboardingArt.tsx";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
+import { QuietThemeTile } from "@/features/settings/QuietThemeTile.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface FirstChatWelcomeProps {
@@ -23,11 +25,11 @@ export interface FirstChatWelcomeProps {
 }
 
 const CHIP =
-  "inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border)] px-3 py-1.5 text-list text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-control-fill)]";
+  "ob-rise inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border)] px-3 py-1.5 text-list text-[var(--eh-text)] transition-colors hover:border-[var(--eh-border-heavy)] hover:bg-[var(--eh-control-fill)]";
 
 function Bubble({ children, testId }: { children: React.ReactNode; testId?: string }) {
   return (
-    <div data-testid={testId} className="flex gap-3">
+    <div data-testid={testId} className="ob-rise flex gap-3">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface)] text-[var(--eh-text)]">
         <LivingEmberMark size={18} />
       </span>
@@ -56,6 +58,7 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
   const currentName = useWorkspace((s) => (s.state?.emberName?.custom ? s.state.emberName.name : undefined));
   const live = connectionMode !== "preview";
 
+  const [brain] = useState(firstChatBrain);
   const [personalizing, setPersonalizing] = useState(false);
   const [name, setName] = useState(currentName ?? "");
   const [pairing, setPairing] = useState<PairingCode | null>(null);
@@ -81,19 +84,17 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
     pushToast({ title: "Name saved", tone: "success" });
   };
 
-  const chips: readonly { id: string; icon: IconName; label: string; run: () => void }[] = [
+  const chips: readonly { id: "phone" | "personalize" | "task"; label: string; run: () => void }[] = [
     {
       id: "phone",
-      icon: "smartphone",
       label: "Connect my phone",
       run: () => {
         openPhone().catch(() => undefined);
       },
     },
-    { id: "personalize", icon: "palette", label: "Pick name & theme", run: () => setPersonalizing(true) },
+    { id: "personalize", label: "Pick name & theme", run: () => setPersonalizing(true) },
     {
       id: "task",
-      icon: "list-checks",
       label: "Start my first task",
       run: () => {
         onDone();
@@ -107,7 +108,7 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
     (pairing ? `opensecond://connect?code=${encodeURIComponent(pairing.code)}&server=${encodeURIComponent(activeUrl ?? "")}` : "");
 
   return (
-    <div data-testid="first-chat-welcome" className="relative mb-8 flex flex-col gap-5">
+    <div data-testid="first-chat-welcome" className="ob-mono relative mb-8 flex flex-col gap-5">
       <IconButton
         aria-label="Dismiss welcome"
         data-testid="first-chat-dismiss"
@@ -118,13 +119,26 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
         onClick={onDone}
       />
       <Bubble>
+        {brain && (
+          <span data-testid="first-chat-brain" className="flex items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
+            <Icon name="check" className="h-3.5 w-3.5 text-[var(--eh-text)]" />
+            Thinking with {brain}
+          </span>
+        )}
         <p className="text-chat text-[var(--eh-text)]">
           I&apos;m running privately on this computer. Want to set anything up first, or jump straight in?
         </p>
         <div className="flex flex-wrap gap-2">
-          {chips.map((chip) => (
-            <button key={chip.id} type="button" data-testid={`first-chat-chip-${chip.id}`} className={CHIP} onClick={chip.run}>
-              <Icon name={chip.icon} className="h-4 w-4 text-[var(--eh-text-muted)]" />
+          {chips.map((chip, i) => (
+            <button
+              key={chip.id}
+              type="button"
+              data-testid={`first-chat-chip-${chip.id}`}
+              className={CHIP}
+              style={delay(140 + i * 60)}
+              onClick={chip.run}
+            >
+              <ChipGlyph kind={chip.id} />
               {chip.label}
             </button>
           ))}
@@ -151,34 +165,37 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
                 Save
               </Button>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {QUIET_THEME_OPTIONS.map((option) => (
-                <Button
-                  key={option.id}
-                  size="sm"
-                  data-testid={`first-chat-theme-${option.id}`}
-                  variant={quietTheme === option.id ? "primary" : "secondary"}
-                  onClick={() => {
-                    setPreset(option.preset);
-                    setAppearance(option.appearance);
-                    store
-                      .getState()
-                      .syncThemeToServer({ preset: option.preset, appearance: option.appearance })
-                      .catch(() => undefined);
-                  }}
-                >
-                  {option.name}
-                </Button>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Theme">
+              {QUIET_THEME_OPTIONS.map((option, i) => (
+                <div key={option.id} className="ob-rise" style={delay(i * 50)}>
+                  <QuietThemeTile
+                    option={option}
+                    testId={`first-chat-theme-${option.id}`}
+                    className="h-full w-full"
+                    active={quietTheme === option.id}
+                    onSelect={() => {
+                      setPreset(option.preset);
+                      setAppearance(option.appearance);
+                      store
+                        .getState()
+                        .syncThemeToServer({ preset: option.preset, appearance: option.appearance })
+                        .catch(() => undefined);
+                    }}
+                  />
+                </div>
               ))}
             </div>
           </div>
         </Bubble>
       )}
 
-      <p className="text-center text-caption text-[var(--eh-text-faint)]">Setup is optional — everything here lives in Settings too.</p>
+      <p className="ob-rise text-center text-caption text-[var(--eh-text-faint)]" style={delay(340)}>
+        Setup is optional — everything here lives in Settings too.
+      </p>
 
       <Dialog open={phoneOpen} onOpenChange={setPhoneOpen} size="sm" title="Connect your phone" data-testid="first-chat-phone-dialog">
-        <div className="flex flex-col items-center gap-3 py-2 text-center">
+        <div className="ob-mono flex flex-col items-center gap-3 py-2 text-center">
+          <PhoneHandoffArt />
           <p className="text-caption text-[var(--eh-text-muted)]">Scan with the OpenSecond app to reach this computer from anywhere.</p>
           {pairing ? (
             <>

@@ -148,8 +148,18 @@ describe("First Chat conversational welcome", () => {
       expect(screen.getByTestId(`first-chat-theme-${id}`)).toBeInTheDocument();
     }
     fireEvent.click(screen.getByTestId("first-chat-theme-pure-black"));
-    expect(screen.getByTestId("first-chat-theme-pure-black").className).toContain("cta");
+    expect(screen.getByTestId("first-chat-theme-pure-black")).toHaveAttribute("aria-pressed", "true");
     expect(syncTheme).toHaveBeenCalledWith(expect.objectContaining({ appearance: "dark" }));
+    store.getState().dispose();
+  });
+
+  it("names the AI onboarding connected at the top of the welcome", async () => {
+    markFirstChat("Claude Code");
+    const store = await liveStore({ mints: 0, renames: [] });
+    withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
+    expect(await screen.findByTestId("first-chat-brain")).toHaveTextContent("Thinking with Claude Code");
+    fireEvent.click(screen.getByTestId("first-chat-dismiss"));
+    expect(window.localStorage.getItem("opensecond.firstChat.brain")).toBeNull();
     store.getState().dispose();
   });
 

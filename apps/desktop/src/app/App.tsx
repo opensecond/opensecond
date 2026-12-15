@@ -478,6 +478,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
         <TitleBar
           route={topRoute}
           onRouteChange={handleTopRouteChange}
+          canGoBack={route.kind !== "onboarding"}
           onThemeChange={(appearance) => {
             store
               .getState()

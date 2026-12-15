@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { ClaudeCliStatus } from "@/api/types.ts";
-import { Badge, Button, Icon, Input, LivingEmberMark, ProgressBar, Select, cn, useToast, type IconName } from "@/design-system/index.ts";
+import { Badge, Button, Icon, Input, LivingEmberMark, ProgressBar, Select, cn, useToast } from "@/design-system/index.ts";
 import { AccountSignInPanel, QUIET_LINK } from "@/features/account/AccountSignInPanel.tsx";
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import {
@@ -13,7 +13,8 @@ import {
   type EmberLiteQuota,
 } from "@/features/onboarding/emberLiteClient.ts";
 import { markFirstChat } from "@/features/onboarding/firstChat.ts";
-import { ObShell, ObTitle, ReconnectVisual } from "@/features/onboarding/onboardingParts.tsx";
+import { BrainGlyph, BrainHero, RadarLockArt, TunnelArt, WelcomeOrbit, delay } from "@/features/onboarding/onboardingArt.tsx";
+import { ObShell, ObTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
 import {
   ONBOARDING_API_PROVIDERS,
   buildOnboardingProviderRequest,
@@ -37,15 +38,10 @@ type Stage = "welcome" | "connect" | "brain";
 type AiSetupChoice = "lite" | "subscription" | "api_key";
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
-const INTENTS: readonly { id: AiSetupChoice; icon: IconName; title: string; text: string; tag?: string }[] = [
-  { id: "lite", icon: "zap", title: "Start free right now", text: "Included starter AI — ready in seconds", tag: "Recommended" },
-  {
-    id: "subscription",
-    icon: "credit-card",
-    title: "Use an AI plan you pay for",
-    text: "Claude Pro/Max or ChatGPT/Codex — guided sign-in",
-  },
-  { id: "api_key", icon: "shield", title: "100% Private / Bring your own", text: "Local Ollama on this device or an API key" },
+const INTENTS: readonly { id: AiSetupChoice; title: string; text: string; tag?: string }[] = [
+  { id: "lite", title: "Start free right now", text: "Included starter AI — ready in seconds", tag: "Recommended" },
+  { id: "subscription", title: "Use an AI plan you pay for", text: "Claude Pro/Max or ChatGPT/Codex — guided sign-in" },
+  { id: "api_key", title: "100% Private / Bring your own", text: "Local Ollama on this device or an API key" },
 ];
 const INTENT_TEST_IDS: Record<AiSetupChoice, string> = {
   lite: "onboarding-choice-lite",
@@ -54,8 +50,6 @@ const INTENT_TEST_IDS: Record<AiSetupChoice, string> = {
 };
 
 const PANEL = "flex flex-col gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-4";
-/** Step 1's one action in the theme's monochrome brand ink (white on Dark, near-black on Light), not the focal accent. */
-const MONO_CTA = "bg-[var(--eh-brand)]! text-[var(--eh-brand-fg)]! hover:bg-[var(--eh-brand-hover)]!";
 const LINK = "text-caption text-[var(--eh-text-muted)] underline underline-offset-4 hover:text-[var(--eh-text)]";
 
 /**
@@ -74,7 +68,12 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
   // The browser demo: no server of its own to start, so every step runs against preview data.
   const isPreview = connectionMode === "preview" && !hutStatus?.available;
 
-  const [stage, setStage] = useState<Stage>("welcome");
+  const [stage, setStageRaw] = useState<Stage>("welcome");
+  const [direction, setDirection] = useState<StepDirection>("forward");
+  const setStage = (next: Stage, dir: StepDirection = next === "welcome" ? "back" : "forward") => {
+    setDirection(dir);
+    setStageRaw(next);
+  };
   const [localSetup, setLocalSetup] = useState<LocalSetupState>(() => (isConnected || isPreview ? "ready" : "idle"));
   const [localError, setLocalError] = useState<string | null>(null);
   const startRef = useRef<Promise<boolean> | null>(null);
@@ -250,8 +249,8 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
   }, [accountSignedIn, liteUrl]);
 
   /** Step 3: straight into the main room, which opens on the First Chat welcome. */
-  const enterFirstChat = () => {
-    markFirstChat();
+  const enterFirstChat = (brain: string) => {
+    markFirstChat(brain);
     store.getState().navigate({ kind: "room", roomId: 1 });
   };
 
@@ -272,8 +271,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
             .catch(() => null)) ?? null;
         await client.saveAgentProvider(buildEmberLiteProviderRequest({ endpointUrl: liteUrl, bearerToken }));
       }
-      pushToast({ title: "OpenSecond Lite ready", tone: "success" });
-      enterFirstChat();
+      enterFirstChat("OpenSecond Lite");
     } catch (err) {
       pushToast({
         title: "Could not start the free starter AI",
@@ -294,8 +292,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
           buildProviderRequest({ provider: "claude", binaryPath: claudeBinaryPath, configDir: claudeConfigDir }),
         );
       }
-      pushToast({ title: "Claude Code connected", tone: "success" });
-      enterFirstChat();
+      enterFirstChat("Claude Code");
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : "Could not save Claude Subscription", tone: "danger" });
     } finally {
@@ -333,9 +330,8 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
         const testRes = await client.testAgentProvider(payload);
         if (!testRes.checked) throw new Error("Provider test failed before saving.");
         await client.saveAgentProvider(payload);
-        pushToast({ title: "AI provider verified & saved", tone: "success" });
       }
-      enterFirstChat();
+      enterFirstChat(selectedApiMeta.label);
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : "Could not save provider", tone: "danger" });
     } finally {
@@ -386,31 +382,29 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
   // ── Step 1: Welcome · one button, one quiet link ───────────────────────────────────────────────────────────────
   if (stage === "welcome") {
     return (
-      <ObShell step={1}>
+      <ObShell step={1} view="welcome" direction={direction}>
         <div data-testid="onboarding-step-welcome" className="flex w-full max-w-[400px] flex-col items-center">
-          <span className="relative flex items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-16 rounded-full [:root[data-scheme=light]_&]:hidden"
-              style={{ background: "radial-gradient(closest-side, var(--eh-border-subtle), transparent)" }}
-            />
-            <LivingEmberMark size={48} alt="OpenSecond" />
-          </span>
-          <h1 className="mt-7 text-center text-[28px] leading-[34px] font-semibold tracking-[-0.028em] text-[var(--eh-text)]">
+          <WelcomeOrbit>
+            <LivingEmberMark size={52} alt="OpenSecond" />
+          </WelcomeOrbit>
+          <h1 className="ob-rise mt-6 text-center text-[28px] leading-[34px] font-semibold tracking-[-0.028em] text-[var(--eh-text)]">
             Welcome to OpenSecond
           </h1>
-          <p className="mt-2.5 text-center text-body text-[var(--eh-text-muted)]">Private AI that lives on your computer.</p>
+          <p className="ob-rise mt-2.5 text-center text-body text-[var(--eh-text-muted)]" style={delay(60)}>
+            Private AI that lives on your computer.
+          </p>
           <Button
             variant="primary"
             size="lg"
             data-testid="onboarding-get-started"
-            className={cn("mt-9 w-full max-w-[320px] justify-center", MONO_CTA)}
-            iconRight={<Icon name="arrow-right" className="h-4 w-4" />}
+            className="ob-rise mt-9 w-full max-w-[320px] justify-center"
+            style={delay(120)}
+            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
             onClick={getStarted}
           >
             Get started
           </Button>
-          <p className="mt-14 text-center text-caption text-[var(--eh-text-faint)]">
+          <p className="ob-rise mt-12 text-center text-caption text-[var(--eh-text-faint)]" style={delay(180)}>
             Already use OpenSecond on another computer?{" "}
             <button type="button" data-testid="onboarding-connect-link" className={QUIET_LINK} onClick={() => setStage("connect")}>
               Connect
@@ -435,11 +429,10 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
       </button>
     );
     return (
-      <ObShell step={2} onBack={() => setStage("welcome")}>
+      <ObShell step={2} view="connect" direction={direction} onBack={() => setStage("welcome")}>
         <div data-testid="onboarding-step-connect" className="flex w-full max-w-[400px] flex-col items-center gap-5">
-          <LivingEmberMark size={36} alt="OpenSecond" />
           <ObTitle title="Connect to your OpenSecond server" text="Your chats, tasks and AI stay on the other computer." />
-          <ReconnectVisual />
+          <TunnelArt />
           <AccountSignInPanel
             variant="connect"
             layout="stack"
@@ -450,7 +443,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
           />
           {accountSignedIn && <div className="flex justify-center">{pairToggle}</div>}
           {pairOpen && (
-            <div data-testid="onboarding-pair-panel" className={cn(PANEL, "w-full")}>
+            <div data-testid="onboarding-pair-panel" className={cn(PANEL, "ob-drawer w-full")}>
               <p className="text-caption text-[var(--eh-text-muted)]">
                 On the other computer, open Settings › Devices and generate a pairing code, then enter its address and the code here.
               </p>
@@ -477,7 +470,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                   data-testid="onboarding-pair-connect"
                   loading={connectingRemote}
                   disabled={!remoteUrl.trim() || !pairCodeInput.trim()}
-                  iconRight={<Icon name="arrow-right" className="h-4 w-4" />}
+                  iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
                   onClick={() => {
                     handlePairRemote().catch(() => undefined);
                   }}
@@ -519,8 +512,9 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
 
   if (claudeReady && !optionsOpen) {
     return (
-      <ObShell step={2} onBack={() => setStage("welcome")}>
+      <ObShell step={2} view="detected" direction={direction} onBack={() => setStage("welcome")}>
         <div data-testid="onboarding-step-detected" className="flex w-full max-w-[520px] flex-col items-center gap-5">
+          <RadarLockArt />
           <ObTitle
             eyebrow={
               <>
@@ -531,7 +525,10 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
             title="You're all set to go"
             text="OpenSecond can use the AI plan you already pay for."
           />
-          <div className="flex w-full items-center gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface)] p-4">
+          <div
+            className="ob-rise flex w-full items-center gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface)] p-4"
+            style={delay(320)}
+          >
             <span className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] p-2">
               <Icon name="terminal" className="h-4 w-4 text-[var(--eh-text)]" />
             </span>
@@ -540,7 +537,8 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                 Found Claude Code on this computer · Signed in
               </span>
               <span className="text-caption text-balance text-[var(--eh-text-muted)]">
-                Uses your existing {detected?.subscription ?? "Claude"} plan — nothing extra to pay.
+                Uses your existing <span className="whitespace-nowrap">{detected?.subscription ?? "Claude"}</span> plan — nothing extra to
+                pay.
               </span>
             </span>
             <Badge tone="neutral">
@@ -550,9 +548,10 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
           <Button
             variant="primary"
             data-testid="onboarding-use-claude-code"
-            className="w-full max-w-[300px] justify-center"
+            className="ob-rise w-full max-w-[300px] justify-center"
+            style={delay(380)}
             loading={testingModel}
-            iconRight={<Icon name="arrow-right" className="h-4 w-4" />}
+            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
             onClick={() => {
               handleSaveClaudeSubscription().catch(() => undefined);
             }}
@@ -582,8 +581,9 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
   }
 
   return (
-    <ObShell step={2} onBack={() => setStage("welcome")}>
-      <div data-testid="onboarding-step-ai" className="flex w-full max-w-[520px] flex-col items-center gap-5">
+    <ObShell step={2} view="brain" direction={direction} onBack={() => setStage("welcome")}>
+      <div data-testid="onboarding-step-ai" className="ob-brain flex w-full max-w-[520px] flex-col items-center gap-5">
+        <BrainHero scene={authChoice} />
         <ObTitle title="How should OpenSecond think?" text="Pick what fits — you can change it anytime in Settings." />
         {detected === undefined && (
           <span data-testid="onboarding-probing" className="flex items-center gap-1.5 text-micro text-[var(--eh-text-faint)]">
@@ -593,7 +593,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
         )}
 
         <div className="flex w-full flex-col gap-2" role="radiogroup" aria-label="How OpenSecond thinks">
-          {INTENTS.map((intent) => {
+          {INTENTS.map((intent, i) => {
             const selected = authChoice === intent.id;
             return (
               <button
@@ -606,15 +606,15 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                   setAuthChoice(intent.id);
                   setOptionsOpen(true);
                 }}
+                data-intent={intent.id}
+                style={delay(i * 60)}
                 className={cn(
-                  "flex items-center gap-3 rounded-[var(--eh-radius-md)] border p-3 text-left transition-colors",
-                  selected
-                    ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)]"
-                    : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:border-[var(--eh-border)]",
+                  "ob-option ob-rise flex items-center gap-3 rounded-[var(--eh-radius-md)] border p-3 text-left",
+                  selected ? "" : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:border-[var(--eh-border-heavy)]",
                 )}
               >
-                <span className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] p-2">
-                  <Icon name={intent.icon} className="h-4 w-4 text-[var(--eh-text)]" />
+                <span className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2 text-[var(--eh-text)]">
+                  <BrainGlyph scene={intent.id} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex flex-wrap items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
@@ -623,7 +623,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                   </span>
                   <span className="text-caption text-[var(--eh-text-muted)]">{intent.text}</span>
                 </span>
-                <Icon name={selected ? "circle-dot" : "circle"} className="h-4 w-4 text-[var(--eh-text-muted)]" />
+                <span className="ob-radio" aria-hidden="true" />
               </button>
             );
           })}
@@ -644,7 +644,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                 )}
                 {liteQuota && quotaSummary && (
                   <div
-                    data-testid="ember-lite-quota-card"
+                    data-testid="lite-quota-card"
                     className="flex flex-col gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
@@ -668,7 +668,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                 )}
                 {(liteQuota?.nearingLimit || liteQuota?.exhausted) && quotaSummary?.nudge && (
                   <div
-                    data-testid="ember-lite-upgrade-nudge"
+                    data-testid="lite-upgrade-nudge"
                     className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3 py-2.5 text-caption text-[var(--eh-warn-text)]"
                   >
                     <span>{quotaSummary.nudge}</span>
@@ -685,7 +685,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
               </>
             ) : (
               accountAuth?.configured && (
-                <div data-testid="ember-lite-signin-box" className="flex flex-col gap-3">
+                <div data-testid="lite-signin-box" className="flex flex-col gap-3">
                   <p className="text-center text-caption text-[var(--eh-text-muted)]">
                     Sign in once with your OpenSecond account to unlock the free starter AI — no API key needed.
                   </p>
@@ -701,7 +701,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
             data-testid="onboarding-start-lite-btn"
             className="w-full max-w-[300px] justify-center"
             loading={startingLite}
-            iconRight={<Icon name="arrow-right" className="h-4 w-4" />}
+            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
             onClick={() => {
               handleStartWithEmberLite().catch(() => undefined);
             }}
@@ -800,7 +800,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
               <Button
                 variant="primary"
                 loading={testingModel}
-                iconRight={<Icon name="arrow-right" className="h-4 w-4" />}
+                iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
                 onClick={() => {
                   handleTestAndSaveProvider().catch(() => undefined);
                 }}

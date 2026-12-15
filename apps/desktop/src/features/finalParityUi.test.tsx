@@ -351,7 +351,7 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     fireEvent.click(screen.getByTestId("onboarding-get-started"));
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     expect(screen.getByTestId("onboarding-choice-lite")).toHaveAttribute("aria-checked", "true");
-    expect(await screen.findByTestId("ember-lite-signin-box")).toBeInTheDocument();
+    expect(await screen.findByTestId("lite-signin-box")).toBeInTheDocument();
 
     const appleBtn = await screen.findByTestId("cloud-signin-apple");
     // The same calm vertical stack as the Connect screen.

@@ -366,6 +366,7 @@ export function AccountSignInPanel({
       {auth?.phase === "signing_in" && auth.signIn && (
         <div
           data-testid="cloud-account-signing-in"
+          data-reveal
           className="flex flex-col gap-3 rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-3.5"
         >
           {auth.signIn.kind === "starting" && (

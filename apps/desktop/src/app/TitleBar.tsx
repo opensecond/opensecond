@@ -7,6 +7,8 @@ export type AppRoute = "workspace" | "connect" | "gallery";
 export interface TitleBarProps {
   route: AppRoute;
   onRouteChange: (route: AppRoute) => void;
+  /** Whether there is a workspace to return to; onboarding has none, so it shows no back arrow. */
+  canGoBack?: boolean;
   onThemeChange?: (appearance: "light" | "dark") => void;
   platform: PlatformInfo;
   onMinimize: () => void;
@@ -15,7 +17,16 @@ export interface TitleBarProps {
 }
 
 /** Borderless 46px native drag title bar used only for standalone pre-workspace routes (connect / dev gallery). */
-export function TitleBar({ route, onRouteChange, onThemeChange, platform, onMinimize, onToggleMaximize, onClose }: TitleBarProps) {
+export function TitleBar({
+  route,
+  onRouteChange,
+  canGoBack = true,
+  onThemeChange,
+  platform,
+  onMinimize,
+  onToggleMaximize,
+  onClose,
+}: TitleBarProps) {
   const { scheme, setAppearance } = useTheme();
   const isMac = platform.platform === "darwin";
   const isWin = platform.isElectron && platform.platform === "win32";
@@ -30,18 +41,20 @@ export function TitleBar({ route, onRouteChange, onThemeChange, platform, onMini
     >
       <div className="eh-no-drag flex items-center gap-2">
         {isMac && <div className="w-[72px] shrink-0" aria-hidden="true" />}
-        <IconButton
-          size="sm"
-          variant="ghost"
-          aria-label="Return to workspace"
-          tooltip="Return to workspace"
-          onClick={() => onRouteChange("workspace")}
-          icon={<Icon name="arrow-left" className="h-3.5 w-3.5" />}
-        />
+        {canGoBack && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label="Return to workspace"
+            tooltip="Return to workspace"
+            onClick={() => onRouteChange("workspace")}
+            icon={<Icon name="arrow-left" className="h-3.5 w-3.5" />}
+          />
+        )}
         <div className="flex items-center gap-2">
           <LivingEmberMark size={16} state="idle" />
           <span className="text-list font-semibold tracking-[-0.015em] text-[var(--eh-text)]">
-            {route === "connect" ? "Connect Hut" : "OpenSecond"}
+            {route === "connect" ? "Connect" : "OpenSecond"}
           </span>
         </div>
       </div>
