@@ -1,7 +1,7 @@
 import { lazy, type ReactNode } from "react";
 import type { DesktopRoute } from "@/app/routes.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
-import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
+import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
 const BrowserPage = lazy(() => import("./browser/BrowserPage.tsx").then((m) => ({ default: m.BrowserPage })));
 const CalendarPage = lazy(() => import("./calendar/CalendarPage.tsx").then((m) => ({ default: m.CalendarPage })));
@@ -9,7 +9,6 @@ const DiaryPage = lazy(() => import("./diary/DiaryPage.tsx").then((m) => ({ defa
 const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
 const GoalsPage = lazy(() => import("./goals/GoalsPage.tsx").then((m) => ({ default: m.GoalsPage })));
 const HutsPage = lazy(() => import("./huts/HutsPage.tsx").then((m) => ({ default: m.HutsPage })));
-const OnboardingFlow = lazy(() => import("./onboarding/OnboardingFlow.tsx").then((m) => ({ default: m.OnboardingFlow })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));
 const NodeDetailsView = lazy(() => import("./projects/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
 const ProjectDetailPage = lazy(() => import("./projects/ProjectDetailPage.tsx").then((m) => ({ default: m.ProjectDetailPage })));
@@ -26,7 +25,6 @@ export interface Phase4RouteContext {
   onStartHut: () => Promise<HutStatusSnapshot>;
   onStopHut: () => Promise<HutStatusSnapshot>;
   onMintLocalPairCode: () => Promise<string>;
-  onSaveSession: (tokens: SessionTokens) => Promise<void>;
   onOpenExternal: (url: string) => void;
   onSyncServerTheme: (page: ThemePage) => void;
 }
@@ -81,15 +79,6 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
       return <QuickNoteView />;
     case "browser":
       return <BrowserPage />;
-    case "onboarding":
-      return (
-        <OnboardingFlow
-          onStartHut={ctx.onStartHut}
-          onMintLocalPairCode={ctx.onMintLocalPairCode}
-          onSaveSession={ctx.onSaveSession}
-          onSyncServerTheme={ctx.onSyncServerTheme}
-        />
-      );
     default:
       return null;
   }

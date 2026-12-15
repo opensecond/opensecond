@@ -35,6 +35,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
 
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [mintingPair, setMintingPair] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string>("");
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [hutBusy, setHutBusy] = useState(false);
@@ -104,15 +105,17 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
     refreshLogs().catch(() => undefined);
   }, [refreshLogs]);
 
+  /** A real code or a real error: a made-up code would only fail later on the other device. */
   const handleMintPairCode = async () => {
     setMintingPair(true);
+    setPairError(null);
     try {
       const client = store.getState().getClient();
       if (client && connectionMode !== "preview") {
         const res = await client.mintPairingCode();
         setPairing(res);
       } else {
-        const localCode = await onMintLocalPairCode().catch(() => "PAIR-4829");
+        const localCode = await onMintLocalPairCode();
         setPairing({
           ok: true,
           code: localCode,
@@ -120,6 +123,9 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
           link: `opensecond://connect?code=${encodeURIComponent(localCode)}&server=${encodeURIComponent(activeUrl ?? "http://127.0.0.1:18990")}`,
         });
       }
+    } catch (err) {
+      setPairing(null);
+      setPairError(err instanceof Error && err.message ? err.message : "Could not make a pairing code.");
     } finally {
       setMintingPair(false);
     }
@@ -263,6 +269,27 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
               Generate pairing code
             </Button>
           </div>
+
+          {pairError && (
+            <div
+              role="alert"
+              data-testid="pairing-code-error"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-danger)]/40 bg-[var(--eh-danger-soft)] px-3.5 py-2.5 text-caption text-[var(--eh-danger-text)]"
+            >
+              <span>Couldn&apos;t make a pairing code: {pairError}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="pairing-code-retry"
+                loading={mintingPair}
+                onClick={() => {
+                  handleMintPairCode().catch(() => undefined);
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
 
           {pairing && (
             <div className="flex flex-wrap items-center gap-4 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5">

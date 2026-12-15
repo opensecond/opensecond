@@ -78,8 +78,8 @@ export function useOpenHome(onOpened: (session: SessionTokens) => void | Promise
         if (!next && !pairing) setAsking(null);
       }}
       size="sm"
-      title={asking ? `Open ${asking.home.name}` : "Open your Home"}
-      description="First time on this computer: enter the pairing code from your Home's Settings › Devices. No address needed."
+      title={asking ? `Open ${asking.home.name}` : "Open your OpenSecond server"}
+      description="First time on this computer: enter the pairing code from Settings › Devices on that computer. No address needed."
       footer={
         <>
           <Button size="sm" variant="ghost" disabled={pairing} onClick={() => setAsking(null)}>

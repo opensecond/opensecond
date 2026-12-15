@@ -132,7 +132,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(screen.getByTestId("settings-nav-ember")).toBeInTheDocument();
   });
 
-  it("advances OnboardingFlow across Choose AI, optional Account & Personalize steps and finishes into Room 1", () => {
+  it("walks Flow B: the fork, Start on this computer, a brain, then Room 1 with the First Chat", async () => {
     const { store } = renderInApp(
       <OnboardingFlow
         onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
@@ -142,15 +142,15 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
       />,
     );
 
-    expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("onboarding-nav-account"));
-    expect(screen.getByTestId("onboarding-step-account")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("onboarding-skip-account"));
-    expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("onboarding-nav-ready"));
-    expect(screen.getByTestId("onboarding-step-ready")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Say hello/i }));
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
+    expect(screen.queryByTestId("onboarding-step-ready")).toBeNull();
+    fireEvent.click(screen.getByTestId("onboarding-choice-api-key"));
+    fireEvent.click(screen.getByRole("button", { name: /Save & start chatting/i }));
+    await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
+    expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
+    window.localStorage.removeItem("opensecond.firstChat");
   });
 
   it("renders FileViewerHost for image/code/executable-warning files and toggles modal <-> split pane", () => {
@@ -360,8 +360,8 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     store.getState().dispose();
   });
 
-  it("removes Central Hut wizard jargon, keeps remote server in a disclosure, and jumps to Connections from Personalize", async () => {
-    const { store } = renderInApp(
+  it("removes Central Hut wizard jargon and keeps pairing by code one quiet toggle inside Connect to an existing Home", () => {
+    renderInApp(
       <OnboardingFlow
         onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
         onMintLocalPairCode={() => Promise.resolve("PAIR-3344")}
@@ -370,19 +370,14 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
       />,
     );
 
-    expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
     expect(screen.queryByText(/Central Hut/i)).toBeNull();
-    expect(screen.queryByTestId("onboarding-remote-disclosure-panel")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("onboarding-remote-disclosure-toggle"));
-    expect(screen.getByTestId("onboarding-remote-disclosure-panel")).toHaveTextContent("Home device");
-
-    fireEvent.click(screen.getByTestId("onboarding-nav-ready"));
-    expect(screen.getByTestId("onboarding-step-ready-connections")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("onboarding-setup-connections"));
-    await waitFor(() => {
-      expect(store.getState().route).toEqual({ kind: "settings", pane: "connections" });
-    });
+    fireEvent.click(screen.getByTestId("onboarding-connect-link"));
+    expect(screen.queryByTestId("onboarding-pair-panel")).toBeNull();
+    fireEvent.click(screen.getByTestId("onboarding-pair-toggle"));
+    expect(screen.getByTestId("onboarding-pair-panel")).toHaveTextContent("Settings › Devices");
+    expect(screen.getByLabelText("Server address")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-back"));
+    expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
   });
 
   it("resolves Home and remote device roles, hides single-device clutter but keeps Switch Device, and opens pairing in SettingsDevicesPane", async () => {

@@ -32,8 +32,11 @@ export function ComputerList({
   onOpen,
   openingId = null,
   onUnlink,
+  homeLabel = "Home",
 }: {
   machines: readonly AccountLinkedMachine[];
+  /** The badge on a computer that keeps the chats; onboarding calls it a Server. */
+  homeLabel?: string;
   /** Opens a Home (a Device runs work for its Home and is opened through it, so it has no Open). */
   onOpen?: (machine: AccountLinkedMachine) => void;
   /** The Home being opened, shown loading. */
@@ -62,7 +65,7 @@ export function ComputerList({
                 {m.connected ? "Online" : `Last seen ${formatMachineLastSeen(m.lastSeen)}`}
               </div>
             </div>
-            <Badge tone={home ? "accent" : "neutral"}>{home ? "Home" : "Device"}</Badge>
+            <Badge tone={home ? "accent" : "neutral"}>{home ? homeLabel : "Device"}</Badge>
             {onOpen && home && asking !== m.id && (
               <Button
                 size="sm"

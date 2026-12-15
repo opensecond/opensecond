@@ -259,7 +259,7 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     await waitFor(() => expect(unlinkMachine).toHaveBeenCalledWith("hut-1"));
   });
 
-  it("renders Apple/Google/GitHub/Email in OnboardingFlow Account tab, skips cleanly back to Ember Lite AI setup, and confirms Delete Account", async () => {
+  it("renders Apple/Google/GitHub/Email inline on the Start free card of Flow B onboarding, and confirms Delete Account", async () => {
     const startPkce = vi.fn<(cfg?: AccountProviderConfig, provider?: AccountSignInProvider) => Promise<AccountAuthState>>(() =>
       Promise.resolve(currentBase()),
     );
@@ -347,12 +347,16 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
       />,
     );
 
-    expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
-    expect(await screen.findByTestId("onboarding-lite-signin-btn")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("onboarding-lite-signin-btn"));
-    expect(screen.getByTestId("onboarding-step-account")).toBeInTheDocument();
+    // Step 1 starts nothing; "Start on this computer" opens Smart Match, where Start free signs in inline.
+    fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-choice-lite")).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByTestId("lite-signin-box")).toBeInTheDocument();
 
     const appleBtn = await screen.findByTestId("cloud-signin-apple");
+    // The same calm vertical stack as the Connect screen.
+    expect(screen.getByTestId("cloud-account-panel")).toHaveAttribute("data-layout", "stack");
+    expect(screen.getByTestId("cloud-signin-buttons").className).toContain("flex-col");
     const googleBtn = screen.getByTestId("cloud-signin-google");
     const githubBtn = screen.getByTestId("cloud-signin-github");
     const emailBtn = screen.getByTestId("cloud-signin-email");
@@ -380,15 +384,8 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
       expect(btn).toBeTruthy();
     }
 
-    // Skip for now returns to AI setup with Ember Lite + BYO AI options
-    fireEvent.click(screen.getByTestId("onboarding-skip-account"));
+    // Signing in never leaves the step.
     expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
-    expect(screen.getByTestId("onboarding-choice-lite")).toHaveTextContent("Start with Ember Lite (free)");
-    expect(screen.getByTestId("onboarding-choice-api-key")).toHaveTextContent("Bring your own AI");
-
-    fireEvent.click(screen.getByTestId("onboarding-nav-account"));
-    expect(screen.getByTestId("onboarding-step-account")).toBeInTheDocument();
-    await screen.findByTestId("cloud-signin-apple");
 
     // When signed in, Delete account opens confirmation dialog and wipes local credentials upon confirm
     const acc = {
@@ -404,6 +401,18 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     state = { ...currentBase(), phase: "signed_in", activeAccount: acc, accounts: [acc], machines: [] };
     for (const l of listeners) l(state);
 
+    // Signed in inline: the card now offers Start free right where the sign-in was.
+    expect(await screen.findByTestId("onboarding-start-lite-btn")).toBeInTheDocument();
+
+    // The Connect screen shows the signed-in account in its calm column, without account management.
+    fireEvent.click(screen.getByTestId("onboarding-back"));
+    fireEvent.click(screen.getByTestId("onboarding-connect-link"));
+    expect(await screen.findByText("del@example.com")).toBeInTheDocument();
+    expect(screen.queryByTestId("cloud-delete-account-button")).toBeNull();
+
+    // Delete account lives in Settings › Account.
+    cleanup();
+    renderWithApp(<AccountSignInPanel variant="settings" />);
     fireEvent.click(await screen.findByTestId("cloud-delete-account-button"));
     expect(screen.getByTestId("delete-account-dialog-content")).toBeInTheDocument();
 

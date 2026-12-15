@@ -109,7 +109,6 @@ export function RouteOutlet({
         onStartHut,
         onStopHut,
         onMintLocalPairCode,
-        onSaveSession,
         onOpenExternal,
         onSyncServerTheme,
       }) ?? <PhasePlaceholderView route={route} />;
