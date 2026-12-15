@@ -2,6 +2,7 @@ import { Badge, Icon, LivingEmberMark } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { navRoomOf, useLiveWorkInput } from "./liveAgentWork.ts";
 import { Count, FocalRow, NAV_ICON, NavRow, SidebarBox, SidebarFooter, SidebarGroup, SidebarHeader } from "./sidebarParts.tsx";
+import { channelIcon } from "./channels.ts";
 import { agentSubtitle, isPaused } from "./sidebarRooms.ts";
 import type { Space } from "./spaces.ts";
 
@@ -58,7 +59,7 @@ export function AgentSpaceSidebar({ isMac, space }: { isMac: boolean; space: Spa
                 data-testid={`space-room-${c.id}`}
                 title={c.name}
                 subtitle={isPaused(c) ? "Paused" : undefined}
-                leading={c.busy ? <LivingEmberMark size={14} state="working" /> : <Icon name="hash" className={NAV_ICON} />}
+                leading={c.busy ? <LivingEmberMark size={14} state="working" /> : <Icon name={channelIcon(c)} className={NAV_ICON} />}
                 unread={c.unread > 0}
                 trailing={c.needs > 0 ? <Count value={c.needs} waiting /> : undefined}
                 selected={openRoom === c.id}

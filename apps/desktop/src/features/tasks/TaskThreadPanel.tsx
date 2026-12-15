@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import type { ChatMsg, Issue, Live, MessageTrace, NodeCard, NodeLink, RunnerSession, TaskArtifact, TaskMoment } from "@/api/types.ts";
 import { ActivityLoader, Badge, Button, Icon, LivingEmberMark, Markdown, cn, useToast } from "@/design-system/index.ts";
 import { LiveTurnView } from "@/features/chat/LiveTurnView.tsx";
+import { assistantName } from "@/features/shell/channels.ts";
+import { useMentionNames } from "@/features/chat/useComposerMentions.tsx";
 import { TraceStepsList, formatTraceSummary } from "@/features/chat/TraceStepsList.tsx";
 import { PREVIEW_SESSION_TRANSCRIPTS, fireAndForget, formatRelativeTime, usePhase3Client } from "@/features/phase3Data.ts";
 import { SessionTranscriptView, sessionTone } from "@/features/sessions/SessionTranscriptView.tsx";
@@ -34,11 +36,30 @@ export interface TaskThreadPanelProps {
   /** The assistant's latest message in the thread, for the page's result card. */
   onLatestReply?: (message: ChatMsg | null) => void;
   onOpenExternal: (url: string) => void;
+  /** The conversation grew (a message, or more of a streaming answer): the page follows it to the end. */
+  onTimelineGrow?: () => void;
 }
 
 function isRoomLiveTurn(v: unknown): v is Live {
   return Boolean(v && typeof v === "object" && typeof (v as Live).text === "string");
 }
+
+/**
+ * The thread's messages with the page's own bubbles after them: a bubble not yet given its server id (negative) is dropped
+ * once the server's copy of the same words arrives, so a sent message never shows twice.
+ */
+export function mergeLocalBubbles(server: ChatMsg[], local: ChatMsg[]): ChatMsg[] {
+  const pending = local.filter((m) => {
+    if (m.id >= 0 || !m.mine) return true;
+    const sentAt = m.at ? Date.parse(m.at) : 0;
+    return !server.some((x) => x.mine && x.text.trim() === m.text.trim() && (!x.at || Date.parse(x.at) >= sentAt - 10_000));
+  });
+  return mergeById(server, pending);
+}
+
+/** The preview's answer, streamed word by word, so the task chat can be seen working without a server. */
+const PREVIEW_TASK_ANSWER =
+  "On it. I posted your note into this task's conversation and picked up from the last step:\n\n- **Checked** the open run's output\n- **Next:** re-run the layout checks and attach the report here";
 
 function mergeById(base: ChatMsg[], extra: ChatMsg[]): ChatMsg[] {
   const seen = new Set(base.map((m) => m.id));
@@ -318,12 +339,14 @@ export function TaskThreadPanel({
   onContextLoaded,
   onLatestReply,
   onOpenExternal,
+  onTimelineGrow,
 }: TaskThreadPanelProps) {
   const store = useWorkspaceStoreApi();
   const client = usePhase3Client();
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const emberName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Ember");
+  const emberName = useWorkspace((s) => assistantName(s.state));
   const isPreview = connectionMode === "preview";
+  const mentionInfo = useMentionNames(threadRoomId);
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [earlier, setEarlier] = useState(false);
@@ -428,7 +451,46 @@ export function TaskThreadPanel({
     }
   };
 
-  const mergedMessages = useMemo(() => mergeById(messages, localThreadMessages), [messages, localThreadMessages]);
+  // Preview: a message the person sends gets an answer that streams in, the way a live turn does.
+  const [previewReplies, setPreviewReplies] = useState<ChatMsg[]>([]);
+  const answered = useRef(new Set<number>());
+  useEffect(() => {
+    if (client && !isPreview) return undefined;
+    const last = localThreadMessages[localThreadMessages.length - 1];
+    if (!last?.mine || answered.current.has(last.id)) return undefined;
+    answered.current.add(last.id);
+    const words = PREVIEW_TASK_ANSWER.split(" ");
+    let shown = 0;
+    const startedAt = new Date().toISOString();
+    const timer = setInterval(() => {
+      shown += 2;
+      if (shown >= words.length) {
+        clearInterval(timer);
+        setLiveTurn(null);
+        setPreviewReplies((prev) => [
+          ...prev,
+          { id: Math.abs(last.id) + 1, mine: false, text: PREVIEW_TASK_ANSWER, time: "Now", at: new Date().toISOString() },
+        ]);
+        return;
+      }
+      setLiveTurn({ text: words.slice(0, shown).join(" "), doing: "Answering in this task", startedAt });
+    }, 120);
+    return () => {
+      clearInterval(timer);
+      setLiveTurn(null);
+    };
+  }, [client, isPreview, localThreadMessages]);
+
+  const mergedMessages = useMemo(
+    () => mergeById(mergeLocalBubbles(messages, localThreadMessages), previewReplies),
+    [messages, localThreadMessages, previewReplies],
+  );
+  const onTimelineGrowRef = useRef(onTimelineGrow);
+  onTimelineGrowRef.current = onTimelineGrow;
+  const liveLength = liveTurn?.text.length ?? 0;
+  useEffect(() => {
+    onTimelineGrowRef.current?.();
+  }, [mergedMessages.length, liveLength]);
   useEffect(() => {
     if (!onLatestReply) return;
     const latest = [...mergedMessages].reverse().find((m) => !m.mine && m.text.trim()) ?? null;
@@ -473,7 +535,7 @@ export function TaskThreadPanel({
                 data-testid={`task-thread-msg-${msg.id}`}
                 className="ml-auto flex max-w-[82%] flex-col gap-1 rounded-[var(--eh-radius-card)] rounded-br-[6px] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-list text-[var(--eh-on-bubble-mine)]"
               >
-                <Markdown source={msg.text} onOpenLink={onOpenExternal} />
+                <Markdown source={msg.text} onOpenLink={onOpenExternal} mentions={mentionInfo.names} />
                 <span className="text-right text-micro opacity-70">{msg.time}</span>
               </div>
             ) : (
@@ -484,7 +546,7 @@ export function TaskThreadPanel({
                   <span className="text-[var(--eh-text-faint)]">{msg.time}</span>
                 </div>
                 <div className="pl-7 text-list text-[var(--eh-text)]">
-                  <Markdown source={msg.text} onOpenLink={onOpenExternal} />
+                  <Markdown source={msg.text} onOpenLink={onOpenExternal} mentions={mentionInfo.names} />
                   <InlineTurnTrace msg={msg} isPreview={isPreview} onOpenSession={openSession} />
                 </div>
               </div>

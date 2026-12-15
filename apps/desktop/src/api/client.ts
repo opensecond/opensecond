@@ -8,6 +8,10 @@ import {
   parseSse,
 } from "./sse.ts";
 import type {
+  NewChannel,
+  NewExternalConnection,
+  RosterChange,
+  ScopeView,
   AcpRegistryPage,
   Agent,
   AgentChange,
@@ -199,6 +203,11 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** A route this server doesn't have yet (it is a phase behind the app). */
+export function isMissingRoute(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 405);
 }
 
 export interface ApiClientConfig {
@@ -834,6 +843,41 @@ export class OpenSecondApiClient {
 
   dropRoomLink(room: number, linkId: number): Promise<DropNodeLinkReply> {
     return this.del<DropNodeLinkReply>(`/api/rooms/${room}/links/${linkId}`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Channels, rosters, stars and external connections (ADR 0045). A server a phase behind answers 404 here:
+  // `isMissingRoute` tells the apps to say so instead of failing quietly.
+  // ---------------------------------------------------------------------------
+
+  /** Makes a `#` public or `🔒` private Channel with its first Agents and their modes. */
+  createChannel(request: NewChannel): Promise<ScopeView> {
+    return this.post<ScopeView>("/api/channels", request);
+  }
+
+  /** A room as a Scope: its visibility, roster, star and external connections. */
+  roomScope(room: number, signal?: AbortSignal): Promise<ScopeView> {
+    return this.get<ScopeView>(`/api/rooms/${room}/scope`, undefined, { signal });
+  }
+
+  /** Replaces a Scope's whole roster of Agents and their modes (and, with `visibility`, makes it `#` or `🔒`). */
+  setRoomAgents(room: number, change: RosterChange): Promise<ScopeView> {
+    return this.put<ScopeView>(`/api/rooms/${room}/agents`, change);
+  }
+
+  /** Stars (or unstars) a Scope for the person. */
+  starRoom(room: number, starred: boolean): Promise<ScopeView> {
+    return starred ? this.put<ScopeView>(`/api/rooms/${room}/star`, {}) : this.del<ScopeView>(`/api/rooms/${room}/star`);
+  }
+
+  /** Lets someone from outside the Space into a Scope: a guest in a Thread or a Task, or a member of a Channel. */
+  addExternalConnection(room: number, request: NewExternalConnection): Promise<ScopeView> {
+    return this.post<ScopeView>(`/api/rooms/${room}/external`, request);
+  }
+
+  /** Takes an external connection back. */
+  removeExternalConnection(id: number): Promise<Reply> {
+    return this.del<Reply>(`/api/external/${id}`);
   }
 
   // ---------------------------------------------------------------------------

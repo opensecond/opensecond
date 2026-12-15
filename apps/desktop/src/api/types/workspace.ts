@@ -4,6 +4,7 @@ import type { Day, Instant } from "./common.ts";
 import type { EngineInfo } from "./providers.ts";
 import type { AssistantAccount, UsageRow } from "./runtime.ts";
 import type { RoomNotificationPrefs } from "./roomNotifications.ts";
+import type { ChannelVisibility, ExternalConnection, ScopeAgent, ScopeKind } from "./scopes.ts";
 import type { Issue, TaskArtifact, TaskLive, NeedKind } from "./tasks.ts";
 
 export interface RoomRow {
@@ -27,6 +28,16 @@ export interface RoomRow {
   task?: number | null;
   anchor?: number | null;
   notifications?: RoomNotificationPrefs | null;
+  /** Its Space (`1`: the Personal Space). Older servers leave the Scope fields out. */
+  space?: number | null;
+  /** `public` (a `#` Channel) or `private` (a `🔒` one); private when left out. */
+  visibility?: ChannelVisibility | null;
+  kind?: ScopeKind | null;
+  starred?: boolean | null;
+  /** Its Agents and their modes. */
+  agents?: ScopeAgent[] | null;
+  /** The people from outside its Space let into it. */
+  externalConnections?: ExternalConnection[] | null;
 }
 
 export interface WorkRow {

@@ -1,3 +1,9 @@
+import { AtIcon } from "@phosphor-icons/react/dist/csr/At";
+import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
+import { DotsThreeVerticalIcon } from "@phosphor-icons/react/dist/csr/DotsThreeVertical";
+import { ListMagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/ListMagnifyingGlass";
+import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
+import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
 import { AlarmIcon } from "@phosphor-icons/react/dist/csr/Alarm";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowBendUpLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowBendUpLeft";
@@ -229,6 +235,12 @@ export const ICON_MAP = {
   globe: { component: GlobeIcon },
   hand: { component: HandPalmIcon },
   hash: { component: HashIcon },
+  "user-plus": { component: UserPlusIcon },
+  star: { component: StarIcon },
+  "list-search": { component: ListMagnifyingGlassIcon },
+  "more-vertical": { component: DotsThreeVerticalIcon },
+  building: { component: BuildingsIcon },
+  "at-sign": { component: AtIcon },
   "hard-drive": { component: HardDriveIcon },
   "heart-handshake": { component: HandshakeIcon },
   history: { component: ClockCounterClockwiseIcon },
@@ -335,6 +347,7 @@ export const FILL_WEIGHT_ICONS = [
   "flame",
   "target",
   "compass",
+  "star",
 ] as const satisfies readonly IconName[];
 
 /** Icons the app shows in the bold weight, by default or asked for; builds keep bold paths for these alone. */

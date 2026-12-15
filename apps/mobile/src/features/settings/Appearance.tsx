@@ -33,7 +33,7 @@ import { contrastLines, normalHex } from "./contrast";
 import { PresetCard } from "./PresetCard";
 
 const agentsPlaces: readonly { value: AgentsPlace; label: string }[] = [
-  { value: "below", label: "Below rooms" },
+  { value: "below", label: "Below channels" },
   { value: "above", label: "Before paused rooms" },
 ];
 
@@ -413,7 +413,7 @@ export function RoomsList() {
   };
   const listed = !showAgents && agents.length > 0;
   return (
-    <Section title="Rooms list" footer={listed ? "Hidden agents stay here; tap one to open its room." : undefined}>
+    <Section title="Channels list" footer={listed ? "Hidden agents stay here; tap one to open its channel." : undefined}>
       <ListRow
         key="show"
         icon="people-circle-outline"

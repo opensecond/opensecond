@@ -183,7 +183,7 @@ export default function ProviderEditor({ mode, page, src, instance: i, onClose }
         onOpenChange={close}
         size="sm"
         title={`Remove ${i?.label ?? ""}?`}
-        description={`It stops running on ${device}. Rooms that use it move to the next provider.`}
+        description={`It stops running on ${device}. Channels that use it move to the next provider.`}
         footer={
           <>
             {errorLine}

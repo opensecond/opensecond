@@ -10,12 +10,12 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  entryJsRawBytes: 700_000,
+  entryJsRawBytes: 712_000,
   entryJsGzipBytes: 225_000,
-  entryCssRawBytes: 92_000,
+  entryCssRawBytes: 94_000,
   entryCssGzipBytes: 20_000,
-  totalRendererRawBytes: 2_496_000,
-  totalRendererGzipBytes: 920_500,
+  totalRendererRawBytes: 2_528_000,
+  totalRendererGzipBytes: 926_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

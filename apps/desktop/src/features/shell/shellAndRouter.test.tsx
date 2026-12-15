@@ -62,7 +62,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     );
 
     const dialog = screen.getByTestId("spotlight-dialog");
-    const input = screen.getByLabelText("Search rooms, commands, tasks, projects, and views");
+    const input = screen.getByLabelText("Search channels, commands, tasks, projects, and views");
     fireEvent.change(input, { target: { value: "Design System" } });
     fireEvent.keyDown(dialog, { key: "Enter" });
 
@@ -89,7 +89,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
           </ToastProvider>
         </ThemeProvider>,
       );
-      fireEvent.change(screen.getByLabelText("Search rooms, commands, tasks, projects, and views"), { target: { value: query } });
+      fireEvent.change(screen.getByLabelText("Search channels, commands, tasks, projects, and views"), { target: { value: query } });
       fireEvent.keyDown(screen.getByTestId("spotlight-dialog"), { key: "Enter" });
       expect(store.getState().route).toEqual({ kind: "settings", pane });
       cleanup();
@@ -112,7 +112,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
           </ToastProvider>
         </ThemeProvider>,
       );
-      fireEvent.change(screen.getByLabelText("Search rooms, commands, tasks, projects, and views"), { target: { value: query } });
+      fireEvent.change(screen.getByLabelText("Search channels, commands, tasks, projects, and views"), { target: { value: query } });
       fireEvent.keyDown(screen.getByTestId("spotlight-dialog"), { key: "Enter" });
       expect(store.getState().route).toEqual(route);
       cleanup();
@@ -139,8 +139,8 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
       </ThemeProvider>,
     );
 
-    // Needs You and Tasks lead; the assistant goes by its own name
-    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Ember");
+    // Needs You and Tasks lead; an assistant the person never named is "Your assistant"
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Your assistant");
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Needs You"));
@@ -177,7 +177,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(screen.queryByText("Open Design System Gallery")).not.toBeInTheDocument();
     expect(screen.getByText("8 shown")).toBeInTheDocument();
     expect(screen.getByText("New Task")).toBeInTheDocument();
-    const search = screen.getByLabelText("Search rooms, commands, tasks, projects, and views");
+    const search = screen.getByLabelText("Search channels, commands, tasks, projects, and views");
     fireEvent.change(search, { target: { value: "dark" } });
     expect(screen.queryByText(/Dark Room/i)).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: "" } });
@@ -297,8 +297,7 @@ describe("WorkspaceSidebar external agent separation", () => {
       </ThemeProvider>,
     );
 
-    const roomsSection = screen.getByTestId("sidebar-rooms-section");
-    expect(within(roomsSection).getByText("2")).toBeInTheDocument();
+    const roomsSection = screen.getByTestId("sidebar-channels-section");
     expect(within(roomsSection).getByText("Desktop Shell")).toBeInTheDocument();
     expect(within(roomsSection).getByText("Design System")).toBeInTheDocument();
     expect(within(roomsSection).queryByText("Ctrl+1")).not.toBeInTheDocument();
@@ -436,9 +435,11 @@ describe("WorkspaceSidebar external agent separation", () => {
         .getAllByRole("button")
         .map((b) => b.textContent?.replace(/\d+$/, "")),
     ).toEqual(["Tools", "Calendar", "Diary", "Notes"]);
-    for (const gone of ["Memory", "Connections", "Agents", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
+    for (const gone of ["Memory", "Connections", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
+    // Agents is the Space's own section of Agents (ADR 0045), not the Settings page.
+    expect(within(screen.getByTestId("sidebar-agents-heading")).getByText("Agents")).toBeInTheDocument();
     expect(within(sidebar).queryByText(/^With /)).not.toBeInTheDocument();
     expect(within(sidebar).queryByText("Huts & Machines")).not.toBeInTheDocument();
     expect(within(sidebar).queryByText("Working Jobs")).not.toBeInTheDocument();

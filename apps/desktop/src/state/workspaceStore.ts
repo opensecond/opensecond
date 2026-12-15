@@ -3,6 +3,7 @@ import { ApiError, OpenSecondApiClient } from "@/api/client.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
 import { FailoverController, type FailoverSnapshot } from "@/api/failover.ts";
 import type {
+  ScopeView,
   BusySendMode,
   ChatFile,
   ChatMsg,
@@ -31,6 +32,7 @@ import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import { parseDeepLink, routeKey, sameRoute, type DesktopRoute } from "@/app/routes.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
+import { applyScopeView } from "@/features/shell/channels.ts";
 import { clearHeicPreviewCache, decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heicClient.ts";
 import { clearRoomIconCaches, resolveRoomNotificationIconDataUrl } from "@/features/notifications/roomIconRenderer.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
@@ -299,6 +301,8 @@ export interface WorkspaceState {
   disconnect: () => void;
   tryPrimary: () => Promise<boolean>;
   refreshRoomState: (room?: number) => Promise<void>;
+  /** Folds a Scope change (a new Channel, a roster, a star, an external connection) into the state at once. */
+  applyScope: (view: ScopeView) => void;
 
   loadEarlier: (roomId: number) => Promise<void>;
   jumpToMessage: (roomId: number, messageId: number) => Promise<boolean>;
@@ -1345,6 +1349,8 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         }
       },
 
+      applyScope: (view) => set((cur) => (cur.state ? { state: applyScopeView(cur.state, view) } : cur)),
+
       loadEarlier: async (roomId) => {
         if (get().loadingEarlier[roomId]) return;
         const current = get().roomMessages[roomId] ?? [];
@@ -1613,17 +1619,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         }
 
         try {
-          if (s.state?.thread?.room === roomId && mode !== "interrupt") {
-            await client.steerThread(roomId, {
-              text: req.text,
-              files: req.files,
-              ...(req.replyTo !== undefined ? { replyTo: req.replyTo } : {}),
-              ...(req.replyQuote !== undefined ? { replyQuote: req.replyQuote } : {}),
-              ...(req.quotes !== undefined ? { quotes: req.quotes } : {}),
-            });
-          } else {
-            await client.postTalk(req);
-          }
+          // One way in for every room, Task Scopes included: the server answers a Task's own chat like any Channel's
+          // (and an older server still hands a thread's message to its run).
+          await client.postTalk(req);
           await get().refreshRoomState(roomId);
           set((cur) => ({ sendingRooms: { ...cur.sendingRooms, [roomId]: false } }));
           return true;

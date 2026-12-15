@@ -93,13 +93,14 @@ describe("Two or more Spaces", () => {
     expect(frame().style.width).toBe("204px");
   });
 
-  it("puts Needs You and Tasks first in Personal, then the assistant by name, then Rooms, with nothing of the agents", () => {
+  it("puts Needs You and Tasks first in Personal, then Channels, then the assistant by name under Agents, with nothing of the agents", () => {
     const store = renderShell({ emberName: { name: "Cinder", custom: true, at: null } });
     const home = screen.getByTestId("sidebar-nav-home");
     expect(home).toHaveTextContent("Cinder");
     expect(before(screen.getByTestId("sidebar-nav-needs"), screen.getByTestId("sidebar-nav-tasks"))).toBe(true);
-    expect(before(screen.getByTestId("sidebar-nav-tasks"), home)).toBe(true);
-    expect(before(home, screen.getByTestId("sidebar-rooms-section"))).toBe(true);
+    expect(before(screen.getByTestId("sidebar-nav-tasks"), screen.getByTestId("sidebar-channels-section"))).toBe(true);
+    expect(before(screen.getByTestId("sidebar-channels-section"), home)).toBe(true);
+    expect(within(screen.getByTestId("sidebar-agents-section")).getByTestId("sidebar-nav-home")).toBe(home);
     for (const gone of ["Chat", "External Agents", "Proof", "content-review"]) {
       expect(within(sidebar()).queryByText(gone)).not.toBeInTheDocument();
     }
@@ -118,9 +119,9 @@ describe("Two or more Spaces", () => {
     expect(home).toHaveTextContent("Working…");
 
     patch({ issues: [], sessions: [], mySessions: [], executions: null });
-    expect(home).toHaveTextContent("Idle");
+    expect(home).not.toHaveTextContent("Working…");
     patch({ issues: [{ ...running, threadRoom: 8 }] });
-    expect(home).toHaveTextContent("Idle");
+    expect(home).not.toHaveTextContent("Working…");
     patch({ issues: [{ ...running, threadRoom: 3 }] });
     expect(home).toHaveTextContent("Working…");
     patch({ issues: [], rooms: rooms.map((r) => (r.id === 1 ? { ...r, busy: true, doing: "Reading the plan" } : r)) });

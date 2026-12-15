@@ -855,7 +855,7 @@ export function SettingsPrivacyPane() {
         <CardBody className="flex flex-col gap-2 py-3.5">
           <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
             <Icon name="lock" className="h-4 w-4 text-[var(--eh-text-muted)]" />
-            <span>Inactive &amp; Archived Rooms ({inactiveRooms.length})</span>
+            <span>Inactive &amp; Archived Channels ({inactiveRooms.length})</span>
           </div>
           {inactiveRooms.length === 0 ? (
             <div className="text-caption text-[var(--eh-text-muted)]">All rooms are currently active.</div>
@@ -906,7 +906,7 @@ export function SettingsSharingPane() {
         <CardBody className="flex flex-col gap-3 py-4">
           <div className="flex items-center gap-2">
             <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-accent)]" />
-            <span className="text-body font-semibold text-[var(--eh-text)]">Multi-Hut Shared Rooms (Early Preview)</span>
+            <span className="text-body font-semibold text-[var(--eh-text)]">Shared Channels across devices (Early Preview)</span>
             <Badge tone="accent">Invite-only</Badge>
           </div>
           <p className="text-caption text-[var(--eh-text-muted)]">

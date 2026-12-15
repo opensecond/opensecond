@@ -15,6 +15,7 @@ import type {
 import type { AuthInfo, Instant } from "./common.ts";
 import type { Account, AssistantAccount, ClaudeAccount, EmberName, TargetBadge, UsageRow } from "./runtime.ts";
 import type { RoomNotificationPrefs } from "./roomNotifications.ts";
+import type { ExternalConnection } from "./scopes.ts";
 import type { AgentNow, Execution, ExternalThread, RunnerSession } from "./sessions.ts";
 import type { AreaTree, Goal, Issue, NeedsCount, Project, Report, TaskView, Todo } from "./tasks.ts";
 import type {
@@ -104,4 +105,8 @@ export interface OpenSecondState {
   roomContext?: RoomContextUsage | null;
   /** Whether the client should show the optional conversation context indicator (`true` when absent). */
   showContextIndicator?: boolean | null;
+  /** The Scopes the person starred, in the order starred (ADR 0045; older servers leave it out). */
+  starred?: number[] | null;
+  /** Every standing external connection: people from outside a Space let into one of its Scopes. */
+  externalConnections?: ExternalConnection[] | null;
 }

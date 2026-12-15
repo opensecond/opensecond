@@ -43,6 +43,8 @@ export interface Span {
   display?: boolean;
   /** An address, or opensecond://task/<id> for a task number. */
   link?: string;
+  /** An `@mention` of an Agent or a person, shown as a chip (with chat refs on). */
+  mention?: boolean;
 }
 
 export interface BlockOptions {
@@ -223,9 +225,12 @@ export function parseBlocks(text: string, options: BlockOptions = {}): Block[] {
 }
 
 export interface InlineOptions {
-  /** A task key (task 123's) links to its task (opensecond://task/123). */
+  /** A task key (task 123's) links to its task (opensecond://task/123), and an `@mention` is a chip. */
   taskRefs?: boolean;
 }
+
+/** An `@mention` as the server reads one: `@` and a name with dashes for spaces, not inside a word or an address. */
+const mentionToken = /^@[\p{L}\p{N}][\p{L}\p{N}_-]*/u;
 
 type Style = Omit<Span, "text">;
 
@@ -308,6 +313,15 @@ function scan(text: string, style: Style, taskRefs: boolean, out: Span[]): void 
         continue;
       }
     }
+    if (taskRefs && ch === "@" && style.link === undefined && !style.code && !/[\p{L}\p{N}_.]/u.test(before)) {
+      const mention = mentionToken.exec(rest);
+      if (mention) {
+        flush();
+        out.push({ ...style, mention: true, text: mention[0].replace(/[-_]+$/, "") });
+        i += mention[0].replace(/[-_]+$/, "").length;
+        continue;
+      }
+    }
     if (taskRefs && style.link === undefined && taskRefStarts.has(ch) && !/[\p{L}\p{N}_/-]/u.test(before)) {
       const ref = taskRef.exec(rest);
       if (ref) {
@@ -338,7 +352,17 @@ function merge(spans: Span[]): Span[] {
   const out: Span[] = [];
   for (const s of spans) {
     const last = out.at(-1);
-    if (last && !last.math && !s.math && last.bold === s.bold && last.italic === s.italic && last.code === s.code && last.link === s.link) {
+    if (
+      last &&
+      !last.math &&
+      !s.math &&
+      !last.mention &&
+      !s.mention &&
+      last.bold === s.bold &&
+      last.italic === s.italic &&
+      last.code === s.code &&
+      last.link === s.link
+    ) {
       last.text += s.text;
     } else {
       out.push({ ...s });

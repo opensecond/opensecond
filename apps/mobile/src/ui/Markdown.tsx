@@ -255,6 +255,7 @@ function SpanText({
     ...(span.italic ? { fontStyle: "italic" } : {}),
     ...(span.code ? { fontFamily: monoFont, backgroundColor: codeFill } : {}),
     ...(span.link ? { color: linkColor, textDecorationLine: "underline" } : {}),
+    ...(span.mention ? { fontWeight: "600", color: linkColor, backgroundColor: codeFill } : {}),
   };
   if (span.math) {
     return <InlineMath latex={span.text} style={style} />;

@@ -252,9 +252,11 @@ describe("multi-quote desktop helpers and store actions", () => {
       const ok = await liveStore.getState().sendMessage(9);
       expect(ok).toBe(true);
     });
+    // A Task's thread posts like any Channel: the server routes it to the Task's own turn (or its run).
     expect(talkCalls[2]).toEqual({
-      path: "/api/rooms/9/steer",
+      path: "/api/talk",
       body: {
+        room: 9,
         text: "Steer reply",
         files: [],
         replyTo: 10,

@@ -119,7 +119,7 @@ export function RootStack() {
             component={RoomsScreen}
             // A sheet from the bottom at 60% of the screen that pulls up to full height.
             options={{
-              title: "Rooms",
+              title: "Channels",
               presentation: "formSheet",
               headerShown: false,
               sheetAllowedDetents: [0.6, 1],

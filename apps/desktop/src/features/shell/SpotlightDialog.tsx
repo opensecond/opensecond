@@ -7,7 +7,7 @@ import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 
 interface SpotlightEntry {
   id: string;
-  section: "Rooms" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
+  section: "Channels" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
   label: string;
   subtitle?: string;
   badge?: string;
@@ -15,7 +15,7 @@ interface SpotlightEntry {
   run: () => void;
 }
 
-const SECTION_ORDER: SpotlightEntry["section"][] = ["Rooms", "Commands", "Tasks", "Projects & Goals", "Views"];
+const SECTION_ORDER: SpotlightEntry["section"][] = ["Channels", "Commands", "Tasks", "Projects & Goals", "Views"];
 
 function fuzzyMatch(query: string, haystacks: readonly (string | undefined | null)[]): boolean {
   if (!query) return true;
@@ -60,7 +60,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     for (const room of state?.rooms ?? []) {
       items.push({
         id: `room-${room.id}`,
-        section: "Rooms",
+        section: "Channels",
         label: room.name,
         subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Chat room"),
         badge: room.busy ? "Active" : undefined,
@@ -436,8 +436,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
               setQuery(e.target.value);
               setSelectedIdx(0);
             }}
-            placeholder="Search rooms, commands, tasks, projects, and views…"
-            aria-label="Search rooms, commands, tasks, projects, and views"
+            placeholder="Search channels, commands, tasks, projects, and views…"
+            aria-label="Search channels, commands, tasks, projects, and views"
             leading={<Icon name="search" className="h-4 w-4 text-[var(--eh-text-muted)]" />}
             onClear={() => {
               setQuery("");

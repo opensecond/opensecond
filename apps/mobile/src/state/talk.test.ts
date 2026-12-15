@@ -60,16 +60,16 @@ describe("talk store", () => {
       quotes: [{ messageId: 5, excerpt: "exact highlighted phrase" }],
     });
 
-    server.on("POST", "/api/rooms/9/steer", () => json(200, { ok: true, room: 9, task: 12, message: 105, to: "worker", queued: false }));
     await store.getState().send(9, {
       text: "steer excerpt",
       files: [],
       reply: { id: 5, mine: false, text: "highlighted line", quoted: true },
       isThread: true,
     });
-    expect(server.to("/api/rooms/9/steer")[0]?.body).toEqual({
+    expect(server.to("/api/talk")[2]?.body).toEqual({
       text: "steer excerpt",
       files: [],
+      room: 9,
       replyTo: 5,
       replyQuote: "highlighted line",
       quotes: [{ messageId: 5, excerpt: "highlighted line" }],
@@ -116,18 +116,19 @@ describe("talk store", () => {
       ...expectedWire,
     });
 
-    server.on("POST", "/api/rooms/11/steer", () => json(500, { error: "busy" }));
+    server.on("POST", "/api/talk", () => json(500, { error: "busy" }));
     await store.getState().send(11, {
       text: "steer multi",
       files: [],
       quotes,
       isThread: true,
     });
-    server.on("POST", "/api/rooms/11/steer", () => json(200, { ok: true, room: 11, task: 4, message: 200, to: "worker", queued: false }));
+    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 200 }));
     await store.getState().retry(11);
-    expect(server.to("/api/rooms/11/steer")[1]?.body).toEqual({
+    expect(server.to("/api/talk")[3]?.body).toEqual({
       text: "steer multi",
       files: [],
+      room: 11,
       ...expectedWire,
     });
   });
@@ -183,32 +184,33 @@ describe("talk store", () => {
     expect(store.getState().pending[1]).toBeUndefined();
   });
 
-  it("routes thread composer sends through /api/rooms/{id}/steer, clears when queued, and retries on the steer endpoint", async () => {
+  it("sends a Task's Scope through /api/talk like any Channel, clears when queued, and retries the same way", async () => {
     const { server, store, sent } = setup();
-    server.on("POST", "/api/rooms/9/steer", () => json(200, { ok: true, room: 9, task: 12, message: 101, to: "worker", queued: false }));
+    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 101 }));
     await store.getState().send(9, { text: "steer it", files: [], reply: { id: 5, mine: true, text: "earlier" }, isThread: true });
-    expect(server.to("/api/talk")).toHaveLength(0);
-    expect(server.to("/api/rooms/9/steer")[0]?.body).toEqual({
+    expect(server.to("/api/rooms/9/steer")).toHaveLength(0);
+    expect(server.to("/api/talk")[0]?.body).toEqual({
       text: "steer it",
       files: [],
+      room: 9,
       replyTo: 5,
       quotes: [{ messageId: 5 }],
     });
     expect(store.getState().pending[9]).toMatchObject({ text: "steer it", after: 5, failed: false, isThread: true });
     expect(sent).toEqual([9]);
 
-    server.on("POST", "/api/rooms/9/steer", () => json(200, { ok: true, room: 9, task: 12, message: 102, to: "worker", queued: true }));
+    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, queued: 7 }));
     await store.getState().send(9, { text: "queued steer", files: [], isThread: true });
     expect(store.getState().pending[9]).toBeUndefined();
 
-    server.on("POST", "/api/rooms/9/steer", () => json(500, { error: "worker busy" }));
+    server.on("POST", "/api/talk", () => json(500, { error: "worker busy" }));
     await store.getState().send(9, { text: "retry me", files: [], isThread: true });
     expect(store.getState().pending[9]).toMatchObject({ note: "Not sent: worker busy", failed: true, isThread: true });
 
-    server.on("POST", "/api/rooms/9/steer", () => json(200, { ok: true, room: 9, task: 12, message: 103, to: "worker", queued: false }));
+    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 103 }));
     await store.getState().retry(9);
-    expect(server.to("/api/talk")).toHaveLength(0);
-    expect(server.to("/api/rooms/9/steer")).toHaveLength(4);
+    expect(server.to("/api/rooms/9/steer")).toHaveLength(0);
+    expect(server.to("/api/talk")).toHaveLength(4);
     expect(store.getState().pending[9]).toMatchObject({ text: "retry me", failed: false, note: null });
   });
 });

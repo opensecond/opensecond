@@ -181,6 +181,8 @@ export interface AssistantBubbleProps extends BubbleProps {
   /** Who answered (the ember by its name, or the room's agent) and when: the quiet landmark that starts the turn. */
   author?: string;
   at?: string | null;
+  /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
+  replyingTo?: string | null;
 }
 
 /** "09:42": the clock time of an instant, or null when it has none. */
@@ -221,6 +223,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   workedMs,
   author,
   at,
+  replyingTo,
 }: AssistantBubbleProps) {
   const theme = useTheme();
   const { colors, radius, spacing } = theme;
@@ -246,6 +249,11 @@ export const AssistantBubble = memo(function AssistantBubble({
           <Text variant="caption" weight="600">
             {author}
           </Text>
+          {replyingTo ? (
+            <Text variant="caption" tone="tertiary" numberOfLines={1}>
+              {`replying to @${replyingTo}`}
+            </Text>
+          ) : null}
           {clockOf(at) ? (
             <Text variant="caption" tone="tertiary" style={styles.tabular}>
               {clockOf(at)}

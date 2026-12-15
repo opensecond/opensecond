@@ -41,6 +41,10 @@ export interface MessageBubbleProps {
   roomId?: number;
   /** Set only on the room's latest message: sends one of its one-tap answers. */
   onQuickReply?: (text: string) => void;
+  /** Names `@name` shows as a mention chip. */
+  mentions?: readonly string[];
+  /** `replying to @<person>`: an Agent's answer to a message that mentioned it. */
+  replyingTo?: string | null;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -61,6 +65,8 @@ export function MessageBubble({
   workedMs,
   roomId,
   onQuickReply,
+  mentions,
+  replyingTo,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -375,13 +381,21 @@ export function MessageBubble({
           >
             {sharedQuoteBlock}
             {message.text && (
-              <Markdown source={message.text} onOpenLink={handleLink} taskRefs resolveTaskTitle={resolveTaskTitle} className={CHAT_PROSE} />
+              <Markdown
+                source={message.text}
+                onOpenLink={handleLink}
+                taskRefs
+                resolveTaskTitle={resolveTaskTitle}
+                mentions={mentions}
+                className={CHAT_PROSE}
+              />
             )}
             {sharedAttachments}
             {sharedRefs}
             {sharedThreads}
           </div>
           {statusBadges}
+
           {quietActions}
         </div>
       </ContextMenu>
@@ -440,9 +454,23 @@ export function MessageBubble({
 
         {statusBadges}
 
+        {replyingTo && (
+          <span data-testid="replying-to" className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-tertiary)]">
+            <Icon name="reply" className="h-3 w-3" aria-hidden="true" />
+            {replyingTo}
+          </span>
+        )}
+
         <div className="flex w-full min-w-0 flex-col gap-2 text-[var(--eh-text-primary)]">
           {sharedQuoteBlock}
-          <Markdown source={message.text} onOpenLink={handleLink} taskRefs resolveTaskTitle={resolveTaskTitle} className={CHAT_PROSE} />
+          <Markdown
+            source={message.text}
+            onOpenLink={handleLink}
+            taskRefs
+            resolveTaskTitle={resolveTaskTitle}
+            mentions={mentions}
+            className={CHAT_PROSE}
+          />
           {sharedAttachments}
           {sharedRefs}
           {sharedThreads}

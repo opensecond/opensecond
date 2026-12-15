@@ -93,17 +93,6 @@ export function exchange(history: readonly TaskMoment[]): TaskMoment[] {
     .slice(0, 4);
 }
 
-/** What happens to your reply on a task, in a plain line (no talk of workers, runs or sessions). */
-export function replyNote(result: { to?: string; queued?: boolean }): string {
-  switch (result.to) {
-    case "worker":
-    case "session":
-      return result.queued ? "Sent. It's taken in after the step it's on." : "Sent. It's taken into the work now.";
-    default:
-      return "Sent. The answer comes here on the task.";
-  }
-}
-
 // The task's own buttons (TaskActions).
 
 export type PrimaryAction = { kind: "answer"; choice: string } | { kind: "didIt" } | { kind: "markDone" } | { kind: "unarchive" };

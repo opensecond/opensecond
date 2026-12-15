@@ -1,14 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { PHASE_ROUTE_META, routeKey, type DesktopRoute } from "@/app/routes.ts";
-import { ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark } from "@/design-system/index.ts";
-import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
-import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
+import { DropdownMenu, Icon } from "@/design-system/index.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { LiveAgentPill } from "./LiveAgentPill.tsx";
-import { Count, FocalRow, NAV_ICON, NavRow, SidebarBox, SidebarFooter, SidebarGroup, SidebarHeader } from "./sidebarParts.tsx";
-import { isPaused, listSidebarRooms } from "./sidebarRooms.ts";
+import { ChannelsSections } from "./ChannelsSections.tsx";
+import { Count, NAV_ICON, NavRow, SidebarBox, SidebarFooter, SidebarGroup, SidebarHeader } from "./sidebarParts.tsx";
+import { listSidebarRooms } from "./sidebarRooms.ts";
 import { useEmberBusy } from "./spaces.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -18,8 +16,9 @@ export interface WorkspaceSidebarProps {
 }
 
 /**
- * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), your assistant as the one framed row, your Rooms,
- * then two quiet folded groups (Work, Tools) and a quiet footer with a live pill only while agent work runs. External
+ * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), then the Slack-style sections (Starred, External
+ * connections, Channels and Agents, ADR 0045), two quiet folded groups (Work, Tools) and a quiet footer with a live pill
+ * only while agent work runs. External
  * agents never show here; each has its own Space on the rail. Memory, Connections, Agents & Approvals, Devices, Activity
  * and the Weekly Review & Goals live in Settings (and Spotlight); Approvals also under Needs You.
  */
@@ -31,27 +30,16 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   // The room in focus: the open room, or the room an assistant's thread (or a device run) belongs to.
   const navRoom = useNavRoom();
   const inRoom = (id: number) => (route.kind === "room" && activeRoom === id) || navRoom === id;
-  const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const showAllSidebarSections = useWorkspace((s) => s.showAllSidebarSections);
   const developerMode = useWorkspace((s) => s.developerMode);
   const { openTaskCount, needsCount } = useShellCounts();
 
-  const [roomFilter, setRoomFilter] = useState("");
-  const [iconRoomId, setIconRoomId] = useState<number | null>(null);
-
   const rooms = useMemo(() => state?.rooms ?? [], [state?.rooms]);
   const { mainRoom, regularRooms } = useMemo(() => listSidebarRooms(rooms, state?.agents), [rooms, state?.agents]);
-  const mainRoomId = mainRoom?.id ?? 1;
-  const filteredRooms = useMemo(() => {
-    const q = roomFilter.trim().toLowerCase();
-    if (!q) return regularRooms;
-    return regularRooms.filter((r) => r.name.toLowerCase().includes(q));
-  }, [regularRooms, roomFilter]);
 
   const projects = state?.projects ?? [];
   const activeRouteKey = routeKey(route);
 
-  const emberName = state?.emberName?.name?.trim() || "Ember";
   const emberBusy = useEmberBusy();
 
   const navigateTo = (target: DesktopRoute) => {
@@ -59,10 +47,6 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   };
 
   const modKey = isMac ? "⌘" : "Ctrl+";
-
-  const mainPrefs = mainRoom ? (roomNotificationsByRoom[mainRoom.id] ?? mainRoom.notifications ?? null) : null;
-  const mainMuted = effectiveNotificationMode(mainPrefs) === "muted";
-  const mutedIcon = <Icon name="bell-off" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-label="Muted" />;
 
   return (
     <SidebarBox>
@@ -115,7 +99,7 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
       </SidebarHeader>
 
       <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-2 pt-2 pb-3">
-        {/* What waits on you first, then the assistant itself. */}
+        {/* What waits on you first. */}
         <div className="flex flex-col gap-px">
           <NavRow
             data-testid="sidebar-nav-needs"
@@ -142,84 +126,15 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               onClick={() => navigateTo({ kind: "lab" })}
             />
           )}
-          <FocalRow
-            data-testid="sidebar-nav-home"
-            title={emberName}
-            subtitle={emberBusy ? (mainRoom?.doing ?? "Working…") : "Idle"}
-            leading={
-              !emberBusy && mainPrefs?.icon ? (
-                <RoomIconBadge icon={mainPrefs.icon} roomName={emberName} roomKey={String(mainRoomId)} size="xs" />
-              ) : (
-                <LivingEmberMark size={16} state={emberBusy ? "working" : "idle"} />
-              )
-            }
-            unread={Boolean(mainRoom?.unread)}
-            selected={inRoom(mainRoomId)}
-            trailing={mainMuted ? mutedIcon : undefined}
-            onClick={() => store.getState().selectRoom(mainRoomId)}
-          />
         </div>
 
-        {(showAllSidebarSections || regularRooms.length > 0) && (
-          <SidebarGroup id="rooms" title="Rooms" count={regularRooms.length} data-testid="sidebar-rooms-section">
-            {regularRooms.length > 5 && (
-              <div className="mb-1 px-0.5">
-                <Input
-                  value={roomFilter}
-                  onChange={(e) => setRoomFilter(e.target.value)}
-                  placeholder="Filter rooms…"
-                  aria-label="Filter rooms"
-                  leading={<Icon name="search" className="h-3 w-3" />}
-                  onClear={() => setRoomFilter("")}
-                  inputSize="sm"
-                  className="text-caption"
-                />
-              </div>
-            )}
-            {filteredRooms.map((room) => {
-              const roomPrefs = roomNotificationsByRoom[room.id] ?? room.notifications ?? null;
-              const isMuted = effectiveNotificationMode(roomPrefs) === "muted";
-              return (
-                <ContextMenu
-                  key={room.id}
-                  aria-label={`${room.name} actions`}
-                  items={[
-                    {
-                      id: "room-icon",
-                      label: "Room icon & notifications…",
-                      icon: <Icon name="palette" className="h-3.5 w-3.5" />,
-                      onSelect: () => setIconRoomId(room.id),
-                    },
-                  ]}
-                >
-                  <NavRow
-                    data-testid={`sidebar-room-${room.id}`}
-                    title={room.name}
-                    subtitle={isPaused(room) ? "Paused" : undefined}
-                    selected={inRoom(room.id)}
-                    unread={room.unread > 0}
-                    leading={
-                      room.busy ? (
-                        <LivingEmberMark size={14} state="working" />
-                      ) : (
-                        <RoomIconBadge icon={roomPrefs?.icon} roomName={room.name} roomKey={String(room.id)} size="xs" />
-                      )
-                    }
-                    trailing={
-                      isMuted || room.needs > 0 ? (
-                        <span className="flex items-center gap-1.5">
-                          {isMuted && mutedIcon}
-                          <Count value={room.needs} waiting />
-                        </span>
-                      ) : undefined
-                    }
-                    onClick={() => store.getState().selectRoom(room.id)}
-                  />
-                </ContextMenu>
-              );
-            })}
-          </SidebarGroup>
-        )}
+        <ChannelsSections
+          channels={regularRooms}
+          mainRoom={mainRoom}
+          isOpen={inRoom}
+          assistantBusy={emberBusy}
+          assistantDoing={mainRoom?.doing}
+        />
 
         {showAllSidebarSections && !state?.ui?.hideProjects && projects.length > 0 && (
           <SidebarGroup id="projects" title="Projects" count={projects.length} defaultOpen={false}>
@@ -282,13 +197,6 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
       <SidebarFooter>
         <LiveAgentPill />
       </SidebarFooter>
-      <RoomNotificationModal
-        roomId={iconRoomId}
-        open={iconRoomId !== null}
-        onOpenChange={(next) => {
-          if (!next) setIconRoomId(null);
-        }}
-      />
     </SidebarBox>
   );
 }

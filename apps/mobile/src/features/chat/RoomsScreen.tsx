@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
-import { Pressable, SectionList, StyleSheet, View } from "react-native";
+import { Alert, Pressable, SectionList, StyleSheet, View } from "react-native";
 import type { AgentRow, RoomRow } from "@/api";
-import { agentLine } from "@/features/approvals/model";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { isRoomMuted } from "@/features/notifications/model";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge";
@@ -17,36 +16,44 @@ import { useOpenSecondState } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { minTap, useTheme } from "@/theme";
-import { ActionSheet, Face, Icon, Loading, Screen, Text, type SheetAction } from "@/ui";
+import { ActionSheet, Face, Icon, Loading, Screen, Text, TextField, type IconName, type SheetAction } from "@/ui";
+import { AddExternalSheet, CreateChannelSheet, RosterSheet, ScopeMark } from "./ChannelSheets";
 import {
-  dayFromNow,
-  foldedRooms,
-  isArchived,
-  isMain,
-  isPaused,
-  openRooms,
-  mainRoomOf,
-  roomNeeds,
-  roomNeedsTo,
-  roomPreview,
-  roomsSections,
-  shortAgo,
-  splitAgentRooms,
-  type RoomsSection,
-} from "./rooms";
+  assistantName,
+  channelRows,
+  externalPeople,
+  isBounded,
+  isUnread,
+  starredRows,
+  type ChannelShow,
+  type ChannelSort,
+  type ExternalPerson,
+} from "./channels";
+import { dayFromNow, isArchived, isPaused, mainRoomOf, roomNeeds, roomNeedsTo, roomsSections, splitAgentRooms } from "./rooms";
 
-/** A section of the list: no title for the open rooms; the paused one folds. */
+type SectionKey = "starred" | "external" | "channels" | "paused" | "agents";
+
+/** One line of the list: a Scope, an Agent's own Channel, a person from outside, or a quiet placeholder or action. */
+type Line =
+  | { kind: "room"; room: RoomRow; agent?: AgentRow; main?: boolean }
+  | { kind: "person"; person: ExternalPerson }
+  | { kind: "note"; text: string }
+  | { kind: "addExternal" };
+
 interface ListSection {
-  key: RoomsSection;
-  title: string | null;
-  folds: boolean;
-  data: RoomRow[];
+  key: SectionKey;
+  title: string;
+  icon?: IconName;
+  data: Line[];
 }
 
+const lineKey = (line: Line, index: number): string =>
+  line.kind === "room" ? `r${line.room.id}` : line.kind === "person" ? `p${line.person.key}` : `${line.kind}${index}`;
+
 /**
- * Main and a room per project, one line each; paused ones folded under their own header; each agent's room under Agents
- * (its name, who it works for, Off while disabled), after the paused fold or before it, or left out while hidden (the
- * device's prefs). A tap opens that room.
+ * Channels, Slack's way, inside the Personal Space: Starred; External connections with `+ Add external people`; Channels
+ * (`#` public, a lock private, bold while unread) with `+`, a filter and `⋮`; and Agents, the owner's assistant first. Each
+ * heading folds. A tap opens the Scope; a long press offers star, agents, notifications, pause or archive.
  */
 export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const { spacing } = useTheme();
@@ -54,12 +61,31 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const showAgents = usePrefs((s) => s.showAgents);
   const agentsPlace = usePrefs((s) => s.agentsPlace);
   const state = useOpenSecondState(room);
-  const [pausedOpen, setPausedOpen] = useState(false);
+  const [folded, setFolded] = useState<Record<SectionKey, boolean>>({
+    starred: false,
+    external: false,
+    channels: false,
+    paused: true,
+    agents: false,
+  });
+  const [filtering, setFiltering] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<ChannelSort>("name");
+  const [show, setShow] = useState<ChannelShow>("all");
   const [menu, setMenu] = useState<RoomRow | null>(null);
+  const [channelsMenu, setChannelsMenu] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [inviting, setInviting] = useState<number | undefined | null>(null);
+  const [roster, setRoster] = useState<RoomRow | null>(null);
   const client = useQueryClient();
   const change = useMutation({
     mutationFn: (projectSet: { id: number; status: string; pausedUntil?: string }) => api.settings.apply({ projectSet }),
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
+  });
+  const star = useMutation({
+    mutationFn: ({ id, on }: { id: number; on: boolean }) => (on ? api.scopes.star(id) : api.scopes.unstar(id)),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
+    onError: (error) => Alert.alert("Couldn't change the star", error instanceof Error ? error.message : undefined),
   });
 
   const gone = useActions((s) => s.gone);
@@ -67,77 +93,163 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const all = useMemo(() => state.data?.rooms ?? [], [state.data?.rooms]);
   const split = useMemo(() => splitAgentRooms(all, state.data?.agents), [all, state.data?.agents]);
   const agentOf = useMemo(() => new Map(split.agents.map((a) => [a.room.id, a.agent])), [split.agents]);
-  // From what the Needs you tab counts, so the rooms' counts add up to its badge.
-  // Made to add up to the server's one count when it sends it (state.needs), the badge's number.
+  // From what the Needs you tab counts, so the rows' counts add up to its badge (the server's one count when it sends it).
   const needs = useMemo(() => {
-    const split = roomNeeds(all, needsRows(state.data, gone), undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
+    const byRoom = roomNeeds(all, needsRows(state.data, gone), undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
     const total = state.data?.needs ? needsSummary(state.data, gone).total : null;
-    return roomNeedsTo(split, total, mainRoomOf(all, state.data?.agents ?? []));
+    return roomNeedsTo(byRoom, total, mainRoomOf(all, state.data?.agents ?? []));
   }, [all, state.data, gone]);
   if (state.data === undefined) return <Loading label="Reaching OpenSecond" />;
-  const rooms = split.rooms;
-  const paused = foldedRooms(rooms);
-  const sections = roomsSections(showAgents, agentsPlace).flatMap((key): ListSection[] => {
-    switch (key) {
-      case "open":
-        return [{ key, title: null, folds: false, data: openRooms(rooms) }];
-      case "agents":
-        return split.agents.length > 0
-          ? [{ key, title: `Agents · ${split.agents.length}`, folds: false, data: split.agents.map((a) => a.room) }]
-          : [];
-      case "paused":
-        return paused.length > 0 ? [{ key, title: `Paused · ${paused.length}`, folds: true, data: pausedOpen ? paused : [] }] : [];
-    }
-  });
+
+  const assistant = assistantName(state.data);
+  const mainId = mainRoomOf(all, state.data.agents ?? []);
+  const mainRow = all.find((r) => r.id === mainId);
+  const { channels, paused } = channelRows(split.rooms, { sort, show, filter, mainId });
+  const starred = starredRows(all, state.data.starred);
+  const people = externalPeople(state.data.externalConnections, all);
+  const inviteTargets = all.filter((r) => !isArchived(r) && r.id !== mainId && !agentOf.has(r.id));
+  const roomLine = (r: RoomRow): Line => ({ kind: "room", room: r, agent: agentOf.get(r.id), main: r.id === mainId });
+
+  const agentLines: Line[] = [
+    ...(mainRow ? [{ kind: "room" as const, room: { ...mainRow, name: assistant }, main: true }] : []),
+    ...(showAgents ? split.agents.map((a): Line => ({ kind: "room", room: a.room, agent: a.agent })) : []),
+  ];
+  const order = roomsSections(true, agentsPlace).map((k) => (k === "open" ? "channels" : k));
+  const sections: ListSection[] = [
+    {
+      key: "starred",
+      title: "Starred",
+      icon: "star-outline",
+      data: folded.starred
+        ? []
+        : starred.length > 0
+          ? starred.map((r) => roomLine(r.id === mainId ? { ...r, name: assistant } : r))
+          : [{ kind: "note", text: "Star a channel or thread to keep it here" }],
+    },
+    {
+      key: "external",
+      title: "External connections",
+      icon: "business-outline",
+      data: folded.external ? [] : [...people.map((person): Line => ({ kind: "person", person })), { kind: "addExternal" }],
+    },
+    ...order.flatMap((key): ListSection[] => {
+      switch (key) {
+        case "channels":
+          return [
+            {
+              key,
+              title: "Channels",
+              data: folded.channels
+                ? []
+                : channels.length > 0
+                  ? channels.map(roomLine)
+                  : [{ kind: "note", text: filter || show === "unread" ? "No channels match" : "No channels yet" }],
+            },
+          ];
+        case "paused":
+          return paused.length > 0 && !folded.channels
+            ? [{ key, title: `Paused · ${paused.length}`, data: folded.paused ? [] : paused.map(roomLine) }]
+            : [];
+        case "agents":
+          return [{ key, title: "Agents", data: folded.agents ? [] : agentLines }];
+      }
+    }),
+  ];
+
   const open = (id: number) => {
     inBackground(Haptics.selectionAsync(), "RoomsScreen: selectionAsync");
     prefsStore.getState().setRoom(id);
     openChat(navigation, { room: id });
   };
+  const fold = (key: SectionKey) => setFolded((cur) => ({ ...cur, [key]: !cur[key] }));
+  const check = (on: boolean): IconName | undefined => (on ? "checkmark" : undefined);
 
   return (
     <Screen padded={false} edges={["bottom"]} transparent>
-      <SectionList
+      <SectionList<Line, ListSection>
         sections={sections}
-        keyExtractor={(r) => String(r.id)}
+        keyExtractor={lineKey}
+        stickySectionHeadersEnabled={false}
+        keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => {
-          const prefs = selectRoomNotificationPrefs(notifState, item.id, item.notifications);
-          return (
-            <RoomLine
-              room={item}
-              agent={agentOf.get(item.id)}
-              needs={needs.get(item.id) ?? 0}
-              current={item.id === room}
-              muted={isRoomMuted(prefs)}
-              customIcon={prefs.icon}
-              onPress={() => open(item.id)}
-              onMenu={() => setMenu(item)}
-            />
-          );
+          switch (item.kind) {
+            case "note":
+              return <QuietLine text={item.text} />;
+            case "addExternal":
+              return <ActionLine icon="add" text="Add external people" onPress={() => setInviting(room)} />;
+            case "person":
+              return <PersonLine person={item.person} onPress={(id) => open(id)} />;
+            case "room": {
+              const prefs = selectRoomNotificationPrefs(notifState, item.room.id, item.room.notifications);
+              return (
+                <ChannelLine
+                  room={item.room}
+                  agent={item.agent}
+                  main={item.main === true}
+                  needs={needs.get(item.room.id) ?? 0}
+                  current={item.room.id === room}
+                  muted={isRoomMuted(prefs)}
+                  customIcon={prefs.icon}
+                  onPress={() => open(item.room.id)}
+                  onMenu={() => setMenu(item.room)}
+                />
+              );
+            }
+          }
         }}
-        renderSectionHeader={({ section }) =>
-          section.title === null ? null : section.folds ? (
-            <FoldHeader title={section.title} open={pausedOpen} onPress={() => setPausedOpen((o) => !o)} />
-          ) : (
-            <Text
-              variant="footnote"
-              tone="secondary"
-              weight="600"
-              accessibilityRole="header"
-              style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm }}
-            >
-              {section.title}
-            </Text>
-          )
-        }
+        renderSectionHeader={({ section }) => (
+          <View>
+            <SectionHead
+              title={section.title}
+              icon={section.icon}
+              open={!folded[section.key]}
+              onToggle={() => fold(section.key)}
+              actions={
+                section.key === "channels"
+                  ? [
+                      { icon: "add", label: "Create a channel", onPress: () => setCreating(true) },
+                      {
+                        icon: "search-outline",
+                        label: filtering ? "Close the filter" : "Filter channels",
+                        onPress: () => {
+                          setFiltering((on) => !on);
+                          setFilter("");
+                        },
+                      },
+                      { icon: "ellipsis-vertical", label: "Channel options", onPress: () => setChannelsMenu(true) },
+                    ]
+                  : section.key === "agents"
+                    ? [
+                        { icon: "add", label: "Add an agent", onPress: () => navigation.navigate("Agents") },
+                        { icon: "ellipsis-vertical", label: "Manage agents", onPress: () => navigation.navigate("Agents") },
+                      ]
+                    : []
+              }
+            />
+            {section.key === "channels" && filtering && !folded.channels && (
+              <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+                <TextField
+                  value={filter}
+                  onChangeText={setFilter}
+                  placeholder="Filter channels"
+                  autoFocus
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  accessibilityLabel="Filter channels"
+                  returnKeyType="done"
+                />
+              </View>
+            )}
+          </View>
+        )}
         ListFooterComponent={
           <Text variant="footnote" tone="tertiary" style={{ padding: spacing.lg }}>
-            Long-press a room for notifications, pause, or archive.
+            Long-press a channel to star it, change its agents or notifications, pause or archive it.
           </Text>
         }
         ListHeaderComponent={
-          <Text variant="headline" style={[styles.sheetTitle, { paddingTop: spacing.xl, paddingBottom: spacing.md }]}>
-            Rooms
+          <Text variant="headline" style={[styles.center, { paddingTop: spacing.xl, paddingBottom: spacing.sm }]}>
+            Channels
           </Text>
         }
         contentContainerStyle={{ paddingBottom: spacing.sm }}
@@ -147,27 +259,81 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
         title={menu?.name}
         actions={
           menu
-            ? roomActions(
-                menu,
-                () => navigation.replace("RoomNotifications", { room: menu.id, roomName: menu.name }),
-                (set) => change.mutate(set),
-              )
+            ? roomActions(menu, {
+                starred: menu.starred === true || (state.data.starred ?? []).includes(menu.id),
+                star: (on) => star.mutate({ id: menu.id, on }),
+                agents: menu.id === mainId || agentOf.has(menu.id) ? undefined : () => setRoster(menu),
+                notifications: () => navigation.replace("RoomNotifications", { room: menu.id, roomName: menu.name }),
+                apply: (set) => change.mutate(set),
+              })
             : []
         }
         onClose={() => setMenu(null)}
+      />
+      <ActionSheet
+        visible={channelsMenu}
+        title="Channels"
+        actions={[
+          { label: "Sort A to Z", icon: check(sort === "name"), onPress: () => setSort("name") },
+          { label: "Sort by recent activity", icon: check(sort === "recent"), onPress: () => setSort("recent") },
+          { label: "Show all", icon: check(show === "all"), onPress: () => setShow("all") },
+          { label: "Show unread only", icon: check(show === "unread"), onPress: () => setShow("unread") },
+          { label: "Manage agents", icon: "people-outline", onPress: () => navigation.navigate("Agents") },
+        ]}
+        onClose={() => setChannelsMenu(false)}
+      />
+      <CreateChannelSheet
+        visible={creating}
+        onClose={() => setCreating(false)}
+        agents={state.data.agents}
+        assistant={assistant}
+        onCreated={(scope) => {
+          setCreating(false);
+          open(scope.room);
+        }}
+      />
+      <AddExternalSheet
+        visible={inviting !== null}
+        onClose={() => setInviting(null)}
+        rooms={inviteTargets}
+        initialRoom={inviteTargets.some((r) => r.id === inviting) ? (inviting ?? undefined) : undefined}
+      />
+      <RosterSheet
+        visible={roster !== null}
+        onClose={() => setRoster(null)}
+        room={roster ?? undefined}
+        agents={state.data.agents}
+        assistant={assistant}
+        onInviteOutside={() => {
+          const id = roster?.id;
+          setRoster(null);
+          setInviting(id);
+        }}
       />
     </Screen>
   );
 }
 
-// What you can do with a room: customize its notifications, and for project rooms pause or archive.
+// What you can do with a Scope: star it, its agents, its notifications, and for a project's room pause or archive.
 function roomActions(
   room: RoomRow,
-  openNotifications: () => void,
-  apply: (set: { id: number; status: string; pausedUntil?: string }) => void,
+  on: {
+    starred: boolean;
+    star: (on: boolean) => void;
+    agents?: () => void;
+    notifications: () => void;
+    apply: (set: { id: number; status: string; pausedUntil?: string }) => void;
+  },
 ): SheetAction[] {
-  const actions: SheetAction[] = [{ label: "Notifications", icon: "notifications-outline", onPress: openNotifications }];
+  const actions: SheetAction[] = [
+    on.starred
+      ? { label: "Unstar", icon: "star", onPress: () => on.star(false) }
+      : { label: "Star", icon: "star-outline", onPress: () => on.star(true) },
+    ...(on.agents ? [{ label: "Agents in this channel", icon: "people-outline" as const, onPress: on.agents }] : []),
+    { label: "Notifications", icon: "notifications-outline", onPress: on.notifications },
+  ];
   const id = room.project;
+  const { apply } = on;
   if (id === null || id === undefined) return actions;
   if (isArchived(room)) {
     return [...actions, { label: "Unarchive", icon: "archive-outline", onPress: () => apply({ id, status: "active" }) }];
@@ -187,39 +353,135 @@ function roomActions(
   ];
 }
 
-function FoldHeader({ title, open, onPress }: { title: string; open: boolean; onPress: () => void }) {
+/** A section's heading: its icon and title with a disclosure triangle that folds it, and its icon buttons on the right. */
+function SectionHead({
+  title,
+  icon,
+  open,
+  onToggle,
+  actions,
+}: {
+  title: string;
+  icon?: IconName;
+  open: boolean;
+  onToggle: () => void;
+  actions: { icon: IconName; label: string; onPress: () => void }[];
+}) {
   const { colors, spacing } = useTheme();
+  return (
+    <View style={[styles.row, { paddingLeft: spacing.lg, paddingRight: spacing.sm, paddingTop: spacing.md, minHeight: minTap }]}>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={title}
+        style={[styles.row, styles.fill, { gap: spacing.sm, minHeight: minTap }]}
+      >
+        {icon ? (
+          <Icon name={icon} size={18} color={colors.textSecondary} />
+        ) : (
+          <Icon name={open ? "chevron-down" : "chevron-forward"} size={14} color={colors.textSecondary} />
+        )}
+        <Text variant="callout" tone="secondary" weight="600" numberOfLines={1}>
+          {title}
+        </Text>
+        {icon ? <Icon name={open ? "chevron-down" : "chevron-forward"} size={12} color={colors.textTertiary} /> : null}
+      </Pressable>
+      {actions.map((a) => (
+        <Pressable
+          key={a.label}
+          onPress={a.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={a.label}
+          hitSlop={6}
+          style={({ pressed }) => [styles.headButton, { backgroundColor: pressed ? colors.controlFill : "transparent" }]}
+        >
+          <Icon name={a.icon} size={18} color={colors.textSecondary} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function QuietLine({ text }: { text: string }) {
+  const { spacing } = useTheme();
+  return (
+    <Text
+      variant="footnote"
+      tone="tertiary"
+      style={{ paddingLeft: spacing.lg + 26, paddingRight: spacing.lg, paddingVertical: spacing.sm }}
+    >
+      {text}
+    </Text>
+  );
+}
+
+function ActionLine({ icon, text, onPress }: { icon: IconName; text: string; onPress: () => void }) {
+  const { colors, radius, spacing } = useTheme();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      accessibilityLabel={title}
-      style={[
+      accessibilityLabel={text}
+      style={({ pressed }) => [
         styles.row,
         {
-          gap: spacing.xs,
-          paddingHorizontal: spacing.lg,
-          paddingTop: spacing.lg,
-          paddingBottom: spacing.sm,
+          gap: spacing.md,
+          minHeight: minTap,
+          marginHorizontal: spacing.sm,
+          paddingLeft: spacing.md + 18,
+          borderRadius: radius.md,
+          backgroundColor: pressed ? colors.surfaceRaised : "transparent",
         },
       ]}
     >
-      <Text variant="footnote" tone="secondary" weight="600">
-        {title}
+      <Icon name={icon} size={16} color={colors.textSecondary} />
+      <Text tone="secondary">{text}</Text>
+    </Pressable>
+  );
+}
+
+/** A person from outside the Space, with the Scopes they are in; a tap opens the first. */
+function PersonLine({ person, onPress }: { person: ExternalPerson; onPress: (room: number) => void }) {
+  const { colors, radius, spacing } = useTheme();
+  const where = person.scopes.map((s) => s.room?.name ?? "a thread").join(", ");
+  const first = person.scopes[0]?.connection.room;
+  return (
+    <Pressable
+      onPress={() => first !== undefined && onPress(first)}
+      accessibilityRole="button"
+      accessibilityLabel={`${person.name}, in ${where}`}
+      style={({ pressed }) => [
+        styles.row,
+        {
+          gap: spacing.md,
+          minHeight: minTap,
+          marginHorizontal: spacing.sm,
+          paddingHorizontal: spacing.md,
+          borderRadius: radius.md,
+          backgroundColor: pressed ? colors.surfaceRaised : "transparent",
+        },
+      ]}
+    >
+      <Icon name="person-outline" size={18} color={colors.textSecondary} />
+      <Text numberOfLines={1} style={styles.shrink}>
+        {person.name}
       </Text>
-      <Icon name={open ? "chevron-down" : "chevron-forward"} size={14} color={colors.textSecondary} />
+      <Text variant="footnote" tone="tertiary" numberOfLines={1} style={styles.fill}>
+        {where}
+      </Text>
     </Pressable>
   );
 }
 
 /**
- * One room: its mark and name (bold with a dot while unread, a pulse while OpenSecond works there), when, its last line, what
- * needs you. An agent's room has the agent's mark and, under its name, who it works for (Off while disabled).
+ * One Channel on one line: `#` or a lock (an agent's avatar with its presence dot under Agents), the name cut with an
+ * ellipsis, bold and full contrast while unread, muted while read; what needs you on the right.
  */
-function RoomLine({
+function ChannelLine({
   room,
   agent,
+  main,
   needs,
   current,
   muted,
@@ -228,9 +490,8 @@ function RoomLine({
   onMenu,
 }: {
   room: RoomRow;
-  /** The agent whose room it is; none for Main and the projects' rooms. */
   agent?: AgentRow;
-  /** What waits on you there (roomNeeds). */
+  main: boolean;
   needs: number;
   current: boolean;
   muted: boolean;
@@ -241,20 +502,21 @@ function RoomLine({
   const { colors, radius, spacing } = useTheme();
   const tint = useEmberTint();
   const off = agent?.enabled === false;
+  const unread = isUnread(room, muted) && !off;
   const quiet = isPaused(room) || isArchived(room);
-  const unread = room.unread > 0 && !quiet && !off;
-  const line = room.busy ? (room.doing ?? "Working…") : agent ? agentLine(agent) : quiet ? null : roomPreview(room);
-  const ago = agent ? null : shortAgo(room.lastAt);
+  const markColor = unread ? colors.text : colors.textSecondary;
   const label = [
     room.name,
-    agent ? `agent, ${agentLine(agent).toLowerCase()}` : null,
+    agent || main ? "agent" : isBounded(room) ? "thread" : room.visibility === "public" ? "public channel" : "private channel",
     muted ? "muted" : null,
     room.busy ? "working" : null,
-    unread ? `${room.unread} new` : null,
+    off ? "off" : null,
+    unread ? "unread" : null,
     needs > 0 && !quiet ? `${needs} need you` : null,
   ]
     .filter(Boolean)
     .join(", ");
+  const presence = room.busy ? colors.working : off ? null : colors.statusSuccess;
   return (
     <Pressable
       onPress={onPress}
@@ -262,65 +524,61 @@ function RoomLine({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: current }}
-      accessibilityHint="Long press for notifications, pause, or archive"
+      accessibilityHint="Long press to star it, or for its agents and notifications"
       style={({ pressed }) => [
         styles.row,
         {
           gap: spacing.md,
-          minHeight: minTap + 12,
+          minHeight: minTap,
           marginHorizontal: spacing.sm,
           paddingHorizontal: spacing.md,
-          paddingVertical: spacing.sm,
           borderRadius: radius.md,
-          backgroundColor: current || pressed ? colors.surfaceRaised : "transparent",
+          backgroundColor: current ? colors.selectedBg : pressed ? colors.surfaceRaised : "transparent",
         },
       ]}
     >
       <View style={styles.mark}>
-        {customIcon ? (
-          <RoomIconBadge icon={customIcon} roomName={room.name} roomKey={String(room.id)} size={28} muted={muted} />
+        {main ? (
+          <Face size={20} tint={tint} />
         ) : agent ? (
           <Icon
             name="person-circle-outline"
-            size={28}
+            size={22}
             color={off ? colors.textTertiary : colors.accent}
             weight={off ? "regular" : "duotone"}
           />
-        ) : isMain(room) ? (
-          <Face size={28} tint={tint} />
+        ) : customIcon ? (
+          <RoomIconBadge icon={customIcon} roomName={room.name} roomKey={String(room.id)} size={18} muted={muted} />
         ) : (
-          <RoomIconBadge icon={null} roomName={room.name} roomKey={String(room.id)} size={28} />
+          <ScopeMark room={room} color={markColor} />
+        )}
+        {(main || agent) && (
+          <View
+            style={[
+              styles.presence,
+              presence
+                ? { backgroundColor: presence, borderColor: colors.background }
+                : { backgroundColor: colors.background, borderColor: colors.textTertiary },
+            ]}
+          />
         )}
       </View>
-      <View style={styles.fill}>
-        <View style={[styles.row, { gap: spacing.xs + 2 }]}>
-          <Text weight={unread ? "600" : "400"} tone={off ? "tertiary" : "primary"} numberOfLines={1} style={styles.shrink}>
-            {room.name}
-          </Text>
-          {muted && <Icon name="notifications-off-outline" size={14} color={colors.textTertiary} />}
-          {room.busy && <View style={[styles.small, { backgroundColor: colors.working }]} />}
-          {unread && <View style={[styles.small, { backgroundColor: colors.focal }]} />}
-          <View style={styles.fill} />
-          {isPaused(room) ? (
-            <Text variant="footnote" tone="secondary">
-              {room.pausedUntil ? `Back ${room.pausedUntil.slice(5).replace("-", "/")}` : "Paused"}
-            </Text>
-          ) : ago && line ? (
-            <Text variant="caption" tone="tertiary">
-              {ago}
-            </Text>
-          ) : null}
-        </View>
-        {line && (
-          <View style={[styles.row, { gap: spacing.sm }]}>
-            <Text variant="footnote" numberOfLines={1} style={[styles.fill, { color: room.busy ? colors.working : colors.textSecondary }]}>
-              {line}
-            </Text>
-            {needs > 0 && !quiet && <Needs count={needs} />}
-          </View>
-        )}
-      </View>
-      {!line && needs > 0 && !quiet && <Needs count={needs} />}
+      <Text
+        weight={unread ? "700" : "400"}
+        tone={unread ? "primary" : off || quiet ? "tertiary" : "secondary"}
+        numberOfLines={1}
+        style={styles.fill}
+      >
+        {room.name}
+      </Text>
+      {muted && <Icon name="notifications-off-outline" size={14} color={colors.textTertiary} />}
+      {room.busy && !(main || agent) && <View style={[styles.small, { backgroundColor: colors.working }]} />}
+      {isPaused(room) && (
+        <Text variant="caption" tone="tertiary">
+          {room.pausedUntil ? `Back ${room.pausedUntil.slice(5).replace("-", "/")}` : "Paused"}
+        </Text>
+      )}
+      {needs > 0 && !quiet && <Needs count={needs} />}
     </Pressable>
   );
 }
@@ -346,7 +604,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
   fill: { flex: 1 },
   shrink: { flexShrink: 1 },
-  sheetTitle: { textAlign: "center" },
-  mark: { width: 28, alignItems: "center" },
+  center: { textAlign: "center" },
+  mark: { width: 22, alignItems: "center" },
   small: { width: 7, height: 7, borderRadius: 4 },
+  headButton: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  presence: { position: "absolute", right: -2, bottom: -2, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
 });

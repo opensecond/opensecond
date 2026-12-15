@@ -171,12 +171,12 @@ describe("search", () => {
     expect(search("zzzz", nothingKnown).rows).toEqual([]);
   });
 
-  it("says how the agents sit in the rooms list now", () => {
+  it("says how the agents sit in the channels list now", () => {
     const line = (query: string, now: typeof nothingKnown) => search(query, now).rows[0]?.line;
-    expect(line("hide agents", nothingKnown)).toBe("Your agents' rooms, in the rooms list");
+    expect(line("hide agents", nothingKnown)).toBe("Your agents, in the channels list");
     expect(line("hide agents", { ...nothingKnown, showAgents: false })).toBe("Hidden · open them from here");
-    expect(line("agents below rooms", nothingKnown)).toBe("Below rooms, after paused ones");
-    expect(line("agents below rooms", { ...nothingKnown, agentsPlace: "above" })).toBe("Before paused rooms");
+    expect(line("agents below rooms", nothingKnown)).toBe("Below channels, after paused ones");
+    expect(line("agents below rooms", { ...nothingKnown, agentsPlace: "above" })).toBe("Before paused channels");
   });
 
   it("finds the account only in builds with it", () => {

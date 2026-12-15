@@ -29,6 +29,7 @@ import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
 import { canQuoteMessage } from "./quoteSelection";
+import { replyingTo } from "./mentions";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
@@ -96,6 +97,8 @@ export interface MessageListProps {
   insets: { top: number; bottom: number };
   /** What the list shows before the room's chat is here (OpenSecond not reached yet, or why not); "Opening the chat" if unset. */
   waiting?: ReactNode;
+  /** The handles that `@mention` the room's Agents: a reply to a message that names one says `replying to @you`. */
+  mentionHandles?: readonly string[];
 }
 
 /**
@@ -258,6 +261,16 @@ export function MessageList(props: MessageListProps) {
   }, [toGo, hold, toNewest]);
 
   const rows = useMemo(() => buildRows(chat ?? []), [chat]);
+  const mentionHandles = props.mentionHandles;
+  const replyingById = useMemo(() => {
+    const out = new Map<number, string>();
+    if (!mentionHandles || mentionHandles.length === 0) return out;
+    (chat ?? []).forEach((m, i) => {
+      const who = replyingTo(chat ?? [], i, mentionHandles);
+      if (who) out.set(m.id, who);
+    });
+    return out;
+  }, [chat, mentionHandles]);
   const workedById = useMemo(() => {
     const out = new Map<number, number>();
     (chat ?? []).forEach((m, i) => {
@@ -417,6 +430,7 @@ export function MessageList(props: MessageListProps) {
             workedMs={workedById.get(m.id) ?? null}
             author={noticer}
             at={m.at}
+            replyingTo={replyingById.get(m.id) ?? null}
             refs={m.refs}
             rollup={m.rollup}
             threads={m.threads}

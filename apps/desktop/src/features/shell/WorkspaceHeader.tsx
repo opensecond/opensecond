@@ -11,8 +11,12 @@ import { FocusToggle } from "@/features/workStrip/FocusToggle.tsx";
 import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode, formatMuteRemaining, isDefaultRoomNotificationPrefs } from "@/state/roomNotifications.ts";
+import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
+import { channelIcon, isBoundedScope, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
+import { useScopeActions } from "./useScopeActions.ts";
 import { ThemePopover } from "./ThemePopover.tsx";
 
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
@@ -57,7 +61,9 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
   const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
   // An external agent's own room goes by the agent's name, as in its Space.
   const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom)?.name;
-  const titleText = isRoom ? (agentName ?? room?.name ?? `Room #${activeRoom}`) : routeTitle(route, state);
+  const starred = isStarred(state, activeRoom);
+  const scopeActions = useScopeActions();
+  const titleText = isRoom ? (agentName ?? room?.name ?? `Channel #${activeRoom}`) : routeTitle(route, state);
 
   const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
@@ -94,16 +100,46 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
           <button
             type="button"
             data-testid="room-header-icon"
-            aria-label="Change room icon"
-            title="Change room icon"
+            aria-label="Change channel icon"
+            title="Change channel icon"
             onClick={() => setNotifModalOpen(true)}
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
           >
-            <RoomIconBadge icon={roomNotifPrefs?.icon} roomName={titleText} roomKey={String(activeRoom)} size="title" />
+            {roomNotifPrefs?.icon || !room || agentName ? (
+              <RoomIconBadge icon={roomNotifPrefs?.icon} roomName={titleText} roomKey={String(activeRoom)} size="title" />
+            ) : (
+              <Icon
+                name={isBoundedScope(room) ? "message" : channelIcon(room)}
+                data-testid="room-header-visibility"
+                aria-label={channelIcon(room) === "hash" ? "Public channel" : "Private channel"}
+                className="h-4 w-4 text-[var(--eh-text-muted)]"
+              />
+            )}
           </button>
         )}
 
         <h2 className="truncate text-body font-semibold tracking-[-0.012em] text-[var(--eh-text)]">{titleText}</h2>
+
+        {isRoom && room && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            data-testid="room-star-toggle"
+            aria-pressed={starred}
+            aria-label={starred ? "Unstar" : "Star"}
+            tooltip={starred ? "Unstar" : "Star"}
+            onClick={() => fireAndForget(scopeActions.toggleStar(activeRoom))}
+            icon={
+              <Icon
+                name="star"
+                weight={starred ? "fill" : "regular"}
+                className={cn("h-3.5 w-3.5", starred ? "text-[var(--eh-status-warning)]" : "text-[var(--eh-text-muted)]")}
+              />
+            }
+          />
+        )}
+
+        {isRoom && room && <AgentRosterPopover roomId={activeRoom} />}
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
         {isRoom && !stripOpen && island.tucked && island.threads[0] && (
@@ -171,7 +207,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
               size="sm"
               variant="ghost"
               data-testid="room-notifications-trigger"
-              aria-label="Room notification settings"
+              aria-label="Channel notification settings"
               tooltip={notifTooltip}
               onClick={() => setNotifModalOpen(true)}
               icon={
@@ -196,7 +232,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
             <IconButton
               size="sm"
               variant="ghost"
-              aria-label="Room node card & links"
+              aria-label="Channel card & links"
               tooltip="Node card & links"
               icon={<Icon name="info" className="h-3.5 w-3.5" />}
               onClick={() => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom })}
@@ -204,7 +240,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
             {/* Coding and device runs start inside a room, so the room's menu is where they launch. */}
             <DropdownMenu
               align="end"
-              aria-label="Room actions"
+              aria-label="Channel actions"
               items={[
                 {
                   id: "run-on-device",
@@ -231,8 +267,8 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
                   size="sm"
                   variant="ghost"
                   data-testid="room-actions-trigger"
-                  aria-label="Room actions"
-                  tooltip="Room actions"
+                  aria-label="Channel actions"
+                  tooltip="Channel actions"
                   icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
                   onClick={toggle}
                   {...aria}

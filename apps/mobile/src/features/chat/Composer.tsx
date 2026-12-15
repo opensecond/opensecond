@@ -6,6 +6,8 @@ import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
 import { ActionSheet, Glass, Icon, Text, type IconName } from "@/ui";
 import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
+import { insertMention, mentionAt, type MentionCandidate } from "./mentions";
+import { MentionList } from "./MentionList";
 import { composerFieldRadius, errorBannerSurfaceStyle, uploadStripSurfaceStyle } from "./composerSurface";
 import { QuoteView } from "./QuoteView";
 import type { Upload } from "./uploads";
@@ -52,6 +54,12 @@ export interface ComposerProps {
   slash?: readonly SlashShortcut[];
   /** Offers Quick note beside the attachments in the + sheet: a thought for your diary, not a message. */
   onQuickNote?: () => void;
+  /** The `@` typeahead's names for what follows the `@` being typed; none: no typeahead. */
+  mentionables?: (query: string) => readonly MentionCandidate[];
+  /** A name picked from outside the Scope (one of the Space's other Agents): asked about before it's added. */
+  onMentionOutside?: (candidate: MentionCandidate) => void;
+  /** In a Thread or Task: `Invite someone outside…` closes the typeahead's list. */
+  onInviteOutside?: () => void;
 }
 
 /** What a running turn's composer does with a message, and its Stop. */
@@ -87,6 +95,9 @@ export function Composer({
   turn = null,
   slash = [],
   onQuickNote,
+  mentionables,
+  onMentionOutside,
+  onInviteOutside,
 }: ComposerProps) {
   const { colors, radius, spacing, type } = useTheme();
   const [attaching, setAttaching] = useState(false);
@@ -100,6 +111,8 @@ export function Composer({
   });
   // A turn runs and something is typed: the round button gives way to Stop, Queue and Send now under the box.
   const shortcuts = slashMatches(text, slash);
+  const typing = mentionables ? mentionAt(text) : null;
+  const mentions = typing && mentionables ? mentionables(typing.query) : [];
   // A shortcut being picked isn't a message yet: Queue and Send now wait for it, and Stop stays.
   const choosing = turn !== null && action === "send" && shortcuts.length === 0;
   const stopOnly = turn !== null && (action === "stop" || (action === "send" && shortcuts.length > 0));
@@ -138,6 +151,19 @@ export function Composer({
   return (
     <View style={[styles.dock, { gap: spacing.xs + 2 }]}>
       {shortcuts.length > 0 && <Shortcuts items={shortcuts} onPick={(s) => setText(s.text)} />}
+      {typing && (mentions.length > 0 || onInviteOutside) && (
+        <MentionList
+          items={mentions}
+          onPick={(c) => {
+            setText((now) => {
+              const at = mentionAt(now);
+              return at ? insertMention(now, at.start, c.handle) : now;
+            });
+            if (!c.here) onMentionOutside?.(c);
+          }}
+          onInviteOutside={onInviteOutside}
+        />
+      )}
       {uploads.uploads.length > 0 && <UploadStrip uploads={uploads.uploads} onRemove={uploads.remove} />}
       {voice.error && <ErrorLine text={voice.error} onHide={voice.clearError} />}
       {uploads.error && <ErrorLine text={uploads.error.text} onHide={uploads.clearError} settings={uploads.error.settings} />}
