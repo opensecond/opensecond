@@ -37,6 +37,22 @@ Research write-ups from the project are at [opensecond.ai/research](https://open
 coding session drafts the piece in this format as a pull request for you to edit. To start one yourself,
 `cargo xtask research new "<title>"`; [how to write a research piece](https://opensecond.ai/research/how-to-write/).
 
+## Libraries
+
+The server is built on standalone Rust libraries kept in their own repositories. Each has a zero-I/O core and is
+pinned by commit in [`Cargo.toml`](Cargo.toml):
+
+- [opensecond/cognition](https://github.com/opensecond/cognition): memory, grounding, belief revision,
+  compaction, focus, wake gating, perception and scopes (`opensecond-mnemonic`, `opensecond-ground`,
+  `opensecond-revision`, `opensecond-compact`, `opensecond-focus`, `opensecond-wake`, `opensecond-perceive`,
+  `opensecond-scope`)
+- [opensecond/runtime](https://github.com/opensecond/runtime): machine identity, capabilities, relationship-based
+  access, durable execution, the secret vault, fleet liveness, host install and agent turns
+  (`opensecond-runtime-identity`, `opensecond-capability`, `opensecond-rebac`, `opensecond-durable`,
+  `opensecond-vault`, `opensecond-fleet`, `opensecond-install`, `opensecond-agent-turn`)
+- [opensecond/connectors](https://github.com/opensecond/connectors): connector contracts and push/pull ingestion
+  (`opensecond-connector-core`, `opensecond-connector-runtime`, `opensecond-connector-github` and more)
+
 ## Build
 
 ```sh
