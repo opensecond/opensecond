@@ -33,6 +33,7 @@ mod builtin_ai;
 mod calendar;
 mod calls;
 mod connect;
+mod connections;
 mod dark;
 mod document;
 mod ember_name;
@@ -69,6 +70,7 @@ mod secret_links;
 mod settings;
 mod settings_pages;
 mod setup;
+mod spaces;
 mod state;
 mod talk;
 mod task_threads;
@@ -108,6 +110,8 @@ const BEARER: &str = "bearer";
         (name = "agent", description = "The model provider the agent runs on"),
         (name = "providers", description = "Provider instances on every device, their health, and the owner's changes to them"),
         (name = "pools", description = "Unified failover pools and failover history"),
+        (name = "spaces", description = "The owner's Spaces: what each room, connection and device belongs to"),
+        (name = "connections", description = "Every app, MCP server, AI account and device in one list, its policies, and the action ledger"),
         (name = "connect", description = "The machine's identity, and linking it to an account"),
         (name = "state", description = "What the app shows for a room"),
         (name = "rooms", description = "Per-room execution target and configuration"),
@@ -257,6 +261,16 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(pools::list, pools::create))
         .routes(routes!(pools::failover_history))
         .routes(routes!(pools::get, pools::update, pools::delete))
+        .routes(routes!(spaces::list, spaces::create))
+        .routes(routes!(spaces::update, spaces::delete))
+        .routes(routes!(connections::list))
+        .routes(routes!(connections::events))
+        .routes(routes!(
+            connections::get,
+            connections::patch,
+            connections::delete
+        ))
+        .routes(routes!(connections::activity))
         .routes(routes!(agent_permissions::status, agent_permissions::save))
         .routes(routes!(waitlist::lists))
         .routes(routes!(waitlist::join))

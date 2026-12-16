@@ -151,6 +151,17 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
         )));
     };
     let args = Value::Object(params.arguments.unwrap_or_default());
+    // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
+    // Space, policy, then the call, then its ledger row.
+    let pass = match crate::services::connections::gate::bind(&name, &args, ctx).await {
+        Some(gated) => match ctx.app.connections().admit(&ctx.app, &gated).await {
+            crate::services::connections::Admission::Run(pass) => Some(pass),
+            crate::services::connections::Admission::Refused(why) => {
+                return result(ToolOutput::error(why));
+            }
+        },
+        None => None,
+    };
     let output = match tool.call(ctx, args).await {
         Ok(output) => output,
         Err(ToolError::Invalid(reason)) => ToolOutput::error(format!(
@@ -163,6 +174,21 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
             ToolOutput::error(cause.to_string())
         }
     };
+    if let Some(pass) = pass {
+        let error = output.is_error.then(|| {
+            output
+                .content
+                .iter()
+                .find_map(|c| match c {
+                    opensecond_api::mcp::Content::Text { text } => {
+                        Some(text.chars().take(300).collect())
+                    }
+                    opensecond_api::mcp::Content::Image { .. } => None,
+                })
+                .unwrap_or_default()
+        });
+        ctx.app.connections().finish(pass, error).await;
+    }
     result(output)
 }
 

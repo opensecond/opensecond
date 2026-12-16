@@ -21,6 +21,7 @@ mod builtin_ai_route;
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
 mod common;
+mod connections;
 mod ember_name_route;
 mod engine_setup_route;
 mod events_route;

@@ -404,6 +404,8 @@ pub enum JisrSyncOutcomeKind {
     LeaseBusy,
     /// Upstream connector reported an error.
     Failed,
+    /// The owner paused or snoozed the connection: nothing was pulled.
+    Paused,
 }
 
 /// Per-connection outcome returned inside [`JisrSyncResponse`].
@@ -466,4 +468,17 @@ pub struct JisrWebhookResponse {
     /// GitHub event name or ignore reason.
     #[serde(default)]
     pub detail: Option<String>,
+}
+
+/// One configured connection as the host composes it into its connections view (ADR 0046):
+/// the connector library's [`ConnectionMeta`](opensecond_connector_core::ConnectionMeta) with
+/// its lifecycle, and its last persisted health.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectorConnection {
+    /// The connection's metadata and lifecycle (label, pause, snooze, scope).
+    pub meta: opensecond_connector_core::ConnectionMeta,
+    /// Its last persisted health; `None` before its first sync.
+    pub health: Option<opensecond_connector_core::ConnectionHealth>,
+    /// Whether its token is configured.
+    pub token_configured: bool,
 }

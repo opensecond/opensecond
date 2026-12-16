@@ -43,17 +43,17 @@ opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "
 opensecond-wake = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-compact = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-scope = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
-opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
-opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
-opensecond-connector-runtime = { git = "https://github.com/opensecond/connectors", rev = "08f1d156b02893f6a016bb80e78a85a5b079c22a", default-features = false }
-opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-fleet = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-rebac = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
-opensecond-vault = { git = "https://github.com/opensecond/runtime", rev = "a31488fc1e299eac075e2a96b2a6cb44ac242e37", default-features = false }
+opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "8f36b7e525d677c9d20fa3fbc9b4b30af141ee5f", default-features = false }
+opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "8f36b7e525d677c9d20fa3fbc9b4b30af141ee5f", default-features = false }
+opensecond-connector-runtime = { git = "https://github.com/opensecond/connectors", rev = "8f36b7e525d677c9d20fa3fbc9b4b30af141ee5f", default-features = false }
+opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-durable = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-fleet = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-rebac = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
+opensecond-vault = { git = "https://github.com/opensecond/runtime", rev = "ff4fc3c7334e3b3b3ea49f8d459471703a523a4b", default-features = false }
 anyhow = "1.0.100"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

@@ -159,6 +159,8 @@ struct Inner {
     ember_models: crate::services::ember_model::EmberModels,
     room_targets: crate::services::room_target::RoomTargetService,
     pools: PoolService,
+    /// Connections and Spaces (ADR 0046): the composite view and the one gate.
+    connections: crate::services::connections::ConnectionService,
     agent_account_ids: Vec<String>,
     room_notifications: crate::services::room_notifications::RoomNotificationService,
     room_context: crate::services::room_context::RoomContextService,
@@ -1264,6 +1266,10 @@ impl AppState {
                 ember_models,
                 room_targets,
                 pools,
+                connections: crate::services::connections::ConnectionService::new(
+                    db,
+                    Arc::clone(&clock),
+                ),
                 agent_account_ids,
                 room_notifications,
                 room_context,
@@ -1418,6 +1424,13 @@ impl AppState {
     #[must_use]
     pub fn providers(&self) -> &crate::services::providers::ProviderService {
         &self.inner.providers
+    }
+
+    /// Connections and Spaces (ADR 0046): the composite view, the Space bindings and the gate
+    /// every connection-bound tool call goes through.
+    #[must_use]
+    pub fn connections(&self) -> &crate::services::connections::ConnectionService {
+        &self.inner.connections
     }
 
     /// Unified failover pools and failover history.

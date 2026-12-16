@@ -5827,6 +5827,613 @@
         ]
       }
     },
+    "/api/spaces": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Every Space, the Personal Space first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Every Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Makes a shared Space.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/spaces/{id}": {
+      "delete": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,\nare never deleted.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Personal Space, or a Space rooms still belong to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Changes a Space: each field given replaces its own; an empty string clears an optional one.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Space as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,\nSpaces, group policies and actions this week, and the week's numbers from the action ledger.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "Only connections usable from this Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only connections of this kind (`app`, `mcp`, `ai`, `device`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connections and the week's numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query parameters it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/events": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change, and\n`connection.removed` when one is disconnected.",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of connection.changed and connection.removed events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "One connection.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id (`chrome:3`, `github:work`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Disconnects a connection where it lives and forgets its Spaces, policies and lifecycle;\nits action ledger stays.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is disconnected where it is set up (an AI account, the Mac, a legacy account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each\nwhere it lives. Signing in again later keeps all of it.",
+        "operationId": "patch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A change it doesn't take (an unknown Space, a bad instant)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "fixed_core: a fixed-core group (paying, sending as the owner) set to allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A group the connection doesn't have, or an unknown policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/activity": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "A connection's action ledger: every gate decision on it, refusals included, newest first.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Rows before this row id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionActivityPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/agent/permissions": {
       "get": {
         "tags": [
@@ -22553,6 +23160,468 @@
         "type": "string",
         "description": "A configured agent: a slug such as `client-a`; `main` is the default agent. Not a\ntask's sub-agent, which is an [`AgentId`]."
       },
+      "ConnectionActivity": {
+        "type": "object",
+        "description": "One row of a connection's action ledger.",
+        "required": [
+          "id",
+          "at",
+          "group",
+          "tool",
+          "space",
+          "decision",
+          "agent"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id (for `before`)."
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When."
+          },
+          "group": {
+            "type": "string",
+            "description": "The action group."
+          },
+          "tool": {
+            "type": "string",
+            "description": "The tool called."
+          },
+          "space": {
+            "type": "string",
+            "description": "The calling Scope's Space."
+          },
+          "decision": {
+            "type": "string",
+            "description": "What the gate decided."
+          },
+          "task": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task it was for."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The Agent that called."
+          },
+          "standingOk": {
+            "type": "boolean",
+            "description": "It went through under the owner's standing OK."
+          },
+          "asOwner": {
+            "type": "boolean",
+            "description": "It acted in the owner's name."
+          }
+        }
+      },
+      "ConnectionActivityPage": {
+        "type": "object",
+        "description": "`GET /api/connections/{id}/activity`: newest first.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionActivity"
+            },
+            "description": "The rows."
+          }
+        }
+      },
+      "ConnectionEvent": {
+        "type": "object",
+        "description": "A `connection.changed` or `connection.removed` event on `GET /api/connections/events`.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The connection's id."
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionView",
+                "description": "It as it is now; left out when it was removed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConnectionGroupView": {
+        "type": "object",
+        "description": "One action group of a connection and its policy.",
+        "required": [
+          "id",
+          "label",
+          "policy",
+          "defaultPolicy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id: `read`, `change`, `delete`, `send` or `pay`."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the owner reads."
+          },
+          "policy": {
+            "$ref": "#/components/schemas/GroupPolicy",
+            "description": "Its policy now."
+          },
+          "defaultPolicy": {
+            "$ref": "#/components/schemas/GroupPolicy",
+            "description": "Its policy until the owner picks one."
+          },
+          "fixedCore": {
+            "type": "boolean",
+            "description": "It is a fixed-core effect (payments, credentials): `allow` is refused."
+          }
+        }
+      },
+      "ConnectionHealthView": {
+        "type": "object",
+        "description": "A connection's health, one shape for every source.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`ok`, `degraded`, `down` or `unknown`."
+          },
+          "lastOkAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When it last worked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consecutiveFailures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times in a row it failed.",
+            "minimum": 0
+          },
+          "nextRetryAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When it is tried again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong last."
+          }
+        }
+      },
+      "ConnectionKind": {
+        "type": "string",
+        "description": "One of: app, mcp, ai, device. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "app",
+          "mcp",
+          "ai",
+          "device"
+        ]
+      },
+      "ConnectionKpis": {
+        "type": "object",
+        "description": "The week's numbers, from real state and the action ledger.",
+        "required": [
+          "connected",
+          "needsYou",
+          "actionsThisWeek",
+          "sentWithoutOk",
+          "sentUnderStandingOk"
+        ],
+        "properties": {
+          "connected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections that work now.",
+            "minimum": 0
+          },
+          "needsYou": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Connections the owner must act on.",
+            "minimum": 0
+          },
+          "actionsThisWeek": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actions taken in the last 7 days.",
+            "minimum": 0
+          },
+          "sentWithoutOk": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sent in the owner's name without asking and without a standing OK (7 days).",
+            "minimum": 0
+          },
+          "sentUnderStandingOk": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sent in the owner's name without asking, under a standing OK (7 days).",
+            "minimum": 0
+          }
+        }
+      },
+      "ConnectionPatch": {
+        "type": "object",
+        "description": "`PATCH /api/connections/{id}`: each field given changes the connection.",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name (empty: its own again)."
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pause (`true`) or resume (`false`) it."
+          },
+          "snoozedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Snooze its Needs-you item until then (empty: no snooze)."
+          },
+          "spaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces it is usable from, replacing its own (at least one)."
+          },
+          "allSpaces": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Bind it to every Space there is now (one binding each)."
+          },
+          "scope": {
+            "description": "What it may read, as its connector takes it (`null`: everything)."
+          },
+          "groups": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A policy per action group id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GroupPolicy"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ConnectionPause": {
+        "type": "object",
+        "description": "Who paused a connection, and when.",
+        "properties": {
+          "at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who."
+          }
+        }
+      },
+      "ConnectionStatus": {
+        "type": "string",
+        "description": "One of: connected, needs_you, read_only, paused, asleep. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "connected",
+          "needs_you",
+          "read_only",
+          "paused",
+          "asleep"
+        ]
+      },
+      "ConnectionView": {
+        "type": "object",
+        "description": "One connection.",
+        "required": [
+          "id",
+          "kind",
+          "connector",
+          "label",
+          "spaces",
+          "state",
+          "auth",
+          "groups",
+          "actionsThisWeek"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id (`chrome:3`, `provider:server:claude`, `slack:acme`, `hands`)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectionKind",
+            "description": "What it is."
+          },
+          "connector": {
+            "type": "string",
+            "description": "The connector or subsystem behind it (`github`, `chrome`, `claude`, `slack`)."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name in words."
+          },
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account it is signed in as, when it says."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces it is usable from."
+          },
+          "allSpaces": {
+            "type": "boolean",
+            "description": "It is bound to every Space there is."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ConnectionStatus",
+            "description": "Its state."
+          },
+          "auth": {
+            "type": "string",
+            "description": "Its sign-in: `connected`, `expired`, `needs_setup` or `unknown`."
+          },
+          "paused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionPause",
+                "description": "The owner's pause, while it lasts."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snoozedUntil": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Its Needs-you item is snoozed until then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionHealthView",
+                "description": "Its health."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionGroupView"
+            },
+            "description": "Its action groups and what each may do."
+          },
+          "scope": {
+            "description": "What it may read (folders, labels, channels, repositories), as its connector says."
+          },
+          "actionsThisWeek": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actions it took in the last 7 days.",
+            "minimum": 0
+          },
+          "legacy": {
+            "type": "boolean",
+            "description": "Its own subsystem keeps it read-only here until it moves onto the connector library:\npause and policy still apply, but its sign-in is changed where it lives."
+          }
+        }
+      },
+      "ConnectionsPage": {
+        "type": "object",
+        "description": "`GET /api/connections`.",
+        "required": [
+          "connections",
+          "kpis"
+        ],
+        "properties": {
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionView"
+            },
+            "description": "Every connection that matches."
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/ConnectionKpis",
+            "description": "The week's numbers, over every connection."
+          }
+        }
+      },
       "ContinuationOutcome": {
         "type": "string",
         "description": "One of: relinked, resumed_shared, started_afresh, exhausted, manual_reset. A newer server may send another word; clients keep it as it is.",
@@ -27210,6 +28279,15 @@
           }
         }
       },
+      "GroupPolicy": {
+        "type": "string",
+        "description": "One of: allow, ask, never. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "allow",
+          "ask",
+          "never"
+        ]
+      },
       "Health": {
         "type": "object",
         "description": "`GET /health`'s answer: `{ ok: true, lag }`. The route needs no sign-in.",
@@ -28991,7 +30069,8 @@
           "disabled",
           "deferred",
           "lease_busy",
-          "failed"
+          "failed",
+          "paused"
         ]
       },
       "JisrSyncRequest": {
@@ -41442,6 +42521,174 @@
           "down"
         ]
       },
+      "SpacePatch": {
+        "type": "object",
+        "description": "`PATCH /api/spaces/{id}`: each field given replaces the Space's; an empty string clears an\noptional one.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name, 1 to 80 characters."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its short name (empty: none)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for (empty: nothing)."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its colour, `#rrggbb` (empty: none)."
+          },
+          "defaultModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model its rooms start on (empty: none)."
+          }
+        }
+      },
+      "SpaceView": {
+        "type": "object",
+        "description": "One Space.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "personal",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id (1 is the Personal Space)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it is for: `personal`, `shared` or `agent`."
+          },
+          "personal": {
+            "type": "boolean",
+            "description": "Whether it is the Personal Space, which cannot be deleted."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its short name in links and filters (`work`)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for, in the owner's words."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its colour, `#rrggbb`."
+          },
+          "defaultModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model its rooms start on."
+          },
+          "home": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its home Channel's room, when it has one (Main for the Personal Space)."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it was made."
+          }
+        }
+      },
+      "SpaceWrite": {
+        "type": "object",
+        "description": "`POST /api/spaces`: a new shared Space.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name, 1 to 80 characters."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its short name: lowercase letters, digits and `-`, up to 40."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for, up to 500 characters."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its colour, `#rrggbb`."
+          },
+          "defaultModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model its rooms start on, up to 120 characters."
+          }
+        }
+      },
+      "SpacesPage": {
+        "type": "object",
+        "description": "`GET /api/spaces`: every Space, the Personal Space first.",
+        "required": [
+          "spaces"
+        ],
+        "properties": {
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceView"
+            },
+            "description": "The Spaces."
+          }
+        }
+      },
       "SpendCap": {
         "type": "object",
         "description": "A monthly spending cap.",
@@ -47383,6 +48630,14 @@
     {
       "name": "pools",
       "description": "Unified failover pools and failover history"
+    },
+    {
+      "name": "spaces",
+      "description": "The owner's Spaces: what each room, connection and device belongs to"
+    },
+    {
+      "name": "connections",
+      "description": "Every app, MCP server, AI account and device in one list, its policies, and the action ledger"
     },
     {
       "name": "connect",

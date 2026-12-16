@@ -104,6 +104,51 @@ impl JisrPlugin {
     pub fn clear_runtime_secret(&self, connection_id: &str, key: &str) {
         self.service.clear_runtime_secret(connection_id, key);
     }
+
+    /// Every configured connection with its lifecycle and last health, for the host's
+    /// composite connections view (ADR 0046).
+    pub async fn connections(&self) -> Vec<dto::ConnectorConnection> {
+        self.service.connector_connections().await
+    }
+
+    /// Changes `connection_id`'s lifecycle through the connector library's
+    /// [`ConnectionMeta`](opensecond_connector_core::ConnectionMeta) operations (pause, resume,
+    /// snooze, scope, label) and keeps it.
+    ///
+    /// The connection after, or `None` for an unknown one.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::ToolInvalid`] for a change the library refuses, or a storage error.
+    pub async fn update_connection(
+        &self,
+        connection_id: &str,
+        update: &(dyn Fn(&mut opensecond_connector_core::ConnectionMeta) + Send + Sync),
+    ) -> Result<Option<dto::ConnectorConnection>, PluginError> {
+        match self
+            .service
+            .update_connector_connection(connection_id, update)
+            .await
+        {
+            Ok(connection) => Ok(Some(connection)),
+            Err(service::JisrOpError::NotFound(_)) => Ok(None),
+            Err(error) => Err(service::into_plugin_error(error)),
+        }
+    }
+
+    /// Disconnects `connection_id`: forgets its record and in-memory secrets; whether it
+    /// existed.
+    ///
+    /// # Errors
+    ///
+    /// A storage error.
+    pub async fn remove_connection(&self, connection_id: &str) -> Result<bool, PluginError> {
+        match self.service.delete_connection(connection_id).await {
+            Ok(_) => Ok(true),
+            Err(service::JisrOpError::NotFound(_)) => Ok(false),
+            Err(error) => Err(service::into_plugin_error(error)),
+        }
+    }
 }
 
 impl OpenSecondPlugin for JisrPlugin {
@@ -554,5 +599,102 @@ mod tests {
 
         plugin_restarted.shutdown().await.unwrap();
         mock_task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_paused_connection_keeps_its_lifecycle_through_a_new_sign_in_and_takes_nothing_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let sqlite_file = temp.path().join("bridge-state.db").display().to_string();
+        let storage = Arc::new(MemoryPluginStorage::default());
+        let sink = Arc::new(CapturingPublisher::default());
+        let plugin = JisrPlugin::new();
+        plugin
+            .init(&test_ctx(Arc::clone(&storage), Arc::clone(&sink)))
+            .await
+            .unwrap();
+        let _ = plugin
+            .service
+            .update_config(JisrConfigUpdateRequest {
+                enabled: Some(true),
+                sqlite_path: Some(sqlite_file),
+                ..JisrConfigUpdateRequest::default()
+            })
+            .await
+            .unwrap();
+        let upsert = || JisrUpsertConnectionRequest {
+            connection_id: "work".to_owned(),
+            api_base_url: Some("http://127.0.0.1:9".to_owned()),
+            repos: vec!["acme-org/site".to_owned()],
+            allow_unauthenticated: Some(true),
+            ..JisrUpsertConnectionRequest::default()
+        };
+        plugin.service.upsert_connection(upsert()).await.unwrap();
+        assert_eq!(plugin.connections().await.len(), 1);
+
+        let paused = plugin
+            .update_connection("work", &|meta| {
+                meta.pause(Some("owner".to_owned()), meta.updated_at_utc);
+                meta.label = Some("Work".to_owned());
+                meta.scope = Some(json!(["repo:acme-org/site"]));
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(paused.meta.is_paused());
+        assert_eq!(paused.meta.account_label.as_deref(), Some("acme-org/site"));
+        assert_eq!(
+            plugin.update_connection("nope", &|_| {}).await.unwrap(),
+            None
+        );
+
+        // Signing in again (the same connection upserted) keeps the pause, label and scope.
+        plugin.service.upsert_connection(upsert()).await.unwrap();
+        let kept = plugin.connections().await.remove(0);
+        assert!(kept.meta.is_paused());
+        assert_eq!(kept.meta.label.as_deref(), Some("Work"));
+        assert_eq!(kept.meta.scope, Some(json!(["repo:acme-org/site"])));
+
+        // And after a restart, from the plugin's own storage.
+        let restarted = JisrPlugin::new();
+        restarted
+            .init(&test_ctx(Arc::clone(&storage), Arc::clone(&sink)))
+            .await
+            .unwrap();
+        assert!(restarted.connections().await[0].meta.is_paused());
+
+        // A paused connection pulls nothing and takes no webhook in.
+        let sync = restarted
+            .service
+            .sync(JisrSyncRequest {
+                connection_id: Some("work".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(sync.results[0].outcome, JisrSyncOutcomeKind::Paused);
+        restarted.set_runtime_secret("work", "github_webhook_secret", "unit-secret");
+        let body = br#"{"zen":"hi"}"#;
+        let sig = compute_signature_256(b"unit-secret", body).unwrap();
+        let hook = restarted
+            .service
+            .ingest_github_webhook(
+                "work",
+                WebhookHeaders::new(Some("issues"), Some(&sig), Some("d9")),
+                body,
+            )
+            .await
+            .unwrap();
+        assert_eq!(hook.status, JisrWebhookStatus::Ignored);
+
+        // Resumed, it is taken off pause; removed, it is gone.
+        let resumed = restarted
+            .update_connection("work", &|meta| meta.resume(meta.updated_at_utc))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!resumed.meta.is_paused());
+        assert!(restarted.remove_connection("work").await.unwrap());
+        assert!(!restarted.remove_connection("work").await.unwrap());
+        restarted.shutdown().await.unwrap();
+        plugin.shutdown().await.unwrap();
     }
 }

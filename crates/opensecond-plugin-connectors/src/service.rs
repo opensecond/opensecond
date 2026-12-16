@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use opensecond_connector_core::{
-    ConnectionHealth, HealthStatus, PushHint, ScopeId, StateStore as _, TenantKey, Timestamp,
+    ConnectionHealth, ConnectionMeta, HealthStatus, PushHint, ScopeId, StateStore as _, TenantKey,
+    Timestamp,
 };
 use opensecond_connector_github::{
     DEFAULT_TOKEN_SECRET_KEY, DEFAULT_WEBHOOK_SECRET_KEY, GITHUB_SOURCE, GitHubConnector,
@@ -29,12 +30,13 @@ use url::{Host, Url};
 use crate::JISR_PLUGIN_ID;
 use crate::bridge::{JisrTelemetryCounters, KernelJisrClock, OpenSecondBridgeSink, signal_to_view};
 use crate::dto::{
-    JisrCapabilitiesView, JisrConfigUpdateRequest, JisrConfigView, JisrConnectionHealthView,
-    JisrConnectionSyncResult, JisrConnectionView, JisrConnectorManifestView,
-    JisrConnectorSummaryView, JisrConnectorsResponse, JisrCursorSummaryView,
-    JisrDeleteConnectionResponse, JisrEventsQuery, JisrEventsResponse, JisrHealthBand,
-    JisrSignalEventView, JisrStatusResponse, JisrStorageMode, JisrSyncOutcomeKind, JisrSyncRequest,
-    JisrSyncResponse, JisrUpsertConnectionRequest, JisrWebhookResponse, JisrWebhookStatus,
+    ConnectorConnection, JisrCapabilitiesView, JisrConfigUpdateRequest, JisrConfigView,
+    JisrConnectionHealthView, JisrConnectionSyncResult, JisrConnectionView,
+    JisrConnectorManifestView, JisrConnectorSummaryView, JisrConnectorsResponse,
+    JisrCursorSummaryView, JisrDeleteConnectionResponse, JisrEventsQuery, JisrEventsResponse,
+    JisrHealthBand, JisrSignalEventView, JisrStatusResponse, JisrStorageMode, JisrSyncOutcomeKind,
+    JisrSyncRequest, JisrSyncResponse, JisrUpsertConnectionRequest, JisrWebhookResponse,
+    JisrWebhookStatus,
 };
 use crate::secrets::{EnvOrMemorySecretStore, is_valid_env_var_name};
 use crate::sqlite_store::JisrSqliteStore;
@@ -466,6 +468,11 @@ impl JisrService {
             allow_unauthenticated: req.allow_unauthenticated.unwrap_or(false),
             rate_limit_floor: req.rate_limit_floor.unwrap_or(0),
             updated_at_secs: self.now_secs(),
+            // Signing in again (or changing the settings) keeps the owner's pause, label,
+            // snooze and scope.
+            lifecycle: self
+                .find_connection(&connection_id)
+                .map_or_else(Default::default, |existing| existing.lifecycle),
         };
 
         // Validate full connector + target construction before persisting.
@@ -515,6 +522,64 @@ impl JisrService {
             connection_id: trimmed.to_owned(),
             deleted: true,
         })
+    }
+
+    /// Every configured connection, with its lifecycle and last health (ADR 0046).
+    pub(crate) async fn connector_connections(&self) -> Vec<ConnectorConnection> {
+        let runtime = self.current_runtime();
+        let mut out = Vec::new();
+        let mut records = self.current_connections();
+        records.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));
+        for record in records {
+            let tenant = record.tenant();
+            let health = match &runtime {
+                Some(active) => active.sqlite.get_health(&tenant).await.ok().flatten(),
+                None => None,
+            };
+            out.push(ConnectorConnection {
+                meta: record.meta(),
+                health,
+                token_configured: self
+                    .inner
+                    .secrets
+                    .is_configured(&tenant, DEFAULT_TOKEN_SECRET_KEY),
+            });
+        }
+        out
+    }
+
+    /// Changes the lifecycle of `connection_id` with the library's own [`ConnectionMeta`]
+    /// operations (pause, resume, snooze, scope, label) and keeps it; the connection after.
+    pub(crate) async fn update_connector_connection(
+        &self,
+        connection_id: &str,
+        update: &(dyn Fn(&mut ConnectionMeta) + Send + Sync),
+    ) -> Result<ConnectorConnection, JisrOpError> {
+        let store = self.require_store()?;
+        let Some(mut record) = self.find_connection(connection_id) else {
+            return Err(JisrOpError::NotFound(format!(
+                "unknown connection '{connection_id}'"
+            )));
+        };
+        let mut meta = record.meta();
+        update(&mut meta);
+        meta.validate()
+            .map_err(|err| JisrOpError::BadRequest(err.to_string()))?;
+        record.set_meta(&meta);
+        store.upsert_connection(&record).await?;
+        {
+            let mut guard = self
+                .inner
+                .connections
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(record.connection_id.clone(), record.clone());
+        }
+        self.connector_connections()
+            .await
+            .into_iter()
+            .find(|c| c.meta.tenant.connection_id == record.connection_id)
+            .ok_or_else(|| JisrOpError::NotFound(format!("unknown connection '{connection_id}'")))
     }
 
     pub(crate) async fn list_events(
@@ -664,6 +729,15 @@ impl JisrService {
         }
 
         let now = self.now_jisr();
+        if record.meta().is_paused() {
+            // A paused connection takes nothing in: the delivery is verified, then ignored.
+            return Ok(JisrWebhookResponse {
+                connection_id: record.connection_id,
+                status: JisrWebhookStatus::Ignored,
+                external_id: None,
+                detail: Some("the connection is paused".to_owned()),
+            });
+        }
         let result = ingest_webhook(
             secret.as_bytes(),
             &tenant,
@@ -818,6 +892,9 @@ impl JisrService {
         config: &JisrConfigView,
         record: &StoredConnectionRecord,
     ) -> Result<JisrConnectionSyncResult, JisrOpError> {
+        if record.meta().is_sync_suspended_at(self.now_jisr()) {
+            return Ok(paused_result(record));
+        }
         let runtime = self.build_jisr_runtime(runtime_state, config, record)?;
         let tenant = record.tenant();
         let outcome = runtime
@@ -854,6 +931,7 @@ impl JisrService {
                     error: None,
                 }
             }
+            SyncOutcome::Paused { .. } => paused_result(record),
             SyncOutcome::Disabled => JisrConnectionSyncResult {
                 connection_id: record.connection_id.clone(),
                 outcome: JisrSyncOutcomeKind::Disabled,
@@ -1441,4 +1519,28 @@ fn truncate_utf8_at(text: &mut String, max_bytes: usize) {
         boundary -= 1;
     }
     text.truncate(boundary);
+}
+
+/// A service error as the plugin SDK's.
+pub(crate) fn into_plugin_error(error: JisrOpError) -> PluginError {
+    match error {
+        JisrOpError::NotFound(msg)
+        | JisrOpError::BadRequest(msg)
+        | JisrOpError::Unauthorized(msg) => PluginError::ToolInvalid(msg),
+        JisrOpError::ServiceUnavailable(msg) => PluginError::ToolRefused(msg),
+        JisrOpError::Internal(inner) => inner,
+    }
+}
+
+/// The sync result of a paused or snoozed connection: nothing pulled, health untouched.
+fn paused_result(record: &StoredConnectionRecord) -> JisrConnectionSyncResult {
+    JisrConnectionSyncResult {
+        connection_id: record.connection_id.clone(),
+        outcome: JisrSyncOutcomeKind::Paused,
+        emitted: 0,
+        deduped: 0,
+        pages: 0,
+        cursor_updated_at_utc: None,
+        error: None,
+    }
 }

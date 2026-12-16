@@ -68,6 +68,8 @@ mod tests {
             scope_id: None,
             money: None,
             attachments: Vec::new(),
+            resource: None,
+            action_group: None,
         };
         let display = canonical_display(&req);
         assert!(display.has_escaped_characters());

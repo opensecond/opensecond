@@ -23,6 +23,7 @@ pub mod chat_model;
 pub mod chrome;
 pub mod claude;
 pub mod coding_app;
+pub mod connections;
 pub mod context;
 pub mod continuation;
 pub mod dark;

@@ -22,6 +22,15 @@ pub(crate) struct Model {
     pub(crate) home_room_id: Option<i64>,
     /// When it was made (epoch millis).
     pub(crate) created_at: i64,
+    /// Its short name in links and filters (`work`), when it has one.
+    pub(crate) slug: Option<String>,
+    /// What it is for, in the owner's words.
+    pub(crate) description: Option<String>,
+    /// Its colour, `#rrggbb`.
+    pub(crate) accent: Option<String>,
+    /// The model its rooms start on, when it names one.
+    #[sea_orm(column_name = "default_model")]
+    pub(crate) start_on: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
