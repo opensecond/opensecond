@@ -22,6 +22,8 @@ mod builtin_ai_route;
 )]
 mod common;
 mod connections;
+mod connections_apps;
+mod connections_mcp;
 mod ember_name_route;
 mod engine_setup_route;
 mod events_route;

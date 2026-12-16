@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::app::AppState;
 
 pub(crate) use agent_set::{agent_tools, agent_worker_tools};
+pub(crate) use mcp_servers::server_id as mcp_server_id;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
 
@@ -38,6 +39,7 @@ mod gmail;
 mod health_data;
 mod learning;
 mod mac;
+mod mcp_servers;
 mod messages;
 mod nodes;
 mod notes;
@@ -161,6 +163,8 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(whatsapp::WaLink),
         tool(whatsapp::WaSwitch),
         tool(whatsapp::WhatsAppSendTool),
+        tool(mcp_servers::McpTools),
+        tool(mcp_servers::McpCall),
     ];
     tools.extend(browser::tools());
     tools.extend(mac::tools());

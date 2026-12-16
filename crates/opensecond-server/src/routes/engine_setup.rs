@@ -6,18 +6,22 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
+
 use opensecond_api::engine_setup::{
-    EngineSetupJob, EngineSetupRequest, LiteTokenReply, LiteTokenRequest,
+    EngineSetupErrorCode, EngineSetupJob, EngineSetupRequest, LiteTokenReply, LiteTokenRequest,
 };
 use opensecond_api::error::ErrorBody;
 
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{JsonBody, SignedIn, Viewer};
-use crate::services::engine_setup::SetupError;
+use crate::services::engine_setup::{AppSpaces, SetupError, SpaceBinder};
 
-/// Starts setting up an engine (Gemini's command line, or Claude Code and its sign-in) on a
-/// device, with no terminal: the job's steps follow at `GET .../setup-engine/{job_id}`.
+/// Starts setting up an engine (the Antigravity CLI, Claude Code, or the Codex CLI, with their
+/// sign-in) on a device, with no terminal: the job's steps follow at
+/// `GET .../setup-engine/{job_id}`. A `spaceId` or `spaces` selected before signing in binds the
+/// engine's accounts on the device to those Spaces once it is ready.
 #[utoipa::path(
     post,
     path = "/api/runners/{machine}/setup-engine",
@@ -31,6 +35,7 @@ use crate::services::engine_setup::SetupError;
         (status = 401, description = "No signed-in device", body = ErrorBody),
         (status = 404, description = "No such device", body = ErrorBody),
         (status = 409, description = "A setup runs on the device already", body = ErrorBody),
+        (status = 422, description = "unknown_space: a selected Space doesn't exist; nothing started", body = ErrorBody),
     )
 )]
 pub(super) async fn start(
@@ -49,14 +54,43 @@ pub(super) async fn start(
     let Ok(request) = serde_json::from_value::<EngineSetupRequest>(value) else {
         return refused(
             StatusCode::BAD_REQUEST,
-            "The body must be { engine: \"acp\" | \"claude\" }",
+            "The body must be { engine: \"claude\" | \"codex\" | \"antigravity\" | \"acp\", \
+             spaceId?, spaces? }",
         );
     };
     if !app.runners().is_runner(&machine) {
         return refused(StatusCode::NOT_FOUND, "No such device");
     }
+    // The Spaces are checked before anything starts, so a wrong one signs nothing in.
+    let spaces = request.wanted_spaces();
+    match app.connections().unknown_spaces(&spaces).await {
+        Ok(unknown) if unknown.is_empty() => {}
+        Ok(unknown) => {
+            let ids: Vec<String> = unknown.iter().map(ToString::to_string).collect();
+            return refused(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!(
+                    "{}: no Space {}.",
+                    EngineSetupErrorCode::UnknownSpace.as_str(),
+                    ids.join(", ")
+                ),
+            );
+        }
+        Err(error) => {
+            tracing::error!(%error, "reading the Spaces for an engine setup");
+            return refused(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Something went wrong on the server.",
+            );
+        }
+    }
     let label = app.runners().place(&machine);
-    match app.engine_setup().start(&machine, &label, request.engine) {
+    let binder: Option<Arc<dyn SpaceBinder>> =
+        (!spaces.is_empty()).then(|| Arc::new(AppSpaces(app.clone())) as Arc<dyn SpaceBinder>);
+    match app
+        .engine_setup()
+        .start(&machine, &label, request.engine, spaces, binder)
+    {
         Ok(job) => Json(job).into_response(),
         Err(error) => setup_failure(&error),
     }

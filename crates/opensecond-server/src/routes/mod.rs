@@ -169,10 +169,33 @@ impl Modify for BearerScheme {
     }
 }
 
+/// Spaces and connections (ADR 0045, 0046). Their own function, so [`api`]'s frame stays
+/// small enough for a test thread's stack when the document is first built.
+#[inline(never)]
+fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(spaces::list, spaces::create))
+        .routes(routes!(spaces::update, spaces::delete))
+        .routes(routes!(connections::list))
+        .routes(routes!(connections::events))
+        .routes(routes!(
+            connections::get,
+            connections::patch,
+            connections::delete
+        ))
+        .routes(routes!(connections::activity))
+        .routes(routes!(connections::reauth))
+        .routes(routes!(connections::oauth_start))
+        .routes(routes!(connections::oauth_callback))
+        .routes(routes!(connections::flow))
+        .routes(routes!(connections::mcp_probe))
+        .routes(routes!(connections::mcp_add))
+}
+
 /// Every route, with its document.
 #[expect(clippy::too_many_lines, reason = "every route, a line each")]
 fn api() -> OpenApiRouter<AppState> {
-    let router = OpenApiRouter::with_openapi(ApiDoc::openapi())
+    let router = connection_routes(OpenApiRouter::with_openapi(ApiDoc::openapi()))
         .routes(routes!(auth::pair_new))
         .routes(routes!(auth::pair))
         .routes(routes!(auth::refresh))
@@ -261,16 +284,6 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(pools::list, pools::create))
         .routes(routes!(pools::failover_history))
         .routes(routes!(pools::get, pools::update, pools::delete))
-        .routes(routes!(spaces::list, spaces::create))
-        .routes(routes!(spaces::update, spaces::delete))
-        .routes(routes!(connections::list))
-        .routes(routes!(connections::events))
-        .routes(routes!(
-            connections::get,
-            connections::patch,
-            connections::delete
-        ))
-        .routes(routes!(connections::activity))
         .routes(routes!(agent_permissions::status, agent_permissions::save))
         .routes(routes!(waitlist::lists))
         .routes(routes!(waitlist::join))
@@ -343,7 +356,6 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(whatsapp::state, whatsapp::change))
         .routes(routes!(whatsapp::take))
         .routes(routes!(whatsapp::qr))
-        .routes(routes!(gmail::connect))
         .routes(routes!(gmail::callback))
         .routes({
             let (schemas, paths, method) = routes!(workers::mcp_worker);

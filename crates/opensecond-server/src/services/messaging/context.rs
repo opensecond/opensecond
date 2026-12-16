@@ -39,6 +39,23 @@ pub struct Context {
     pub(super) card_oks_only: bool,
     locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     hooks: Arc<OnceLock<crate::plugins::HookBus>>,
+    ledger: Arc<OnceLock<Arc<dyn SendLedger>>>,
+}
+
+/// Where each message sent as the owner leaves its row: the connections' append-only action
+/// ledger (ADR 0046), with how it was OK'd, so a send under a standing OK is never counted as
+/// one the owner OK'd on its own.
+pub trait SendLedger: std::fmt::Debug + Send + Sync {
+    /// `tool` sent (or failed to send) one message on `connection` for `task`; `standing`: it
+    /// went out under the owner's standing OK, not an OK of this message.
+    fn sent<'a>(
+        &'a self,
+        connection: &'a str,
+        tool: &'a str,
+        standing: bool,
+        task: Option<i64>,
+        error: Option<&'a str>,
+    ) -> futures_util::future::BoxFuture<'a, ()>;
 }
 
 /// What a [`Context`] is made of.
@@ -91,6 +108,25 @@ impl Context {
             card_oks_only: parts.card_oks_only,
             locks: Arc::default(),
             hooks: Arc::default(),
+            ledger: Arc::default(),
+        }
+    }
+
+    pub(super) fn use_ledger(&self, ledger: Arc<dyn SendLedger>) {
+        drop(self.ledger.set(ledger));
+    }
+
+    /// Leaves the ledger row of one message sent (or failed) as the owner.
+    pub(super) async fn ledger_sent(
+        &self,
+        connection: &str,
+        tool: &str,
+        standing: bool,
+        task: Option<i64>,
+        error: Option<&str>,
+    ) {
+        if let Some(ledger) = self.ledger.get() {
+            ledger.sent(connection, tool, standing, task, error).await;
         }
     }
 

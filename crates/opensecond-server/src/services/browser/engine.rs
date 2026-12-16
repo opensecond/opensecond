@@ -194,6 +194,11 @@ pub trait BrowserEngine: fmt::Debug + Send + Sync {
     /// Connected now (without connecting).
     fn connected(&self) -> bool;
 
+    /// Whether a browser is set up at all (it may not be connected yet).
+    fn configured(&self) -> bool {
+        true
+    }
+
     /// Its tabs, in order (connecting first, when it isn't).
     fn tabs(&self) -> EngineFuture<'_, Vec<Tab>>;
 
@@ -303,6 +308,10 @@ fn none<T: Send + 'static>() -> EngineFuture<'static, T> {
 
 impl BrowserEngine for NoBrowser {
     fn connected(&self) -> bool {
+        false
+    }
+
+    fn configured(&self) -> bool {
         false
     }
 

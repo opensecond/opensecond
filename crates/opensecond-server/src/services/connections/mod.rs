@@ -11,10 +11,21 @@
 //! - [`catalog`]: ids, kinds, groups and their defaults.
 //! - [`access`]: Space isolation.
 //! - [`gate`]: lifecycle → Space → policy → execute → ledger.
+//! - [`vault`]: every connection secret, sealed by `opensecond-vault`.
+//! - [`auth`]: the auth broker: sign-in flows, tokens, revocation.
+//! - [`apps`]: the apps signed in through OAuth (Gmail, Google Calendar, Outlook, Slack).
+//! - [`mcp`]: the MCP client host.
 
 pub mod access;
+pub mod apps;
+pub mod auth;
+pub mod calendar;
 pub mod catalog;
 pub mod gate;
+pub mod library;
+pub mod mcp;
+mod migrate;
+pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -28,19 +39,25 @@ use opensecond_api::connections::{
 use opensecond_api::providers::{ProviderAuth, ProviderPatch};
 use opensecond_api::spaces::{SpacePatch, SpaceView, SpaceWrite, SpacesPage};
 use opensecond_connector_core::{ConnectionHealth, HealthStatus};
+use opensecond_connector_oauth::UrlPolicy;
+use opensecond_core::RandomSource;
 use opensecond_core::space::Space;
 use opensecond_core::{Clock, SpaceId};
 use opensecond_db::{
-    ConnectionStore, Database, DbError, LedgerEntry, NewSpace, ScopeStore, SpaceChange,
-    SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
+    ConnectionStore, ConnectorStore, Database, DbError, LedgerEntry, NewSpace, ScopeStore,
+    SpaceChange, SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
 };
 use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin};
 use serde_json::Value;
 use tokio::sync::broadcast;
 
 use self::access::SpaceAccess;
+use self::apps::Endpoints;
+use self::auth::{AuthBroker, TokenSecrets};
 use self::catalog::{Kind, Policy, Source};
 use self::gate::{GateCall, Verdict};
+use self::mcp::{LocalLauncher, McpHost, ProcessLauncher};
+use self::vault::ConnectionVault;
 use crate::app::AppState;
 use crate::convert::timestamp_to_api;
 
@@ -70,10 +87,24 @@ pub enum ConnectionError {
     /// It can't be disconnected here.
     #[error("{0}")]
     Conflict(String),
+    /// Refused as unsafe or not taken (a private address, a plain `http` server).
+    #[error("{0}")]
+    Refused(String),
+    /// It needs the owner's explicit OK first (a local MCP server is an install).
+    #[error("{0}")]
+    NeedsOk(String),
+    /// The provider or the server couldn't be reached, or refused.
+    #[error("{0}")]
+    Upstream(String),
+    /// The vault or the store failed.
+    #[error("{0}")]
+    Store(String),
     /// The database failed.
     #[error("database error")]
     Database(#[from] DbError),
 }
+
+pub use library::Added;
 
 /// Why a Space request was refused.
 #[derive(Debug, thiserror::Error)]
@@ -118,11 +149,13 @@ struct Entry {
     snoozed_until: Option<Timestamp>,
     scope: Option<Value>,
     asleep: bool,
+    legacy: bool,
 }
 
 impl Entry {
     fn new(source: Source, connector: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
+            legacy: source_legacy(&source),
             source,
             connector: connector.into(),
             label: label.into(),
@@ -174,11 +207,61 @@ pub struct ConnectionService {
 #[derive(Debug)]
 struct Inner {
     store: ConnectionStore,
+    connectors: ConnectorStore,
     spaces: SpaceStore,
     scopes: ScopeStore,
     access: SpaceAccess,
     clock: Arc<dyn Clock>,
     events: broadcast::Sender<ConnectionEvent>,
+    broker: AuthBroker,
+    host: McpHost,
+    whatsapp_web: std::sync::atomic::AtomicBool,
+    secrets_dir: std::path::PathBuf,
+    settings: opensecond_db::SettingStore,
+    migrated: tokio::sync::OnceCell<()>,
+}
+
+/// What connections reach outside the server, and how: what a test swaps.
+#[derive(Clone, Debug)]
+pub struct ConnectionDeps {
+    /// Where the OAuth providers and the apps' APIs are.
+    pub endpoints: Endpoints,
+    /// How a local MCP server's command runs.
+    pub launcher: Arc<dyn ProcessLauncher>,
+    /// Remote MCP servers on loopback addresses (and plain `http` there) too: tests only.
+    pub allow_loopback: bool,
+    /// How old an MCP server's tool list may be before it is read (and classified) again.
+    pub mcp_tool_list_ttl_secs: u64,
+}
+
+impl Default for ConnectionDeps {
+    /// The real providers, local MCP servers as child processes, public `https` servers only.
+    fn default() -> Self {
+        Self {
+            endpoints: Endpoints::default(),
+            launcher: Arc::new(LocalLauncher),
+            allow_loopback: false,
+            mcp_tool_list_ttl_secs: 60,
+        }
+    }
+}
+
+/// What the connections service is built from besides the database.
+#[derive(Clone, Debug)]
+pub struct ConnectionParts {
+    /// What time it is.
+    pub clock: Arc<dyn Clock>,
+    /// Where flow ids and the vault's keys get their randomness.
+    pub random: Arc<dyn RandomSource>,
+    /// The secrets directory: the vault's key, and the server's own OAuth clients.
+    pub secrets_dir: std::path::PathBuf,
+    /// Where the owner's browser reaches this server, without a final `/`.
+    pub public_url: String,
+    /// Where Google sends the owner back when the server's own Google client signs in; none:
+    /// `<public url>/gmail/callback`, the address that client was always registered with.
+    pub google_redirect: Option<String>,
+    /// The outside world.
+    pub deps: ConnectionDeps,
 }
 
 impl ConnectionService {
@@ -188,23 +271,98 @@ impl ConnectionService {
     ///
     /// Never: the Space schema is fixed, and the library takes it.
     #[must_use]
-    pub fn new(db: &Database, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(db: &Database, parts: ConnectionParts) -> Self {
         let (events, _) = broadcast::channel(EVENTS_CAPACITY);
         #[expect(
             clippy::expect_used,
             reason = "a fixed schema the library always takes"
         )]
         let access = SpaceAccess::new().expect("the Space schema is valid");
+        let vault = ConnectionVault::new(
+            db.connectors(),
+            parts.secrets_dir.clone(),
+            Arc::clone(&parts.random),
+            Arc::clone(&parts.clock),
+        );
+        let broker = AuthBroker::new(
+            vault,
+            crate::services::messaging::secrets::Secrets::new(parts.secrets_dir.clone()),
+            parts.deps.endpoints,
+            format!(
+                "{}{}",
+                parts.public_url.trim_end_matches('/'),
+                opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
+            ),
+            parts.google_redirect.unwrap_or_else(|| {
+                format!("{}/gmail/callback", parts.public_url.trim_end_matches('/'))
+            }),
+            Arc::clone(&parts.clock),
+            parts.random,
+            events.clone(),
+        );
+        let policy = if parts.deps.allow_loopback {
+            UrlPolicy::allow_loopback()
+        } else {
+            UrlPolicy::strict()
+        };
         Self {
             inner: Arc::new(Inner {
                 store: db.connections(),
+                connectors: db.connectors(),
                 spaces: db.spaces(),
                 scopes: db.scopes(),
                 access,
-                clock,
+                clock: parts.clock,
                 events,
+                broker,
+                host: McpHost::new(
+                    parts.deps.launcher,
+                    policy,
+                    parts.deps.mcp_tool_list_ttl_secs,
+                ),
+                whatsapp_web: std::sync::atomic::AtomicBool::new(false),
+                secrets_dir: parts.secrets_dir,
+                settings: db.settings(),
+                migrated: tokio::sync::OnceCell::new(),
             }),
         }
+    }
+
+    /// The auth broker.
+    #[must_use]
+    pub fn broker(&self) -> &AuthBroker {
+        &self.inner.broker
+    }
+
+    /// The MCP host.
+    #[must_use]
+    pub fn host(&self) -> &McpHost {
+        &self.inner.host
+    }
+
+    /// The secrets the library's connectors read (fresh access tokens, sealed keys).
+    #[must_use]
+    pub fn token_secrets(&self) -> TokenSecrets {
+        TokenSecrets::new(self.inner.broker.clone())
+    }
+
+    /// The library's connections.
+    #[must_use]
+    pub fn connectors(&self) -> &ConnectorStore {
+        &self.inner.connectors
+    }
+
+    /// Notes whether the owner's WhatsApp can be sent through WhatsApp Web in the server's
+    /// browser; without it, `whatsapp:owner` reads `read_only`.
+    pub fn set_whatsapp_web(&self, available: bool) {
+        self.inner
+            .whatsapp_web
+            .store(available, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Tells the live stream `event`.
+    pub(crate) fn tell(&self, event: ConnectionEvent) {
+        drop(self.inner.events.send(event));
     }
 
     /// The Scopes, for the gate's look-up of a caller's Space.
@@ -496,6 +654,7 @@ impl ConnectionService {
         drop(self.inner.events.send(ConnectionEvent {
             id: view.id.clone(),
             connection: Some(view.clone()),
+            flow: None,
         }));
         Ok(view)
     }
@@ -549,6 +708,67 @@ impl ConnectionService {
     }
 
     /// The Spaces `patch` binds to, checked to exist; none when it doesn't bind.
+    /// Binds `source` to `spaces` (every one must exist) and tells the live stream: how a
+    /// connection signed in with a Space selected beforehand lands in it.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::Invalid`] for a Space that doesn't exist, or the database's.
+    pub(crate) async fn bind_spaces(
+        &self,
+        app: &AppState,
+        source: &Source,
+        spaces: &[SpaceId],
+    ) -> Result<(), ConnectionError> {
+        let known: Vec<SpaceId> = self
+            .inner
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        if let Some(missing) = spaces.iter().find(|s| !known.contains(s)) {
+            return Err(ConnectionError::Invalid(format!(
+                "No Space {}.",
+                missing.get()
+            )));
+        }
+        self.inner
+            .store
+            .set_bindings(&source.object(), spaces, self.now())
+            .await?;
+        if let Ok(view) = self.get(app, &source.id()).await {
+            drop(self.inner.events.send(ConnectionEvent {
+                id: view.id.clone(),
+                connection: Some(view),
+                flow: None,
+            }));
+        }
+        Ok(())
+    }
+
+    /// Which of `ids` are not Spaces.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub(crate) async fn unknown_spaces(&self, ids: &[i64]) -> Result<Vec<i64>, DbError> {
+        let known: Vec<i64> = self
+            .inner
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| s.id.get())
+            .collect();
+        Ok(ids
+            .iter()
+            .copied()
+            .filter(|id| !known.contains(id))
+            .collect())
+    }
+
     async fn spaces_to_bind(
         &self,
         patch: &ConnectionPatch,
@@ -590,7 +810,13 @@ impl ConnectionService {
     pub async fn delete(&self, app: &AppState, id: &str) -> Result<(), ConnectionError> {
         let current = self.get(app, id).await?;
         let source = Source::of(&current.id).ok_or(ConnectionError::NotFound)?;
+        let library = self.inner.connectors.get(&current.id).await?;
         match &source {
+            _ if library.is_some() => {
+                if let Some(stored) = &library {
+                    self.disconnect_library(stored).await;
+                }
+            }
             Source::Bridge { connection, .. } => {
                 let plugin = app
                     .plugins()
@@ -628,6 +854,7 @@ impl ConnectionService {
         drop(self.inner.events.send(ConnectionEvent {
             id: current.id,
             connection: None,
+            flow: None,
         }));
         Ok(())
     }
@@ -719,7 +946,17 @@ impl ConnectionService {
                         }
                     })
                     .collect();
-                let state = state_of(&entry, &groups);
+                let mut state = state_of(&entry, &groups);
+                if entry.source == Source::WhatsAppOwner
+                    && state != ConnectionStatus::Paused
+                    && !self
+                        .inner
+                        .whatsapp_web
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    // No browser for WhatsApp Web here: nothing can be sent as the owner.
+                    state = ConnectionStatus::ReadOnly;
+                }
                 ConnectionView {
                     kind: kind_api(entry.source.kind()),
                     connector: entry.connector.clone(),
@@ -735,7 +972,7 @@ impl ConnectionService {
                     groups,
                     scope: entry.scope.clone(),
                     actions_this_week: actions.get(&id).copied().unwrap_or(0),
-                    legacy: entry.source.legacy(),
+                    legacy: entry.legacy,
                     id,
                 }
             })
@@ -748,6 +985,7 @@ impl ConnectionService {
         reason = "one block per source, in the view's order"
     )]
     async fn entries(&self, app: &AppState) -> Result<Vec<Entry>, ConnectionError> {
+        self.migrate_legacy().await;
         let states: BTreeMap<String, StoredConnectionState> = self
             .inner
             .store
@@ -875,22 +1113,27 @@ impl ConnectionService {
             }
         }
 
-        // The legacy messaging accounts, read only here until they move onto the library.
+        // The connector library's: apps signed in through the broker, MCP servers through the
+        // host, and the Slack workspaces whose tokens moved into the vault.
+        let kept_owned = |source: &Source| kept(source).cloned();
+        let library = self.library_entries(&kept_owned).await?;
+        let mut ids: BTreeSet<String> = library.iter().map(|e| e.source.id()).collect();
         let messaging = app.messaging();
-        for workspace in messaging.slack().saved_workspaces().await {
-            let source = Source::Slack(workspace.clone());
-            out.push(Entry::new(source.clone(), "slack", workspace).with_state(kept(&source)));
-        }
-        for account in messaging.gmail().accounts().await {
-            let source = Source::Gmail(account.clone());
-            let mut entry =
-                Entry::new(source.clone(), "gmail", account.clone()).with_state(kept(&source));
-            entry.account = Some(account.clone());
-            if let Some(error) = messaging.gmail().state(&account).await.error {
-                entry.auth = "expired";
+        for mut entry in library {
+            if let Source::Gmail(account) = &entry.source
+                && let Some(error) = messaging.gmail().state(account).await.error
+                && entry.auth == "connected"
+            {
                 entry.health = Some(down(error));
             }
             out.push(entry);
+        }
+        // Slack workspaces the owner's Mac reads, with no token here: reading only.
+        for workspace in messaging.slack().saved_workspaces().await {
+            let source = Source::Slack(workspace.to_lowercase());
+            if ids.insert(source.id()) {
+                out.push(Entry::new(source.clone(), "slack", workspace).with_state(kept(&source)));
+            }
         }
         let whatsapp = messaging.whatsapp().connection().await;
         if whatsapp.set_up {
@@ -908,11 +1151,16 @@ impl ConnectionService {
         }
         let owner = Source::WhatsAppOwner;
         out.push(Entry::new(owner.clone(), "whatsapp", "Your WhatsApp").with_state(kept(&owner)));
+        // MCP servers the agent sessions report (their own engine reaches them).
         if let Ok(page) = app.switches().page().await {
             for server in page.mcp {
                 let source = Source::Mcp(server.name.clone());
+                if !ids.insert(source.id()) {
+                    continue;
+                }
                 let mut entry = Entry::new(source.clone(), "mcp", server.name.clone())
                     .with_state(kept(&source));
+                entry.legacy = true;
                 match server.state.as_str() {
                     "connected" => {}
                     "needs-auth" => entry.auth = "needs_setup",
@@ -1117,7 +1365,7 @@ impl ConnectionService {
                     .state(&other.id())
                     .await?
                     .is_some_and(|s| s.paused_at.is_some()),
-                auth_expired: false,
+                auth_expired: self.library_expired(&other.id()).await?.unwrap_or(false),
             }),
         }
     }
@@ -1155,6 +1403,11 @@ impl ConnectionService {
 }
 
 /// A connection's state, computed in one place (ADR 0046 Section 3).
+/// Whether a connection of `source` comes from a module that hasn't moved onto the libraries.
+const fn source_legacy(source: &Source) -> bool {
+    source.legacy()
+}
+
 fn state_of(entry: &Entry, groups: &[ConnectionGroupView]) -> ConnectionStatus {
     use opensecond_api::connections::GroupPolicy;
 

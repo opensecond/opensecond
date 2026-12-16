@@ -14,6 +14,8 @@ use crate::time::Timestamp;
 pub const CONNECTION_CHANGED_EVENT: &str = "connection.changed";
 /// The SSE event name of a removed connection on `GET /api/connections/events`.
 pub const CONNECTION_REMOVED_EVENT: &str = "connection.removed";
+/// The SSE event name when a sign-in flow starts, completes, fails or expires.
+pub const CONNECTION_FLOW_EVENT: &str = "connection.flow";
 
 open_enum! {
     /// What a connection is.
@@ -291,7 +293,295 @@ pub struct ConnectionActivityQuery {
 pub struct ConnectionEvent {
     /// The connection's id.
     pub id: String,
-    /// It as it is now; left out when it was removed.
+    /// It as it is now; left out when it was removed, and on a `connection.flow` event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<ConnectionView>,
+    /// On a `connection.flow` event: the sign-in flow as it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<ConnectionFlow>,
+}
+
+// ── Sign-in flows (the auth broker) ──
+
+open_enum! {
+    /// Where a sign-in flow is.
+    pub enum FlowState {
+        /// Waiting for the owner to finish signing in at [`ConnectionFlow::authorize_url`].
+        Pending = "pending",
+        /// Signed in: the tokens are sealed in the vault and the connection works.
+        Completed = "completed",
+        /// The provider or the exchange refused; [`ConnectionFlow::error`] says why.
+        Failed = "failed",
+        /// Nobody finished it in time.
+        Expired = "expired",
+    }
+}
+
+/// A sign-in flow: `POST /api/connections/{id}/reauth`, `POST /api/connections/oauth/start`, or
+/// `POST /api/connections/mcp` (`202`) start one; `GET /api/connections/flows/{flowId}` and the
+/// `connection.flow` events follow it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionFlow {
+    /// The flow's id.
+    pub flow_id: String,
+    /// The connection it signs in (`gmail:work`, `mcp:linear`).
+    pub connection_id: String,
+    /// Where the owner signs in and consents.
+    pub authorize_url: String,
+    /// Where it is.
+    pub state: FlowState,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// When it started.
+    pub started_at: Timestamp,
+    /// When it stops waiting.
+    pub expires_at: Timestamp,
+}
+
+/// An OAuth client the owner brings for an app (their own Google, Microsoft or Slack app),
+/// instead of the server's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct OAuthClientCredentials {
+    /// The client id.
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 512)))]
+    pub client_id: String,
+    /// The client secret (sealed in the vault, never shown again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 512))))]
+    pub client_secret: Option<String>,
+}
+
+/// `POST /api/connections/oauth/start`: sign in a new app connection (or another account of
+/// one): `gmail`, `google-calendar`, `outlook` or `slack`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ConnectionStart {
+    /// The connector: `gmail`, `google-calendar`, `outlook` or `slack`.
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 40)))]
+    pub connector: String,
+    /// The connection's short name, its id's second half (`work` makes `gmail:work`):
+    /// lowercase letters, digits and dashes. Left out: `main`, or the next free name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 40))))]
+    pub name: Option<String>,
+    /// The owner's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(chars, max = 80))))]
+    pub label: Option<String>,
+    /// The Spaces it is usable from once signed in; left out: the Personal Space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 64))))]
+    pub spaces: Option<Vec<i64>>,
+    /// Ask for sending too (Gmail's `gmail.send`, Outlook's `Mail.Send`): every send still asks
+    /// the owner first. Left out: read only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub send: Option<bool>,
+    /// The owner's own OAuth client; left out: the server's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub client: Option<OAuthClientCredentials>,
+}
+
+/// `GET /api/connections/oauth/callback`: what the provider sends the owner's browser back with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::IntoParams, utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
+pub struct OAuthCallbackQuery {
+    /// The authorization code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The flow's state token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The provider's refusal (`access_denied`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The provider's words for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_description: Option<String>,
+}
+
+// ── MCP servers ──
+
+open_enum! {
+    /// How an MCP server signs in.
+    pub enum McpAuthMode {
+        /// MCP authorization: OAuth 2.1 with discovery and dynamic client registration.
+        Oauth = "oauth",
+        /// A key the owner pastes.
+        ApiKey = "api_key",
+        /// Nothing.
+        None = "none",
+    }
+}
+
+/// An MCP server to look at or add: a remote `url` (`https` only), or a local `command` run
+/// over `stdio`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct McpProbeRequest {
+    /// A remote server's Streamable HTTP endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 2048))))]
+    pub url: Option<String>,
+    /// A local server's command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 512))))]
+    pub command: Option<String>,
+    /// Its arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "validate", garde(length(max = 64)))]
+    pub args: Vec<String>,
+    /// Its environment, beyond the few variables every local server gets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "validate", garde(length(max = 64)))]
+    pub env: BTreeMap<String, String>,
+}
+
+/// An MCP server's name and version, from its `initialize` answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct McpServerInfoView {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Its title for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// One tool of an MCP server, and its group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct McpToolView {
+    /// Its name.
+    pub name: String,
+    /// `read`, `change` or `delete`.
+    pub group: String,
+    /// What it does, as the server says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// One group of an MCP server's tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct McpGroupView {
+    /// `read`, `change` or `delete`.
+    pub id: String,
+    /// How many tools it has.
+    pub tools: u32,
+    /// Its policy until the owner changes it: `allow` for `read`, `ask` for the others.
+    pub default_policy: GroupPolicy,
+}
+
+/// `POST /api/connections/mcp/probe`'s answer: what the server is and offers. Nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct McpProbe {
+    /// `http` or `stdio`.
+    pub transport: String,
+    /// Its name and version; left out when it signs in first (`auth` is `oauth` or `api_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_info: Option<McpServerInfoView>,
+    /// How it signs in.
+    pub auth: McpAuthMode,
+    /// Its tools, each with its group (none until signed in when it signs in first).
+    pub tools: Vec<McpToolView>,
+    /// Its groups.
+    pub groups: Vec<McpGroupView>,
+    /// A `stdio` server is an install: adding it asks the owner (`confirmInstall`).
+    #[serde(default)]
+    pub install: bool,
+}
+
+/// `POST /api/connections/mcp`: add an MCP server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct McpAddRequest {
+    /// The server: a `url`, or a `command` with `args` and `env`.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub server: McpProbeRequest,
+    /// The connection's short name (`linear` makes `mcp:linear`): lowercase letters, digits
+    /// and dashes. Left out: made from the server's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 40))))]
+    pub name: Option<String>,
+    /// The owner's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(chars, max = 80))))]
+    pub label: Option<String>,
+    /// The Spaces it is usable from; left out: the Personal Space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 64))))]
+    pub spaces: Option<Vec<i64>>,
+    /// The key of a server that takes one (sealed in the vault).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 4096))))]
+    pub api_key: Option<String>,
+    /// The owner's OK to run a local (`stdio`) command: it is an install, so it is never run
+    /// without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub confirm_install: Option<bool>,
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    #[test]
+    fn a_flow_and_a_probe_are_camel_case() {
+        let flow = ConnectionFlow {
+            flow_id: "f1".to_owned(),
+            connection_id: "gmail:work".to_owned(),
+            authorize_url: "https://accounts.example.com/auth".to_owned(),
+            state: FlowState::Pending,
+            error: None,
+            started_at: Timestamp::from("2026-12-16T00:00:00Z".to_owned()),
+            expires_at: Timestamp::from("2026-12-16T00:10:00Z".to_owned()),
+        };
+        let json = serde_json::to_value(&flow).unwrap();
+        assert_eq!(json["flowId"], "f1");
+        assert_eq!(json["authorizeUrl"], "https://accounts.example.com/auth");
+        assert_eq!(json["state"], "pending");
+
+        let add: McpAddRequest = serde_json::from_value(serde_json::json!({
+            "url": "https://mcp.example.com/mcp",
+            "label": "Tracker",
+            "apiKey": "k",
+            "confirmInstall": false
+        }))
+        .unwrap();
+        assert_eq!(
+            add.server.url.as_deref(),
+            Some("https://mcp.example.com/mcp")
+        );
+        assert_eq!(add.api_key.as_deref(), Some("k"));
+        assert_eq!(
+            serde_json::to_value(McpAuthMode::ApiKey).unwrap(),
+            "api_key"
+        );
+    }
 }

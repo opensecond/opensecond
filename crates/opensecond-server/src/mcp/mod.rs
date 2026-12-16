@@ -153,8 +153,9 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
     let args = Value::Object(params.arguments.unwrap_or_default());
     // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
     // Space, policy, then the call, then its ledger row.
-    let pass = match crate::services::connections::gate::bind(&name, &args, ctx).await {
-        Some(gated) => match ctx.app.connections().admit(&ctx.app, &gated).await {
+    // Both boxed: the gate's look-ups are deep futures, and every tool call awaits them.
+    let pass = match Box::pin(crate::services::connections::gate::bind(&name, &args, ctx)).await {
+        Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
             crate::services::connections::Admission::Run(pass) => Some(pass),
             crate::services::connections::Admission::Refused(why) => {
                 return result(ToolOutput::error(why));

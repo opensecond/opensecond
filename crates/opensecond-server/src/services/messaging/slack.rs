@@ -393,6 +393,23 @@ pub struct SlackParts {
     /// The pause before a live socket is opened again after a failure; it doubles with each
     /// failure in a row.
     pub live_pause: Duration,
+    /// What posts a message the owner OK'd: the connector library's Slack connector.
+    pub poster: Arc<dyn SlackPoster>,
+}
+
+/// Posts one message as the owner in a workspace (`slack:<short>` in Connections): the
+/// connector library's Slack connector, with the workspace's token from the vault (or the one
+/// the messaging area read, until it moved). The answer's error is Slack's own code
+/// (`channel_not_found`, `missing_scope`).
+pub trait SlackPoster: fmt::Debug + Send + Sync {
+    /// Posts `text` (already escaped) to `channel` in the workspace `short`.
+    fn post<'a>(
+        &'a self,
+        short: &'a str,
+        token: &'a str,
+        channel: &'a str,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 /// The owner's Slack.
@@ -1419,18 +1436,17 @@ impl SlackService {
                 ctx.oks.close_card(task, &p.question).await;
             }
         }
-        let post = [
-            ("channel", channel.clone()),
-            ("text", rules::escape(&text)),
-            ("mrkdwn", "false".to_owned()),
-        ];
         if let Err(error) = self
             .parts
-            .api
-            .call(&sender.token, "chat.postMessage", &post)
+            .poster
+            .post(
+                &sender.short,
+                &sender.token,
+                &channel,
+                &rules::escape(&text),
+            )
             .await
         {
-            let error = error.to_string();
             let why = if error.contains("missing_scope") {
                 format!(
                     "the owner's token has no chat:write scope; add it to the Slack app, \
@@ -1438,10 +1454,7 @@ impl SlackService {
                     user_token_secret(&w.to_lowercase())
                 )
             } else {
-                format!(
-                    "Slack said {}",
-                    error.trim_start_matches("chat.postMessage: ")
-                )
+                format!("Slack said {error}")
             };
             ctx.note(
                 task,
@@ -1449,6 +1462,14 @@ impl SlackService {
             )
             .await;
             ctx.oks.sent(task, &text, "Slack (failed)").await;
+            ctx.ledger_sent(
+                &format!("slack:{}", sender.short),
+                "slack_send",
+                matches!(how, Go::Standing(_)),
+                Some(task).filter(|t| *t > 0),
+                Some(&why),
+            )
+            .await;
             return Ok(format!(
                 "Not sent: {why}. The owner's OK is spent; if they still want it, ask again (call \
                  slack_send again)."
@@ -1467,6 +1488,14 @@ impl SlackService {
             )
             .await?;
         ctx.oks.sent(task, &text, "Slack").await;
+        ctx.ledger_sent(
+            &format!("slack:{}", sender.short),
+            "slack_send",
+            matches!(how, Go::Standing(_)),
+            Some(task).filter(|t| *t > 0),
+            None,
+        )
+        .await;
         ctx.note(
             task,
             format!(
@@ -1730,7 +1759,7 @@ impl SlackService {
         {
             kept.user.clone_from(&token);
         }
-        Ok(Sender { token, team })
+        Ok(Sender { token, team, short })
     }
 
     /// The conversation behind a chat: the channel id its messages came with, else by name (a
@@ -1868,6 +1897,7 @@ impl SlackService {
 struct Sender {
     token: String,
     team: String,
+    short: String,
 }
 
 /// The user ids mentioned in a message (`<@U123>`), in order.

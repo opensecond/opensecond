@@ -13,6 +13,1058 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/spaces": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Every Space, the Personal Space first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Every Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Makes a shared Space.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/spaces/{id}": {
+      "delete": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,\nare never deleted.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Personal Space, or a Space rooms still belong to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Changes a Space: each field given replaces its own; an empty string clears an optional one.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The Space's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Space as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name, short name or colour it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,\nSpaces, group policies and actions this week, and the week's numbers from the action ledger.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "Only connections usable from this Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only connections of this kind (`app`, `mcp`, `ai`, `device`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connections and the week's numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query parameters it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/events": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change, and\n`connection.removed` when one is disconnected.",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of connection.changed, connection.removed and connection.flow events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "One connection.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id (`chrome:3`, `github:work`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Disconnects a connection where it lives and forgets its Spaces, policies and lifecycle;\nits action ledger stays.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected: its tokens revoked at the provider where it takes that, its secrets deleted from the vault, its Spaces and policies forgotten; its ledger stays"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is disconnected where it is set up (an AI account, the Mac, a legacy account)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each\nwhere it lives. Signing in again later keeps all of it.",
+        "operationId": "patch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A change it doesn't take (an unknown Space, a bad instant)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "fixed_core: a fixed-core group (paying, sending as the owner) set to allow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A group the connection doesn't have, or an unknown policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/activity": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "A connection's action ledger: every gate decision on it, refusals included, newest first.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Rows before this row id.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionActivityPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/reauth": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "reauth",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sign-in flow: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No OAuth client to sign in with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It signs in where it is set up, not here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/oauth/start": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "oauth_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The sign-in flow: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An app not signed in here, a bad name, an unknown Space, or no OAuth client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/oauth/callback": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "oauth_callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "The authorization code.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "The flow's state token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "The provider's refusal (`access_denied`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "description": "The provider's words for it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed in: the tokens are sealed in the vault",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing was saved: the provider refused, or the flow waited too long",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No sign-in this server started has that state",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider's token endpoint refused the code",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/flows/{flowId}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "flow",
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "description": "The flow's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The flow as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such flow (or it ended long ago)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/mcp/probe": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "mcp_probe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the server is and offers; nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpProbe"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one server (a url or a command), or a command not run here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An address never reached: not https, or private, loopback or link-local",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server couldn't be reached or answered wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/mcp": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "operationId": "mcp_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAddRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added and connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Added; it signs in first: send the owner to authorizeUrl",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionFlow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one server, a server that takes a key and got none, or an unknown Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "install_needs_ok: a local command runs only with confirmInstall; or the name is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An address never reached: not https, or private, loopback or link-local",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server couldn't be reached, refused the key, or refused the client registration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/pair/new": {
       "post": {
         "tags": [
@@ -1680,7 +2732,7 @@
         "tags": [
           "runners"
         ],
-        "summary": "Starts setting up an engine (Gemini's command line, or Claude Code and its sign-in) on a\ndevice, with no terminal: the job's steps follow at `GET .../setup-engine/{job_id}`.",
+        "summary": "Starts setting up an engine (the Antigravity CLI, Claude Code, or the Codex CLI, with their\nsign-in) on a device, with no terminal: the job's steps follow at\n`GET .../setup-engine/{job_id}`. A `spaceId` or `spaces` selected before signing in binds the\nengine's accounts on the device to those Spaces once it is ready.",
         "operationId": "start",
         "parameters": [
           {
@@ -1746,6 +2798,16 @@
           },
           "409": {
             "description": "A setup runs on the device already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "unknown_space: a selected Space doesn't exist; nothing started",
             "content": {
               "application/json": {
                 "schema": {
@@ -5811,613 +6873,6 @@
           },
           "404": {
             "description": "No such failover pool",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/spaces": {
-      "get": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Every Space, the Personal Space first.",
-        "operationId": "list",
-        "responses": {
-          "200": {
-            "description": "Every Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpacesPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Makes a shared Space.",
-        "operationId": "create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpaceWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "The new Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpaceView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A name, short name or colour it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/spaces/{id}": {
-      "delete": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Deletes a Space and its bindings. The Personal Space, and a Space rooms still belong to,\nare never deleted.",
-        "operationId": "delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The Space's id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Deleted"
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The Personal Space, or a Space rooms still belong to",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "spaces"
-        ],
-        "summary": "Changes a Space: each field given replaces its own; an empty string clears an optional one.",
-        "operationId": "update",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The Space's id",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpacePatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The Space as it is now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpaceView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A name, short name or colour it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such Space",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,\nSpaces, group policies and actions this week, and the week's numbers from the action ledger.",
-        "operationId": "list",
-        "parameters": [
-          {
-            "name": "space",
-            "in": "query",
-            "description": "Only connections usable from this Space.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "description": "Only connections of this kind (`app`, `mcp`, `ai`, `device`).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The connections and the week's numbers",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionsPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Query parameters it doesn't take",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/events": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change, and\n`connection.removed` when one is disconnected.",
-        "operationId": "events",
-        "responses": {
-          "200": {
-            "description": "A text/event-stream of connection.changed and connection.removed events",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionEvent"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "One connection.",
-        "operationId": "get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id (`chrome:3`, `github:work`)",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Disconnects a connection where it lives and forgets its Spaces, policies and lifecycle;\nits action ledger stays.",
-        "operationId": "delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Disconnected"
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "It is disconnected where it is set up (an AI account, the Mac, a legacy account)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "Changes a connection: its label, pause, snooze, Spaces, scope and group policies, each\nwhere it lives. Signing in again later keeps all of it.",
-        "operationId": "patch",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectionPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The connection as it is now",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A change it doesn't take (an unknown Space, a bad instant)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "fixed_core: a fixed-core group (paying, sending as the owner) set to allow",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "A group the connection doesn't have, or an unknown policy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/connections/{id}/activity": {
-      "get": {
-        "tags": [
-          "connections"
-        ],
-        "summary": "A connection's action ledger: every gate decision on it, refusals included, newest first.",
-        "operationId": "activity",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The connection's id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "description": "Rows before this row id.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The rows, newest first",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionActivityPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such connection",
             "content": {
               "application/json": {
                 "schema": {
@@ -11368,62 +11823,27 @@
         }
       }
     },
-    "/gmail/connect/{token}": {
-      "get": {
-        "tags": [
-          "messaging"
-        ],
-        "summary": "On to Google's consent screen for the link's account.",
-        "operationId": "connect",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "description": "The one-time link's token: the link is the key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "302": {
-            "description": "On to Google's consent screen for the account"
-          },
-          "404": {
-            "description": "The link expired, was used, or never existed",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/gmail/callback": {
       "get": {
         "tags": [
           "messaging"
         ],
-        "summary": "Google's way back with the code: the account's refresh token is saved on the server.",
+        "summary": "Google's way back with the code, for the server's own Google client.",
         "operationId": "callback",
         "parameters": [
           {
-            "name": "state",
+            "name": "code",
             "in": "query",
-            "description": "The one-time link's token",
+            "description": "The authorization code.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "code",
+            "name": "state",
             "in": "query",
-            "description": "Google's code",
+            "description": "The flow's state token.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11432,7 +11852,16 @@
           {
             "name": "error",
             "in": "query",
-            "description": "Why Google gave no code",
+            "description": "The provider's refusal (`access_denied`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "description": "The provider's words for it.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11441,7 +11870,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Signed in",
+            "description": "Signed in: the tokens are sealed in the vault",
             "content": {
               "text/html": {
                 "schema": {
@@ -11451,7 +11880,7 @@
             }
           },
           "400": {
-            "description": "Nothing was saved: Google refused, the reading scope wasn't allowed, or another address signed in",
+            "description": "Nothing was saved: Google refused, or the flow waited too long",
             "content": {
               "text/html": {
                 "schema": {
@@ -11461,7 +11890,7 @@
             }
           },
           "404": {
-            "description": "The link expired, was used, or never existed",
+            "description": "No sign-in this server started has that state",
             "content": {
               "text/html": {
                 "schema": {
@@ -11470,8 +11899,8 @@
               }
             }
           },
-          "500": {
-            "description": "The sign-in couldn't be saved",
+          "502": {
+            "description": "Google's token endpoint refused the code",
             "content": {
               "text/html": {
                 "schema": {
@@ -23250,12 +23679,68 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ConnectionView",
-                "description": "It as it is now; left out when it was removed."
+                "description": "It as it is now; left out when it was removed, and on a `connection.flow` event."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "flow": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionFlow",
+                "description": "On a `connection.flow` event: the sign-in flow as it is now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConnectionFlow": {
+        "type": "object",
+        "description": "A sign-in flow: `POST /api/connections/{id}/reauth`, `POST /api/connections/oauth/start`, or\n`POST /api/connections/mcp` (`202`) start one; `GET /api/connections/flows/{flowId}` and the\n`connection.flow` events follow it.",
+        "required": [
+          "flowId",
+          "connectionId",
+          "authorizeUrl",
+          "state",
+          "startedAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "flowId": {
+            "type": "string",
+            "description": "The flow's id."
+          },
+          "connectionId": {
+            "type": "string",
+            "description": "The connection it signs in (`gmail:work`, `mcp:linear`)."
+          },
+          "authorizeUrl": {
+            "type": "string",
+            "description": "Where the owner signs in and consents."
+          },
+          "state": {
+            "$ref": "#/components/schemas/FlowState",
+            "description": "Where it is."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it started."
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it stops waiting."
           }
         }
       },
@@ -23474,6 +23959,62 @@
               "null"
             ],
             "description": "Who."
+          }
+        }
+      },
+      "ConnectionStart": {
+        "type": "object",
+        "description": "`POST /api/connections/oauth/start`: sign in a new app connection (or another account of\none): `gmail`, `google-calendar`, `outlook` or `slack`.",
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The connector: `gmail`, `google-calendar`, `outlook` or `slack`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The connection's short name, its id's second half (`work` makes `gmail:work`):\nlowercase letters, digits and dashes. Left out: `main`, or the next free name."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owner's name for it."
+          },
+          "spaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces it is usable from once signed in; left out: the Personal Space."
+          },
+          "send": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Ask for sending too (Gmail's `gmail.send`, Outlook's `Mail.Send`): every send still asks\nthe owner first. Left out: read only."
+          },
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OAuthClientCredentials",
+                "description": "The owner's own OAuth client; left out: the server's."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -24645,6 +25186,21 @@
           }
         }
       },
+      "EngineSetupErrorCode": {
+        "type": "string",
+        "description": "Why a setup stopped, for the apps to act on without reading the message.",
+        "enum": [
+          "cli_not_found",
+          "install_failed",
+          "login_failed",
+          "login_timeout",
+          "login_cancelled",
+          "device_auth_unavailable",
+          "not_signed_in",
+          "unknown_space",
+          "runner_unreachable"
+        ]
+      },
       "EngineSetupJob": {
         "type": "object",
         "description": "A guided setup job.",
@@ -24692,12 +25248,38 @@
             ],
             "description": "Where the owner signs in, when [`EngineSetupState::SignIn`]."
           },
+          "signInCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one-time code the owner types on [`EngineSetupJob::sign_in_url`], when the sign-in\ntakes one (Codex's device sign-in)."
+          },
           "message": {
             "type": [
               "string",
               "null"
             ],
             "description": "What happened, in one plain sentence."
+          },
+          "errorCode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EngineSetupErrorCode",
+                "description": "Why it stopped, when [`EngineSetupState::Failed`] and the reason is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces the account is bound to once it is ready (empty: the default)."
           },
           "startedAt": {
             "$ref": "#/components/schemas/Timestamp",
@@ -24726,6 +25308,25 @@
           "engine": {
             "$ref": "#/components/schemas/SetupEngine",
             "description": "What to set up."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Space the account it signs in is bound to once it is ready, selected before signing\nin. With [`EngineSetupRequest::spaces`], both count."
+          },
+          "spaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces the account it signs in is bound to once it is ready. None, and no\n`spaceId`: the account keeps the default (the Personal Space)."
           }
         }
       },
@@ -26800,6 +27401,16 @@
             "description": "The open ones: not landed first, then partly, then unchecked."
           }
         }
+      },
+      "FlowState": {
+        "type": "string",
+        "description": "One of: pending, completed, failed, expired. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "pending",
+          "completed",
+          "failed",
+          "expired"
+        ]
       },
       "FocusCandidateView": {
         "type": "object",
@@ -33187,6 +33798,68 @@
           }
         }
       },
+      "McpAddRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/McpProbeRequest",
+            "description": "The server: a `url`, or a `command` with `args` and `env`."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The connection's short name (`linear` makes `mcp:linear`): lowercase letters, digits\nand dashes. Left out: made from the server's name."
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The owner's name for it."
+              },
+              "spaces": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "The Spaces it is usable from; left out: the Personal Space."
+              },
+              "apiKey": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key of a server that takes one (sealed in the vault)."
+              },
+              "confirmInstall": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "The owner's OK to run a local (`stdio`) command: it is an install, so it is never run\nwithout it."
+              }
+            }
+          }
+        ],
+        "description": "`POST /api/connections/mcp`: add an MCP server."
+      },
+      "McpAuthMode": {
+        "type": "string",
+        "description": "One of: oauth, api_key, none. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "oauth",
+          "api_key",
+          "none"
+        ]
+      },
       "McpEntry": {
         "type": "object",
         "description": "The server's MCP endpoint, as a room session's agent is configured to reach it.",
@@ -33208,6 +33881,117 @@
           "headers": {
             "type": "object",
             "description": "The headers each call sends, by name; a value may name an environment variable\n(`${OPENSECOND_MCP_TOKEN}`, `${OPENSECOND_SESSION}`), which the agent fills in.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "McpGroupView": {
+        "type": "object",
+        "description": "One group of an MCP server's tools.",
+        "required": [
+          "id",
+          "tools",
+          "defaultPolicy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`read`, `change` or `delete`."
+          },
+          "tools": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many tools it has.",
+            "minimum": 0
+          },
+          "defaultPolicy": {
+            "$ref": "#/components/schemas/GroupPolicy",
+            "description": "Its policy until the owner changes it: `allow` for `read`, `ask` for the others."
+          }
+        }
+      },
+      "McpProbe": {
+        "type": "object",
+        "description": "`POST /api/connections/mcp/probe`'s answer: what the server is and offers. Nothing is saved.",
+        "required": [
+          "transport",
+          "auth",
+          "tools",
+          "groups"
+        ],
+        "properties": {
+          "transport": {
+            "type": "string",
+            "description": "`http` or `stdio`."
+          },
+          "serverInfo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpServerInfoView",
+                "description": "Its name and version; left out when it signs in first (`auth` is `oauth` or `api_key`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auth": {
+            "$ref": "#/components/schemas/McpAuthMode",
+            "description": "How it signs in."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpToolView"
+            },
+            "description": "Its tools, each with its group (none until signed in when it signs in first)."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpGroupView"
+            },
+            "description": "Its groups."
+          },
+          "install": {
+            "type": "boolean",
+            "description": "A `stdio` server is an install: adding it asks the owner (`confirmInstall`)."
+          }
+        }
+      },
+      "McpProbeRequest": {
+        "type": "object",
+        "description": "An MCP server to look at or add: a remote `url` (`https` only), or a local `command` run\nover `stdio`.",
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A remote server's Streamable HTTP endpoint."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A local server's command."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its arguments."
+          },
+          "env": {
+            "type": "object",
+            "description": "Its environment, beyond the few variables every local server gets.",
             "additionalProperties": {
               "type": "string"
             },
@@ -33272,6 +34056,33 @@
           }
         }
       },
+      "McpServerInfoView": {
+        "type": "object",
+        "description": "An MCP server's name and version, from its `initialize` answer.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its version."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its title for people."
+          }
+        }
+      },
       "McpState": {
         "type": "string",
         "description": "One of: connected, failed, needs-auth, pending, disabled, off, unknown. A newer server may send another word; clients keep it as it is.",
@@ -33284,6 +34095,31 @@
           "off",
           "unknown"
         ]
+      },
+      "McpToolView": {
+        "type": "object",
+        "description": "One tool of an MCP server, and its group.",
+        "required": [
+          "name",
+          "group"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "group": {
+            "type": "string",
+            "description": "`read`, `change` or `delete`."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it does, as the server says."
+          }
+        }
       },
       "Memory": {
         "type": "object",
@@ -35135,6 +35971,26 @@
           "glass",
           "knock"
         ]
+      },
+      "OAuthClientCredentials": {
+        "type": "object",
+        "description": "An OAuth client the owner brings for an app (their own Google, Microsoft or Slack app),\ninstead of the server's.",
+        "required": [
+          "clientId"
+        ],
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "description": "The client id."
+          },
+          "clientSecret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client secret (sealed in the vault, never shown again)."
+          }
+        }
       },
       "OkReply": {
         "type": "object",
@@ -42244,7 +43100,9 @@
         "description": "The engine a model needs on a device.",
         "enum": [
           "acp",
-          "claude"
+          "claude",
+          "codex",
+          "antigravity"
         ]
       },
       "SetupItem": {

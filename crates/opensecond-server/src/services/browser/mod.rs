@@ -544,6 +544,12 @@ impl BrowserService {
         self.kit().clock.now()
     }
 
+    /// Whether a browser is set up here at all (it may not be connected yet).
+    #[must_use]
+    pub fn configured(&self) -> bool {
+        self.engine().configured()
+    }
+
     /// The owner's Chrome profiles.
     #[must_use]
     pub fn chrome(&self) -> &ChromeService {

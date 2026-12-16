@@ -55,7 +55,7 @@ const VOICE_EVERY: Duration = Duration::from_secs(60);
 pub struct MessagingDeps {
     /// Slack's Web API.
     pub slack: Arc<dyn SlackApi>,
-    /// Google's OAuth and Gmail APIs.
+    /// Gmail's API.
     pub google: Arc<dyn GoogleApi>,
     /// Speech to text.
     pub transcriber: Arc<dyn Transcriber>,
@@ -69,7 +69,8 @@ pub struct MessagingDeps {
     pub tasks: Option<Arc<dyn Tasks>>,
     /// The other ways the owner OKs a message.
     pub oks: Arc<dyn SendOks>,
-    /// Where Google sends the owner back after signing in; none: `<public url>/gmail/callback`.
+    /// Where Google sends the owner back when the server's own Google client signs an account
+    /// in; none: `<public url>/gmail/callback`. The connections' auth broker uses it.
     pub gmail_callback: Option<String>,
     /// The name a WhatsApp group message starts with to address the assistant.
     pub wake_name: String,
@@ -134,6 +135,10 @@ pub struct MessagingParts {
     pub card_oks_only: bool,
     /// The assistant's cards on people, which come with their new messages; none: no cards.
     pub facts: Option<FactService>,
+    /// The Gmail accounts signed in, their tokens and cursors (the connections service).
+    pub mail_auth: Arc<dyn gmail::MailAuth>,
+    /// What posts `slack_send`'s messages (the connections service, on the connector library).
+    pub slack_poster: Arc<dyn slack::SlackPoster>,
 }
 
 /// Every messaging service, wired once. Cheap to clone.
@@ -192,6 +197,7 @@ impl Messaging {
                 voice: voice.clone(),
                 files,
                 live_pause: deps.slack_live_pause,
+                poster: parts.slack_poster,
             },
         );
         let public = parts.public_url.trim_end_matches('/').to_owned();
@@ -200,9 +206,7 @@ impl Messaging {
             GmailParts {
                 store: db.mail(),
                 api: deps.google,
-                callback: deps
-                    .gmail_callback
-                    .unwrap_or_else(|| format!("{public}/gmail/callback")),
+                auth: parts.mail_auth,
             },
         );
         let whatsapp = WhatsAppService::new(
@@ -251,6 +255,11 @@ impl Messaging {
     /// Binds [`crate::plugins::HookBus`] so ingested signals dispatch `on_signal_event`.
     pub fn use_hooks(&self, hooks: crate::plugins::HookBus) {
         self.ctx.use_hooks(hooks);
+    }
+
+    /// Where each message sent as the owner leaves its ledger row.
+    pub fn use_ledger(&self, ledger: Arc<dyn context::SendLedger>) {
+        self.ctx.use_ledger(ledger);
     }
 
     /// The owner's Slack.

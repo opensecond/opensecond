@@ -21,6 +21,12 @@ base64 = { workspace = true }
 opensecond-agent-turn = { workspace = true }
 opensecond-capability = { workspace = true }
 opensecond-connector-core = { workspace = true }
+opensecond-connector-gmail = { workspace = true }
+opensecond-connector-google-calendar = { workspace = true }
+opensecond-connector-mcp = { workspace = true }
+opensecond-connector-oauth = { workspace = true }
+opensecond-connector-outlook = { workspace = true }
+opensecond-connector-slack = { workspace = true }
 opensecond-durable = { workspace = true }
 opensecond-fleet = { workspace = true }
 opensecond-rebac = { workspace = true }

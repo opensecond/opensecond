@@ -5,8 +5,10 @@
 //! time, on the guard's terms ([`super::guard`]). Once the owner's OK for that exact text is
 //! there, it presses Send, checks WhatsApp shows it sent (a tick), and logs it on the task.
 //!
-//! [`WhatsAppWeb`] is the browser seam: the browser itself is the browser area's. Until a
-//! driver is wired in, [`NoWhatsAppWeb`] stands in and says so; the guard still holds.
+//! [`WhatsAppWeb`] is the browser seam: the browser itself is the browser area's, and
+//! [`BrowserWhatsAppWeb`] drives it wherever a browser is set up. [`NoWhatsAppWeb`] stands in
+//! where none is and says so; the guard holds either way, and every send also goes through the
+//! connection gate (`whatsapp:owner`, its `send` group a fixed-core ask).
 
 use std::fmt;
 use std::sync::Arc;
@@ -112,6 +114,12 @@ pub trait WhatsAppWeb: fmt::Debug + Send + Sync {
     /// the press itself went through (the tick may still be missing); an error means the
     /// message didn't go out.
     fn send<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Tick, WebSendError>>;
+
+    /// Whether there is a browser to send through at all; without one, the owner's WhatsApp
+    /// reads `read_only` in Connections.
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// No browser for WhatsApp Web.
@@ -129,6 +137,78 @@ impl WhatsAppWeb for NoWhatsAppWeb {
 
     fn send<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Tick, WebSendError>> {
         Box::pin(async { Err(WebSendError::NotAvailable) })
+    }
+
+    fn available(&self) -> bool {
+        false
+    }
+}
+
+/// WhatsApp Web in the server's own browser (the browser area's
+/// [`BrowserService::whatsapp_draft`](crate::services::browser::BrowserService::whatsapp_draft)
+/// and `whatsapp_send`): what production sends through whenever a browser is set up.
+#[derive(Clone, Debug)]
+pub struct BrowserWhatsAppWeb {
+    browser: crate::services::browser::BrowserService,
+}
+
+impl BrowserWhatsAppWeb {
+    /// Over the server's browser.
+    #[must_use]
+    pub const fn new(browser: crate::services::browser::BrowserService) -> Self {
+        Self { browser }
+    }
+}
+
+fn from_browser(error: crate::services::browser::whatsapp::WaError) -> WebSendError {
+    use crate::services::browser::whatsapp::WaError;
+    match error {
+        WaError::NotAvailable => WebSendError::NotAvailable,
+        WaError::NotLinked(words) => WebSendError::NotLinked(words),
+        WaError::NotLoaded => WebSendError::NotLoaded,
+        WaError::NotOne(words) => WebSendError::NotOne(words),
+        WaError::NotOpened(words) => WebSendError::NotOpened(words),
+        WaError::Changed => WebSendError::Changed,
+        WaError::Failed(words) => WebSendError::Failed(words),
+    }
+}
+
+impl WhatsAppWeb for BrowserWhatsAppWeb {
+    fn type_draft<'a>(
+        &'a self,
+        contact: &'a Contact,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<String, WebSendError>> {
+        Box::pin(async move {
+            let chat = crate::services::browser::whatsapp::WaChat {
+                name: contact.name.clone(),
+                phone: contact.phone.clone(),
+                me: contact.me,
+            };
+            self.browser
+                .whatsapp_draft(&chat, text, None)
+                .await
+                .map_err(from_browser)
+        })
+    }
+
+    fn send<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Tick, WebSendError>> {
+        Box::pin(async move {
+            use crate::services::browser::whatsapp::WaTick;
+            self.browser
+                .whatsapp_send(text)
+                .await
+                .map(|tick| match tick {
+                    WaTick::Delivered => Tick::Delivered,
+                    WaTick::Sent => Tick::Sent,
+                    WaTick::Unconfirmed => Tick::Unconfirmed,
+                })
+                .map_err(from_browser)
+        })
+    }
+
+    fn available(&self) -> bool {
+        self.browser.configured()
     }
 }
 
@@ -538,6 +618,15 @@ impl WhatsAppSend {
             Ok(tick) => tick,
             Err(error) => {
                 ctx.oks.sent(task, &text, "WhatsApp (failed)").await;
+                let words = error.to_string();
+                ctx.ledger_sent(
+                    "whatsapp:owner",
+                    "whatsapp_send",
+                    matches!(how, Go::Standing(_)),
+                    Some(task).filter(|t| *t > 0),
+                    Some(&words),
+                )
+                .await;
                 ctx.note(
                     task,
                     format!("WhatsApp to {to} ({}) not sent: {error}", who.chat),
@@ -562,6 +651,14 @@ impl WhatsAppSend {
             )
             .await?;
         ctx.oks.sent(task, &text, "WhatsApp").await;
+        ctx.ledger_sent(
+            "whatsapp:owner",
+            "whatsapp_send",
+            matches!(how, Go::Standing(_)),
+            Some(task).filter(|t| *t > 0),
+            None,
+        )
+        .await;
         let status = tick.said();
         ctx.note(
             task,

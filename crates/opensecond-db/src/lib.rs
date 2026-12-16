@@ -32,6 +32,7 @@ mod calendar;
 mod calls;
 mod chrome;
 mod connections;
+mod connectors;
 mod conversation;
 mod corrections;
 mod dark;
@@ -102,6 +103,7 @@ pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
 pub use connections::{
     ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState, StoredPolicy,
 };
+pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
 pub use corrections::{CorrectionStore, TrialEnd};
 pub use dark::{DARK_FILE, DarkLine, DarkStore};
@@ -534,6 +536,13 @@ impl Database {
     #[must_use]
     pub fn connections(&self) -> ConnectionStore {
         ConnectionStore::new(self.conn.clone())
+    }
+
+    /// The connections the connector library runs (ADR 0046): apps signed in through OAuth and
+    /// MCP servers, their vault-sealed secrets and their sync cursors.
+    #[must_use]
+    pub fn connectors(&self) -> ConnectorStore {
+        ConnectorStore::new(self.conn.clone())
     }
 
     /// Scopes (ADR 0045): rooms as Scopes, their rosters of Agents, read cursors, stars and

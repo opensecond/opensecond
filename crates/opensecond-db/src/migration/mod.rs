@@ -65,6 +65,7 @@ mod m20261216_000001_prefix_ledger;
 mod m20261217_000001_multi_agent_channels;
 mod m20261218_000001_task_rounds_and_event_kind;
 mod m20261219_000001_connections;
+mod m20261220_000001_connectors;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -130,6 +131,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261217_000001_multi_agent_channels::Migration),
             Box::new(m20261218_000001_task_rounds_and_event_kind::Migration),
             Box::new(m20261219_000001_connections::Migration),
+            Box::new(m20261220_000001_connectors::Migration),
         ]
     }
 }
@@ -605,7 +607,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -617,7 +619,8 @@ mod tests {
                 "m20261216_000001_prefix_ledger",
                 "m20261217_000001_multi_agent_channels",
                 "m20261218_000001_task_rounds_and_event_kind",
-                "m20261219_000001_connections"
+                "m20261219_000001_connections",
+                "m20261220_000001_connectors"
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -685,7 +688,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -765,7 +768,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -820,11 +823,39 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_table("action_ledger").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_connectors_migration_adds_its_three_tables_and_goes_down_and_up() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        for table in [
+            "connector_connections",
+            "connection_secrets",
+            "connector_cursors",
+        ] {
+            assert!(manager.has_table(table).await.unwrap(), "{table}");
+        }
+        assert!(
+            conn.execute_unprepared(
+                "INSERT INTO connector_connections (id, connector, auth, created_at, updated_at) \
+                 VALUES ('gmail:home', 'gmail', 'maybe', 1, 1)",
+            )
+            .await
+            .is_err(),
+            "an auth state the table doesn't take"
+        );
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        assert!(!manager.has_table("connector_connections").await.unwrap());
+        assert!(manager.has_table("action_ledger").await.unwrap());
+        Migrator::up(&conn, None).await.unwrap();
+        assert!(manager.has_table("connection_secrets").await.unwrap());
     }
 }
