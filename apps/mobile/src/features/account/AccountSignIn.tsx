@@ -42,7 +42,8 @@ export interface AccountSignInProps {
 /**
  * Signing in to or creating an opensecond.ai account: Apple, Google, or GitHub SSO, a code Clerk emails (automatically
  * switching between sign-in and sign-up when needed), or a passkey when the build has them. Clerk's own screens aren't
- * used; these are the app's. Your account lets you set up your environment and list your huts, and nothing more.
+ * used; these are the app's. Your account lets you set up your environment, list your devices, and connect this phone to
+ * your Home with no pairing code.
  */
 export function AccountSignIn({ reason, onSkipToPair }: AccountSignInProps = {}) {
   const { colors, spacing } = useTheme();
@@ -192,7 +193,7 @@ export function AccountSignIn({ reason, onSkipToPair }: AccountSignInProps = {})
       ) : null}
       <Section
         title={sectionTitle}
-        footer="Your account lets you start in Ember Lite and lists your devices on each phone or computer you sign in on. It never lets anyone into a device: pairing still takes a code from that computer."
+        footer="Your account lets you start in Ember Lite, lists your devices on each phone or computer you sign in on, and connects this phone to your Home with no pairing code. A self-hosted computer without an account still pairs with a code from it."
       >
         <View key="form" style={{ padding: spacing.lg, gap: spacing.md }}>
           {sent ? (

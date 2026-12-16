@@ -10,7 +10,7 @@ import { CloseCode, decodeRelayTicket, type RelayTicket } from "../sealed/record
 import { generateEd25519Key, generateStaticKey, signEd25519 } from "../signature";
 import { codeHashOfTyped, relayTicketStatement } from "../statements";
 import { YamuxSession, type YamuxStream } from "../yamux";
-import { MemoryTicketStore, SealedSessionClient, type WebSocketLike } from "./transport";
+import { AccountPairError, MemoryTicketStore, PAIR_ACCOUNT_PATH, SealedSessionClient, type WebSocketLike } from "./transport";
 
 class MockWebSocket implements WebSocketLike {
   binaryType = "arraybuffer";
@@ -386,6 +386,224 @@ describe("SealedSessionClient relay transport", () => {
     expect(encodeRefusal([1]).length).toBe(7);
     expect(decodeRelayTicket).toBeDefined();
     expect(executeHttp1OverStream).toBeDefined();
+    client.close();
+  });
+});
+
+/** A machine that takes a pairing session and answers the account path with `answer`; it records what it was sent. */
+function accountMachine(options: {
+  machineSeed: Uint8Array;
+  machineId: string;
+  relayDomain: string;
+  nowMs: number;
+  answer: (body: Record<string, unknown>) => { status: number; body: string };
+}) {
+  const seen: { path: string; body: Record<string, unknown> }[] = [];
+  const sockets: MockWebSocket[] = [];
+  const factory = () => {
+    const machineStatic = generateStaticKey(options.machineSeed, "machine", options.nowMs);
+    const machine = new MachineSession({ staticKey: machineStatic, machineId: options.machineId, relayHost: options.relayDomain });
+    const yamux = new YamuxSession({
+      side: "server",
+      onOutput: (b) => {
+        machine.send(b);
+        const o = machine.takeOutput();
+        if (o.length > 0) ws.deliverFromServer(o);
+      },
+      onIncomingStream: (stream) => {
+        (async () => {
+          const reqText = utf8Decode(await stream.readAll());
+          const [head, body] = reqText.split("\r\n\r\n");
+          const path = head!.split(" ")[1]!;
+          const json = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+          seen.push({ path, body: json });
+          const reply = path === PAIR_ACCOUNT_PATH ? options.answer(json) : { status: 200, body: JSON.stringify({ ok: true }) };
+          const text = reply.status === 200 ? "OK" : "Refused";
+          const bytes = utf8Encode(reply.body);
+          await stream.write(
+            concatBytes(
+              utf8Encode(`HTTP/1.1 ${reply.status} ${text}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.length}\r\n\r\n`),
+              bytes,
+            ),
+          );
+          stream.closeWrite();
+        })().catch(() => {
+          stream.reset();
+        });
+      },
+    });
+    const ws = new MockWebSocket(
+      (_s, d) => {
+        const bytes = typeof d === "string" ? utf8Encode(d) : d instanceof Uint8Array ? d : new Uint8Array(d);
+        machine
+          .receive(bytes, options.nowMs)
+          .then(() => {
+            const out = machine.takeOutput();
+            if (out.length > 0) ws.deliverFromServer(out);
+            while (true) {
+              const ev = machine.pollEvent();
+              if (!ev) break;
+              if (ev.type === "hello") {
+                machine.decide({ type: "accept", kind: "pairing" });
+                const o = machine.takeOutput();
+                if (o.length > 0) ws.deliverFromServer(o);
+              } else if (ev.type === "data") {
+                yamux.receive(ev.data);
+              }
+            }
+          })
+          .catch(() => {});
+      },
+      () => yamux.closeAll(),
+    );
+    sockets.push(ws);
+    return ws;
+  };
+  return { factory, seen, sockets };
+}
+
+describe("SealedSessionClient account pairing", () => {
+  const nowMs = 1_795_561_073_000;
+  const relayDomain = "relay.example";
+
+  function setup(
+    answer: (
+      body: Record<string, unknown>,
+      machine: { id: string; publicKey: string; ticket: RelayTicket },
+    ) => {
+      status: number;
+      body: string;
+    },
+  ) {
+    const machineKey = generateEd25519Key();
+    const deviceKey = generateEd25519Key();
+    const machineId = machineIdOf(machineKey.publicKey);
+    const ticket = makeTicket(machineKey.seed, machineId, relayDomain, nowMs);
+    const ticketStore = new MemoryTicketStore();
+    const server = accountMachine({
+      machineSeed: machineKey.seed,
+      machineId,
+      relayDomain,
+      nowMs,
+      answer: (body) => answer(body, { id: machineId, publicKey: encodeBase64Url(machineKey.publicKey), ticket }),
+    });
+    const pinned: Uint8Array[] = [];
+    const client = new SealedSessionClient({
+      relayUrl: `wss://${relayDomain}/v1/sealed/${machineId}`,
+      getStaticKey: () => generateStaticKey(deviceKey.seed, "device", nowMs),
+      pinnedKey: machineKey.publicKey,
+      ticketStore,
+      webSocketFactory: server.factory,
+      now: () => nowMs,
+      onPinnedKey: (key) => pinned.push(key),
+    });
+    return { client, server, machineId, machineKey, ticket, ticketStore, pinned };
+  }
+
+  function grant(machine: { id: string; publicKey: string; ticket: RelayTicket }): string {
+    return JSON.stringify({
+      device: {
+        ok: true,
+        status: 200,
+        access: "acc-account",
+        refresh: "ref-account",
+        device: 11,
+        expires: new Date(nowMs + 3_600_000).toISOString(),
+        machine: { id: machine.id, publicKey: machine.publicKey },
+        ticket: {
+          id: encodeBase64Url(machine.ticket.id),
+          expires: machine.ticket.expires,
+          signature: encodeBase64Url(machine.ticket.signature),
+        },
+      },
+    });
+  }
+
+  it("pairs with the account token and no code or runner, keeping the ticket and the session", async () => {
+    const { client, server, machineId, machineKey, ticket, ticketStore, pinned } = setup((_body, machine) => ({
+      status: 200,
+      body: grant(machine),
+    }));
+    const result = await client.pairWithAccount({ accountToken: "fresh-token", install: "inst-1", name: "Phone", model: "ios" });
+    expect(result.tokens.access).toBe("acc-account");
+    expect(result.tokens.refresh).toBe("ref-account");
+    expect(result.machine).toEqual({ id: machineId, publicKey: encodeBase64Url(machineKey.publicKey) });
+    expect(encodeBase64Url(result.machineKeyBytes)).toBe(encodeBase64Url(machineKey.publicKey));
+    expect(result.ticket).toEqual(ticket);
+    expect(ticketStore.get(machineId, relayDomain, nowMs)).toEqual(ticket);
+    expect(pinned).toHaveLength(1);
+    expect(server.seen[0]).toEqual({
+      path: PAIR_ACCOUNT_PATH,
+      body: { accountToken: "fresh-token", install: "inst-1", name: "Phone", model: "ios" },
+    });
+    expect("runner" in server.seen[0]!.body).toBe(false);
+    // The pairing session became this client's session: the next request goes inside it, with no new socket.
+    expect(client.isConnected()).toBe(true);
+    const res = await client.fetch("/api/auth/status");
+    expect(res.status).toBe(200);
+    expect(server.seen[1]?.path).toBe("/api/auth/status");
+    expect(server.sockets).toHaveLength(1);
+    client.close();
+  });
+
+  it.each([
+    [401, "Your account sign-in has expired. Sign in again, then connect.", false],
+    [403, "This Home belongs to another account.", true],
+    [404, "This computer isn't linked to an account, so it can't be joined that way.", true],
+    [503, "Your account can't be checked right now. Try again in a minute.", false],
+  ])("turns a %i into an AccountPairError with the Home's sentence", async (status, error, wantsCode) => {
+    const { client, ticketStore, machineId, pinned } = setup(() => ({
+      status,
+      body: JSON.stringify({ ok: false, status, error }),
+    }));
+    const failure = await client
+      .pairWithAccount({ accountToken: "t", install: "", name: "Phone", model: "ios" })
+      .then(() => null)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(AccountPairError);
+    expect((failure as AccountPairError).status).toBe(status);
+    expect((failure as AccountPairError).message).toBe(error);
+    expect((failure as AccountPairError).wantsCode).toBe(wantsCode);
+    expect(ticketStore.get(machineId, relayDomain, nowMs)).toBeNull();
+    expect(pinned).toHaveLength(0);
+    expect(client.isConnected()).toBe(false);
+    client.close();
+  });
+
+  it("keeps the status of a refusal with no JSON body, as an older Home answers", async () => {
+    const { client } = setup(() => ({ status: 404, body: "" }));
+    const failure = (await client
+      .pairWithAccount({ accountToken: "t", install: "", name: "Phone", model: "ios" })
+      .catch((err: unknown) => err)) as AccountPairError;
+    expect(failure).toBeInstanceOf(AccountPairError);
+    expect(failure.status).toBe(404);
+    expect(failure.wantsCode).toBe(true);
+    client.close();
+  });
+
+  it("refuses an answer whose machine isn't the session's", async () => {
+    const other = generateEd25519Key();
+    const { client, ticketStore, machineId, pinned } = setup((_body, machine) => ({
+      status: 200,
+      body: grant({ ...machine, publicKey: encodeBase64Url(other.publicKey) }),
+    }));
+    await expect(client.pairWithAccount({ accountToken: "t", install: "", name: "Phone", model: "ios" })).rejects.toThrow(
+      /did not match session key/,
+    );
+    expect(ticketStore.get(machineId, relayDomain, nowMs)).toBeNull();
+    expect(pinned).toHaveLength(0);
+    expect(client.isConnected()).toBe(false);
+    client.close();
+  });
+
+  it("refuses an answer for another machine id", async () => {
+    const { client } = setup((_body, machine) => ({
+      status: 200,
+      body: grant({ ...machine, id: machineIdOf(generateEd25519Key().publicKey) }),
+    }));
+    await expect(client.pairWithAccount({ accountToken: "t", install: "", name: "Phone", model: "ios" })).rejects.toThrow(
+      /did not match session key/,
+    );
     client.close();
   });
 });

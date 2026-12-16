@@ -52,6 +52,13 @@ export interface HomePairRequest {
   directUrls?: string[];
 }
 
+/**
+ * Pairing with a Home of the account, with no code: the session, or why not. `wantsCode` says the Home didn't take the
+ * account for this computer (an older Home, or one not linked) and its pairing code is the way in.
+ */
+export type HomeAccountPairResult =
+  { ok: true; session: SessionTokens } | { ok: false; wantsCode: boolean; status: number | null; message: string };
+
 export interface PickedFile {
   path: string;
   name: string;
@@ -315,6 +322,7 @@ export const IPC_CHANNELS = {
   CREDENTIALS_GET_LAST_SERVER: "opensecond:credentials:getLastServer",
   CREDENTIALS_SET_LAST_SERVER: "opensecond:credentials:setLastServer",
   HOMES_PAIR: "opensecond:homes:pair",
+  HOMES_PAIR_ACCOUNT: "opensecond:homes:pairAccount",
   HUT_STATUS: "opensecond:hut:status",
   HUT_START: "opensecond:hut:start",
   HUT_PAIR_CODE: "opensecond:hut:pairCode",
@@ -428,6 +436,8 @@ export interface OpenSecondBridge {
   homes?: {
     /** Pairs with a Home by its code over its sealed relay; keeps and returns the new session. */
     pair: (request: HomePairRequest) => Promise<SessionTokens>;
+    /** Pairs with the account's Home `homeMachineId` on the account, with no code; keeps and returns the new session. */
+    pairWithAccount?: (homeMachineId: string) => Promise<HomeAccountPairResult>;
   };
   hut: {
     status: () => Promise<HutStatusSnapshot>;

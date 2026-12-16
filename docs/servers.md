@@ -86,7 +86,9 @@ How a runner is set up:
   no code: the app links it to the account as a Device of that Home, and its runner joins
   (`opensecond-runner join`). The Home asks the account directory whether that computer is one of
   its Devices, and the runner then reaches it only through the relay, in sealed sessions
-  (sealed.md, "POST /api/auth/pair/sealed/account").
+  (sealed.md, "POST /api/auth/pair/sealed/account"). A phone or a desktop app that only uses
+  the Home's chats pairs the same way with no code and needs no Device link: being signed in to
+  the Home's account is enough.
 
 The runner program is [`opensecond-runner`](../crates/opensecond-runner/README.md): one binary per
 platform that drives Claude Code (and optionally an ACP agent such as `agy`) through its command

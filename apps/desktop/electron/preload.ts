@@ -38,6 +38,7 @@ const bridge: OpenSecondBridge = {
   },
   homes: {
     pair: (request) => ipcRenderer.invoke(IPC_CHANNELS.HOMES_PAIR, request),
+    pairWithAccount: (homeMachineId) => ipcRenderer.invoke(IPC_CHANNELS.HOMES_PAIR_ACCOUNT, homeMachineId),
   },
   hut: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.HUT_STATUS),

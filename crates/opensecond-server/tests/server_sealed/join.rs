@@ -1,7 +1,8 @@
-//! A computer of the machine's own account joining it as a Device, with no code
-//! (`POST /api/auth/pair/sealed/account`): a stand-in account directory answers for each token,
-//! and the machine takes the join only when it is a Home of the token's account and the
-//! session's device a Device that joined it.
+//! A device of the machine's own account pairing with no code
+//! (`POST /api/auth/pair/sealed/account`): a stand-in account directory answers for each token.
+//! A client (no runner) is taken when the machine is a Home of the token's account, and is never
+//! listed itself; a computer that joins with its runner is taken only when the session's device
+//! is also a Device that joined this Home.
 
 #![expect(
     clippy::unwrap_used,
@@ -267,6 +268,236 @@ pub(crate) async fn a_join_needs_a_directory_a_pairing_session_and_one_try() {
     assert_eq!(answer.status.as_u16(), 200, "{}", answer.json());
     let joined: AccountJoinAnswer = answer.read_as();
     assert!(joined.runner.is_none());
+}
+
+/// A client (a phone, or a desktop app's chats) pairs on the account alone: the directory lists
+/// this machine as a Home and nothing for the client, which takes no machine place there.
+#[tokio::test]
+pub(crate) async fn a_client_of_the_account_pairs_with_no_code_and_no_place_in_the_directory() {
+    let app = TestApp::with_machine().await;
+    let client = SecretKey::generate().unwrap();
+    let machine = SecretKey::from_bytes(&MACHINE_SEED);
+    let other_home = SecretKey::generate().unwrap();
+    app.state.sealed().use_account_directory(
+        directory(vec![(
+            "good",
+            vec![
+                listed(&machine, "home", None),
+                listed(&other_home, "home", None),
+            ],
+        )])
+        .await,
+    );
+    // No code outstanding: the account is enough.
+    assert!(!app.state.pairing().has_outstanding().await.unwrap());
+    let peer = peer_of(&client);
+    let answer = ask(&app, &peer, &join("good", false)).await;
+    assert_eq!(answer.status.as_u16(), 200, "{}", answer.json());
+    let joined: AccountJoinAnswer = answer.read_as();
+    assert!(joined.device.ok);
+    assert!(joined.device.access.is_some());
+    assert!(joined.device.refresh.is_some());
+    assert!(joined.runner.is_none());
+    let identity = joined.device.machine.unwrap();
+    assert_eq!(identity.public_key(), &machine.public_key());
+    assert_eq!(identity.id(), &home());
+    // The session's key is on the new row, and the session is now that row's.
+    let row = app
+        .state
+        .sealed()
+        .keys()
+        .find(client.public_key().as_bytes(), app.clock_now())
+        .await
+        .unwrap();
+    assert!(row.is_some());
+    assert_eq!(
+        row.map(opensecond_core::DeviceId::get),
+        joined.device.device.map(opensecond_api::ids::DeviceId::get)
+    );
+    assert_eq!(peer.row(), row);
+    // No runner was paired for it.
+    assert!(
+        !app.state
+            .runner_pairing()
+            .list()
+            .iter()
+            .any(|known| matches!(known, KnownRunner::Paired(_)))
+    );
+    // The same session can't pair twice.
+    let again = ask(&app, &peer, &join("good", false)).await;
+    assert_eq!(again.status.as_u16(), 401, "{}", again.json());
+}
+
+/// A client is refused when the token's account doesn't have this machine as a Home, when the
+/// directory refuses the token, and when the directory can't answer; nothing is paired.
+#[tokio::test]
+pub(crate) async fn a_client_is_refused_unless_this_machine_is_a_home_of_the_account() {
+    let app = TestApp::with_machine().await;
+    let client = SecretKey::generate().unwrap();
+    let machine = SecretKey::from_bytes(&MACHINE_SEED);
+    let other_home = SecretKey::generate().unwrap();
+    app.state.sealed().use_account_directory(
+        directory(vec![
+            // Another account: this machine isn't there.
+            ("other", vec![listed(&other_home, "home", None)]),
+            // This account, the machine a Device of another Home.
+            (
+                "device",
+                vec![
+                    listed(&other_home, "home", None),
+                    listed(&machine, "device", Some(other_home.machine_id())),
+                ],
+            ),
+            // An account with nothing linked.
+            ("empty", vec![]),
+        ])
+        .await,
+    );
+    for (token, status, words) in [
+        ("other", 403, "another account"),
+        ("device", 403, "another account"),
+        ("empty", 403, "another account"),
+        ("expired", 401, "Sign in again"),
+        ("down", 503, "Try again"),
+    ] {
+        let peer = peer_of(&client);
+        let answer = ask(&app, &peer, &join(token, false)).await;
+        assert_eq!(answer.status.as_u16(), status, "{token}: {}", answer.json());
+        let error = answer.json()["error"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(error.contains(words), "{token}: {error}");
+        assert_eq!(peer.row(), None, "{token}");
+    }
+    assert!(
+        app.state
+            .sealed()
+            .keys()
+            .find(client.public_key().as_bytes(), app.clock_now())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// A directory that can't be reached at all is a 503, and nothing is paired.
+#[tokio::test]
+pub(crate) async fn a_client_is_told_to_retry_when_the_directory_is_unreachable() {
+    let app = TestApp::with_machine().await;
+    let client = SecretKey::generate().unwrap();
+    // A loopback port nothing listens on.
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    app.state.sealed().use_account_directory(
+        AccountDirectory::at(format!("http://127.0.0.1:{port}").parse().unwrap()).unwrap(),
+    );
+    let peer = peer_of(&client);
+    let answer = ask(&app, &peer, &join("good", false)).await;
+    assert_eq!(answer.status.as_u16(), 503, "{}", answer.json());
+    assert_eq!(peer.row(), None);
+}
+
+/// A computer that brings its runner still needs to be linked as a Device of this Home: the
+/// account alone, enough for a client, doesn't let a runner in.
+#[tokio::test]
+pub(crate) async fn a_runner_join_still_needs_the_computer_linked_as_a_device() {
+    let app = TestApp::with_machine().await;
+    let computer = SecretKey::generate().unwrap();
+    let machine = SecretKey::from_bytes(&MACHINE_SEED);
+    app.state.sealed().use_account_directory(
+        directory(vec![("good", vec![listed(&machine, "home", None)])]).await,
+    );
+    let peer = peer_of(&computer);
+    let answer = ask(&app, &peer, &join("good", true)).await;
+    assert_eq!(answer.status.as_u16(), 403, "{}", answer.json());
+    let error = answer.json()["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(error.contains("as a Device of this Home"), "{error}");
+    assert_eq!(peer.row(), None);
+    assert!(
+        !app.state
+            .runner_pairing()
+            .list()
+            .iter()
+            .any(|known| matches!(known, KnownRunner::Paired(_)))
+    );
+    // The same computer, as a client with no runner, pairs.
+    let answer = ask(&app, &peer_of(&computer), &join("good", false)).await;
+    assert_eq!(answer.status.as_u16(), 200, "{}", answer.json());
+    let joined: AccountJoinAnswer = answer.read_as();
+    assert!(joined.runner.is_none());
+}
+
+/// The real client, end to end, as a phone on an account-linked Home with no code outstanding:
+/// the Home takes the pairing session, the client pairs with its account token, and is served as
+/// a paired device through the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_pairs_with_its_account_through_the_relay_with_no_code_outstanding() {
+    use opensecond_api::sealed::AccountJoin;
+    use opensecond_client::transport::http::{HeaderValue, Method, header};
+    use opensecond_client::transport::sealed::{MemoryTickets, SealedConfig, StaticKey};
+    use opensecond_client::transport::{RelayDial, Request, Sealed, Timeouts, Transport};
+    use opensecond_identity::{Role, UnixMillis};
+
+    let app = TestApp::with_machine().await;
+    let machine = SecretKey::from_bytes(&MACHINE_SEED);
+    app.state.sealed().use_account_directory(
+        directory(vec![("good", vec![listed(&machine, "home", None)])]).await,
+    );
+    assert!(!app.state.pairing().has_outstanding().await.unwrap());
+    let relay = crate::sealed::Relay::start().await;
+    let tasks = opensecond_server::sealed::start(
+        &app.state,
+        &relay.url(),
+        None,
+        crate::common::REQUEST_TIMEOUT,
+    )
+    .unwrap();
+    let route = relay.route(&machine);
+    let pinned = machine.public_key();
+    let (joined, status) = tokio::task::spawn_blocking(move || {
+        let identity = SecretKey::generate().unwrap();
+        let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap();
+        let tickets = Arc::new(MemoryTickets::new());
+        let static_key = StaticKey::generate(&identity, Role::Device, now).unwrap();
+        let pairing = Sealed::open(
+            RelayDial::plaintext_loopback(&route).unwrap(),
+            SealedConfig::pairing(static_key).with_pinned(pinned),
+            tickets,
+        )
+        .unwrap();
+        let join = AccountJoin {
+            account_token: "good".to_owned(),
+            install: None,
+            name: "Phone".to_owned(),
+            model: "ios".to_owned(),
+            runner: None,
+        };
+        let joined = pairing.join_account(&join, Timeouts::default()).unwrap();
+        let access = joined.device.access.clone().unwrap();
+        // The session is now the device's own: a call with its token is answered in it.
+        let bearer = HeaderValue::from_str(&format!("Bearer {}", access.expose_secret())).unwrap();
+        let request = Request::new(Method::GET, "/api/auth/status".parse().unwrap())
+            .with_header(header::AUTHORIZATION, bearer);
+        let answer = pairing.send(request, Timeouts::default()).unwrap();
+        (joined, answer.status().as_u16())
+    })
+    .await
+    .unwrap();
+    assert!(joined.runner.is_none());
+    assert!(
+        joined.device.ticket.is_some(),
+        "a relay ticket comes with it"
+    );
+    assert_eq!(status, 200, "the paired client is served in its session");
+    for task in tasks {
+        task.abort();
+    }
 }
 
 /// The runner, end to end: this computer is linked as a Device of the Home, the runner joins

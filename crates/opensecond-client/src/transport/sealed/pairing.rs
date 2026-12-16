@@ -150,9 +150,10 @@ impl<D: Dial> Sealed<D> {
         Ok(reply)
     }
 
-    /// Joins the machine as a Device of its own account through this pairing session, with no
-    /// code: the machine asks the account directory whether `join`'s account token makes it a
-    /// Home and this device (the id of the session's identity key) a Device that joined it. On
+    /// Pairs with the machine on its own account through this pairing session, with no code:
+    /// the machine asks the account directory whether `join`'s account token makes it a Home
+    /// (enough for a client, with no `runner`) and, when `join` brings a runner, this device
+    /// (the id of the session's identity key) a Device that joined it. On
     /// a 200 the answer's machine must be the session's; the session becomes the new row's
     /// device session and its ticket is kept, and the grant (with the runner's token when
     /// `join` asked for one) is returned for the caller to keep.
@@ -160,7 +161,8 @@ impl<D: Dial> Sealed<D> {
     /// # Errors
     ///
     /// [`PairError::Refused`] when the machine refuses (its sentence says why: sign in again,
-    /// another account's Home, not linked as its Device yet, or the directory can't be asked);
+    /// another account's Home, a runner's computer not linked as its Device yet, or the
+    /// directory can't be asked);
     /// [`PairError::WrongMachine`]; [`PairError::NotPairing`]; the transport's errors.
     pub fn join_account(
         &self,

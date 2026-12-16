@@ -96,6 +96,34 @@ const COVERED: &[Covered] = &[
         name: "a_join_is_refused_unless_the_directory_vouches_for_both",
         test: crate::join::a_join_is_refused_unless_the_directory_vouches_for_both,
     },
+    Covered {
+        method: "POST",
+        path: opensecond_api::sealed::PAIR_ACCOUNT,
+        status: 200,
+        name: "a_client_of_the_account_pairs_with_no_code_and_no_place_in_the_directory",
+        test: crate::join::a_client_of_the_account_pairs_with_no_code_and_no_place_in_the_directory,
+    },
+    Covered {
+        method: "POST",
+        path: opensecond_api::sealed::PAIR_ACCOUNT,
+        status: 403,
+        name: "a_client_is_refused_unless_this_machine_is_a_home_of_the_account",
+        test: crate::join::a_client_is_refused_unless_this_machine_is_a_home_of_the_account,
+    },
+    Covered {
+        method: "POST",
+        path: opensecond_api::sealed::PAIR_ACCOUNT,
+        status: 503,
+        name: "a_client_is_told_to_retry_when_the_directory_is_unreachable",
+        test: crate::join::a_client_is_told_to_retry_when_the_directory_is_unreachable,
+    },
+    Covered {
+        method: "POST",
+        path: opensecond_api::sealed::PAIR_ACCOUNT,
+        status: 403,
+        name: "a_runner_join_still_needs_the_computer_linked_as_a_device",
+        test: crate::join::a_runner_join_still_needs_the_computer_linked_as_a_device,
+    },
 ];
 
 #[test]

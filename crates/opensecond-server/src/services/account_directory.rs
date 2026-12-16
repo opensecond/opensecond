@@ -1,10 +1,12 @@
-//! The account directory, as a Home asks it whether a computer may join it as a Device
-//! (`POST /api/auth/pair/sealed/account`; `docs/directory.md`).
+//! The account directory, as a Home asks it whether a device of its account may pair with no
+//! code (`POST /api/auth/pair/sealed/account`; `docs/directory.md`). The account is the source
+//! of truth for who may pair with a Home linked to one.
 //!
-//! The computer that joins sends its account token inside the sealed session. The Home lists
-//! the token's machines (`GET /v1/machines`) and takes the join only when both are there: the
-//! Home itself as a Home, and the joining device (the id of the session's identity key) as a
-//! Device that joined this Home. The directory checks the token; the Home keeps none of it,
+//! The device sends its account token inside the sealed session, and the Home lists the token's
+//! machines (`GET /v1/machines`). A client (a phone, or a desktop app's chats) is taken when the
+//! Home itself is there as a Home: the client is never listed, and takes none of the account's
+//! machine places. A computer that joins with its runner is taken only when it is there too, as
+//! a Device that joined this Home. The directory checks the token; the Home keeps none of it,
 //! and logs neither the token nor the account.
 
 use std::time::Duration;
@@ -68,8 +70,9 @@ impl AccountDirectory {
         &self.base
     }
 
-    /// Whether the account `token` is for has `home` as a Home and `device` as a Device that
-    /// joined it.
+    /// Whether the account `token` is for has `home` as a Home and, when one is given, `device`
+    /// as a Device that joined it. A client pairs with no `device`; a computer that joins with
+    /// its runner gives its own id.
     ///
     /// # Errors
     ///
@@ -78,7 +81,7 @@ impl AccountDirectory {
         &self,
         token: &str,
         home: &MachineId,
-        device: &MachineId,
+        device: Option<&MachineId>,
     ) -> Result<(), JoinRefusal> {
         let list = self.machines(token).await?;
         verdict(&list, home, device)
@@ -113,7 +116,11 @@ impl AccountDirectory {
 }
 
 /// The checks of [`AccountDirectory::check_join`] on the account's list.
-fn verdict(list: &MachineList, home: &MachineId, device: &MachineId) -> Result<(), JoinRefusal> {
+fn verdict(
+    list: &MachineList,
+    home: &MachineId,
+    device: Option<&MachineId>,
+) -> Result<(), JoinRefusal> {
     let listed = |id: &MachineId| {
         list.machines
             .iter()
@@ -123,6 +130,9 @@ fn verdict(list: &MachineList, home: &MachineId, device: &MachineId) -> Result<(
         Some(machine) if machine.role == MachineRole::Home => {}
         _ => return Err(JoinRefusal::NotThisAccount),
     }
+    let Some(device) = device else {
+        return Ok(());
+    };
     match listed(device) {
         Some(machine)
             if machine.role == MachineRole::Device
@@ -171,19 +181,46 @@ mod tests {
                 listed(5, MachineRole::Device, None),
             ],
         };
-        assert_eq!(verdict(&list, &id(1), &id(2)), Ok(()));
+        assert_eq!(verdict(&list, &id(1), Some(&id(2))), Ok(()));
         // A Device of another Home, of none, or not a Device at all.
-        assert_eq!(verdict(&list, &id(1), &id(4)), Err(JoinRefusal::NotJoined));
-        assert_eq!(verdict(&list, &id(1), &id(5)), Err(JoinRefusal::NotJoined));
-        assert_eq!(verdict(&list, &id(1), &id(3)), Err(JoinRefusal::NotJoined));
-        assert_eq!(verdict(&list, &id(1), &id(9)), Err(JoinRefusal::NotJoined));
+        for device in [4, 5, 3, 9] {
+            assert_eq!(
+                verdict(&list, &id(1), Some(&id(device))),
+                Err(JoinRefusal::NotJoined),
+                "{device}"
+            );
+        }
         // This machine isn't in the token's account, or isn't a Home there.
         assert_eq!(
-            verdict(&list, &id(9), &id(2)),
+            verdict(&list, &id(9), Some(&id(2))),
             Err(JoinRefusal::NotThisAccount)
         );
         assert_eq!(
-            verdict(&list, &id(2), &id(2)),
+            verdict(&list, &id(2), Some(&id(2))),
+            Err(JoinRefusal::NotThisAccount)
+        );
+    }
+
+    #[test]
+    fn a_client_needs_only_this_home_in_the_account() {
+        let list = MachineList {
+            machines: vec![
+                listed(1, MachineRole::Home, None),
+                listed(2, MachineRole::Device, Some(1)),
+            ],
+        };
+        assert_eq!(verdict(&list, &id(1), None), Ok(()));
+        // Not in the account, or a Device rather than a Home.
+        assert_eq!(
+            verdict(&list, &id(9), None),
+            Err(JoinRefusal::NotThisAccount)
+        );
+        assert_eq!(
+            verdict(&list, &id(2), None),
+            Err(JoinRefusal::NotThisAccount)
+        );
+        assert_eq!(
+            verdict(&MachineList { machines: vec![] }, &id(1), None),
             Err(JoinRefusal::NotThisAccount)
         );
     }

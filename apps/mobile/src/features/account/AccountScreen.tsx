@@ -23,8 +23,10 @@ const refreshMs = 30_000;
 
 /**
  * The opensecond.ai account (ADR 0007, section 5): sign in or create an account, see the account's machines and whether
- * each is connected, unlink one, sign out, or delete the account. Only in builds with the account on. Tapping a machine
- * starts the normal pairing with it pinned: the account finds the machine, and the machine still decides who gets in.
+ * each is connected, unlink one, sign out, or delete the account. Only in builds with the account on. The account is the
+ * source of truth for who may pair with its Homes: tapping a Home (or, on a phone not paired yet, the account's only
+ * Home, at once) pairs this phone with it on the account, with no code. A Home that won't take the account (an older one)
+ * falls back to the pairing screen, pinned to it, for a code or QR code.
  */
 export function AccountScreen({ route, navigation }: RootScreenProps<"Account">) {
   const { isLoaded, isSignedIn } = useAuth();
@@ -64,6 +66,11 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const deletingRef = useRef(false);
   const directory = useMemo(() => accountDirectory(() => getToken({ template: "opensecond-directory" })), [getToken]);
+  // The Home checks this token with the directory, so it is always a fresh one.
+  const freshToken = useCallback(() => getToken({ template: "opensecond-directory", skipCache: true }), [getToken]);
+  const pairing = useSession((s) => s.pairing);
+  const connecting = useSession((s) => s.connectingTo);
+  const autoTried = useRef(false);
   const machines = useQuery({
     queryKey: queryKeys.accountMachines,
     queryFn: () => directory!.machines(),
@@ -117,12 +124,68 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
         { text: "Unlink", style: "destructive", onPress: () => unlink.mutate(machine.id) },
       ],
     );
+  /** Pairs with a Home on the account; a Home that wants a code brings up the pairing screen, pinned to it. */
+  const connect = useCallback(
+    (machine: DirectoryMachine) => {
+      const fromSignIn = needsSignIn(sessionStore.getState());
+      inBackground(
+        sessionStore
+          .getState()
+          .pairAccount(machine, freshToken)
+          .then((outcome) => {
+            if (outcome === "failed") {
+              Alert.alert(`Not connected to ${machine.name}`, sessionStore.getState().pairError ?? "Try again.");
+            } else if (fromSignIn && navigation.canGoBack()) {
+              // Paired, the app opens on its own; wanting a code, the pairing screen is the one this was opened from.
+              navigation.goBack();
+            }
+          }),
+        "AccountScreen: pair with the account",
+      );
+    },
+    [freshToken, navigation],
+  );
+
+  // A phone not paired yet, on an account with one Home: it connects to it at once, one try per visit.
+  const homes = (machines.data ?? []).filter(isHome);
+  const onlyHome = homes.length === 1 ? homes[0] : undefined;
+  useEffect(() => {
+    if (autoTried.current || onlyHome === undefined || sessionStatus !== "signedOut" || deleting) return;
+    const session = sessionStore.getState();
+    if (session.pairing || session.pin !== null) return;
+    autoTried.current = true;
+    connect(onlyHome);
+  }, [onlyHome, sessionStatus, deleting, connect]);
+
   const pairWith = (machine: DirectoryMachine) => {
     if (machine.id === paired) {
       Alert.alert(`This phone uses ${machine.name}`, "It is paired with it already.");
       return;
     }
     const session = sessionStore.getState();
+    if (isHome(machine)) {
+      if (session.status !== "signedIn") {
+        connect(machine);
+        return;
+      }
+      Alert.alert(
+        `Connect to ${machine.name}?`,
+        `This phone signs out of the server it uses now, then connects to ${machine.name} with your account.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Sign out and connect",
+            onPress: () =>
+              inBackground(
+                session.signOut().then(() => connect(machine)),
+                "AccountScreen: sign out to connect",
+              ),
+          },
+        ],
+      );
+      return;
+    }
+    // A Device (a computer that joined a Home) is paired with as before: with a code or QR code from it.
     const pin = { id: machine.id, name: machine.name };
     if (session.status === "signedIn") {
       Alert.alert(
@@ -215,7 +278,10 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
           />
         </Card>
       ) : null}
-      <Section title="Your devices" footer="Tap one to pair this phone with it: it still takes a code or QR code from that device.">
+      <Section
+        title="Your devices"
+        footer="Tap a Home to connect this phone to it with your account: no code needed. An older Home still asks for a code or QR code from it."
+      >
         {machines.data?.length === 0 ? (
           <ListRow
             key="none"
@@ -229,8 +295,13 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
             key={machine.id}
             icon={machine.connected ? "desktop" : "desktop-outline"}
             title={machine.name}
-            subtitle={[seenText(machine), machine.id === paired ? "this phone uses it" : null].filter(Boolean).join(" · ")}
-            onPress={() => pairWith(machine)}
+            subtitle={[
+              connecting === machine.id ? "Connecting with your account…" : seenText(machine),
+              machine.id === paired ? "this phone uses it" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onPress={pairing ? undefined : () => pairWith(machine)}
             trailing={
               <Button
                 label="Unlink"
@@ -277,6 +348,11 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
       </Section>
     </>
   );
+}
+
+/** A Home keeps the account's chats; a directory before roles lists every machine as one (an empty role). */
+function isHome(machine: DirectoryMachine): boolean {
+  return (machine.role === "home" || machine.role === "") && machine.relayUrl !== "";
 }
 
 /** How long a busy directory asked to be left alone, from when it said so; 0 when it didn't. */

@@ -122,6 +122,37 @@ export interface SealedPairResult {
   ticket: RelayTicket | null;
 }
 
+/** `POST /api/auth/pair/sealed/account` for a client: no code, and no runner. */
+export interface SealedAccountPairOptions {
+  /** A fresh account token for the directory; sent only inside the sealed session, never kept. */
+  accountToken: string;
+  install: string;
+  name: string;
+  model: string;
+}
+
+/** The sealed account path a client pairs on. */
+export const PAIR_ACCOUNT_PATH = "/api/auth/pair/sealed/account";
+
+/**
+ * A Home's refusal of an account pairing, with its HTTP status: 401 sign in to the account again, 403 this Home isn't the
+ * account's (or, on an older Home, it wants a code), 404 this Home isn't linked to an account, 503 try again later.
+ */
+export class AccountPairError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AccountPairError";
+    this.status = status;
+  }
+
+  /** The Home can't take this client on its account (another account's, unlinked, or older): pair with a code instead. */
+  get wantsCode(): boolean {
+    return this.status === 403 || this.status === 404;
+  }
+}
+
 class ActiveRelayLink {
   readonly ws: WebSocketLike;
   readonly device: DeviceSession;
@@ -639,62 +670,130 @@ export class SealedSessionClient {
         throw new Error(msg);
       }
 
-      const machineCheck = checkMachine(finishBody.machine, this.machineId);
-      if (!machineCheck.ok || !machineCheck.machine || machineCheck.machine.publicKey !== encodeBase64Url(machineKeyBytes)) {
-        throw new Error("Machine identity in pairing answer did not match session key");
-      }
+      return await this.completePairing(link, finishBody, machineKeyBytes);
+    } catch (err) {
+      this.abandonPairingLink(link);
+      throw err;
+    }
+  }
 
-      let ticket: RelayTicket | null = null;
-      if (finishBody.ticket && typeof finishBody.ticket === "object") {
-        const t = finishBody.ticket as Record<string, unknown>;
-        if (typeof t.id === "string" && typeof t.expires === "number" && typeof t.signature === "string") {
-          const id = decodeBase64Url(t.id, 16);
-          const sig = decodeBase64Url(t.signature, 64);
-          if (id.ok && sig.ok) {
-            const candidate: RelayTicket = { id: id.bytes, expires: t.expires, signature: sig.bytes };
-            if (verifyRelayTicket(candidate, machineKeyBytes, this.machineId, this.relayDomain, this.now())) {
-              ticket = candidate;
-              await this.ticketStore.set(this.machineId, this.relayDomain, ticket);
-              this.config.onTicket?.(ticket);
-            }
+  /**
+   * Pairs this device on the Home's account, with no code: a fresh un-ticketed pairing session to the pinned or listed
+   * machine, then `POST /api/auth/pair/sealed/account` with the account token and no runner. The Home asks its account
+   * directory whether it is the account's Home; the answer's machine must be the session's.
+   *
+   * @throws {AccountPairError} when the Home refuses, with its status and sentence.
+   */
+  async pairWithAccount(options: SealedAccountPairOptions): Promise<SealedPairResult> {
+    const link = await this.openWithRefusalRetry(false, undefined, "pairing");
+    try {
+      if (link.acceptedKind !== "pairing") {
+        throw new Error(`Expected pairing session, server accepted ${link.acceptedKind}`);
+      }
+      const machineKeyBytes = link.device.machineKey();
+      if (!link.device.handshakeHash() || !machineKeyBytes) {
+        throw new Error("Handshake incomplete");
+      }
+      const stream = link.yamux.openStream();
+      const res = await executeHttp1OverStream(stream, {
+        method: "POST",
+        target: PAIR_ACCOUNT_PATH,
+        host: this.machineId,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountToken: options.accountToken,
+          install: options.install,
+          name: options.name,
+          model: options.model,
+        }),
+      });
+      let answer: Record<string, unknown> = {};
+      try {
+        answer = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // A refusal with no JSON body (an older Home's 404) keeps its status.
+      }
+      if (!res.ok) {
+        const msg = typeof answer.error === "string" ? answer.error : "Pairing with your account failed. Try again.";
+        throw new AccountPairError(res.status, msg);
+      }
+      const device = answer.device;
+      if (!device || typeof device !== "object") {
+        throw new Error("Invalid account pairing answer");
+      }
+      return await this.completePairing(link, device as Record<string, unknown>, machineKeyBytes);
+    } catch (err) {
+      this.abandonPairingLink(link);
+      throw err;
+    }
+  }
+
+  /** Closes a pairing session's link that didn't pair. */
+  private abandonPairingLink(link: ActiveRelayLink): void {
+    link.closed = true;
+    link.yamux.closeAll("pairing failed");
+    try {
+      link.ws.close(1000, "pairing failed");
+    } catch {
+      // Ignore close error.
+    }
+  }
+
+  /**
+   * After a pairing answer: checks its machine is the session's, keeps its verified ticket and the machine's key, and
+   * promotes the session to this client's device session (or closes it when one is already open).
+   */
+  private async completePairing(
+    link: ActiveRelayLink,
+    reply: Record<string, unknown>,
+    machineKeyBytes: Uint8Array,
+  ): Promise<SealedPairResult> {
+    const machineCheck = checkMachine(reply.machine, this.machineId);
+    if (!machineCheck.ok || !machineCheck.machine || machineCheck.machine.publicKey !== encodeBase64Url(machineKeyBytes)) {
+      throw new Error("Machine identity in pairing answer did not match session key");
+    }
+
+    let ticket: RelayTicket | null = null;
+    if (reply.ticket && typeof reply.ticket === "object") {
+      const t = reply.ticket as Record<string, unknown>;
+      if (typeof t.id === "string" && typeof t.expires === "number" && typeof t.signature === "string") {
+        const id = decodeBase64Url(t.id, 16);
+        const sig = decodeBase64Url(t.signature, 64);
+        if (id.ok && sig.ok) {
+          const candidate: RelayTicket = { id: id.bytes, expires: t.expires, signature: sig.bytes };
+          if (verifyRelayTicket(candidate, machineKeyBytes, this.machineId, this.relayDomain, this.now())) {
+            ticket = candidate;
+            await this.ticketStore.set(this.machineId, this.relayDomain, ticket);
+            this.config.onTicket?.(ticket);
           }
         }
       }
-
-      this.setPinnedKey(machineKeyBytes);
-      this.config.onPinnedKey?.(machineKeyBytes);
-
-      // Promote paired session as the active connection if none exists yet.
-      if (!this.current || this.current.closed) {
-        link.resolveAccepted("device");
-        this.current = link;
-        this.ensureMaintenanceTimer();
-        this.config.onStatusChange?.(true);
-      } else {
-        link.device.close(CloseCode.Normal, "paired");
-        const out = link.device.takeOutput();
-        if (out.length > 0 && link.ws.readyState === 1) link.ws.send(out);
-        link.closed = true;
-        link.yamux.closeAll("paired");
-        link.ws.close(1000, "paired");
-      }
-
-      return {
-        tokens: finishBody,
-        machine: machineCheck.machine,
-        machineKeyBytes,
-        ticket,
-      };
-    } catch (err) {
-      link.closed = true;
-      link.yamux.closeAll("pairing failed");
-      try {
-        link.ws.close(1000, "pairing failed");
-      } catch {
-        // Ignore close error.
-      }
-      throw err;
     }
+
+    this.setPinnedKey(machineKeyBytes);
+    this.config.onPinnedKey?.(machineKeyBytes);
+
+    // Promote paired session as the active connection if none exists yet.
+    if (!this.current || this.current.closed) {
+      link.resolveAccepted("device");
+      this.current = link;
+      this.ensureMaintenanceTimer();
+      this.config.onStatusChange?.(true);
+    } else {
+      link.device.close(CloseCode.Normal, "paired");
+      const out = link.device.takeOutput();
+      if (out.length > 0 && link.ws.readyState === 1) link.ws.send(out);
+      link.closed = true;
+      link.yamux.closeAll("paired");
+      link.ws.close(1000, "paired");
+    }
+
+    return {
+      tokens: reply,
+      machine: machineCheck.machine,
+      machineKeyBytes,
+      ticket,
+    };
   }
 
   /** Closes the active session and cancels background timers. */

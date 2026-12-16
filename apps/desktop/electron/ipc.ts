@@ -12,6 +12,7 @@ import {
   type ClaudeProbeOptions,
   type ExportHtmlToPdfRequest,
   type ExportHtmlToPdfResult,
+  type HomeAccountPairResult,
   type HomePairRequest,
   type HtmlPreviewRegistration,
   type HutKeepLit,
@@ -137,6 +138,23 @@ export function normalizeExternalUrl(raw: string): string | null {
 export interface SealedHomesApi {
   /** Pairs by code over the Home's sealed relay; the session it gives, at the Home's `opensecond-home://` address. */
   pairSession(request: HomePairRequest): Promise<SessionTokens>;
+  /**
+   * Pairs with the account's `home` on the account, with no code, `accountToken` going to it only inside the sealed
+   * session. A refusal throws an error with the Home's HTTP `status`.
+   */
+  pairAccountSession(home: AccountLinkedMachine, accountToken: string): Promise<SessionTokens>;
+}
+
+/** What a failed account pairing tells the app: a Home that refused 403 or 404, or never answered, takes its code instead. */
+export function accountPairFailure(err: unknown): HomeAccountPairResult {
+  const status = (err as { status?: unknown } | null)?.status;
+  const known = typeof status === "number" ? status : null;
+  return {
+    ok: false,
+    wantsCode: known === null || known === 403 || known === 404,
+    status: known,
+    message: err instanceof Error && err.message ? err.message : "Pairing with your account failed.",
+  };
 }
 
 export interface IpcDependencies {
@@ -268,6 +286,24 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     const session = await deps.sealedHomes().pairSession(candidate as HomePairRequest);
     deps.credentials.setSession(session);
     return session;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.HOMES_PAIR_ACCOUNT, async (_event, homeMachineId: unknown): Promise<HomeAccountPairResult> => {
+    if (!deps.sealedHomes || !deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (typeof homeMachineId !== "string" || !homeMachineId.trim()) throw new Error("homeMachineId must be non-empty");
+    const machines = await deps.accountAuth.listMachines();
+    const home = machines.find((machine) => machine.id === homeMachineId && (machine.role ?? "home") === "home");
+    if (!home) return { ok: false, wantsCode: false, status: null, message: "That Home isn't in your account any more." };
+    // A fresh token, read here: it goes to the Home inside the sealed session and never reaches the window.
+    const token = await deps.accountAuth.getActiveAccessToken();
+    if (!token) return { ok: false, wantsCode: false, status: 401, message: "You're signed out of your account. Sign in again." };
+    try {
+      const session = await deps.sealedHomes().pairAccountSession(home, token);
+      deps.credentials.setSession(session);
+      return { ok: true, session };
+    } catch (err) {
+      return accountPairFailure(err);
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.HUT_STATUS, () => deps.hut.status());

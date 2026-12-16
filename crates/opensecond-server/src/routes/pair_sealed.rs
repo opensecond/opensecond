@@ -192,22 +192,24 @@ pub(super) async fn finish(
     .into_response()
 }
 
-/// A computer of the machine's own account joins it as a Device, with no code: the account
-/// directory lists the token's machines, and the join is taken when the machine is a Home there
-/// and the session's device (its identity key's id) a Device that joined it. The device's row
-/// is made with the session's identity key on it, and its runner is paired in the same step
-/// when it asks; the session becomes the new row's device session. Only in a pairing session,
-/// once, on a machine reached through a relay with a directory. The token goes no further.
+/// A device of the machine's own account pairs with no code: the account directory lists the
+/// token's machines, and the join is taken when the machine is a Home there. A client (no
+/// `runner`: a phone, or a desktop app's chats) needs nothing more, and is never listed in the
+/// directory itself. A computer that joins with its runner also needs the session's device (its
+/// identity key's id) listed as a Device that joined this Home, and its runner is paired in the
+/// same step. The device's row is made with the session's identity key on it, and the session
+/// becomes the new row's device session. Only in a pairing session, once, on a machine reached
+/// through a relay with a directory. The token goes no further.
 #[utoipa::path(
     post,
     path = "/api/auth/pair/sealed/account",
     tag = "auth",
     request_body = AccountJoin,
     responses(
-        (status = 200, description = "Joined: the device's session and relay ticket, and its runner's token", body = AccountJoinAnswer),
+        (status = 200, description = "Paired: the device's session and relay ticket, and its runner's token when it joined with one", body = AccountJoinAnswer),
         (status = 400, description = "Not a join this machine can read, or a second try in the session", body = AuthReply),
         (status = 401, description = "Not in a pairing session, or the directory refused the token: sign in to the account again", body = AuthReply),
-        (status = 403, description = "This machine isn't a Home of the account, or the device isn't linked as one of its Devices", body = AuthReply),
+        (status = 403, description = "This machine isn't a Home of the account, or a joining runner's computer isn't linked as one of its Devices", body = AuthReply),
         (status = 404, description = "This machine isn't reached through a relay with an account directory", body = AuthReply),
         (status = 503, description = "The account directory can't be asked now, or the runner couldn't be paired", body = AuthReply),
     )
@@ -240,16 +242,18 @@ pub(super) async fn account(
             "This computer isn't linked to an account, so it can't be joined that way.",
         );
     };
-    let device_id = peer.key().machine_id();
+    // A client is taken on the Home's place in the account alone; a computer that brings its
+    // runner must be linked as a Device of this Home too.
+    let device_id = join.runner.as_ref().map(|_| peer.key().machine_id());
     if let Err(refusal) = directory
-        .check_join(&join.account_token, &machine.id(), &device_id)
+        .check_join(&join.account_token, &machine.id(), device_id.as_ref())
         .await
     {
-        tracing::info!(%refusal, "refused a computer that asked to join as a Device");
+        tracing::info!(%refusal, runner = join.runner.is_some(), "refused an account pairing");
         let (status, sentence) = match refusal {
             JoinRefusal::SignIn => (
                 StatusCode::UNAUTHORIZED,
-                "Your account sign-in has expired. Sign in again, then join.",
+                "Your account sign-in has expired. Sign in again, then connect.",
             ),
             JoinRefusal::NotThisAccount => (
                 StatusCode::FORBIDDEN,
@@ -304,7 +308,7 @@ pub(super) async fn account(
     let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
     let ticket = app.sealed().issue_ticket(session.device, now).await.ok();
     peer.paired(session.device);
-    tracing::info!(device = %session.device, runner = runner.is_some(), "a computer of the account joined as a Device");
+    tracing::info!(device = %session.device, runner = runner.is_some(), "a device of the account paired");
     Json(AccountJoinAnswer {
         device: AuthReply {
             machine: app.machine().map(Machine::identity),

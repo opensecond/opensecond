@@ -101,6 +101,12 @@ another computer of the same account that joined one Home, named by `homeMachine
 for a Home, and for a Device whose Home was unlinked). Every machine linked before roles is a
 Home, and a reader that finds no `role` reads `home`.
 
+A Home also asks this list, with the token a device sends it inside a sealed session, before it
+pairs that device with no code (sealed.md, `POST /api/auth/pair/sealed/account`): a client is
+taken when the Home is listed as a Home, and a computer that joins with its runner only when it
+is listed too, as a Device of that Home. Clients (phones, a desktop app's chats) are never listed,
+and take none of the account's machine places.
+
 ## POST /v1/machines
 
 Links a machine to the token's account. The body is the machine's `SignedLink`, as

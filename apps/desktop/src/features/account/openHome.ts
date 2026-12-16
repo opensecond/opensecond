@@ -1,8 +1,8 @@
 import { isLoopbackServerUrl, relayConnectHint } from "@/api/account.ts";
-import type { AccountLinkedMachine, OpenSecondBridge, SessionTokens } from "@/shared/ipc.ts";
+import type { AccountLinkedMachine, HomeAccountPairResult, OpenSecondBridge, SessionTokens } from "@/shared/ipc.ts";
 import { relayUrlMachineId, sealedHomeMachineId, sealedHomeUrl } from "@/shared/sealedHome.ts";
 
-/** What opening a Home takes: a session this computer already holds (open it now), or the Home's pairing code. */
+/** What opening a Home takes: a session this computer already holds (open it now), or pairing over its sealed relay. */
 export type HomeOpenPlan = { kind: "session"; session: SessionTokens } | { kind: "pair"; relayUrl: string };
 
 export type HomeOpenBridge = Pick<OpenSecondBridge, "credentials" | "homes">;
@@ -23,7 +23,8 @@ export const probeServer: ReachProbe = async (baseUrl) => {
 /**
  * Plans opening `home` from the account's list, with no address to type: a session at its sealed address opens it; a
  * session held at a direct address (paired earlier by its address) opens it when that address answers, as it does on
- * the Home's own network; otherwise the Home's pairing code is needed, which pairs over its sealed relay.
+ * the Home's own network; otherwise it pairs over its sealed relay: on the account, or with its code when it won't take the
+ * account (`pairHomeWithAccount`).
  */
 export async function planHomeOpen(
   home: AccountLinkedMachine,
@@ -57,6 +58,15 @@ export function pairCodeOf(input: string): string {
     if (code) return code.trim();
   }
   return trimmed;
+}
+
+/**
+ * Pairs with the account's `home` on the account, with no code (the account is the source of truth for who may pair with
+ * its Homes); the main process keeps the session. Null where the app can't (an older desktop shell): the code it is then.
+ */
+export async function pairHomeWithAccount(home: AccountLinkedMachine, bridge: HomeOpenBridge): Promise<HomeAccountPairResult | null> {
+  if (!bridge.homes?.pairWithAccount) return null;
+  return bridge.homes.pairWithAccount(home.id);
 }
 
 /** Pairs with the Home at `relayUrl` by its code over the sealed relay; the main process keeps the session. */

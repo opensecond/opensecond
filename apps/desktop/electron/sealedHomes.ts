@@ -3,7 +3,9 @@ import {
   createRelayStore,
   defaultRandomBytes,
   encodeBase64Url,
+  decodeBase64Url,
   isRelayRoute,
+  machineIdOf,
   parseRelayUrl,
   parseRouteList,
   RouteManager,
@@ -17,12 +19,12 @@ import {
   type SealedResponse,
   type WebSocketFactory,
 } from "@opensecond/connect";
-import type { HomePairRequest as AppHomePairRequest, SessionTokens } from "../src/shared/ipc.ts";
+import type { AccountLinkedMachine, HomePairRequest as AppHomePairRequest, SessionTokens } from "../src/shared/ipc.ts";
 import { sealedHomeUrl } from "../src/shared/sealedHome.ts";
 
 /**
  * The Homes this computer reaches over their sealed relay: pairing with one by its code (CPace over the encrypted
- * session), and carrying the app's requests to it on the best route, a direct one when it answers (a LAN or private mesh
+ * session) or, for a Home of the signed-in account, on the account with no code, and carrying the app's requests to it on the best route, a direct one when it answers (a LAN or private mesh
  * address the Home lists) and its encrypted relay otherwise. Built as its own chunk (`dist/main/sealed-homes.cjs`), which
  * the main process loads the first time the app opens a sealed Home.
  */
@@ -47,6 +49,19 @@ export interface HomePairRequest {
   code: string;
   /** Direct addresses to try before the relay, when known. */
   directUrls?: readonly string[];
+  name: string;
+  model: string;
+}
+
+/** Pairing with a Home of the account, with no code (`POST /api/auth/pair/sealed/account`, no runner). */
+export interface HomeAccountPairRequest {
+  /** The Home's sealed relay address, as the account's directory lists it. */
+  relayUrl: string;
+  /** The Home's machine id and public key (base64url), as the directory lists them: the session must prove them. */
+  machineId: string;
+  publicKey: string;
+  /** A fresh account token: sent to the Home only inside the sealed session, never kept. */
+  accountToken: string;
   name: string;
   model: string;
 }
@@ -202,6 +217,55 @@ export class SealedHomes {
       model: "desktop",
     });
     return sealedPairSession(result.machineId, result.tokens, new Date(this.now()));
+  }
+
+  /** Pairs as this desktop app's chats with the account's `home`, with no code, and gives the session to keep. */
+  async pairAccountSession(home: AccountLinkedMachine, accountToken: string): Promise<SessionTokens> {
+    const result = await this.pairWithAccount({
+      relayUrl: home.relayUrl,
+      machineId: home.id,
+      publicKey: home.publicKey,
+      accountToken,
+      name: "OpenSecond Desktop",
+      model: "desktop",
+    });
+    return sealedPairSession(result.machineId, result.tokens, new Date(this.now()));
+  }
+
+  /**
+   * Pairs with a Home of the account through its relay, with no code: the session is pinned to the key the directory
+   * lists, so only that Home can answer, and the Home checks the account token with the directory. A refusal throws the
+   * connect layer's `AccountPairError`, with the Home's status.
+   */
+  async pairWithAccount(request: HomeAccountPairRequest): Promise<HomePairResult> {
+    const parsed = parseRelayUrl(request.relayUrl.trim());
+    if (!parsed || parsed.machineId !== request.machineId) throw new Error("This Home's relay address isn't valid.");
+    const key = decodeBase64Url(request.publicKey, 32);
+    if (!key.ok || machineIdOf(key.bytes) !== request.machineId) throw new Error("Your account's key for this Home doesn't match it.");
+    const entry = this.entry(parsed.machineId);
+    await entry.store.load();
+    const client = new SealedSessionClient({
+      relayUrl: parsed.url,
+      getStaticKey: () => this.deviceKeys.getStaticKey(),
+      pinnedKey: key.bytes,
+      ticketStore: entry.store.getTicketStore(),
+      ...(this.options.webSocketFactory ? { webSocketFactory: this.options.webSocketFactory } : {}),
+      now: this.now,
+      random: this.random,
+    });
+    try {
+      const result = await client.pairWithAccount({
+        accountToken: request.accountToken,
+        install: await this.installId(),
+        name: request.name,
+        model: request.model,
+      });
+      await entry.store.saveRelayPin(result.machine.id, result.machineKeyBytes, parsed.url, []);
+      this.dropManager(parsed.machineId);
+      return { machineId: result.machine.id, tokens: result.tokens };
+    } finally {
+      client.close();
+    }
   }
 
   /** Whether this computer holds a key pin and routes for `machineId`. */

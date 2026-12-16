@@ -38,6 +38,9 @@ interface FakeHome {
   resets: number;
   /** Device keys that paired: a session from one is a device's, any other a pairing. */
   pairedKeys: Set<string>;
+  /** The account pairings the Home was sent, and how it answers one: 200 for the token `good`, else this status. */
+  accountJoins: Record<string, unknown>[];
+  accountRefusal: number;
   factory: (url: string) => WebSocketLike;
 }
 
@@ -70,6 +73,8 @@ function fakeHome(): FakeHome {
     seen: [],
     resets: 0,
     pairedKeys: new Set<string>(),
+    accountJoins: [],
+    accountRefusal: 403,
     factory: () => {
       throw new Error("unset");
     },
@@ -142,6 +147,26 @@ function fakeHome(): FakeHome {
               device: 12,
               expires: "2030-01-01T00:00:00Z",
               machine: { id: machineId, publicKey: encodeBase64Url(publicKey) },
+            });
+            return;
+          }
+          if (target === "/api/auth/pair/sealed/account") {
+            const parsed = JSON.parse(body) as Record<string, unknown>;
+            home.accountJoins.push(parsed);
+            if (parsed.accountToken !== "good") {
+              await json(stream, { ok: false, error: "This Home belongs to another account." }, home.accountRefusal);
+              return;
+            }
+            home.pairedKeys.add(deviceKey);
+            await json(stream, {
+              device: {
+                ok: true,
+                access: "account-access",
+                refresh: "account-refresh",
+                device: 14,
+                expires: "2030-01-01T00:00:00Z",
+                machine: { id: machineId, publicKey: encodeBase64Url(publicKey) },
+              },
             });
             return;
           }
@@ -349,6 +374,75 @@ describe("SealedHomes: Desktop's sealed relay client", () => {
     expect(await homes.isPaired(home.machineId)).toBe(false);
     const res = await handleHomeRequest(homes, appRequest(home.machineId, "/api/state"));
     expect(res.status).toBe(503);
+  });
+
+  it("pairs on the account with no code, sends no runner, and keeps the pin", async () => {
+    const vault = tempVault();
+    const home = fakeHome();
+    const homes = homesFor(vault, home);
+    const listed = {
+      id: home.machineId,
+      publicKey: encodeBase64Url(home.publicKey),
+      name: "Studio",
+      relayUrl: home.relayUrl,
+      connected: true,
+      lastSeen: null,
+      linkedAt: 1,
+      role: "home",
+    };
+    const session = await homes.pairAccountSession(listed, "good");
+    expect(session).toMatchObject({
+      serverUrl: `opensecond-home://${home.machineId}`,
+      accessToken: "account-access",
+      refreshToken: "account-refresh",
+      deviceId: 14,
+      machineId: home.machineId,
+    });
+    expect(home.accountJoins).toHaveLength(1);
+    expect(home.accountJoins[0]).toMatchObject({ accountToken: "good", name: "OpenSecond Desktop", model: "desktop" });
+    expect(home.accountJoins[0]).not.toHaveProperty("runner");
+    expect(await homes.isPaired(home.machineId)).toBe(true);
+    // The token is kept nowhere.
+    expect(JSON.stringify(vault.getSecret(`connect.home.${home.machineId}.v1`))).not.toContain("good");
+    const state = await handleHomeRequest(homes, appRequest(home.machineId, "/api/state", { headers: { Authorization: "Bearer x" } }));
+    expect(state.status).toBe(200);
+  });
+
+  it.each([403, 404, 401, 503])("throws the Home's %i on a refused account pairing, and keeps nothing", async (status) => {
+    const vault = tempVault();
+    const home = fakeHome();
+    home.accountRefusal = status;
+    const homes = homesFor(vault, home);
+    const failure = (await homes
+      .pairWithAccount({
+        relayUrl: home.relayUrl,
+        machineId: home.machineId,
+        publicKey: encodeBase64Url(home.publicKey),
+        accountToken: "another",
+        name: "OpenSecond Desktop",
+        model: "desktop",
+      })
+      .catch((err: unknown) => err)) as { status?: number; message?: string };
+    expect(failure.status).toBe(status);
+    expect(failure.message).toBe("This Home belongs to another account.");
+    expect(await homes.isPaired(home.machineId)).toBe(false);
+  });
+
+  it("dials nothing for a key that isn't the Home's", async () => {
+    const vault = tempVault();
+    const home = fakeHome();
+    const homes = homesFor(vault, home);
+    await expect(
+      homes.pairWithAccount({
+        relayUrl: home.relayUrl,
+        machineId: home.machineId,
+        publicKey: encodeBase64Url(generateEd25519Key().publicKey),
+        accountToken: "good",
+        name: "OpenSecond Desktop",
+        model: "desktop",
+      }),
+    ).rejects.toThrow(/key for this Home doesn't match/);
+    expect(home.dials).toBe(0);
   });
 
   it("races a direct route first and stays on it when the Home proves itself there", async () => {

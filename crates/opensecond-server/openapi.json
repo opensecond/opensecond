@@ -318,7 +318,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "A computer of the machine's own account joins it as a Device, with no code: the account\ndirectory lists the token's machines, and the join is taken when the machine is a Home there\nand the session's device (its identity key's id) a Device that joined it. The device's row\nis made with the session's identity key on it, and its runner is paired in the same step\nwhen it asks; the session becomes the new row's device session. Only in a pairing session,\nonce, on a machine reached through a relay with a directory. The token goes no further.",
+        "summary": "A device of the machine's own account pairs with no code: the account directory lists the\ntoken's machines, and the join is taken when the machine is a Home there. A client (no\n`runner`: a phone, or a desktop app's chats) needs nothing more, and is never listed in the\ndirectory itself. A computer that joins with its runner also needs the session's device (its\nidentity key's id) listed as a Device that joined this Home, and its runner is paired in the\nsame step. The device's row is made with the session's identity key on it, and the session\nbecomes the new row's device session. Only in a pairing session, once, on a machine reached\nthrough a relay with a directory. The token goes no further.",
         "operationId": "account",
         "requestBody": {
           "content": {
@@ -332,7 +332,7 @@
         },
         "responses": {
           "200": {
-            "description": "Joined: the device's session and relay ticket, and its runner's token",
+            "description": "Paired: the device's session and relay ticket, and its runner's token when it joined with one",
             "content": {
               "application/json": {
                 "schema": {
@@ -362,7 +362,7 @@
             }
           },
           "403": {
-            "description": "This machine isn't a Home of the account, or the device isn't linked as one of its Devices",
+            "description": "This machine isn't a Home of the account, or a joining runner's computer isn't linked as one of its Devices",
             "content": {
               "application/json": {
                 "schema": {
@@ -17236,7 +17236,7 @@
       },
       "AccountJoin": {
         "type": "object",
-        "description": "`POST /api/auth/pair/sealed/account`: the account token of the computer that joins, and the\ndevice's description, read as in [`crate::auth::PairRequest`].\n\nThe machine asks the account directory for the token's machines and takes the join only\nwhen both it and the session's device are there: itself as a Home, and the device (whose id\nis its identity key's) as a Device that joined it. The token goes no further, and the\nmachine keeps none of it.",
+        "description": "`POST /api/auth/pair/sealed/account`: the account token of the computer that joins, and the\ndevice's description, read as in [`crate::auth::PairRequest`].\n\nThe machine asks the account directory for the token's machines and takes the join when it\nis there as a Home. With no `runner` (a client: a phone, or a desktop app's chats) that is\nall: the client is never listed in the directory, and takes none of the account's machine\nplaces. With a `runner`, the session's device (whose id is its identity key's) must be there\ntoo, as a Device that joined this machine. The token goes no further, and the machine keeps\nnone of it.",
         "required": [
           "accountToken"
         ],
@@ -17268,7 +17268,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/JoiningRunner",
-                "description": "The device's runner, to pair in the same step: it dials out only, through the device's\nsealed sessions."
+                "description": "The device's runner, to pair in the same step: it dials out only, through the device's\nsealed sessions. Absent for a client, which the account alone vouches for."
               },
               {
                 "type": "null"

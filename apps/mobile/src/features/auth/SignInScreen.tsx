@@ -35,8 +35,9 @@ const unreachable = "Can't reach OpenSecond";
 /**
  * Pairing this phone with its server: the server's address and a one-time code from it, or its pairing link, scanned
  * with the app's own scanner or pasted. A phone the server won't let in (not on its network) is told so first, with how to
- * fix it; while the server doesn't require sign-in yet, you can say not now. With the account on, a machine picked from it
- * is pinned: the pairing must prove it is that one.
+ * fix it; while the server doesn't require sign-in yet, you can say not now. With the account on, signing in connects this
+ * phone to a Home of the account with no code (AccountScreen); a Home that wants a code anyway (an older one) is pinned
+ * here, and the pairing must prove it is that one. The code and QR code stay for self-hosted computers without an account.
  */
 export function SignInScreen() {
   return <PairingScreen role="server" />;
@@ -158,9 +159,9 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
             <Button label="Download OpenSecond for computer" icon="download-outline" variant="plain" onPress={openDownloadUrl} />
           </Card>
           <Card>
-            <Text variant="headline">Sign in or find your devices</Text>
+            <Text variant="headline">Sign in to connect your devices</Text>
             <Text variant="callout">
-              Continue with Apple, Google, GitHub, or email to discover linked devices or manage your opensecond.ai account.
+              Continue with Apple, Google, GitHub, or email: this phone connects to your Home with your account, with no pairing code.
             </Text>
             <Button
               label="Sign in or create account"
@@ -175,7 +176,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
             <Text variant="callout">{SKIP_TO_PAIR_SUBTITLE}</Text>
             <Button label={SKIP_TO_PAIR_LABEL} icon="qr-code-outline" variant="secondary" onPress={skipToPair} block />
             <Text variant="footnote" tone="secondary">
-              Discovering your devices from your account requires signing in first.
+              A computer without an account pairs with a code or QR code from it.
             </Text>
           </Card>
         </ScrollView>
@@ -327,7 +328,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
           {signIn && accountConfig ? (
             accountAuth.isSignedIn ? (
               <Button
-                label="Find your devices in your account"
+                label="Connect with your account"
                 icon="person-circle-outline"
                 variant="secondary"
                 onPress={() => navigation.navigate("Account")}
@@ -335,7 +336,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
               />
             ) : (
               <Card>
-                <Text variant="headline">Set up an environment or find your devices</Text>
+                <Text variant="headline">Set up an environment or connect with your account</Text>
                 <Text variant="callout" tone="secondary">
                   {ENVIRONMENT_SETUP_SIGN_IN_MESSAGE}
                 </Text>
@@ -388,8 +389,8 @@ function Pinned({ name }: { name: string }) {
         </Text>
       </View>
       <Text variant="callout">
-        Scan its QR code or type a code from it. Your account found it; the pairing still needs a code from {name}, and must prove it is
-        that device.
+        Scan its QR code or type a code from it: the pairing must prove it is that device. A Home that takes your account connects with no
+        code; one that doesn’t yet (an older version) still asks for one.
       </Text>
       <Button label="Pair with any device" variant="plain" onPress={() => sessionStore.getState().pinMachine(null)} />
     </Card>

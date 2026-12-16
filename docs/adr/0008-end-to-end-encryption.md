@@ -12,6 +12,11 @@
   linking depend on the work below, and the gateway is built as a pipe; its open questions 1
   and 4 are resolved.
 - Amends: [ADR 0003](0003-monorepo-layout.md): one more crate joins the workspace, `opensecond-sealed`.
+- Amended on 2026-12-16 (section 5): a machine linked to an account takes pairing sessions with
+  no code outstanding, and in one a device of its account pairs with no code
+  (`POST /api/auth/pair/sealed/account`, sealed.md), checked with the account directory. The
+  session's guarantees stay: one try per session, the new row bound to the session's identity
+  key, the token never kept or logged.
 - Specified in:
   - [sealed.md](../sealed.md): the sealed session protocol, version 1: handshake messages,
     payloads, records, the pairing exchange, error codes and vectors;
@@ -462,6 +467,10 @@ row on the machine yet, so its first sealed session is a pairing session.
 row gets a **pairing session** (`accept` with kind `pairing`), and only while a code is
 outstanding:
 
+- Amended on 2026-12-16: a machine linked to an account opens a pairing session even with no
+  code outstanding, for a device of its account that pairs with no code (sealed.md,
+  `POST /api/auth/pair/sealed/account`). The account is then the source of truth for who may
+  pair; the rest of this list holds for that session too.
 - With no code outstanding, the machine closes the handshake with `not-paired` instead. That
   tells a stranger whether pairing is under way, a small thing, and saves the machine every
   stranger's pairing work the rest of the time. A new device opens its pairing session only once
@@ -818,7 +827,7 @@ parties ADR 0007 didn't list.
 | Who | Can | Can't |
 | --- | --- | --- |
 | A malicious relay: its operator (opensecond.ai, or whoever runs one), or whoever has broken into the box | see the metadata of section 3 (which machine, the client's address, when, how long, bytes and record sizes, device or pairing, a ticket id); drop, delay or cut sessions; send forged `drain` messages and relay close codes, which make devices reconnect or try other routes; open handshakes and pairing attempts of its own, within the machine's limits and brake; as a stand-in machine for a device pairing without a link, try four guesses at that device's code per attempt | read or change tokens, requests, answers or pairing codes; replay, reorder or drop records unnoticed; act as the machine to a device (that needs the machine's identity key) or as a device to the machine (its identity and static keys); swap keys at pairing (the link's id, or the PAKE bound to the handshake hash); learn which device connects (XX sends the device's keys only to an authenticated machine); learn a code from a pairing attempt (one online guess per slot, braked on the machine); switch a session to a readable mode (there is none); forge a machine's `close`, so make a device sign out |
-| A malicious directory or account provider (Clerk, or anyone with the account's sign-in) | as ADR 0007: list, unlink, link a machine of its own; also list a machine under a false id or relay URL; in a browser, hand the web app account tokens of its choosing | get a device to pair with a machine of its choosing: pairing from the account's list runs the PAKE, so it completes only with the machine whose code the person typed; get into any machine; reach the web app's keys, device tokens or traffic: no Clerk script runs on the app's origin, which gets account tokens by OAuth with PKCE |
+| A malicious directory or account provider (Clerk, or anyone with the account's sign-in) | as ADR 0007: list, unlink, link a machine of its own; also list a machine under a false id or relay URL; in a browser, hand the web app account tokens of its choosing. Since the 2026-12-16 amendment, pair with the account's Homes with no code, and have a device pair on the account with a Home of the directory's choosing (the device pins the key the directory lists) | get a device to pair with a machine of its choosing when it pairs with a code: that runs the PAKE, so it completes only with the machine whose code the person typed; get into a machine with no account, or another account's; reach the web app's keys, device tokens or traffic: no Clerk script runs on the app's origin, which gets account tokens by OAuth with PKCE |
 | Someone with a device's identity key and its tokens (its files, or the unlocked device) | use its relay route as the device until it is signed out, like its direct routes | keep it after sign-out: the machine forgets the key and closes the device's sessions at once; use the key alone (requests need a live token) or the tokens alone (the relay route needs the keys) |
 | Someone with only a static key, read from a process's memory | complete new handshakes as that side until its statement expires, at most about three days (as the machine, only where it also carries the device's connection) | read any session, past or present: session keys also come from ephemeral keys; act as a device without its tokens |
 | Someone who reads a session's keys from a running process | read and change that session from then on, until it ends (at most 24 hours) | read what the session carried before its last rekey, or any other session |

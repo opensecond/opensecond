@@ -445,7 +445,8 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
           {pairOpen && (
             <div data-testid="onboarding-pair-panel" className={cn(PANEL, "ob-drawer w-full")}>
               <p className="text-caption text-[var(--eh-text-muted)]">
-                On the other computer, open Settings › Devices and generate a pairing code, then enter its address and the code here.
+                Signed in, your account connects you to its Homes with no code. Without an account: on the other computer, open Settings ›
+                Devices and generate a pairing code, then enter its address and the code here.
               </p>
               <div className="flex flex-col gap-3">
                 <Input

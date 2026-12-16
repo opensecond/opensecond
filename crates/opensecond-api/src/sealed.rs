@@ -1,7 +1,6 @@
 //! Sealed sessions (`docs/sealed.md`): the versions spoken, and the routes a pairing session is
 //! served: the two where a device pairs through the relay with CPace and never sends the code,
-//! and the one where a computer of the machine's own account joins it as a Device, with no code
-//! at all.
+//! and the one where a device of the machine's own account pairs with no code at all.
 //!
 //! The session itself (the Noise handshake, records, CPace) is `opensecond-sealed`'s; this module
 //! has only what crosses the contract inside a session as JSON.
@@ -24,9 +23,10 @@ pub const PAIR_START: &str = "/api/auth/pair/sealed/start";
 /// [`crate::auth::AuthReply`], `machine` and `ticket` included.
 pub const PAIR_FINISH: &str = "/api/auth/pair/sealed/finish";
 
-/// `POST`: a pairing session's account join ([`AccountJoin`], [`AccountJoinAnswer`]): a computer
-/// signed in to the machine's account, and linked in its directory as a Device of this machine,
-/// joins it with no code. Only a machine linked to an account serves it.
+/// `POST`: a pairing session's account join ([`AccountJoin`], [`AccountJoinAnswer`]): a device
+/// signed in to the machine's account pairs with no code. A client needs only this machine to
+/// be a Home of the account; a computer that brings its runner must also be linked in the
+/// directory as a Device of this machine. Only a machine linked to an account serves it.
 pub const PAIR_ACCOUNT: &str = "/api/auth/pair/sealed/account";
 
 /// A CPace share: a ristretto255 element's 32-byte encoding.
@@ -93,10 +93,12 @@ pub struct PairFinish {
 /// `POST /api/auth/pair/sealed/account`: the account token of the computer that joins, and the
 /// device's description, read as in [`crate::auth::PairRequest`].
 ///
-/// The machine asks the account directory for the token's machines and takes the join only
-/// when both it and the session's device are there: itself as a Home, and the device (whose id
-/// is its identity key's) as a Device that joined it. The token goes no further, and the
-/// machine keeps none of it.
+/// The machine asks the account directory for the token's machines and takes the join when it
+/// is there as a Home. With no `runner` (a client: a phone, or a desktop app's chats) that is
+/// all: the client is never listed in the directory, and takes none of the account's machine
+/// places. With a `runner`, the session's device (whose id is its identity key's) must be there
+/// too, as a Device that joined this machine. The token goes no further, and the machine keeps
+/// none of it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -125,7 +127,7 @@ pub struct AccountJoin {
     #[cfg_attr(feature = "validate", garde(length(utf16, max = 40)))]
     pub model: String,
     /// The device's runner, to pair in the same step: it dials out only, through the device's
-    /// sealed sessions.
+    /// sealed sessions. Absent for a client, which the account alone vouches for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub runner: Option<JoiningRunner>,

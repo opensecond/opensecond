@@ -1,4 +1,4 @@
-import { parseRelayUrl } from "@opensecond/connect";
+import { AccountPairError, parseRelayUrl } from "@opensecond/connect";
 import { createStore } from "zustand/vanilla";
 import {
   checkServerAddress,
@@ -37,6 +37,23 @@ export interface PinnedMachine {
   name: string;
 }
 
+/** A Home of the account, as its directory lists it: what pairing with it on the account needs. */
+export interface AccountHome {
+  id: string;
+  name: string;
+  relayUrl: string;
+  publicKey: string;
+}
+
+/**
+ * How pairing on the account ended:
+ * - paired: this phone is signed in to the Home;
+ * - code: the Home didn't take the account for this phone (an older Home, one not linked, or no route to it): the machine is
+ *   pinned, and the pairing screen asks for a code or QR code from it, with why in `pairError`;
+ * - failed: try again (sign in to the account again, or the directory is busy), with why in `pairError`.
+ */
+export type AccountPairOutcome = "paired" | "code" | "failed";
+
 export interface SessionState {
   /** starting: secure storage not read yet. */
   status: "starting" | "signedIn" | "signedOut";
@@ -52,6 +69,8 @@ export interface SessionState {
   /** What this device calls itself until you name it while pairing. */
   deviceName: string;
   pairing: boolean;
+  /** The Home a pairing on the account is reaching now; null otherwise. */
+  connectingTo: string | null;
   pairError: string | null;
   /** Why the saved sign-in couldn't be read at start (secure storage failed); the sign-in screen offers a retry. */
   startError: string | null;
@@ -75,6 +94,12 @@ export interface SessionState {
    * whose id the link names.
    */
   pairLink: (link: PairingLink, name?: string, role?: PairRole) => Promise<boolean>;
+  /**
+   * Pairs with a Home of the account with no code (`POST /api/auth/pair/sealed/account`): `token` makes a fresh account
+   * token for the directory, sent to the Home inside the sealed session and kept nowhere. A Home that won't take it
+   * (older, or not linked) falls back to the pairing screen, pinned to that Home.
+   */
+  pairAccount: (home: AccountHome, token: () => Promise<string | null>, name?: string) => Promise<AccountPairOutcome>;
   /** Whether the server (or the fallback server) speaks this build's wire dialect. */
   setSpeaksDialect: (slot: Slot, on: boolean) => Promise<void>;
   /** Signs out of the fallback server (best effort) and forgets it here. */
@@ -99,6 +124,16 @@ export interface SealedPairDepsOptions {
   model: string;
 }
 
+export interface AccountPairDepsOptions {
+  relayUrl: string;
+  machineId: string;
+  publicKey: string;
+  accountToken: string;
+  install: string;
+  name: string;
+  model: string;
+}
+
 export interface SessionDeps {
   auth: AuthSession;
   api: OpenSecondApi;
@@ -113,6 +148,8 @@ export interface SessionDeps {
   revoke?: (slot: Slot, device: number) => Promise<unknown>;
   /** Optional sealed relay CPace pairing implementation for links with `wss://.../v1/sealed/<id>` routes. */
   sealedPair?: (options: SealedPairDepsOptions) => Promise<{ tokens: unknown; baseUrl: string }>;
+  /** Pairing with a Home of the account through its relay, with no code (src/connect/mobileTransport.ts `pairAccount`). */
+  accountPair?: (options: AccountPairDepsOptions) => Promise<{ tokens: unknown; baseUrl: string }>;
   /** Optional callback after primary sign-out completes (e.g., clearing stored tickets and routes). */
   onSignOut?: () => Promise<void>;
 }
@@ -126,6 +163,7 @@ export function createSessionStore({
   fallback,
   revoke,
   sealedPair,
+  accountPair,
   onSignOut,
 }: SessionDeps) {
   const revokeOn = revoke ?? ((_slot: Slot, id: number) => api.devices.revoke(id));
@@ -198,6 +236,7 @@ export function createSessionStore({
     device: null,
     deviceName: device.name,
     pairing: false,
+    connectingTo: null,
     pairError: null,
     startError: null,
     machineId: null,
@@ -315,6 +354,71 @@ export function createSessionStore({
         return false;
       } finally {
         set({ pairing: false });
+      }
+    },
+
+    async pairAccount(home, token, name) {
+      if (get().pairing) return "failed";
+      const pin = { id: home.id, name: home.name };
+      /** The pairing screen, pinned to this Home, saying why a code is needed. */
+      const withCode = (why: string): AccountPairOutcome => {
+        set({ pin, later: false, pairError: why });
+        return "code";
+      };
+      const relay = parseRelayUrl(home.relayUrl);
+      if (accountPair === undefined || relay === null || relay.machineId !== home.id) {
+        return withCode(`${home.name} can't be reached with your account from this phone. Pair with a code or QR code from it.`);
+      }
+      set({ pairing: true, connectingTo: home.id, pairError: null });
+      try {
+        let accountToken: string | null;
+        try {
+          accountToken = await token();
+        } catch {
+          set({ pairError: "Couldn't reach your account. Try again in a moment." });
+          return "failed";
+        }
+        if (accountToken === null) {
+          set({ pairError: "Sign in to your account again." });
+          return "failed";
+        }
+        const named = { ...device, name: name?.trim() || device.name };
+        const install = await auth.installId();
+        const paired = await accountPair({
+          relayUrl: relay.url,
+          machineId: home.id,
+          publicKey: home.publicKey,
+          accountToken,
+          install,
+          name: named.name,
+          model: named.model,
+        });
+        const commit = async () => {
+          if (paired.baseUrl === address.url) return;
+          await address.save(paired.baseUrl);
+          store.setState({ serverUrl: paired.baseUrl });
+        };
+        const outcome = await auth.acceptSealedPair(paired.tokens, home.id, paired.baseUrl, commit);
+        if (outcome.ok) {
+          set({ pairError: null, pin: null, fallback: fallbackNow(), speaksDialect: address.speaksDialect });
+          return "paired";
+        }
+        set({ pairError: outcome.error, fallback: fallbackNow() });
+        return "failed";
+      } catch (cause) {
+        if (cause instanceof AccountPairError) {
+          if (cause.wantsCode) {
+            return withCode(
+              `${home.name} didn't let this phone in with your account: it may run an older version. Pair with a code or QR code from it.`,
+            );
+          }
+          set({ pairError: cause.message });
+          return "failed";
+        }
+        const reason = cause instanceof Error && cause.message !== "" ? ` (${cause.message})` : "";
+        return withCode(`Couldn't connect to ${home.name} with your account${reason}. Pair with a code or QR code from it.`);
+      } finally {
+        set({ pairing: false, connectingTo: null });
       }
     },
 

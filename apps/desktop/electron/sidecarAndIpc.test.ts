@@ -18,7 +18,7 @@ import {
   type ProcessRunner,
   type SidecarFs,
 } from "./hutSidecar.ts";
-import { isSafeExternalUrl, PickedFileRegistry } from "./ipc.ts";
+import { accountPairFailure, isSafeExternalUrl, PickedFileRegistry } from "./ipc.ts";
 
 describe("HutSidecar paths, discovery, and lifecycle", () => {
   it("resolves ADR 0030 paths across macOS, Windows, and Linux", () => {
@@ -396,5 +396,32 @@ describe("CredentialStore and external URL security", () => {
       }),
     ).toBe(false);
     expect(shouldAutoStartLocalServer({ hasBinary: false, savedServerUrls: [], env: {} })).toBe(false);
+  });
+});
+
+describe("account pairing failures", () => {
+  /** An error as the connect layer's `AccountPairError` carries it across the sealed-homes chunk. */
+  const refused = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+  it("sends a Home that refused 403 or 404, or never answered, to its pairing code", () => {
+    expect(accountPairFailure(refused(403, "This Home belongs to another account."))).toEqual({
+      ok: false,
+      wantsCode: true,
+      status: 403,
+      message: "This Home belongs to another account.",
+    });
+    expect(accountPairFailure(refused(404, "Not linked."))).toMatchObject({ wantsCode: true, status: 404 });
+    expect(accountPairFailure(new Error("Sealed session closed (6): not-paired"))).toMatchObject({ wantsCode: true, status: null });
+  });
+
+  it("keeps a sign-in or a busy directory as a refusal to show, with no code", () => {
+    expect(accountPairFailure(refused(401, "Sign in again."))).toEqual({
+      ok: false,
+      wantsCode: false,
+      status: 401,
+      message: "Sign in again.",
+    });
+    expect(accountPairFailure(refused(503, "Try again in a minute."))).toMatchObject({ wantsCode: false, status: 503 });
+    expect(accountPairFailure("odd")).toMatchObject({ wantsCode: true, message: "Pairing with your account failed." });
   });
 });

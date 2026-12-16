@@ -69,6 +69,8 @@ function createRelayMockFactory(options: {
   relayDomain: string;
   machinePublicKey: Uint8Array;
   pairingCode?: string;
+  /** A Home that takes account pairing: it answers the account path with this status (and its sentence when not 200). */
+  account?: { status: number; error?: string; seen?: Record<string, unknown>[] };
   onDial?: () => void;
 }) {
   return (): WebSocketLike => {
@@ -80,7 +82,7 @@ function createRelayMockFactory(options: {
       relayHost: options.relayDomain,
     });
     let pairing: MachinePairing | null = null;
-    const isPairingSession = options.pairingCode !== undefined;
+    const isPairingSession = options.pairingCode !== undefined || options.account !== undefined;
 
     const yamux = new YamuxSession({
       side: "server",
@@ -129,6 +131,31 @@ function createRelayMockFactory(options: {
             });
             await stream.write(
               utf8Encode(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${payload.length}\r\n\r\n${payload}`),
+            );
+            stream.closeWrite();
+            return;
+          }
+          if (reqPath === "/api/auth/pair/sealed/account" && options.account) {
+            options.account.seen?.push(JSON.parse(body!) as Record<string, unknown>);
+            const { status, error } = options.account;
+            const payload =
+              status === 200
+                ? JSON.stringify({
+                    device: {
+                      ok: true,
+                      status: 200,
+                      access: "account-acc",
+                      refresh: "account-ref",
+                      device: 21,
+                      expires: new Date(nowMs + 3_600_000).toISOString(),
+                      machine: { id: options.machineId, publicKey: encodeBase64Url(options.machinePublicKey) },
+                    },
+                  })
+                : JSON.stringify({ ok: false, status, error });
+            await stream.write(
+              utf8Encode(
+                `HTTP/1.1 ${status} ${status === 200 ? "OK" : "Refused"}\r\nContent-Type: application/json\r\nContent-Length: ${payload.length}\r\n\r\n${payload}`,
+              ),
             );
             stream.closeWrite();
             return;
@@ -384,5 +411,114 @@ describe("mobileTransport", () => {
     expect(serverAddress.url).toBe("https://relay.example");
     expect(relayStore.hasRelayRoute()).toBe(true);
     await transport.reset();
+  });
+
+  describe("pairing on the account, with no code", () => {
+    function setupAccount(account: { status: number; error?: string }) {
+      const storage = createMemoryStorage();
+      const machineKey = generateEd25519Key();
+      const machineId = machineIdOf(machineKey.publicKey);
+      const serverAddress = createServerAddress(storage);
+      const relayStore = createRelayStore(storage);
+      const seen: Record<string, unknown>[] = [];
+      let dials = 0;
+      const transport = createMobileTransport({
+        serverAddress,
+        nativeFetch: () => Promise.reject(new Error("direct offline")),
+        nativeUploadFile: () => Promise.reject(new Error("direct offline")),
+        deviceKeyStore: createDeviceKeyStore(storage),
+        relayStore,
+        webSocketFactory: createRelayMockFactory({
+          machineSeed: machineKey.seed,
+          machineId,
+          relayDomain: "relay.example",
+          machinePublicKey: machineKey.publicKey,
+          account: { ...account, seen },
+          onDial: () => {
+            dials += 1;
+          },
+        }),
+      });
+      const auth = new AuthSession({
+        baseUrl: () => serverAddress.url ?? "http://server.invalid",
+        fetch: transport.fetch,
+        storage,
+        newId: () => "install-id-1",
+      });
+      const noopApi = {
+        auth: { status: () => Promise.resolve({ mode: "enforce", signedIn: true }) },
+        state: { reset: () => {} },
+      };
+      const session = createSessionStore({
+        auth,
+        api: noopApi as unknown as Parameters<typeof createSessionStore>[0]["api"],
+        address: serverAddress,
+        device: { name: "Phone", model: "mobile" },
+        reach: () => Promise.resolve("none"),
+        accountPair: (opts) => transport.pairAccount(opts),
+        onSignOut: () => transport.reset(),
+      });
+      const home = {
+        id: machineId,
+        name: "Desk",
+        relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+        publicKey: encodeBase64Url(machineKey.publicKey),
+      };
+      return { transport, session, serverAddress, relayStore, seen, home, dials: () => dials };
+    }
+
+    it("signs the phone in to its Home with a fresh account token and no code", async () => {
+      const { transport, session, serverAddress, relayStore, seen, home } = setupAccount({ status: 200 });
+      const token = vi.fn(() => Promise.resolve("fresh-account-token"));
+      expect(await session.getState().pairAccount(home, token)).toBe("paired");
+      expect(token).toHaveBeenCalledTimes(1);
+      expect(seen).toEqual([{ accountToken: "fresh-account-token", install: "install-id-1", name: "Phone", model: "mobile" }]);
+      expect(session.getState()).toMatchObject({ status: "signedIn", machineId: home.id, pin: null, pairError: null, pairing: false });
+      expect(serverAddress.url).toBe("https://relay.example");
+      expect(relayStore.hasRelayRoute()).toBe(true);
+      await transport.reset();
+    });
+
+    it.each([403, 404])("falls back to a code, pinned to the Home, when an older Home answers %i", async (status) => {
+      const { transport, session, serverAddress, relayStore, home } = setupAccount({
+        status,
+        error: "Link this computer to your account as a Device of this Home, then join.",
+      });
+      expect(await session.getState().pairAccount(home, () => Promise.resolve("t"))).toBe("code");
+      expect(session.getState()).toMatchObject({ status: "starting", pin: { id: home.id, name: "Desk" }, pairing: false });
+      expect(session.getState().pairError).toMatch(/older version.*code or QR code/);
+      expect(serverAddress.url).toBeNull();
+      expect(relayStore.hasRelayRoute()).toBe(false);
+      await transport.reset();
+    });
+
+    it.each([
+      [401, "Your account sign-in has expired. Sign in again, then connect."],
+      [503, "Your account can't be checked right now. Try again in a minute."],
+    ])("says why on a %i, without asking for a code", async (status, error) => {
+      const { transport, session, home } = setupAccount({ status, error });
+      expect(await session.getState().pairAccount(home, () => Promise.resolve("t"))).toBe("failed");
+      expect(session.getState()).toMatchObject({ pin: null, pairError: error, pairing: false });
+      await transport.reset();
+    });
+
+    it("asks the account again when it has no token, and dials nothing", async () => {
+      const { transport, session, home, dials } = setupAccount({ status: 200 });
+      expect(await session.getState().pairAccount(home, () => Promise.resolve(null))).toBe("failed");
+      expect(session.getState().pairError).toBe("Sign in to your account again.");
+      expect(dials()).toBe(0);
+      await transport.reset();
+    });
+
+    it("dials nothing for a key or a relay route that isn't the Home's, and falls back to a code", async () => {
+      const { transport, session, home, dials } = setupAccount({ status: 200 });
+      const other = encodeBase64Url(generateEd25519Key().publicKey);
+      expect(await session.getState().pairAccount({ ...home, publicKey: other }, () => Promise.resolve("t"))).toBe("code");
+      expect(session.getState().pairError).toMatch(/key for that Home doesn't match/);
+      const elsewhere = `wss://relay.example/v1/sealed/${machineIdOf(generateEd25519Key().publicKey)}`;
+      expect(await session.getState().pairAccount({ ...home, relayUrl: elsewhere }, () => Promise.resolve("t"))).toBe("code");
+      expect(dials()).toBe(0);
+      await transport.reset();
+    });
   });
 });

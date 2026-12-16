@@ -7,7 +7,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
 import { pairCodeOf, planHomeOpen, type HomeOpenBridge } from "@/features/account/openHome.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
-import type { AccountAuthState, AccountLinkedMachine, HomePairRequest, SessionTokens } from "@/shared/ipc.ts";
+import type { AccountAuthState, AccountLinkedMachine, HomeAccountPairResult, HomePairRequest, SessionTokens } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
@@ -71,8 +71,11 @@ function sealedSession(id: string, access: string): SessionTokens {
   return { serverUrl: `opensecond-home://${id}`, accessToken: access, refreshToken: `${access}-refresh`, machineId: id };
 }
 
-/** A bridge with these saved sessions, whose Home pairing answers with a new sealed session. */
-function bridgeWith(saved: SessionTokens[]) {
+/**
+ * A bridge with these saved sessions, whose Home pairing answers with a new sealed session; with `account`, it pairs on the
+ * account too, answering as `account` says.
+ */
+function bridgeWith(saved: SessionTokens[], account?: (id: string) => HomeAccountPairResult) {
   const sessions = new Map(saved.map((s) => [s.serverUrl, s]));
   const pair = vi.fn((request: HomePairRequest) => {
     const id = /\/v1\/sealed\/([a-z2-7]{32})$/.exec(request.relayUrl)![1]!;
@@ -88,7 +91,7 @@ function bridgeWith(saved: SessionTokens[]) {
       getSession: (url) => Promise.resolve(sessions.get(url.replace(/\/+$/, "")) ?? null),
       listServers: () => Promise.resolve([...sessions.keys()]),
     },
-    homes: { pair },
+    homes: account ? { pair, pairWithAccount: vi.fn((id: string) => Promise.resolve(account(id))) } : { pair },
     account: {
       ...base.account,
       getStatus: () => Promise.resolve(signedIn(MACHINES)),
@@ -257,6 +260,59 @@ describe("Open on the account's Homes", () => {
       expect(onConnected).toHaveBeenLastCalledWith(`opensecond-home://${UNPAIRED}`, sealedSession(UNPAIRED, "paired-access")),
     );
     store.getState().dispose();
+  });
+});
+
+describe("Open a Home on the account, with no code", () => {
+  it("pairs an unpaired Home on the account and opens it, with no code prompt", async () => {
+    const account = vi.fn((id: string): HomeAccountPairResult => ({ ok: true, session: sealedSession(id, "account-access") }));
+    const { pair } = bridgeWith([], account);
+    const { connect } = mountPanel("settings");
+    fireEvent.click(await screen.findByTestId(`open-home-${UNPAIRED}`));
+    await waitFor(() =>
+      expect(connect).toHaveBeenCalledWith(
+        expect.objectContaining({ primaryUrl: `opensecond-home://${UNPAIRED}`, accessToken: "account-access" }),
+      ),
+    );
+    expect(account).toHaveBeenCalledWith(UNPAIRED);
+    expect(pair).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("open-home-pair-code")).toBeNull();
+  });
+
+  it("never asks the account for a Home it already holds a session for", async () => {
+    const account = vi.fn((id: string): HomeAccountPairResult => ({ ok: true, session: sealedSession(id, "account-access") }));
+    bridgeWith([sealedSession(PAIRED, "held")], account);
+    const { connect } = mountPanel("settings");
+    fireEvent.click(await screen.findByTestId(`open-home-${PAIRED}`));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "held" })));
+    expect(account).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404, null])("falls back to the code prompt, saying why, when the Home answers %s", async (status) => {
+    const { pair } = bridgeWith([], () => ({ ok: false, wantsCode: true, status, message: "Link this computer first." }));
+    const { connect } = mountPanel("settings");
+    fireEvent.click(await screen.findByTestId(`open-home-${UNPAIRED}`));
+    const code = await screen.findByTestId("open-home-pair-code");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      /Office didn't let this computer in with your account: it may run an older version/,
+    );
+    fireEvent.change(code, { target: { value: "ABCD-EFGH" } });
+    fireEvent.click(screen.getByTestId("open-home-pair-submit"));
+    await waitFor(() => expect(pair).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "paired-access" })));
+  });
+
+  it.each([
+    [401, "You're signed out of your account. Sign in again."],
+    [503, "Your account can't be checked right now. Try again in a minute."],
+  ])("says why on a %i, with no code prompt", async (status, message) => {
+    const { pair } = bridgeWith([], () => ({ ok: false, wantsCode: false, status, message }));
+    const { connect } = mountPanel("settings");
+    fireEvent.click(await screen.findByTestId(`open-home-${UNPAIRED}`));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByTestId("open-home-pair-code")).toBeNull();
+    expect(pair).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
   });
 });
 

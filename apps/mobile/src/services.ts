@@ -145,6 +145,7 @@ export const sessionStore = createSessionStore({
   fallback: places.fallback,
   revoke: (slot, id) => createApi(http.own[slot]).devices.revoke(id),
   sealedPair: (opts) => mobileTransport.pairSealed(opts),
+  accountPair: (opts) => mobileTransport.pairAccount(opts),
   onSignOut: () => mobileTransport.reset(),
 });
 export const prefsStore = createPrefsStore(AsyncStorage);

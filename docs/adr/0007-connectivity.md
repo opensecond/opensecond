@@ -15,6 +15,12 @@
   for release (12); sealed sessions (13, 14); the browser's sealed fetch (15); and the rest of the
   contract after ADR 0008 (16: the relay ticket and device key statements).
 - Date: 2026-11-25
+- Amended on 2026-12-16 (open question 3, section 5): on a machine linked to an account, the
+  account is the source of truth for who may pair. A device signed in to the account pairs with
+  that account's Home with no code (sealed.md, `POST /api/auth/pair/sealed/account`): the Home
+  checks the device's token with the directory and takes it when it is a Home of that account.
+  Pairing codes stay for self-hosters with no account, and as the fallback for Homes that don't
+  take account pairing yet.
 - Amended by: [ADR 0008](0008-end-to-end-encryption.md): the relay carries only sealed
   (end-to-end encrypted) sessions between devices and machines, from its first release, and
   never ends HTTP for device traffic; it serves one host name, with no per-machine subdomain,
@@ -464,6 +470,12 @@ identity: one more `Transport` and one more listener.
 - Nothing else. It never grants access to a machine. A device still pairs with a code and holds
   a device session that the machine made and checks on every request (ADR 0002). The account
   finds the machine; the machine decides who gets in.
+  - Amended on 2026-12-16: on a machine linked to an account, the account decides who may pair.
+    A device signed in to it pairs with the account's Home with no code, the Home asking the
+    directory with the device's own fresh token, inside a sealed session (sealed.md). It still
+    gets a device session that the Home made and checks on every request, and the Home's own
+    sign-out still ends it. A self-hoster with no account pairs with codes, as before, and a code
+    stays the fallback for a Home that doesn't take account pairing.
 
 A self-hoster needs no account: direct routes and pairing codes work without one, and a
 self-hosted relay authorises machines by its allow list. Builds from source ship with the
@@ -645,7 +657,7 @@ malicious directory, stolen static keys, the web app's origin).
 | An app on the phone | — | receive a pairing code or an account code: neither travels through a custom scheme |
 | Someone with a copy of `machine.key` (from a backup) | connect to the relay as the machine (the real one gets 4409 and comes back, so the two keep displacing each other); complete sealed handshakes as the machine, since the key signs its static key, and so collect the tokens and requests of devices that reach it through the relay while it holds the uplink; answer probes; unlink the machine with its own signature and link it to an account of their own | read direct routes, or sessions it didn't take part in (their keys are ephemeral); read the database without its copy too. Recovery from a known copy is a new key: devices pair again and the machine is linked again, the accepted cost of having no rotation |
 | A compromised machine | read everything its own devices send it (it is the end point); serve hostile pages on its own direct routes; flood the relay, up to the limits | take another machine's id (that needs the other key); act as its devices towards other machines (it never holds their private keys); run script in the web app's origin (its HTML runs on another site, sandboxed, ADR 0008); set cookies for other machines or for opensecond.ai (the relay serves no machine pages, and is on a domain of its own); see the account's other machines (machines hold no account token) |
-| Clerk, or anyone with the account's sign-in or our Clerk secret | sign in to the directory as the person: list their machines, unlink them (no relay for them), link a machine of their own (it then shows in the list) | get into any machine: there is no device session, and pairing still needs a code from the machine or a paired device; get a device to pair with their machine in place of the person's, since pairing from the list runs the PAKE with the person's code; reach the web app's keys or traffic, since no Clerk script runs on its origin, which gets account tokens by OAuth with PKCE (ADR 0008); touch a self-hoster without the account |
+| Clerk, or anyone with the account's sign-in or our Clerk secret | sign in to the directory as the person: list their machines, unlink them (no relay for them), link a machine of their own (it then shows in the list). Since the 2026-12-16 amendment, also pair a device of their own with the account's Homes, and list a machine of their own as a Home that the person's devices then pair with on the account | get into a machine with no account, or another account's: there is no device session, and pairing there still needs a code from the machine or a paired device; get a device to pair with their machine in place of the person's when it pairs with a code, since pairing from the list runs the PAKE with the person's code; reach the web app's keys or traffic, since no Clerk script runs on its origin, which gets account tokens by OAuth with PKCE (ADR 0008); touch a self-hoster without the account |
 | Anyone who learns a machine's id (pairing links, route lists, the account's list; the relay sees it) | call the probe and the pairing route on any direct route it can reach; open sealed handshakes and pairing sessions through the relay from anywhere; with many client addresses (many IPv4 addresses or IPv6 /64s), use up the machine's budget for connections without a ticket, so that new pairings, and devices without a live ticket (back after more than a day, or a new install), wait or fail there, which takes 8 IPv4 addresses or 4 IPv6 /48s, since one address gets 2 of its 16 connections and one /48 a quarter; while a code is outstanding, hold pairing up with wrong codes (ADR 0002's brake, whose cost is accepted there) | touch connections with a ticket, or the ones the machine has marked as a paired device's; with one client address (an IPv4 address or an IPv6 /64), hold more than 2 of the connections without a ticket; learn a code from a sealed pairing attempt (each is one online guess, counted on the brake); brake pairing while no code is outstanding (wrong codes then aren't counted, since none can be right); anything else without a paired device's keys and a session |
 | A web page in the person's browser | nothing on the machine's routes | reach loopback or local routes through DNS rebinding (direct listeners check `Host`); reach a machine through the relay (only a sealed session gets in, and its keys are in the web app's origin or a native client) |
 
@@ -868,10 +880,11 @@ Each one has the recommendation this ADR assumes.
      (ADR 0008's open question 1) would remove the need for it.
    - **No local route.** It is the simplest, but a home without a VPN then goes through the
      relay.
-3. **Pairing through the account, without a code.** Recommended: no. Codes stay the only way
-   in, so a compromised account or Clerk can't get into any machine. The alternative is that a
-   machine accepts a new device from its own linked account, which is easier but makes Clerk a
-   way in.
+3. **Pairing through the account, without a code.** Resolved on 2026-12-16: yes, for machines
+   linked to an account. The account is the source of truth for who may pair with its Homes, so
+   a device signed in to it pairs with no code; the cost is that the account (and Clerk) becomes
+   a way in to those Homes, which the person accepts by linking them. Codes stay the only way in
+   for a machine with no account.
 4. **When end-to-end encryption lands.** Resolved by ADR 0008: with the relay's first release.
    The relay never carries readable traffic, for anyone.
 5. **Limits per account on the opensecond.ai relay.** Recommended: 5 machines per account, and

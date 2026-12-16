@@ -2,10 +2,10 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Button, Dialog, Input, useToast } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { AccountLinkedMachine, SessionTokens } from "@/shared/ipc.ts";
-import { pairHomeByCode, planHomeOpen } from "./openHome.ts";
+import { pairHomeByCode, pairHomeWithAccount, planHomeOpen } from "./openHome.ts";
 
 export interface OpenHomeController {
-  /** Opens `home`: at once with a session this computer holds, else after its pairing code. */
+  /** Opens `home`: at once with a session this computer holds, else on the account, else after its pairing code. */
   open: (home: AccountLinkedMachine) => void;
   /** The Home being opened, while it is. */
   openingId: string | null;
@@ -13,12 +13,15 @@ export interface OpenHomeController {
   dialog: ReactNode;
 }
 
-/** Opening the account's Homes with one click: no address to type, and a pairing code only the first time. */
+/**
+ * Opening the account's Homes with one click: no address to type, and no pairing code either: the first time, this
+ * computer pairs on the account. A Home that doesn't take the account yet (an older one) asks for its code instead.
+ */
 export function useOpenHome(onOpened: (session: SessionTokens) => void | Promise<void>): OpenHomeController {
   const bridge = useMemo(() => getDesktopBridge(), []);
   const { pushToast } = useToast();
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ home: AccountLinkedMachine; relayUrl: string } | null>(null);
+  const [asking, setAsking] = useState<{ home: AccountLinkedMachine; relayUrl: string; why?: string } | null>(null);
   const [code, setCode] = useState("");
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,9 +43,19 @@ export function useOpenHome(onOpened: (session: SessionTokens) => void | Promise
             await finish(home, plan.session);
             return;
           }
+          const paired = await pairHomeWithAccount(home, bridge);
+          if (paired?.ok) {
+            await finish(home, paired.session);
+            return;
+          }
+          if (paired && !paired.wantsCode) throw new Error(paired.message);
           setCode("");
           setError(null);
-          setAsking({ home, relayUrl: plan.relayUrl });
+          setAsking({
+            home,
+            relayUrl: plan.relayUrl,
+            ...(paired ? { why: `${home.name} didn't let this computer in with your account: it may run an older version.` } : {}),
+          });
         })
         .catch((err: unknown) => {
           pushToast({
@@ -79,7 +92,7 @@ export function useOpenHome(onOpened: (session: SessionTokens) => void | Promise
       }}
       size="sm"
       title={asking ? `Open ${asking.home.name}` : "Open your OpenSecond server"}
-      description="First time on this computer: enter the pairing code from Settings › Devices on that computer. No address needed."
+      description={`${asking?.why ? `${asking.why} ` : ""}Enter the pairing code from Settings › Devices on that computer. No address needed.`}
       footer={
         <>
           <Button size="sm" variant="ghost" disabled={pairing} onClick={() => setAsking(null)}>

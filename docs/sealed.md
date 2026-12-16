@@ -609,11 +609,16 @@ pins the key. After any other answer, the machine ends the session with `pairing
 
 ### POST /api/auth/pair/sealed/account
 
-A computer of the machine's own account joins it as a Device, with no code. Only in a pairing
-session, once, on a machine reached through a relay that has an account directory (one over
-TLS, with no CA of its own); a machine with such a directory takes pairing sessions even with
-no code outstanding. The device's identity key is the joining computer's machine key, the one
-linked in the directory:
+A device of the machine's own account pairs with it, with no code: the account is the source of
+truth for who may pair with a Home linked to one. Only in a pairing session, once, on a machine
+reached through a relay that has an account directory (one over TLS, with no CA of its own); a
+machine with such a directory takes pairing sessions even with no code outstanding. Two kinds of
+device use it:
+
+- **A client** (a phone, a desktop app's chats, the web app) sends no `runner`. It needs no place
+  in the directory: it isn't listed there, and takes none of the account's machine places.
+- **A computer that joins with its runner** sends `runner`. Its identity key is its machine key,
+  the one linked in the directory as a Device of this machine.
 
 ```json
 {
@@ -624,23 +629,29 @@ linked in the directory:
 }
 ```
 
-The machine lists the token's machines (`GET /v1/machines`, directory.md) and takes the join
-only when it is a Home there and the session's device (the id of its identity key) a Device
-whose `homeMachineId` is the machine's id. The token goes no further, and the machine keeps
-none of it. Then, in one step, it pairs the runner (`runner`, when given) as one that only dials
-out, and makes the device's row with the session's identity key on it; the session becomes
-that row's device session.
+A client sends the same body without `runner`. The device sends a fresh token: the machine
+checks it with the directory at once.
+
+The machine lists the token's machines (`GET /v1/machines`, directory.md) and takes a client when
+it is a Home there. It takes a computer with a runner only when, as well, the session's device
+(the id of its identity key) is a Device whose `homeMachineId` is the machine's id. The token goes
+no further, and the machine neither keeps nor logs it. Then, in one step, it pairs the runner
+(`runner`, when given) as one that only dials out, and makes the device's row with the session's
+identity key on it; the session becomes that row's device session, and the answer's `machine`
+must be the session's, as after `finish`.
 
 | Status | When |
 | --- | --- |
-| 200 | joined: `{"device": <pairing's answer, machine and ticket included>, "runner": {"name", "token"}}` |
+| 200 | paired: `{"device": <pairing's answer, machine and ticket included>, "runner": {"name", "token"}}`, `runner` only when one was asked for |
 | 400 | a body that isn't a join, or a second try in the session (or one after `start`) |
 | 401 | not a pairing session, or the directory refused the token: sign in again |
-| 403 | the machine isn't a Home of the token's account, or the device isn't linked as one of its Devices |
+| 403 | the machine isn't a Home of the token's account, or a computer with a runner isn't linked as one of its Devices |
 | 404 | the machine has no account directory |
 | 503 | the directory can't be asked now, or the runner couldn't be paired |
 
-A refusal leaves the session open for its answer; the device closes it. A runner that joined
+A refusal leaves the session open for its answer; the device closes it. A client that a Home
+refuses with 403 or 404 (one before client pairing, or one not linked) pairs with a code instead,
+which stays the way in for every machine with no account. A runner that joined
 this way reaches the machine only through the relay, in device sessions as that computer: each
 of its connections to the server (its calls, and its own WebSocket) is an inner stream.
 

@@ -1,5 +1,7 @@
 import {
+  decodeBase64Url,
   defaultRandomBytes,
+  machineIdOf,
   parseRelayUrl,
   parseRouteList,
   RouteManager,
@@ -21,6 +23,20 @@ export interface SealedPairFlowOptions {
   relayUrl: string;
   directUrls?: readonly string[];
   code: string;
+  install: string;
+  name: string;
+  model: string;
+}
+
+/** Pairing with a Home on the account, with no code: the Home as the account's directory lists it, and a fresh token. */
+export interface AccountPairFlowOptions {
+  /** The Home's relay route, `wss://<relay domain>/v1/sealed/<machine id>`. */
+  relayUrl: string;
+  /** The Home's machine id and Ed25519 public key (base64url), as the directory lists them: the session must prove it. */
+  machineId: string;
+  publicKey: string;
+  /** A fresh account token for the directory: sent only inside the sealed session, never kept. */
+  accountToken: string;
   install: string;
   name: string;
   model: string;
@@ -55,6 +71,7 @@ export interface MobileTransport {
   readonly uploadFile: UploadFile;
   refreshRoutes(accessToken: string | null): Promise<boolean>;
   pairSealed(options: SealedPairFlowOptions): Promise<SealedPairFlowResult>;
+  pairAccount(options: AccountPairFlowOptions): Promise<SealedPairFlowResult>;
   foreground(active: boolean): void;
   networkChanged(): Promise<boolean>;
   getRouteKind(): ActiveRouteKind | null;
@@ -370,6 +387,48 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     }
   }
 
+  /**
+   * Pairs with a Home of the account through its relay, with no code: the session is pinned to the key the directory
+   * lists (so only that Home can answer), and the Home checks the account token with the directory. A refusal throws the
+   * connect layer's `AccountPairError`, with its status.
+   */
+  async function pairAccount(pairOptions: AccountPairFlowOptions): Promise<SealedPairFlowResult> {
+    const parsed = parseRelayUrl(pairOptions.relayUrl);
+    if (parsed === null || parsed.machineId !== pairOptions.machineId) {
+      throw new Error("Your account's address for that Home isn't one this phone can use.");
+    }
+    const key = decodeBase64Url(pairOptions.publicKey, 32);
+    if (!key.ok || machineIdOf(key.bytes) !== pairOptions.machineId) {
+      throw new Error("Your account's key for that Home doesn't match it.");
+    }
+    await options.relayStore.load();
+    const client = new SealedSessionClient({
+      relayUrl: parsed.url,
+      getStaticKey: () => options.deviceKeyStore.getStaticKey(),
+      pinnedKey: key.bytes,
+      ticketStore: options.relayStore.getTicketStore(),
+      webSocketFactory: options.webSocketFactory,
+      now,
+      random,
+    });
+    try {
+      const result = await client.pairWithAccount({
+        accountToken: pairOptions.accountToken,
+        install: pairOptions.install,
+        name: pairOptions.name,
+        model: pairOptions.model,
+      });
+      await options.relayStore.saveRelayPin(result.machine.id, result.machineKeyBytes, parsed.url, []);
+      return {
+        tokens: result.tokens,
+        machine: result.machine,
+        baseUrl: `https://${parsed.host}`,
+      };
+    } finally {
+      client.close();
+    }
+  }
+
   function foreground(active: boolean): void {
     isForeground = active;
     manager?.foreground(active);
@@ -399,6 +458,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     uploadFile: transportUploadFile,
     refreshRoutes,
     pairSealed,
+    pairAccount,
     foreground,
     networkChanged,
     getRouteKind,
