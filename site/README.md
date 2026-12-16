@@ -45,7 +45,7 @@ tools and model choice live in the docs, the research and on GitHub, all linked 
 apps and tools is on /apps/.
 
 Every claim on the home page describes what the code does today. OpenSecond is in alpha (MIT or Apache-2.0): local-first
-engine on your own computer, rooms/tasks/approvals, unified AI providers (Claude Code, Codex, OpenCode, or API keys
+engine on your own computer, channels/tasks/approvals, unified AI providers (Claude Code, Codex, OpenCode, or API keys
 with failover) plus built-in Lite setup mode, Bunyan memory and cognitive plugins, and companion desktop/mobile apps.
 
 ## Caching

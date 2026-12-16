@@ -53,9 +53,9 @@ it's readable by your user account only.
 
 ## Where the work runs
 
-Your assistant runs on the server. Each room has its own Claude Code session, kept between turns,
+Your assistant runs on the server. Each channel has its own Claude Code session, kept between turns,
 and each task your assistant works on gets a worker: a session of its own whose tools reach only
-that task. You can pause your assistant, or stop one room's turn, from the apps.
+that task. You can pause your assistant, or stop one channel's turn, from the apps.
 
 ## Runners
 
@@ -102,7 +102,7 @@ it to the runner's installer, or run `opensecond huts add` from a signed-in comp
 
 Your assistant thinks through a model provider you choose in the app, or through Claude Code
 logins on the server. You can give the server several logins (`OPENSECOND_AGENT_ACCOUNTS`). When
-one runs out of usage in the middle of a turn, the session moves to the next login with room and
+one runs out of usage in the middle of a turn, the session moves to the next login with usage left and
 carries on.
 
 Runners keep their own accounts and check their own use. The server reads each runner's list every

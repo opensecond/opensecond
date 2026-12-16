@@ -63,7 +63,7 @@ The desktop app opens on **Welcome to OpenSecond**, with one button.
 
    A key is checked before it's saved, and it stays on your server. You can change the choice any
    time in **Settings › Providers**.
-3. **Your first chat.** The Main room opens with a short welcome: **Connect my phone**, **Pick name
+3. **Your first chat.** The Main channel opens with a short welcome: **Connect my phone**, **Pick name
    & theme** and **Start my first task**. Send your first message whenever you like.
 
 ### Keeping it running
@@ -119,7 +119,7 @@ profile. Gmail (read-only) and Slack take a few more steps on the server.
 ## Where to go next
 
 - [Servers and runners](servers.md): where your assistant runs, and how it reaches other machines.
-- [Rooms](rooms.md): Main and the other conversations.
+- [Channels](channels.md): Main and the other conversations.
 - [Tasks and plans](tasks.md): the work you and your assistant share.
 - [Memory](memory.md): what your assistant remembers, and how to correct or forget it.
 - [Connections](connections.md): Gmail, Slack, Chrome, your Mac and more.

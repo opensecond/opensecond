@@ -94,7 +94,7 @@ bundle-hands`, then point the server at it (`--mac-helper-url`, `--mac-helper-to
 
 **Settings › Connections › Tool servers (MCP)** lists every MCP server your assistant's session has,
 with its state and a switch. Reconnect one that can't connect. **Skills** lists what your assistant
-knows how to do, each with a switch. A change applies once the room's current turn is over, and
+knows how to do, each with a switch. A change applies once the channel's current turn is over, and
 runners get it at their next session. The server's own tool server has no switch: without it, your
 assistant can't act.
 

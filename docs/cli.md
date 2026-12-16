@@ -62,13 +62,13 @@ file. `opensecond logout` signs this computer out on the server and forgets the 
 | `opensecond login` | Asks for a pairing code or link (and the server), and signs this computer in |
 | `opensecond pair CODE\|LINK` | Signs in without questions |
 | `opensecond logout [--here]` | Signs out, on the server too unless `--here` |
-| `opensecond status` | The server (reachable, how fast, its version), this device, the machines online, each account's room left |
+| `opensecond status` | The server (reachable, how fast, its version), this device, the machines online, each account's usage left |
 | `opensecond doctor` | Checks everything and prints each problem with its fix |
 | `opensecond huts list` | Every machine, with its state, sessions and when it was last seen |
 | `opensecond huts show NAME` | One machine in full: platform, CPU, memory, disks, its runner and sessions |
 | `opensecond huts add [--reach URL] [--qr]` | A one-time code for a new computer, and the line that installs its runner and pairs it |
 | `opensecond huts forget NAME` | Forgets a paired machine: its runner's token stops working at once |
-| `opensecond rooms` | Every room, with what waits in it |
+| `opensecond rooms` | Every channel, with what waits in it |
 | `opensecond ask "…" [--room R]` | Asks once and prints the answer as it comes |
 | `opensecond chat [--room R]` | Chats line by line, answers streamed, your lines kept in a history |
 | `opensecond tasks [TEXT] [filters]` | Lists tasks: open ones, unless a filter says otherwise |
@@ -206,7 +206,7 @@ Exit codes:
 | 2 | The command line is wrong |
 | 3 | This computer isn't signed in (or no longer is) |
 | 4 | The server can't be reached |
-| 5 | Not found: a task, a machine or a room |
+| 5 | Not found: a task, a machine or a channel |
 
 With `--json`, an error is printed on stdout as `{"error": {"kind", "message", "fix"}}`, where
 `kind` is `failed`, `usage`, `signIn`, `unreachable` or `notFound`.

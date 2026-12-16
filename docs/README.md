@@ -21,7 +21,7 @@ the code and change with it; every page has an edit link.
 ## Using OpenSecond
 
 - [Servers and runners](servers.md): the machines your assistant runs on.
-- [Rooms](rooms.md), [Tasks and plans](tasks.md), [Memory](memory.md).
+- [Channels](channels.md), [Tasks and plans](tasks.md), [Memory](memory.md).
 - [Connections](connections.md): the accounts and services it works with.
 
 ## How it works

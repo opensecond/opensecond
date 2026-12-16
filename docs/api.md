@@ -2,7 +2,8 @@
 
 This is the contract between the server and its apps. The types are in `crates/opensecond-api`;
 `crates/opensecond-client` is a client of them. A route marked **partly covered** reads more than
-the contract models so far.
+the contract models so far. The apps call a conversation a channel; the API calls it a room, so
+`/api/rooms`, `?room=` and the `room` fields all mean a channel.
 
 ## Conventions
 

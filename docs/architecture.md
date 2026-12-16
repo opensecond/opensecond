@@ -72,7 +72,7 @@ opensecond/
 | `crates/opensecond-db` | SeaORM entities, migrations and repositories in one place, the only crate that knows the server's schema. |
 | `crates/opensecond-api` | The contract types every Rust side shares, and their OpenAPI schemas (optional feature). |
 | `crates/opensecond-client` | A blocking Rust client for the contract, used by the CLI and integration tests. |
-| `crates/opensecond-cli` | The `opensecond` command line ([docs/cli.md](cli.md)): sign in with a pairing code, status, doctor, machines (`huts`), rooms, ask, chat and tasks, as text or `--json`. A binary on `opensecond-client`, so it speaks the contract directly. |
+| `crates/opensecond-cli` | The `opensecond` command line ([docs/cli.md](cli.md)): sign in with a pairing code, status, doctor, machines (`huts`), channels (`rooms`), ask, chat and tasks, as text or `--json`. A binary on `opensecond-client`, so it speaks the contract directly. |
 | `crates/opensecond-identity` | A machine's Ed25519 keys, the machine id derived from the public key, and the one encoding of every signed statement ([ADR 0007](adr/0007-connectivity.md)): [`opensecond-runtime-identity`](https://github.com/opensecond/runtime), pinned by commit, bound to OpenSecond's prefixes and pairing address. No I/O, so every side signs and checks the same bytes. |
 | `crates/opensecond-relay` | The relay machines dial out to and the account directory, one binary ([ADR 0007](adr/0007-connectivity.md)). The directory is built (`src/directory/`, with its own SQLite file and migrations, since the server's schema in `opensecond-db` is not the relay's); the gateway is planned. |
 | `crates/opensecond-sealed` | Sealed sessions between a device and a machine ([ADR 0008](adr/0008-end-to-end-encryption.md), [sealed.md](sealed.md)): the `Noise_XX_25519_ChaChaPoly_SHA256` handshake on snow, with a 25519 that refuses an all-zero key agreement, the hellos and static statements, records, rekeying and close codes, and the CPace pairing exchange on ristretto255, as state machines over bytes. It does no I/O: opensecond-client and opensecond-server drive it; the relay never depends on it. Its tests write and check the vectors in `crates/opensecond-api/tests/fixtures/connect/sealed/`. |
@@ -133,7 +133,7 @@ settings actions and the state's keys. Each is a registry, so an area adds a mod
 and a line ([ADR 0009](adr/0009-mcp-settings-and-state-groundwork.md) has the reasons). The
 area's logic lives in its service (`services/<area>.rs`), tested on its own; these are thin.
 
-- **An MCP tool** (`POST` at `opensecond_api::paths::MCP_ROOM`, called by a room's agent session): a
+- **An MCP tool** (`POST` at `opensecond_api::paths::MCP_ROOM`, called by a channel's agent session): a
   module `src/mcp/tools/<area>.rs` (declared with `mod <area>;` in `src/mcp/tools/mod.rs`) with a
   type implementing `Tool`: its `name`, its `description`, an `Args` type deriving `Deserialize`,
   `utoipa::ToSchema` and `garde::Validate` (or `NoArgs`), and `async fn call(&self, ctx:
@@ -167,9 +167,9 @@ area's logic lives in its service (`services/<area>.rs`), tested on its own; the
 | `apps/mobile` | yes: the React Native app (iOS and Android), checked by the `js` CI job (ADR 0003); its API client is hand-written until `packages/api-client` |
 | `apps/web`, `deploy/` | placeholders |
 | The MCP endpoint and its tools, the settings actions, the state's sections (ADR 0009) | yes: the registries, with `theme`, `ui` and the theme routes; the areas add theirs |
-| Tasks, projects, areas, findings, artifacts, runs and the plan (ADR 0015) | yes: the tables, the board and the state's keys, `/api/tasks*`, `/api/artifacts/*`, `/api/scheduled`, their settings actions and tools; the workers, runner sessions and projects' rooms plug in when their areas land |
+| Tasks, projects, areas, findings, artifacts, runs and the plan (ADR 0015) | yes: the tables, the board and the state's keys, `/api/tasks*`, `/api/artifacts/*`, `/api/scheduled`, their settings actions and tools; the workers, runner sessions and projects' channels plug in when their areas land |
 | Task plans (ADR 0035): a task's steps (`plan_steps`), the plan tools, each task's plan in the state and on its page | yes: behind `--task-plans` (`OPENSECOND_TASK_PLANS`), off by default |
-| The agent runtime (a CLI session per room, failover, interrupt), the wake rule, check-ins, watches, routines and the assistant's own tools (ADR 0014) | yes: `Silent` unless `OPENSECOND_AGENT_COMMAND` is set |
+| The agent runtime (a CLI session per channel, failover, interrupt), the wake rule, check-ins, watches, routines and the assistant's own tools (ADR 0014) | yes: `Silent` unless `OPENSECOND_AGENT_COMMAND` is set |
 | The assistant's workers (a CLI session per task on `POST /mcp/worker`), ultra runs (`POST /ultra/gate`) and the guard rails: grants, the chat's OK, a card's Send it, Go ahead cards, outward steps, the ask guard, keys masked (ADR 0018) | yes: workers run when `OPENSECOND_AGENT_COMMAND` is set; the ask guard's judge with it |
 | The agent's model provider, saved from the apps (ADR 0028), and the OpenAI bridge the CLI reaches `openai` and `openai-compatible` through, on its own loopback listener (ADR 0029) | yes: the bridge listens when `OPENSECOND_AGENT_COMMAND` is set |
 | Releases on GitHub (ADR 0032, docs/releasing.md): `cargo xtask release`, `release.yml`, the signed feed | yes: the first tag still to cut |

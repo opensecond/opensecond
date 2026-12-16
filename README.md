@@ -25,7 +25,7 @@ repository:
 
 - [Getting started](https://opensecond.ai/docs/getting-started/), [Install](https://opensecond.ai/docs/install/)
   and [the command line](https://opensecond.ai/docs/cli/), `opensecond`, for your assistant from the terminal
-- Using it: [servers and runners](https://opensecond.ai/docs/servers/), [rooms](https://opensecond.ai/docs/rooms/),
+- Using it: [servers and runners](https://opensecond.ai/docs/servers/), [channels](https://opensecond.ai/docs/channels/),
   [tasks](https://opensecond.ai/docs/tasks/), [memory](https://opensecond.ai/docs/memory/),
   [connections](https://opensecond.ai/docs/connections/)
 - How it's built: [architecture](https://opensecond.ai/docs/architecture/), [the API](https://opensecond.ai/docs/api/)

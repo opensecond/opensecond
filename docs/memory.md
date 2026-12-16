@@ -69,8 +69,8 @@ be rebuilt from its sources.
 
 ## What it doesn't remember
 
-- **The Dark room.** Everything said there is off the record: your assistant never sees it, and recall
-  doesn't index it. See [Rooms](rooms.md#the-dark-room).
+- **The Dark channel.** Everything said there is off the record: your assistant never sees it, and recall
+  doesn't index it. See [Channels](channels.md#the-dark-channel).
 - **Your memory, for agents you share.** An agent you set up for someone else keeps facts of its
   own, apart from yours, and doesn't get recall over everything.
 
@@ -81,7 +81,7 @@ page will follow it once it ships.
 
 ## See also
 
-- [Rooms](rooms.md)
+- [Channels](channels.md)
 - [Tasks and plans](tasks.md)
 - [Connections](connections.md)
 - [ADR 0016: memory and recall](adr/0016-memory-and-recall.md)

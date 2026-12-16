@@ -114,7 +114,7 @@ so no work leaves the screen.
 
 ## See also
 
-- [Rooms](rooms.md)
+- [Channels](channels.md)
 - [Servers and runners](servers.md)
 - [Memory](memory.md)
 - [ADR 0015: tasks, projects, areas and the plan](adr/0015-tasks-projects-and-plan.md)
