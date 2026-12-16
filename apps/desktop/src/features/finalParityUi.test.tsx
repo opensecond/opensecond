@@ -404,11 +404,12 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     // Signed in inline: the card now offers Start free right where the sign-in was.
     expect(await screen.findByTestId("onboarding-start-lite-btn")).toBeInTheDocument();
 
-    // The Connect screen shows the signed-in account in its calm column, without account management.
+    // Signed in, Connect then Sign in goes straight to the account's servers, without account management.
     // Back from Lite returns to Think, and Back again to the welcome.
     fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
+    fireEvent.click(screen.getByTestId("onboarding-sign-in"));
     expect(await screen.findByText("del@example.com")).toBeInTheDocument();
     expect(screen.queryByTestId("cloud-delete-account-button")).toBeNull();
 

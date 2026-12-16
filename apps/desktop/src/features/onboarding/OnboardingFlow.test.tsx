@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeCliStatus } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -291,7 +291,7 @@ describe("OnboardingFlow · Step 1 Welcome", () => {
 });
 
 describe("OnboardingFlow · Connect to an OpenSecond server on another computer", () => {
-  it("shows the account directory, and pairs with a code without starting a local server", async () => {
+  it("offers two ways in, and pairs with a code without starting a local server", async () => {
     const origins: string[] = [];
     const fetchImpl = makeFetchForStatus({ onPair: (origin) => origins.push(origin) });
     vi.stubGlobal("fetch", fetchImpl);
@@ -299,18 +299,8 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
 
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
     expect(screen.getByRole("heading", { name: "Connect to your OpenSecond server" })).toBeInTheDocument();
-    expect(screen.getByTestId("cloud-account-panel")).toHaveAttribute("data-layout", "stack");
-    expect(["apple", "google", "github", "email"].map((id) => screen.getByTestId(`cloud-signin-${id}`).textContent?.trim())).toEqual([
-      "Continue with Apple",
-      "Continue with Google",
-      "Continue with GitHub",
-      "Continue with Email",
-    ]);
-    const links = screen.getByTestId("cloud-signin-links");
-    expect(links).toContainElement(screen.getByTestId("onboarding-pair-toggle"));
-
-    expect(screen.queryByTestId("onboarding-pair-panel")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-pair-toggle"));
+    expect(screen.getByText("Two ways in")).toBeInTheDocument();
+    expect(screen.getByText("Sealed end to end between your devices")).toBeInTheDocument();
     expect(screen.getByTestId("onboarding-pair-connect")).toBeDisabled();
     expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut)\b/i);
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "https://home.example.test/" } });
@@ -328,16 +318,41 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
     store.getState().dispose();
   });
 
-  it("goes back to the welcome from Back and from the back line", async () => {
+  it("Sign in shows every way to sign in, and Back returns to the two ways in, then the welcome", async () => {
     const fetchImpl = makeFetchForStatus({});
     vi.stubGlobal("fetch", fetchImpl);
     const { store } = await renderOnboarding(fetchImpl, { connected: false });
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
+    fireEvent.click(screen.getByTestId("onboarding-sign-in"));
+    expect(screen.getByRole("heading", { name: /Sign in to find/ })).toBeInTheDocument();
+    expect(
+      ["apple", "google", "github", "email", "device"].map((id) => screen.getByTestId(`cloud-signin-${id}`).textContent?.trim()),
+    ).toEqual(["Continue with Apple", "Continue with Google", "Continue with GitHub", "Continue with email", "Sign in with a code"]);
+    fireEvent.click(screen.getByTestId("onboarding-back"));
+    expect(screen.getByTestId("onboarding-step-connect")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-back"));
     expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
+    store.getState().dispose();
+  });
+
+  it("in the preview, signing in lists the account's servers with their workers", async () => {
+    const fetchImpl = makeFetchForStatus({});
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await renderOnboarding(fetchImpl, { connected: false });
+    act(() => {
+      store.getState().setHutStatus({ ...NOOP_HUT, available: false, running: false, url: null });
+      store.setState({ connectionMode: "preview" });
+    });
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
-    fireEvent.click(screen.getByTestId("onboarding-back-line"));
-    expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-sign-in"));
+    fireEvent.click(screen.getByTestId("cloud-signin-google"));
+    expect(screen.getByRole("heading", { name: "Pick your server" })).toBeInTheDocument();
+    const studio = screen.getByTestId("onboarding-server-studio");
+    expect(within(studio).getByText("Online")).toBeInTheDocument();
+    expect(within(studio).getByText("Office iMac")).toBeInTheDocument();
+    expect(within(screen.getByTestId("onboarding-server-office")).getByText("None yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-switch-account"));
+    expect(screen.getByTestId("onboarding-step-sign-in")).toBeInTheDocument();
     store.getState().dispose();
   });
 });

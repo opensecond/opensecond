@@ -3,7 +3,15 @@ import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { ClaudeCliStatus } from "@/api/types.ts";
 import { Badge, Button, Icon, Input, ItemRow, LogoTile, OsMark, ProgressBar, cn, useToast } from "@/design-system/index.ts";
-import { AccountSignInPanel, QUIET_LINK } from "@/features/account/AccountSignInPanel.tsx";
+import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
+import {
+  BrowserWaitNote,
+  ConnectChoose,
+  ConnectServers,
+  ConnectSignIn,
+  PREVIEW_SERVERS,
+  useAccountAuth,
+} from "@/features/onboarding/ConnectScreens.tsx";
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import {
   EmberLiteClient,
@@ -30,7 +38,7 @@ import {
   type OnboardingApiProviderId,
 } from "@/features/onboarding/providerCatalog.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
-import type { AccountAuthState, SessionTokens, HutStatusSnapshot } from "@/shared/ipc.ts";
+import type { AccountAuthState, AccountSignInProvider, SessionTokens, HutStatusSnapshot } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface OnboardingFlowProps {
@@ -47,7 +55,7 @@ export interface OnboardingFlowProps {
  * person already uses. `other`: every other AI, by plan or by key. `claude`: guided Claude sign-in. `lite`: the free
  * starter AI.
  */
-type Stage = "welcome" | "connect" | "think" | "other" | "claude" | "lite";
+type Stage = "welcome" | "connect" | "sign-in" | "servers" | "think" | "other" | "claude" | "lite";
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
 /** AIs signed in with a plan that are set up from Connections for now (their sign-in lives there). */
@@ -208,7 +216,15 @@ export function OnboardingFlow({
   const [claudeConfigDir, setClaudeConfigDir] = useState("");
   const [testingModel, setTestingModel] = useState(false);
 
-  const [pairOpen, setPairOpen] = useState(false);
+  const connectAuth = useAccountAuth();
+  const [previewProvider, setPreviewProvider] = useState<AccountSignInProvider | null>(null);
+  const connectSignedIn = connectAuth?.phase === "signed_in";
+  // A browser or code sign-in finishing on 1c moves on to the account's servers.
+  useEffect(() => {
+    if (stage !== "sign-in" || !connectSignedIn) return;
+    setDirection("forward");
+    setStageRaw("servers");
+  }, [stage, connectSignedIn]);
   const [remoteUrl, setRemoteUrl] = useState("");
   const [pairCodeInput, setPairCodeInput] = useState("");
   const [connectingRemote, setConnectingRemote] = useState(false);
@@ -563,80 +579,100 @@ export function OnboardingFlow({
     );
   }
 
-  // ── Connect: sign in to the account's directory, or pair with a code ───────────────────────────────────────────
-  if (stage === "connect") {
-    const pairToggle = (
-      <button
-        type="button"
-        data-testid="onboarding-pair-toggle"
-        aria-expanded={pairOpen}
-        onClick={() => setPairOpen((open) => !open)}
-        className={QUIET_LINK}
-      >
-        Pair with a code
-      </button>
+  // ── Connect (canvas 1b–1d): sign in and pick a server, or pair with a code ────────────────────────────────────
+  if (stage === "connect" || stage === "sign-in" || stage === "servers") {
+    const signedIn = connectAuth?.phase === "signed_in" && connectAuth.activeAccount != null;
+    const sealed = (
+      <>
+        <Icon name="lock" className="h-3.5 w-3.5" />
+        Sealed end to end between your devices
+      </>
     );
-    return (
+    const unavailable = () =>
+      pushToast({ title: "Signing in isn't set up in this version yet", description: "Pair with a code instead.", tone: "info" });
+    const pick = (provider: AccountSignInProvider) => {
+      if (isPreview) {
+        setPreviewProvider(provider);
+        setStage("servers");
+      } else if (!connectAuth?.configured) unavailable();
+      else cloudAccountApi.startPkce(undefined, provider).catch(() => undefined);
+    };
+    const code = () => {
+      if (isPreview || connectAuth?.configured) cloudAccountApi.startDeviceGrant().catch(() => undefined);
+      else unavailable();
+    };
+    const leaveSignIn = () => {
+      if (connectAuth?.phase === "signing_in") cloudAccountApi.cancelSignIn().catch(() => undefined);
+      setStage("connect", "back");
+    };
+    const shell = (view: Stage, onBack: () => void, note: ReactNode, body: ReactNode) => (
       <SetupShell
         windowChrome={windowChrome}
         step={1}
-        view="connect"
+        view={view}
         direction={direction}
-        onBack={backToWelcome}
+        note={note}
+        onBack={onBack}
         onWelcome={backToWelcome}
       >
-        <div data-testid="onboarding-step-connect" className="flex max-w-[440px] flex-col">
-          <BackLine onClick={backToWelcome}>Back to Welcome</BackLine>
-          <SubTitle title="Connect to your OpenSecond server" text="Your chats, tasks and AI stay on the other computer." />
-          <div className="mt-6 flex flex-col gap-5">
-            <AccountSignInPanel
-              variant="connect"
-              layout="stack"
-              activeServerUrl={activeUrl}
-              onOpenSession={openServerSession}
-              onAuthChange={setAccountAuth}
-              links={accountSignedIn ? undefined : pairToggle}
-            />
-            {accountSignedIn && <div className="flex">{pairToggle}</div>}
-            {pairOpen && (
-              <div data-testid="onboarding-pair-panel" className={cn(PANEL, "ob-drawer")}>
-                <p className="text-caption text-[var(--eh-text-muted)]">
-                  Signed in, your account connects you to its Homes with no code. Without an account: on the other computer, open Settings ›
-                  Devices and generate a pairing code, then enter its address and the code here.
-                </p>
-                <Input
-                  label="Server address"
-                  monospace
-                  value={remoteUrl}
-                  onChange={(e) => setRemoteUrl(e.target.value)}
-                  placeholder="https://opensecond.example.com"
-                />
-                <Input
-                  label="Pairing code"
-                  monospace
-                  value={pairCodeInput}
-                  onChange={(e) => setPairCodeInput(e.target.value)}
-                  placeholder="e.g. PAIR-1234"
-                />
-                <Button
-                  variant="primary"
-                  size="lg"
-                  className="w-full"
-                  data-testid="onboarding-pair-connect"
-                  loading={connectingRemote}
-                  disabled={!remoteUrl.trim() || !pairCodeInput.trim()}
-                  iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
-                  onClick={() => {
-                    handlePairRemote().catch(() => undefined);
-                  }}
-                >
-                  Connect
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
+        {body}
       </SetupShell>
+    );
+    if (stage === "connect") {
+      return shell(
+        "connect",
+        backToWelcome,
+        sealed,
+        <ConnectChoose
+          onSignIn={() => setStage(signedIn ? "servers" : "sign-in")}
+          pair={{
+            url: remoteUrl,
+            code: pairCodeInput,
+            busy: connectingRemote,
+            setUrl: setRemoteUrl,
+            setCode: setPairCodeInput,
+            submit: () => {
+              handlePairRemote().catch(() => undefined);
+            },
+          }}
+        />,
+      );
+    }
+    if (stage === "sign-in") {
+      return shell(
+        "sign-in",
+        leaveSignIn,
+        <BrowserWaitNote auth={connectAuth} />,
+        <ConnectSignIn auth={connectAuth} onPick={pick} onCode={code} />,
+      );
+    }
+    const switchAccount = () => {
+      setPreviewProvider(null);
+      if (connectAuth?.activeAccount) cloudAccountApi.signOut(connectAuth.activeAccount.key).catch(() => undefined);
+      setStage("sign-in", "back");
+    };
+    return shell(
+      "servers",
+      () => setStage("connect", "back"),
+      sealed,
+      isPreview && !signedIn ? (
+        <ConnectServers
+          email="you@example.com"
+          machines={PREVIEW_SERVERS}
+          onSwitch={switchAccount}
+          onOpenPreview={() => store.getState().navigate({ kind: "room", roomId: 1 })}
+          {...(previewProvider ? { provider: previewProvider } : {})}
+        />
+      ) : !signedIn ? (
+        <ConnectSignIn auth={connectAuth} onPick={pick} onCode={code} />
+      ) : (
+        <ConnectServers
+          email={connectAuth.activeAccount?.email ?? connectAuth.activeAccount?.accountId ?? ""}
+          machines={connectAuth.machines}
+          onSwitch={switchAccount}
+          onOpened={openServerSession}
+        />
+      ),
     );
   }
 
