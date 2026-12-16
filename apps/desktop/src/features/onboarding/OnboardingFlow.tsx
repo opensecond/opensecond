@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { ClaudeCliStatus } from "@/api/types.ts";
-import { Badge, Button, Icon, Input, ItemRow, LogoTile, ProgressBar, cn, useToast } from "@/design-system/index.ts";
+import { Badge, Button, Icon, Input, ItemRow, LogoTile, OsMark, ProgressBar, cn, useToast } from "@/design-system/index.ts";
 import { AccountSignInPanel, QUIET_LINK } from "@/features/account/AccountSignInPanel.tsx";
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import {
@@ -22,7 +22,7 @@ import ollamaLogo from "@/design-system/logos/ollama.svg";
 import openaiLogo from "@/design-system/logos/openai.svg";
 import openrouterLogo from "@/design-system/logos/openrouter.svg";
 import { WelcomeOrbit } from "@/features/onboarding/onboardingArt.tsx";
-import { BackLine, Eyebrow, OsMark, PlanCard, SetupShell, SubTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
+import { BackLine, Eyebrow, PlanCard, SetupShell, SubTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
 import {
   buildOnboardingProviderRequest,
   buildProviderRequest,

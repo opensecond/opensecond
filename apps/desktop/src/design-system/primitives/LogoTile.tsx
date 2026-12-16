@@ -17,12 +17,13 @@ export interface LogoTileProps {
   /** Anything else to centre in the tile (an Icon, a "+"), when there is no logo. */
   children?: ReactNode;
   size?: keyof typeof BOX;
+  className?: string;
 }
 
 /** A brand mark on the raised well: the canvas mark tile of Plan Cards, Connection Tiles and List Rows. */
-export function LogoTile({ src, mono, children, size = "lg" }: LogoTileProps) {
+export function LogoTile({ src, mono, children, size = "lg", className }: LogoTileProps) {
   return (
-    <span className={cn("grid shrink-0 place-items-center bg-[var(--eh-surface-raised)] text-[var(--eh-text)]", BOX[size])}>
+    <span className={cn("grid shrink-0 place-items-center bg-[var(--eh-surface-raised)] text-[var(--eh-text)]", BOX[size], className)}>
       {src ? (
         mono ? (
           <span className={cn("block bg-current", GLYPH[size])} style={{ mask: `url("${src}") center / contain no-repeat` }} />

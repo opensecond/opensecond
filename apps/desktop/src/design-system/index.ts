@@ -28,6 +28,7 @@ export * from "./primitives/ItemRow.tsx";
 export * from "./primitives/ListRow.tsx";
 export * from "./primitives/LivingEmberMark.tsx";
 export * from "./primitives/LogoTile.tsx";
+export * from "./primitives/OsMark.tsx";
 export * from "./primitives/Markdown.tsx";
 export * from "./primitives/Popover.tsx";
 export * from "./primitives/ProgressBar.tsx";
