@@ -320,6 +320,12 @@ pub struct Issue {
     /// that agent and its approvers to answer, so it never waits on the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The Space it belongs to. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// The Channel (room) it was made in or moved to, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<RoomId>,
 }
 
 /// The person's own request for a task: when, and the message and room it was made from.
@@ -518,6 +524,16 @@ pub struct Goal {
     /// Its steps done this week, by who did them.
     #[serde(default)]
     pub week: GoalWeek,
+    /// Its deadline, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Day>,
+    /// Its drift nudges are hidden until then (a day or an instant).
+    #[serde(
+        default,
+        rename = "nudgeSnoozedUntil",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nudge_snoozed_until: Option<String>,
 }
 
 /// `POST /api/tasks`: a program on the server's machine hands the assistant a job the person
@@ -534,6 +550,15 @@ pub struct NewTaskRequest {
     /// The program, in words (`a program` when left out).
     #[serde(default)]
     pub from: Option<String>,
+    /// Its Space (left out: its Channel's, its parent's, else the Personal Space).
+    #[serde(default, rename = "spaceId", skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// The Channel (room) it is made in.
+    #[serde(default, rename = "channelId", skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<RoomId>,
+    /// The task it goes under, at any depth (it takes that task's Space).
+    #[serde(default, rename = "parentId", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<TaskId>,
 }
 
 /// `POST /api/tasks`'s answer.

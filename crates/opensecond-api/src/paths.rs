@@ -592,6 +592,22 @@ pub const RELEASES: &str = "/api/releases";
 pub fn release_feed(format: u32, platform: &crate::releases::Platform) -> String {
     format!("{RELEASES}/v{format}/{platform}")
 }
+/// `GET`: the Goals Compass ([`crate::goals::GoalCompass`]).
+pub const GOALS_COMPASS: &str = "/api/goals/compass";
+/// `PATCH`: a goal's title, rank, deadline or snooze ([`crate::goals::GoalPatch`]).
+pub const GOAL: &str = "/api/goals/{id}";
+/// `GET`, `POST`, `PUT`, `DELETE`: a goal's links to Spaces, Channels and task subtrees
+/// ([`crate::goals::GoalLinks`]).
+pub const GOAL_LINKS: &str = "/api/goals/{id}/links";
+/// `POST`: snooze a goal's drift nudges ([`crate::goals::SnoozeNudge`]).
+pub const GOAL_NUDGE_SNOOZE: &str = "/api/goals/{id}/nudge/snooze";
+
+/// The path of the goal `id`'s links.
+#[must_use]
+pub fn goal_links(id: crate::ids::GoalId) -> String {
+    format!("/api/goals/{}/links", id.get())
+}
+
 /// `GET`: one task with its history, subtasks, findings, links and runs. `{id}` is its number.
 pub const TASK: &str = "/api/tasks/{id}";
 /// `POST`: the person's reply on a task's page ([`crate::task_message::TaskMessageRequest`]).

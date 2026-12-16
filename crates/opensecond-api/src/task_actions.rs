@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::ids::{GoalId, ProjectId, TaskId};
+use crate::ids::{GoalId, ProjectId, RoomId, TaskId};
 use crate::tasks::TaskSize;
 use crate::time::{Day, Timestamp};
 
@@ -87,6 +87,9 @@ impl TaskAction {
             task_create: title.into(),
             goal: None,
             project: None,
+            space_id: None,
+            channel_id: None,
+            parent_id: None,
         })
     }
 
@@ -180,9 +183,18 @@ pub struct CreateTask {
     /// Its goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalId>,
-    /// Its project.
+    /// Its project (legacy: Spaces and Channels own tasks now).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// Its Space (left out: its Channel's, its parent's, else the Personal Space).
+    #[serde(default, rename = "spaceId", skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// The Channel (room) it is made in.
+    #[serde(default, rename = "channelId", skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<RoomId>,
+    /// The task it goes under, at any depth.
+    #[serde(default, rename = "parentId", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<TaskId>,
 }
 
 /// `{ taskSet: { id, ... } }`.
@@ -269,6 +281,13 @@ pub struct TaskChange {
     #[serde(default, skip_serializing_if = "Edit::is_keep")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<Day>))]
     pub decide_by: Edit<Day>,
+    /// Its Space: it and every task under it move there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// Its Channel (`null`: none).
+    #[serde(default, skip_serializing_if = "Edit::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<RoomId>))]
+    pub channel_id: Edit<RoomId>,
 }
 
 impl TaskChange {
@@ -284,6 +303,8 @@ impl TaskChange {
             ultra: None,
             model: None,
             decide_by: Edit::Keep,
+            space_id: None,
+            channel_id: Edit::Keep,
         }
     }
 }

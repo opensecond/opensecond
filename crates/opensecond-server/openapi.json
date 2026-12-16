@@ -1717,7 +1717,7 @@
         "tags": [
           "live"
         ],
-        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
+        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\na `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
         "operationId": "live",
         "parameters": [
           {
@@ -7379,7 +7379,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Any task, done and canceled ones too: by key (`q=` a key or its number) or words of its\ntitle and description, then the newest; filtered by project (`none`: no project), area,\nstatuses and owner; `closed=1` only done and canceled ones, `archived=1` only canceled ones.",
+        "summary": "Any task, done and canceled ones too: by key (`q=` a key or its number) or words of its\ntitle and description, then the newest; filtered by Space (`spaceId`), Channel\n(`channelId`), statuses and owner, and by the legacy project (`none`: no project) and area;\n`closed=1` only done and canceled ones, `archived=1` only canceled ones.",
         "operationId": "list",
         "parameters": [
           {
@@ -7453,6 +7453,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "A Space's id: only its tasks.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "description": "A Channel's (room's) id: only the tasks made in or moved to it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7511,7 +7529,7 @@
             }
           },
           "400": {
-            "description": "No title or no body",
+            "description": "No title or no body, or a Space, Channel or parent task that isn't there",
             "content": {
               "application/json": {
                 "schema": {
@@ -7599,7 +7617,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "The person renames a task: its history says `Renamed: <old> → <new>`.",
+        "summary": "The person renames a task (its history says `Renamed: <old> → <new>`), or moves it and\nevery task under it to another Space or Channel.",
         "operationId": "rename",
         "parameters": [
           {
@@ -7625,7 +7643,7 @@
         },
         "responses": {
           "200": {
-            "description": "The task, renamed",
+            "description": "The task, changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -7635,7 +7653,7 @@
             }
           },
           "400": {
-            "description": "No title, a blank one, or one over 200 characters",
+            "description": "Nothing to change, a blank title or one over 200 characters, or a Space or Channel that isn't there",
             "content": {
               "application/json": {
                 "schema": {
@@ -8089,6 +8107,516 @@
           },
           "401": {
             "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/goals/compass": {
+      "get": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "The owner's goals, ranked, each with its links (Spaces, Channels, task subtrees), its\nmomentum over the last 8 weeks (every task done that serves it: tagged with it, or in a\nlinked Space, Channel or subtree), its open tasks and nearest deadline, and the drift\nnudges in front of the owner now (a top goal, or one due soon, with no step this week while\nwork went elsewhere; a snoozed goal raises none until its snooze passes).",
+        "operationId": "compass",
+        "responses": {
+          "200": {
+            "description": "The Goals Compass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalCompass"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/goals/{id}": {
+      "patch": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Changes a goal: its title, why, rank, label, deadline, or when its drift nudges come back\n(`null` clears an optional one).",
+        "operationId": "patch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The goal now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Goal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A day or a time it can't read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/goals/{id}/links": {
+      "get": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "A goal's links, with what each points at by name.",
+        "operationId": "links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalLinks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Replaces a goal's links with the list given (empty: none). Nothing changes when one of\nthem isn't there.",
+        "operationId": "set_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalLinksPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Its links now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A kind it doesn't take, or a target that isn't there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Links a goal to a Space, a Channel or a task (with every task under it): their finished\nwork counts toward it from now on. Linking twice is one link.",
+        "operationId": "link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalLinkWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Its links now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A kind it doesn't take, or a target that isn't there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Unlinks a goal from a Space, a Channel or a task, named by the query (`targetKind`,\n`targetId`) or the body (`{ targetKind, targetId }`). Unlinking what wasn't linked changes\nnothing.",
+        "operationId": "unlink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "targetKind",
+            "in": "query",
+            "description": "`space`, `channel` or `task`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "The Space's, Channel's or task's id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The link, when the query doesn't name it",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/GoalLinkWrite"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Its links now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No link named, or a kind it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/goals/{id}/nudge/snooze": {
+      "post": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Snoozes a goal's drift nudges until a day or an instant (left out: a week from now).",
+        "operationId": "snooze",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The goal's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Until when; no body: a week",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SnoozeNudge"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The goal, with its `nudgeSnoozedUntil`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Goal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A time it can't read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such goal",
             "content": {
               "application/json": {
                 "schema": {
@@ -23551,6 +24079,97 @@
           }
         }
       },
+      "CompassGoal": {
+        "type": "object",
+        "description": "One goal on the Compass.",
+        "required": [
+          "id",
+          "rank",
+          "title",
+          "why",
+          "momentum",
+          "openTasksCount"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/GoalId",
+            "description": "Its id."
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 matters most."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title."
+          },
+          "short": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label under its ring."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it matters."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The assistant's line on how it goes this week."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Its deadline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nudgeSnoozedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its drift nudges are hidden until then (a day or an instant)."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalLinkRef"
+            },
+            "description": "What serves it."
+          },
+          "momentum": {
+            "$ref": "#/components/schemas/GoalMomentum",
+            "description": "Its steps, week by week."
+          },
+          "openTasksCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The open tasks that serve it.",
+            "minimum": 0
+          },
+          "nextDeadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "The nearest deadline among them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Concern": {
         "type": "object",
         "description": "The ultimate concern: what everything serves.",
@@ -25043,6 +25662,34 @@
               "null"
             ],
             "description": "Hide the projects."
+          }
+        }
+      },
+      "DriftNudge": {
+        "type": "object",
+        "description": "A drift nudge: a goal that matters stands still while work goes elsewhere.",
+        "required": [
+          "goalId",
+          "reason",
+          "suggestedAction",
+          "canSnooze"
+        ],
+        "properties": {
+          "goalId": {
+            "$ref": "#/components/schemas/GoalId",
+            "description": "The goal."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in a line."
+          },
+          "suggestedAction": {
+            "type": "string",
+            "description": "What to do about it, in a line."
+          },
+          "canSnooze": {
+            "type": "boolean",
+            "description": "It can be snoozed (`POST /api/goals/{id}/nudge/snooze`)."
           }
         }
       },
@@ -28741,13 +29388,277 @@
           "week": {
             "$ref": "#/components/schemas/GoalWeek",
             "description": "Its steps done this week, by who did them."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Its deadline, `YYYY-MM-DD`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nudgeSnoozedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its drift nudges are hidden until then (a day or an instant)."
           }
         }
+      },
+      "GoalCompass": {
+        "type": "object",
+        "description": "`GET /api/goals/compass`.",
+        "required": [
+          "goals",
+          "nudges",
+          "weekStart"
+        ],
+        "properties": {
+          "ultimateConcern": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Concern",
+                "description": "The ultimate concern, once the owner stated it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompassGoal"
+            },
+            "description": "The goals, ranked."
+          },
+          "nudges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DriftNudge"
+            },
+            "description": "The drift nudges in front of the owner now, the best ranked goal first."
+          },
+          "weekStart": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Where this week starts."
+          }
+        }
+      },
+      "GoalHealth": {
+        "type": "string",
+        "description": "One of: moving, quiet, drifting. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "moving",
+          "quiet",
+          "drifting"
+        ]
       },
       "GoalId": {
         "type": "integer",
         "format": "int64",
         "description": "A goal."
+      },
+      "GoalLinkKind": {
+        "type": "string",
+        "description": "One of: space, channel, task. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "space",
+          "channel",
+          "task"
+        ]
+      },
+      "GoalLinkRef": {
+        "type": "object",
+        "description": "A link of a goal, with what it points at by name.",
+        "required": [
+          "targetKind",
+          "targetId",
+          "name"
+        ],
+        "properties": {
+          "targetKind": {
+            "$ref": "#/components/schemas/GoalLinkKind",
+            "description": "What it points at."
+          },
+          "targetId": {
+            "type": "string",
+            "description": "The Space's, Channel's or task's id, as text."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name: the Space's or Channel's name, or the task's title."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A task's key, for a task link."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Space it is in (for a Space link, itself)."
+          }
+        }
+      },
+      "GoalLinkWrite": {
+        "type": "object",
+        "description": "One link to make or remove: `{ targetKind, targetId }`.",
+        "required": [
+          "targetKind",
+          "targetId"
+        ],
+        "properties": {
+          "targetKind": {
+            "$ref": "#/components/schemas/GoalLinkKind",
+            "description": "What it points at."
+          },
+          "targetId": {
+            "type": "string",
+            "description": "The Space's, Channel's or task's id (a number, or its text)."
+          }
+        }
+      },
+      "GoalLinks": {
+        "type": "object",
+        "description": "A goal's links, as they are now.",
+        "required": [
+          "goalId",
+          "links"
+        ],
+        "properties": {
+          "goalId": {
+            "$ref": "#/components/schemas/GoalId",
+            "description": "The goal."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalLinkRef"
+            },
+            "description": "Its links."
+          }
+        }
+      },
+      "GoalLinksPut": {
+        "type": "object",
+        "description": "`PUT /api/goals/{id}/links`: the goal's whole list of links.",
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoalLinkWrite"
+            },
+            "description": "Every link it has from now on (empty: none)."
+          }
+        }
+      },
+      "GoalMomentum": {
+        "type": "object",
+        "description": "A goal's steps week by week: every task done that serves it (tagged with it, or in a\nlinked Space, Channel or subtree).",
+        "required": [
+          "doneThisWeek",
+          "doneLastWeek",
+          "weeklyTrend",
+          "weekStarts",
+          "health"
+        ],
+        "properties": {
+          "doneThisWeek": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps done this week.",
+            "minimum": 0
+          },
+          "doneLastWeek": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps done last week.",
+            "minimum": 0
+          },
+          "weeklyTrend": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Steps done in each of the last 8 weeks, oldest first, this week last."
+          },
+          "weekStarts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            "description": "Where each of those weeks starts."
+          },
+          "health": {
+            "$ref": "#/components/schemas/GoalHealth",
+            "description": "How it moves."
+          }
+        }
+      },
+      "GoalPatch": {
+        "type": "object",
+        "description": "`PATCH /api/goals/{id}`: each field given changes; `null` clears an optional one.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its title."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it matters."
+          },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 matters most; the others move down."
+          },
+          "short": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The label under its ring."
+          },
+          "deadline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Day",
+                "description": "Its deadline, `YYYY-MM-DD`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nudgeSnoozedUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its drift nudges are hidden until then: a day or an instant."
+          }
+        }
       },
       "GoalWeek": {
         "type": "object",
@@ -30004,6 +30915,25 @@
               "null"
             ],
             "description": "The configured agent whose task it is (made in its room), by name: what it asks is for\nthat agent and its approvers to answer, so it never waits on the person."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Space it belongs to. Left out by older servers."
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "The Channel (room) it was made in or moved to, when it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -35632,6 +36562,36 @@
               "null"
             ],
             "description": "The program, in words (`a program` when left out)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its Space (left out: its Channel's, its parent's, else the Personal Space)."
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "The Channel (room) it is made in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "The task it goes under, at any depth (it takes that task's Space)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -40399,14 +41359,33 @@
       },
       "RenameTask": {
         "type": "object",
-        "description": "`PATCH /api/tasks/{id}`'s body.",
-        "required": [
-          "title"
-        ],
+        "description": "`PATCH /api/tasks/{id}`'s body: each field given changes.",
         "properties": {
           "title": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "The new title: 1 to [`TITLE_MAX`] characters, trimmed by the server."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its Space: it and every task under it move there."
+          },
+          "channelId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Its Channel (`null`: none); a Channel in another Space moves it to that Space too."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -40436,7 +41415,14 @@
               "string",
               "null"
             ],
-            "description": "Its project's name."
+            "description": "Its project's name (legacy: Spaces own tasks now)."
+          },
+          "space": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its Space's name. Left out by older servers."
           }
         }
       },
@@ -43370,6 +44356,19 @@
           }
         }
       },
+      "SnoozeNudge": {
+        "type": "object",
+        "description": "`POST /api/goals/{id}/nudge/snooze`.",
+        "properties": {
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hidden until then: a day (`2026-12-24`) or an instant (RFC 3339). Left out: a week from\nnow."
+          }
+        }
+      },
       "SourceState": {
         "type": "string",
         "description": "How a source is doing.",
@@ -43679,6 +44678,13 @@
               "$ref": "#/components/schemas/TaskId"
             },
             "description": "Today's task ids, ranked."
+          },
+          "todaySpaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodaySpace"
+            },
+            "description": "Today's tasks grouped by Space, in Today's order (the Space of its first task first).\nLeft out by older servers."
           },
           "projects": {
             "type": "array",
@@ -44713,6 +45719,22 @@
               "null"
             ],
             "description": "Who does it (`owner` or `assistant`)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its Space: it and every task under it move there."
+          },
+          "channelId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its Channel, or `null` for none; a Channel in another Space moves it there too."
           }
         }
       },
@@ -46001,6 +47023,33 @@
         "type": "string",
         "format": "date-time",
         "description": "An instant, as the server writes it: `2026-11-24T21:57:53.410Z` (UTC, milliseconds)."
+      },
+      "TodaySpace": {
+        "type": "object",
+        "description": "A Today group: the Space and its tasks on Today, ranked.",
+        "required": [
+          "spaceId",
+          "name",
+          "tasks"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The Space."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskId"
+            },
+            "description": "Its tasks on Today, in Today's order."
+          }
+        }
       },
       "Todo": {
         "type": "object",
@@ -49564,6 +50613,10 @@
     {
       "name": "tasks",
       "description": "Tasks, what they produced, and what is scheduled"
+    },
+    {
+      "name": "goals",
+      "description": "The Goals Compass: ranked goals, what serves them, their momentum and drift nudges"
     },
     {
       "name": "memory",

@@ -22,6 +22,10 @@ pub struct TaskSearch {
     pub closed: bool,
     /// Only canceled ones.
     pub archived: bool,
+    /// Only this Space's.
+    pub space: Option<crate::SpaceId>,
+    /// Only this Channel's.
+    pub room: Option<crate::RoomId>,
     /// At most this many.
     pub limit: u64,
 }

@@ -11,7 +11,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{room, space, space_binding};
+use crate::entity::{issue, room, space, space_binding};
 use crate::time::{instant, millis};
 
 /// A Space to make.
@@ -176,7 +176,8 @@ impl SpaceStore {
         from_row(model).map(Some)
     }
 
-    /// Deletes the Space `id` and every binding to it; whether there was one. The Personal
+    /// Deletes the Space `id` and every binding to it (its tasks move to the Personal Space and the
+    /// goals linked to it lose that link); whether there was one. The Personal
     /// Space, and a Space rooms still belong to, are never deleted.
     ///
     /// # Errors
@@ -194,6 +195,22 @@ impl SpaceStore {
             return Err(SpaceRemoval::HasRooms(rooms));
         }
         let txn = self.conn.begin().await?;
+        // Its tasks go to the Personal Space; the goals linked to it lose that link.
+        issue::Entity::update_many()
+            .col_expr(
+                issue::Column::SpaceId,
+                sea_orm::sea_query::Expr::value(SpaceId::PERSONAL.get()),
+            )
+            .filter(issue::Column::SpaceId.eq(id.get()))
+            .exec(&txn)
+            .await?;
+        crate::goal_links::drop_target(
+            &txn,
+            opensecond_core::task::compass::LinkKind::Space,
+            id.get(),
+        )
+        .await
+        .map_err(SpaceRemoval::Db)?;
         space_binding::Entity::delete_many()
             .filter(space_binding::Column::SpaceId.eq(id.get()))
             .exec(&txn)

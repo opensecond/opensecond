@@ -453,6 +453,7 @@ mod tests {
             updated_at: jiff::Timestamp::UNIX_EPOCH,
             parent: None,
             project: None,
+            space: None,
         };
     }
 }

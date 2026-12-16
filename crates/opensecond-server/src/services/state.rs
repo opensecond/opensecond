@@ -363,6 +363,7 @@ impl StateService {
             executions,
             sessions,
             today: plan.today,
+            today_spaces: plan.today_spaces,
             projects: plan.projects,
             goals: plan.goals,
             theme: Some(self.sections.theme.choice().await?),

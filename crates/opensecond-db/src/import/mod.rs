@@ -281,6 +281,8 @@ impl ImportStore {
     ///
     /// [`DbError::Query`].
     pub async fn commit(self) -> Result<(), DbError> {
+        // An archive's tasks have no Space: they take their Channel's, else the Personal Space.
+        crate::tasks::fill_task_spaces(&self.txn).await?;
         self.txn.commit().await?;
         if !self.existing {
             self.conn

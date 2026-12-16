@@ -233,6 +233,15 @@ pub struct TaskChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub owner: Option<String>,
+    /// Its Space: it and every task under it move there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub space_id: Option<i64>,
+    /// Its Channel, or `null` for none; a Channel in another Space moves it there too.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub channel_id: Patch<RoomId>,
 }
 
 impl TaskChange {
@@ -250,6 +259,8 @@ impl TaskChange {
             model: None,
             decide_by: Patch::Keep,
             owner: None,
+            space_id: None,
+            channel_id: Patch::Keep,
         }
     }
 }

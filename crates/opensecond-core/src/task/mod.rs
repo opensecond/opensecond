@@ -15,9 +15,12 @@ use std::fmt;
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+use crate::{RoomId, SpaceId};
+
 pub mod area;
 pub mod ask;
 pub mod board;
+pub mod compass;
 pub mod finding;
 pub mod live;
 pub mod plan;
@@ -474,6 +477,10 @@ pub struct Task {
     /// Server-verified inbound bridge identity of who asked for this task (`kind`, optional
     /// `workspace`, `user` as JSON). Never written by an agent.
     pub verified_requester: Option<String>,
+    /// The Space it belongs to (none only for a row from before Spaces owned tasks).
+    pub space: Option<SpaceId>,
+    /// The Channel (room) it was made in or moved to, when it has one.
+    pub room: Option<RoomId>,
 }
 
 impl Task {
@@ -566,6 +573,11 @@ pub struct TaskChange {
     pub landed: Option<Landed>,
     /// A finding's fixing task.
     pub fixed_by: Patch<TaskId>,
+    /// Its Space: it and everything under it move there.
+    pub space: Option<SpaceId>,
+    /// Its Channel (none: no Channel); a Channel given without a Space moves it to the
+    /// Channel's Space.
+    pub room: Patch<RoomId>,
 }
 
 impl TaskChange {
@@ -661,6 +673,12 @@ pub enum TaskRefusal {
     /// A task with no title.
     #[error("a task needs a title")]
     NoTitle,
+    /// There is no such Space.
+    #[error("no Space {0}")]
+    NoSpace(SpaceId),
+    /// There is no such Channel.
+    #[error("no Channel {0}")]
+    NoChannel(RoomId),
 }
 
 /// The change as it is applied to `before`: an action trimmed (a blank one clears it), an
@@ -809,6 +827,8 @@ pub(crate) mod tests {
             requested: None,
             requested_by: None,
             verified_requester: None,
+            space: None,
+            room: None,
         }
     }
 

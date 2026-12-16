@@ -166,9 +166,12 @@ pub struct ReportDone {
     pub title: String,
     /// Who did it (an [`Issue::owner`](crate::tasks::Issue::owner) value).
     pub owner: String,
-    /// Its project's name.
+    /// Its project's name (legacy: Spaces own tasks now).
     #[serde(default)]
     pub project: Option<String>,
+    /// Its Space's name. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
 }
 
 /// An open loop the assistant keeps: someone waiting on the person, a promise, a deadline.

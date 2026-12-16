@@ -119,6 +119,8 @@ pub(crate) struct Model {
     pub(crate) unplanned_turn: Option<i64>,
     /// The runner session it was made for automatically.
     pub(crate) made_for_session: Option<String>,
+    /// Its Space.
+    pub(crate) space_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

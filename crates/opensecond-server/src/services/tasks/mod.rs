@@ -25,9 +25,10 @@ use opensecond_core::task::{Owner, ProjectId, Status, Task, TaskChange, TaskId, 
 use opensecond_core::thread::ThreadStatus;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore, LineKind,
-    LinkStore, MessageStore, NewArtifact, NewTask, ProjectStore, ProjectStoreError, RoomStore,
-    RunStore, SettingStore, TaskStore, TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
+    AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore,
+    GoalLinkStore, LineKind, LinkStore, MessageStore, NewArtifact, NewTask, ProjectStore,
+    ProjectStoreError, RoomStore, RunStore, SettingStore, SpaceStore, TaskStore, TaskStoreError,
+    TaskViewStore, ThreadStore, UsageStore,
 };
 
 use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
@@ -38,11 +39,13 @@ use crate::services::plan::{PlanError, PlanService};
 
 mod asks;
 mod changes;
+mod compass;
 pub mod files;
 mod filter;
 mod needs;
 mod outline;
 mod parse;
+mod places;
 mod plan;
 pub mod rooms;
 mod session_tasks;
@@ -56,6 +59,7 @@ pub use asks::{AskInput, MessageFile};
 pub use changes::{FindingsItem, ProgressItem, QuickAdd, reply_posts};
 pub use files::{ArtifactFiles, Ffmpeg, Thumbnailer};
 pub(crate) use needs::needs_count;
+pub(crate) use places::ChannelMove;
 pub use plan::{ASSISTANT_RULE, WORKER_RULE, lane_rule, session_rule};
 pub use rooms::RoomTask;
 pub use session_tasks::{SessionMove, SessionMoveError, SessionTask};
@@ -91,6 +95,12 @@ pub struct TasksQuery {
     /// Whose: the person's or the assistant's id.
     #[serde(default)]
     pub owner: Option<String>,
+    /// A Space's id: only its tasks.
+    #[serde(default, rename = "spaceId")]
+    pub space_id: Option<String>,
+    /// A Channel's (room's) id: only the tasks made in or moved to it.
+    #[serde(default, rename = "channelId")]
+    pub channel_id: Option<String>,
 }
 
 /// Why a task call has no ordinary answer.
@@ -311,6 +321,8 @@ pub struct PlanState {
     pub issues: Vec<api::tasks::Issue>,
     /// Today's ids, ranked.
     pub today: Vec<api::ids::TaskId>,
+    /// Today's tasks grouped by Space, in Today's order.
+    pub today_spaces: Vec<api::goals::TodaySpace>,
     /// The projects, in board order.
     pub projects: Vec<api::tasks::Project>,
     /// The goals, with this week's steps.
@@ -361,6 +373,8 @@ pub struct TaskService {
     artifacts: ArtifactStore,
     links: LinkStore,
     task_views: TaskViewStore,
+    spaces: SpaceStore,
+    goal_links: GoalLinkStore,
     /// The state's view counts and when they were counted.
     views_cache: Kept<api::task_filter::TaskView>,
     /// The huts' names, by machine id, for the filters.
@@ -441,6 +455,8 @@ impl TaskService {
             artifacts: db.artifacts(),
             links: db.links(),
             task_views: db.task_views(),
+            spaces: db.spaces(),
+            goal_links: db.goal_links(),
             views_cache: Arc::default(),
             extras_cache: Arc::default(),
             hut_names: Arc::default(),
@@ -1388,15 +1404,59 @@ impl TaskService {
             .filter(|t| family.rollup(t.id).is_some_and(|r| !r.waiting.is_empty()))
             .map(|t| t.id)
             .collect();
-        let board = board::board(
+        let focus = self.focus(&listed, &projects, &family).await?;
+        let board = board::board_with(
             &projects,
             &listed,
             &waits_below,
             now,
             &self.zone,
             FOCUS_HOURS,
+            &focus,
         );
         Ok((board, listed, projects, family))
+    }
+
+    /// What the goals add to the board: each of `listed`'s best goal rank, from the goals it
+    /// serves (its own, its Space's, its Channel's, its subtree's, and its legacy project's).
+    async fn focus(
+        &self,
+        listed: &[Task],
+        projects: &[Project],
+        family: &Family,
+    ) -> Result<board::Focus, TaskError> {
+        let ranks: BTreeMap<opensecond_core::task::GoalId, i32> = self
+            .plan
+            .goals()
+            .await?
+            .iter()
+            .map(|g| (opensecond_core::task::GoalId::new(g.id.get()), g.rank))
+            .collect();
+        if ranks.is_empty() {
+            return Ok(board::Focus::default());
+        }
+        let index = self.goal_index().await?;
+        let project_goal: BTreeMap<ProjectId, opensecond_core::task::GoalId> = projects
+            .iter()
+            .filter_map(|p| Some((p.id, p.goal?)))
+            .collect();
+        let served = compass::served(&index, family, listed);
+        Ok(board::Focus {
+            goal_rank: listed
+                .iter()
+                .filter_map(|t| {
+                    let legacy = t.pid.and_then(|pid| project_goal.get(&pid));
+                    served
+                        .get(&t.id)
+                        .into_iter()
+                        .flatten()
+                        .chain(legacy)
+                        .filter_map(|goal| ranks.get(goal))
+                        .min()
+                        .map(|rank| (t.id, *rank))
+                })
+                .collect(),
+        })
     }
 
     /// Everything the state shows of the tasks and the plan.
@@ -1404,6 +1464,10 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError::Db`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the board, the steps, the goals' rings and Today's groups, built at once"
+    )]
     pub async fn plan_state(&self) -> Result<PlanState, TaskError> {
         let (board, listed, projects, family) = self.board().await?;
         let issues = self.shape_with(&listed, Some(&board), &family).await?;
@@ -1418,12 +1482,34 @@ impl TaskService {
             .filter_map(|p| Some((p.id, p.goal?.get())))
             .collect();
         let steps: Vec<&Task> = listed.iter().filter(|t| t.parent.is_none()).collect();
+        let plan_goals = self.plan.goals().await?;
+        let rank_of: BTreeMap<i64, i32> = plan_goals.iter().map(|g| (g.id.get(), g.rank)).collect();
+        let index = self.goal_index().await?;
+        let served = compass::served(&index, &family, &listed);
+        // Every goal a step serves: its own, its legacy project's, and those linked to its
+        // Space, Channel or subtree.
+        let served_goals = |t: &Task| -> BTreeSet<i64> {
+            let mut goals: BTreeSet<i64> = served
+                .get(&t.id)
+                .into_iter()
+                .flatten()
+                .map(|g| g.get())
+                .collect();
+            goals.extend(t.pid.and_then(|pid| goal_of.get(&pid).copied()));
+            goals
+        };
         let todo = |t: &Task| api::plan::Todo {
             id: shape::task_to_api(t.id),
             goal: t
                 .goal
                 .map(opensecond_core::task::GoalId::get)
                 .or_else(|| t.pid.and_then(|pid| goal_of.get(&pid).copied()))
+                .or_else(|| {
+                    served_goals(t)
+                        .into_iter()
+                        .filter(|g| rank_of.contains_key(g))
+                        .min_by_key(|g| rank_of.get(g).copied().unwrap_or(i32::MAX))
+                })
                 .map(api::ids::GoalId::new),
             text: t.title.clone(),
             who: t.owner.as_str().to_owned(),
@@ -1445,16 +1531,24 @@ impl TaskService {
             .map(|t| todo(t))
             .collect();
         done.sort_by(|a, b| b.done.cmp(&a.done));
-        let goals: Vec<api::tasks::Goal> = self
-            .plan
-            .goals()
-            .await?
+        let done_goals: BTreeMap<api::ids::TaskId, BTreeSet<i64>> = steps
+            .iter()
+            .filter(|t| t.status == Status::Done)
+            .map(|t| (shape::task_to_api(t.id), served_goals(t)))
+            .collect();
+        let goals: Vec<api::tasks::Goal> = plan_goals
             .into_iter()
             .map(|mut g| {
                 let count = |owner: Owner| {
                     u32::try_from(
                         done.iter()
-                            .filter(|t| t.goal == Some(g.id) && t.who == owner.as_str())
+                            .filter(|t| {
+                                t.goal == Some(g.id)
+                                    || done_goals
+                                        .get(&t.id)
+                                        .is_some_and(|goals| goals.contains(&g.id.get()))
+                            })
+                            .filter(|t| t.who == owner.as_str())
                             .count(),
                     )
                     .unwrap_or(u32::MAX)
@@ -1470,7 +1564,9 @@ impl TaskService {
             .collect();
         open.extend(done);
         let report = self.report(&api_projects, &goals).await?;
+        let today_spaces = self.today_spaces(&board.today, &listed).await?;
         Ok(PlanState {
+            today_spaces,
             issues,
             today: board
                 .today
@@ -1491,6 +1587,52 @@ impl TaskService {
         })
     }
 
+    /// Today's tasks grouped by Space, in Today's order: each Space where its first task on
+    /// Today comes, its tasks in Today's order. A task with no Space is the Personal Space's.
+    async fn today_spaces(
+        &self,
+        today: &[TaskId],
+        listed: &[Task],
+    ) -> Result<Vec<api::goals::TodaySpace>, TaskError> {
+        if today.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names: BTreeMap<i64, String> = self
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|space| (space.id.get(), space.name))
+            .collect();
+        let space_of: BTreeMap<TaskId, i64> = listed
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    t.space.unwrap_or(opensecond_core::SpaceId::PERSONAL).get(),
+                )
+            })
+            .collect();
+        let mut groups: Vec<api::goals::TodaySpace> = Vec::new();
+        for id in today {
+            let space = space_of
+                .get(id)
+                .copied()
+                .unwrap_or(opensecond_core::SpaceId::PERSONAL.get());
+            let task = shape::task_to_api(*id);
+            if let Some(group) = groups.iter_mut().find(|g| g.space_id == space) {
+                group.tasks.push(task);
+            } else {
+                groups.push(api::goals::TodaySpace {
+                    space_id: space,
+                    name: names.get(&space).cloned().unwrap_or_default(),
+                    tasks: vec![task],
+                });
+            }
+        }
+        Ok(groups)
+    }
+
     /// The weekly report: the concern, each goal with the projects that moved it this week,
     /// the week's done top-level tasks, and how many were done in each of the last 8 weeks.
     async fn report(
@@ -1509,6 +1651,23 @@ impl TaskService {
             starts.push(timestamp_to_api(from));
         }
         let done = self.tasks.done_since(start).await?;
+        // A step counts toward a goal it serves through a linked Space, Channel or subtree too,
+        // not only when it is tagged with it.
+        let index = self.goal_index().await?;
+        let family = self.tasks.family().await?;
+        let served = compass::served(&index, &family, &done);
+        let moves_goal = |t: &Task, goal: api::ids::GoalId| {
+            served.get(&t.id).is_some_and(|goals| {
+                goals.contains(&opensecond_core::task::GoalId::new(goal.get()))
+            })
+        };
+        let space_names: BTreeMap<i64, String> = self
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|space| (space.id.get(), space.name))
+            .collect();
         let project_of = |t: &Task| {
             t.pid
                 .and_then(|pid| projects.iter().find(|p| p.id.get() == pid.get()))
@@ -1529,6 +1688,7 @@ impl TaskService {
                             .filter(|t| {
                                 t.goal.is_some_and(|goal| goal.get() == g.id.get())
                                     || project_of(t).is_some_and(|p| p.goal == Some(g.id))
+                                    || moves_goal(t, g.id)
                             })
                             .count(),
                     )
@@ -1554,6 +1714,9 @@ impl TaskService {
                     title: t.title.clone(),
                     owner: t.owner.as_str().to_owned(),
                     project: project_of(t).map(|p| p.name.clone()),
+                    space: t
+                        .space
+                        .and_then(|space| space_names.get(&space.get()).cloned()),
                 })
                 .collect(),
         })
@@ -1593,6 +1756,8 @@ impl TaskService {
         search.owner = query.owner.as_deref().and_then(Owner::parse);
         search.closed = query.closed.as_deref() == Some("1");
         search.archived = query.archived.as_deref() == Some("1");
+        search.space = number(&query.space_id).map(|n| opensecond_core::SpaceId::new(whole(n)));
+        search.room = number(&query.channel_id).map(|n| RoomId::new(whole(n)));
         let found = self.tasks.search(&search).await?;
         self.shape(&found, None).await
     }

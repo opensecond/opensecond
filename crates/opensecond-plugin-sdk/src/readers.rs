@@ -12,7 +12,7 @@ use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::learning::{Correction, Lesson, Trial};
 use opensecond_core::memory::recall::{Doc, Filter, Found};
 use opensecond_core::task::{ProjectId, Status, TaskId};
-use opensecond_core::{MessageId, RoomId};
+use opensecond_core::{MessageId, RoomId, SpaceId};
 use serde_json::Value;
 
 use crate::error::PluginError;
@@ -30,8 +30,10 @@ pub struct TaskSummary {
     pub updated_at: Timestamp,
     /// Parent task identifier for subtasks.
     pub parent: Option<TaskId>,
-    /// Associated project identifier, if any.
+    /// Associated project identifier, if any (legacy: Spaces own tasks now).
     pub project: Option<ProjectId>,
+    /// The Space the task belongs to.
+    pub space: Option<SpaceId>,
 }
 
 /// One step of a task's plan, exposed to plugins holding `Capability::ReadTasks`.

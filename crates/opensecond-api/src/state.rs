@@ -85,6 +85,10 @@ pub struct State {
     /// Today's task ids, ranked.
     #[serde(default)]
     pub today: Vec<TaskId>,
+    /// Today's tasks grouped by Space, in Today's order (the Space of its first task first).
+    /// Left out by older servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub today_spaces: Vec<crate::goals::TodaySpace>,
     /// The projects.
     #[serde(default)]
     pub projects: Vec<Project>,

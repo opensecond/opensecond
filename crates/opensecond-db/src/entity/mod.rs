@@ -43,6 +43,7 @@ pub(crate) mod family_room;
 pub(crate) mod fcm_device;
 pub(crate) mod file;
 pub(crate) mod followed_thread;
+pub(crate) mod goal_link;
 pub(crate) mod health_day;
 pub(crate) mod import_file;
 pub(crate) mod import_mapping;

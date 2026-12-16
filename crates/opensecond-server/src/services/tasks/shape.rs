@@ -208,6 +208,8 @@ pub(crate) fn issue(t: &Task, extras: Extras) -> api::tasks::Issue {
         section: None,
         thread_room: extras.thread_room,
         agent: extras.agent,
+        space_id: t.space.map(opensecond_core::SpaceId::get),
+        channel_id: t.room.map(|room| api::ids::RoomId::new(room.get())),
     };
     issue.section = Some(super::filter::state_of(&issue));
     issue

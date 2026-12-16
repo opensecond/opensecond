@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use opensecond_api::background::{BackgroundTask, WorkStatus};
+use opensecond_api::goals::GoalsEvent;
 use opensecond_api::ids::{GoalId, RoomId};
 use opensecond_api::plan::{Concern, FocusEvent, FocusItem, FocusLink, Loop};
 use opensecond_api::tasks::Goal;
+use opensecond_api::time::Day;
 use opensecond_core::Clock;
 use opensecond_core::plan::{LOOPS_KEPT, TIMELINE_LINES, parked, reranked};
 use opensecond_db::{DbError, LogStore, SettingKey, SettingStore};
@@ -29,6 +31,15 @@ struct StoredGoal {
     status: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     short: Option<Option<String>>,
+    /// Its deadline, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deadline: Option<String>,
+    /// Its drift nudges are hidden until then: a day or an instant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nudge_snoozed_until: Option<String>,
+    /// When it was set (none for a goal set before this was kept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
 }
 
 /// The assistant's context as it is kept: its loops beside what other
@@ -91,6 +102,43 @@ pub struct GoalChange {
     pub status: Option<Option<String>>,
     /// The label under its ring.
     pub short: Option<Option<String>>,
+    /// Its deadline, `YYYY-MM-DD` (`Some(None)` clears it).
+    pub deadline: Option<Option<String>>,
+    /// Its drift nudges hidden until then, a day or an instant (`Some(None)` clears it).
+    pub nudge_snoozed_until: Option<Option<String>>,
+}
+
+/// A goal as the Compass reads it: the goal and when it was set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoalRecord {
+    /// The goal, as the state shows it.
+    pub goal: Goal,
+    /// When it was set, when that was kept.
+    pub since: Option<jiff::Timestamp>,
+}
+
+/// A day, `YYYY-MM-DD`.
+fn day(text: &str) -> Result<String, PlanError> {
+    text.trim()
+        .parse::<jiff::civil::Date>()
+        .map(|d| d.to_string())
+        .map_err(|_| {
+            PlanError::Refused(format!(
+                "a deadline is a day like 2027-01-31, not \"{text}\""
+            ))
+        })
+}
+
+/// A day (`YYYY-MM-DD`) or an instant (RFC 3339), as given.
+pub(crate) fn day_or_instant(text: &str) -> Result<String, PlanError> {
+    let text = text.trim();
+    if text.parse::<jiff::civil::Date>().is_ok() || text.parse::<jiff::Timestamp>().is_ok() {
+        Ok(text.to_owned())
+    } else {
+        Err(PlanError::Refused(format!(
+            "a snooze is a day like 2027-01-31 or an instant like 2027-01-31T09:00:00Z, not \"{text}\""
+        )))
+    }
 }
 
 /// A Focus item to save: new (no id: title and line) or changed. Left out: unchanged.
@@ -147,17 +195,36 @@ pub struct PlanService {
     settings: SettingStore,
     log: LogStore,
     clock: Arc<dyn Clock>,
+    /// Each change to the goals, for the `goals` event on `GET /api/live`.
+    events: tokio::sync::broadcast::Sender<GoalsEvent>,
 }
 
 impl PlanService {
     /// A plan kept in `settings`, its changes noted in `log`.
     #[must_use]
     pub fn new(settings: SettingStore, log: LogStore, clock: Arc<dyn Clock>) -> Self {
+        let (events, _) = tokio::sync::broadcast::channel(64);
         Self {
             settings,
             log,
             clock,
+            events,
         }
+    }
+
+    /// The goals' changes, as they happen.
+    #[must_use]
+    pub fn events(&self) -> &tokio::sync::broadcast::Sender<GoalsEvent> {
+        &self.events
+    }
+
+    /// Tells the apps a goal (none: the list) changed, and how.
+    pub fn announce(&self, goal: Option<i64>, change: &str) {
+        // No listener is not a failure: the next state read shows the change.
+        drop(self.events.send(GoalsEvent {
+            goal_id: goal.map(GoalId::new),
+            change: change.to_owned(),
+        }));
     }
 
     fn now(&self) -> String {
@@ -188,18 +255,37 @@ impl PlanService {
     /// [`DbError`].
     pub async fn goals(&self) -> Result<Vec<Goal>, DbError> {
         Ok(self
+            .goal_records()
+            .await?
+            .into_iter()
+            .map(|record| record.goal)
+            .collect())
+    }
+
+    /// The goals, ranked, each with when it was set.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn goal_records(&self) -> Result<Vec<GoalRecord>, DbError> {
+        Ok(self
             .stored_goals()
             .await?
             .into_iter()
-            .map(|g| Goal {
-                id: GoalId::new(g.id),
-                title: g.title,
-                why: g.why,
-                rank: g.rank,
-                status: g.status.flatten(),
-                short: g.short.flatten(),
-                at: Some(g.at.into()),
-                week: opensecond_api::plan::GoalWeek::default(),
+            .map(|g| GoalRecord {
+                since: g.since.as_deref().and_then(|at| at.parse().ok()),
+                goal: Goal {
+                    id: GoalId::new(g.id),
+                    title: g.title,
+                    why: g.why,
+                    rank: g.rank,
+                    status: g.status.flatten(),
+                    short: g.short.flatten(),
+                    at: Some(g.at.into()),
+                    week: opensecond_api::plan::GoalWeek::default(),
+                    deadline: g.deadline.map(Day::from),
+                    nudge_snoozed_until: g.nudge_snoozed_until,
+                },
             })
             .collect())
     }
@@ -235,8 +321,21 @@ impl PlanService {
                 at: now.clone(),
                 status: None,
                 short: None,
+                deadline: None,
+                nudge_snoozed_until: None,
+                since: Some(now.clone()),
             });
             list.len() - 1
+        };
+        let deadline = match &change.deadline {
+            Some(Some(text)) if !text.trim().is_empty() => Some(Some(day(text)?)),
+            Some(_) => Some(None),
+            None => None,
+        };
+        let snoozed = match &change.nudge_snoozed_until {
+            Some(Some(text)) if !text.trim().is_empty() => Some(Some(day_or_instant(text)?)),
+            Some(_) => Some(None),
+            None => None,
         };
         let goal = &mut list[index];
         if let Some(title) = change.title {
@@ -250,6 +349,12 @@ impl PlanService {
         }
         if let Some(short) = change.short {
             goal.short = Some(short);
+        }
+        if let Some(deadline) = deadline {
+            goal.deadline = deadline;
+        }
+        if let Some(snoozed) = snoozed {
+            goal.nudge_snoozed_until = snoozed;
         }
         goal.at = now;
         let id = goal.id;
@@ -275,6 +380,7 @@ impl PlanService {
             saved.title
         ))
         .await?;
+        self.announce(Some(id), "set");
         Ok(saved)
     }
 
@@ -301,7 +407,9 @@ impl PlanService {
             }
         }
         self.settings.set(&FOCUS, &focus).await?;
-        self.note("Goal removed".to_owned()).await
+        self.note("Goal removed".to_owned()).await?;
+        self.announce(Some(id), "dropped");
+        Ok(())
     }
 
     /// The Focus items, freshest first.

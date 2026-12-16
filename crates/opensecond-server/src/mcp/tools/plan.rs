@@ -7,6 +7,7 @@
     reason = "a partial change: left out is unchanged, null clears"
 )]
 
+use opensecond_api::goals::{GoalLinkKind, GoalLinkWrite};
 use opensecond_api::plan::FocusLink;
 use serde::Deserialize;
 
@@ -36,7 +37,8 @@ impl Tool for Plan {
     }
 
     fn description(&self) -> &'static str {
-        "The user's plan: goals (theirs, ranked, with this week's steps), todos (open ones and this \
+        "The user's plan: goals (theirs, ranked, with this week's steps, deadline and \
+         nudgeSnoozedUntil), compass (each goal's links, 8-week momentum and drift nudges), todos (open ones and this \
          week's done ones), the week's start, and projects: the watch items you keep an eye on \
          behind the scenes (id, title, line, next, goal, parkedUntil, links, timeline; not their \
          projects, see the projects tool)."
@@ -45,8 +47,10 @@ impl Tool for Plan {
     async fn call(&self, ctx: &ToolContext, _: NoArgs) -> Result<ToolOutput, ToolError> {
         let state = ctx.app.tasks().plan_state().await?;
         let focus = ctx.app.plan().focus().await.map_err(ToolError::failed)?;
+        let compass = ctx.app.tasks().compass().await?;
         ToolOutput::json(&serde_json::json!({
             "goals": state.goals,
+            "compass": compass,
             "todos": state.todos,
             "weekStart": state.week_start,
             "projects": focus,
@@ -81,6 +85,27 @@ pub(crate) struct GoalSetArgs {
     #[serde(default, deserialize_with = "patch")]
     #[garde(inner(inner(length(max = 16))))]
     short: Option<Option<String>>,
+    /// Its deadline, a day like 2027-01-31 (null clears it).
+    #[serde(default, deserialize_with = "patch")]
+    #[garde(skip)]
+    deadline: Option<Option<String>>,
+    /// Its drift nudges stay hidden until then: a day or an instant (null brings them back).
+    #[serde(default, deserialize_with = "patch")]
+    #[garde(skip)]
+    nudge_snoozed_until: Option<Option<String>>,
+    /// What serves it, replacing its links: Spaces, Channels or tasks (with everything under
+    /// them) whose finished work counts toward it ([] clears them).
+    #[garde(skip)]
+    links: Option<Vec<GoalLinkArg>>,
+}
+
+/// One link of a goal.
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct GoalLinkArg {
+    /// `space`, `channel` or `task`.
+    kind: String,
+    /// The Space's, Channel's or task's id.
+    id: i64,
 }
 
 impl Tool for GoalSet {
@@ -93,8 +118,11 @@ impl Tool for GoalSet {
     fn description(&self) -> &'static str {
         "Save one of the user's goals, only as they state or confirm it: the big, long-term things \
          they work towards (not tasks). New: title and why. rank 1 = matters most (others move \
-         down). status: your own one line on how it's going this week, shown under the goal; keep \
-         it true (you may always update status). short: its 1-2 word label under its ring."
+         down); keep 3-5. status: your own one line on how it's going this week, shown under the \
+         goal; keep it true (you may always update status). short: its 1-2 word label under its \
+         ring. deadline: a day. links: the Spaces, Channels or tasks (with their subtasks) that \
+         serve it, so their finished work moves it without tagging each task. \
+         nudge_snoozed_until: hide its drift nudge until that day."
     }
 
     async fn call(&self, ctx: &ToolContext, a: GoalSetArgs) -> Result<ToolOutput, ToolError> {
@@ -108,10 +136,28 @@ impl Tool for GoalSet {
                 rank: a.rank,
                 status: a.status,
                 short: a.short,
+                deadline: a.deadline,
+                nudge_snoozed_until: a.nudge_snoozed_until,
             })
             .await?;
+        let mut linked = String::new();
+        if let Some(links) = &a.links {
+            let writes: Vec<GoalLinkWrite> = links
+                .iter()
+                .map(|l| GoalLinkWrite {
+                    target_kind: GoalLinkKind::from(l.kind.trim()),
+                    target_id: l.id.to_string(),
+                })
+                .collect();
+            let now = ctx
+                .app
+                .tasks()
+                .set_goal_links(goal.id.get(), &writes)
+                .await?;
+            linked = format!(" {} link(s).", now.links.len());
+        }
         Ok(ToolOutput::text(format!(
-            "Goal #{}, rank {}.",
+            "Goal #{}, rank {}.{linked}",
             goal.id, goal.rank
         )))
     }
@@ -137,15 +183,12 @@ impl Tool for GoalDrop {
     }
 
     fn description(&self) -> &'static str {
-        "Remove a goal, only when the user says so. Its watch items keep going, untied."
+        "Remove a goal, only when the user says so. Its watch items keep going, untied; its \
+         links go with it."
     }
 
     async fn call(&self, ctx: &ToolContext, a: IdArgs) -> Result<ToolOutput, ToolError> {
-        ctx.app
-            .plan()
-            .drop_goal(a.id)
-            .await
-            .map_err(ToolError::failed)?;
+        ctx.app.tasks().drop_goal(a.id).await?;
         Ok(ToolOutput::text("Removed."))
     }
 }
