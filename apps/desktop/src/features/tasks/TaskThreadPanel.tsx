@@ -419,11 +419,11 @@ export function TaskThreadPanel({
                 ls.applySubagent(threadRoomId, evt.payload);
                 break;
               case "chat_message":
-                ls.handOff(threadRoomId, evt.payload.turn, evt.payload.message.id);
+                ls.handOff(threadRoomId, evt.payload.turn, evt.payload.message.id, evt.payload.agentId);
                 setMessages((prev) => mergeById(prev, [evt.payload.message]));
                 break;
               case "turn_end":
-                ls.endTurn(threadRoomId, evt.payload.turn);
+                ls.endTurn(threadRoomId, evt.payload.turn, evt.payload.agentId);
                 onTaskRefreshRef.current();
                 break;
             }

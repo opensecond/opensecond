@@ -1226,7 +1226,7 @@ export function useRoomLive(room: number) {
                 if (pending && delivered(pending, chatStore.getState().chats[room] ?? [])) {
                   talkStore.getState().forget(room);
                 }
-                const handedOff = state.handOff(room, event.payload.turn, event.payload.message.id);
+                const handedOff = state.handOff(room, event.payload.turn, event.payload.message.id, event.payload.agentId);
                 const busyUserQueued = event.payload.message.mine && (liveStore.getState().byRoom[room] ?? null) !== null;
                 if (handedOff) {
                   clearCachedLive();
@@ -1243,7 +1243,7 @@ export function useRoomLive(room: number) {
                 break;
               }
               case "turn_end":
-                state.endTurn(room, event.payload.turn);
+                state.endTurn(room, event.payload.turn, event.payload.agentId);
                 if ((liveStore.getState().byRoom[room] ?? null) === null) clearCachedLive();
                 inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
                 break;

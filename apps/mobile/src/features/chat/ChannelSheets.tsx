@@ -7,6 +7,7 @@ import { api } from "@/services";
 import { queryKeys } from "@/state/query";
 import { minTap, useTheme } from "@/theme";
 import { Icon, Segmented, Sheet, Text, TextField } from "@/ui";
+import { AgentEmblem } from "./AgentMarks";
 import { MODE_LABEL, MODE_LINE, channelSlug, isBounded, modeOf, rosterName, visibilityOf } from "./channels";
 
 const MODES: readonly { value: AgentMode; label: string }[] = [
@@ -307,6 +308,7 @@ export function RosterSheet({
   room,
   agents,
   assistant,
+  working,
   onInviteOutside,
 }: {
   visible: boolean;
@@ -314,6 +316,8 @@ export function RosterSheet({
   room: RoomRow | undefined;
   agents: readonly AgentRow[] | null | undefined;
   assistant: string;
+  /** The roster's Agents running a live turn in this Channel now: a breathing ring marks each. */
+  working?: ReadonlySet<string>;
   onInviteOutside?: () => void;
 }) {
   const { colors, spacing } = useTheme();
@@ -377,18 +381,22 @@ export function RosterSheet({
         {roster.map((agent) => {
           const name = rosterName(agent, agents, assistant);
           const guest = agent.role === "thread_guest";
+          const busy = working?.has(agent.agent) === true;
+          const line = guest
+            ? "Guest in this thread"
+            : agent.lanePolicy === "per_agent" && !privateChannel
+              ? `${MODE_LINE[modeOf(agent)]} · shared across channels`
+              : MODE_LINE[modeOf(agent)];
           return (
-            <View key={agent.agent} style={{ marginBottom: spacing.md }}>
+            <View key={agent.agent} testID={`roster-agent-${agent.agent}`} style={{ marginBottom: spacing.md }}>
               <SheetRow
-                icon={<Icon name="person-circle-outline" size={26} color={colors.accent} weight="duotone" />}
-                title={name}
-                line={
-                  guest
-                    ? "Guest in this thread"
-                    : agent.lanePolicy === "per_agent" && !privateChannel
-                      ? `${MODE_LINE[modeOf(agent)]} · shared across channels`
-                      : MODE_LINE[modeOf(agent)]
+                icon={
+                  <View style={styles.emblemBox}>
+                    <AgentEmblem id={agent.agent} name={name} size={24} active={busy} />
+                  </View>
                 }
+                title={name}
+                line={busy ? `Working now · ${line}` : line}
                 right={
                   <Pressable
                     onPress={() => change(roster.filter((r) => r.agent !== agent.agent))}
@@ -447,6 +455,7 @@ export function RosterSheet({
 }
 
 const styles = StyleSheet.create({
+  emblemBox: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center" },
   fill: { flex: 1 },
 });

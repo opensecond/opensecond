@@ -206,11 +206,17 @@ export interface Live {
   turn?: number | null;
   /** Latest conversation context window occupancy for this room. */
   context?: RoomContextUsage | null;
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LiveSnapshot {
   seq: number;
   live: Live | null;
+  /** Other Agents' live turns running beside the room's own (`?v=4`), each naming its Agent. */
+  lanes?: Live[];
 }
 
 export interface LiveDelta {
@@ -218,6 +224,10 @@ export interface LiveDelta {
   seq: number;
   start?: boolean;
   text: string;
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LiveThink {
@@ -226,6 +236,10 @@ export interface LiveThink {
   start?: boolean;
   text: string;
   heading?: string | null;
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LiveStepEvent {
@@ -234,6 +248,10 @@ export interface LiveStepEvent {
   doing?: string | null;
   steps?: LiveStep[];
   groups?: LiveActivityGroup[];
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LivePlanEvent {
@@ -241,17 +259,29 @@ export interface LivePlanEvent {
   seq: number;
   source?: string | null;
   items: LivePlanItem[];
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LiveSubagentEvent {
   turn: number;
   seq: number;
   subagents: LiveSubagent[];
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export interface LiveMessageEvent {
   turn?: number | null;
   message: ChatMsg;
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export type TurnEndReason = "replied" | "no_reply" | "stopped" | "failed" | "idle" | (string & {});
@@ -261,6 +291,10 @@ export interface LiveTurnEnd {
   seq: number;
   reason: TurnEndReason;
   messageId?: number | null;
+  /** The Agent whose turn this is (`main` for the person's assistant), when the server names it. */
+  agentId?: string | null;
+  /** That Agent's name, as the apps show it. */
+  agentName?: string | null;
 }
 
 export type RoomStreamEvent =

@@ -14,7 +14,26 @@ import {
 import { Alert, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useBottomTabBarHeight } from "react-native-bottom-tabs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { taskKey, type AgentRow, type ChatFile, type ChatMsg, type ChatQuote, type OpenSecondState, type ThreadMeta } from "@/api";
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
+import {
+  taskKey,
+  type AgentRow,
+  type ChatFile,
+  type ChatMsg,
+  type ChatQuote,
+  type Live,
+  type OpenSecondState,
+  type ThreadMeta,
+} from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible, waitingWords } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -31,6 +50,8 @@ import type { TabScreenProps } from "@/navigation/types";
 import { api, chatStore, liteStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import {
+  useActiveAgentIds,
+  useLiveTurns,
   useChat,
   useConnection,
   useFallback,
@@ -68,6 +89,9 @@ import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
 import { assistantName, isBounded, rosterName } from "./channels";
+import { StackedFace } from "./AgentMarks";
+import { liveAgentLabel, workingFirst, workingRosterIds } from "./liveAgents";
+import { stackedFaces } from "./workingTurns";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
@@ -277,9 +301,26 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     () => roster.map((a) => handleOf(rosterName(a, data?.agents, assistant))).concat(roster.map((a) => a.agent)),
     [roster, data?.agents, assistant],
   );
+  // Who is working here now, each Agent apart: the Channel's own turn first, then the others beside it.
+  const liveTurnsHere = useLiveTurns(room, here ? data?.live : null);
+  const laneTurns = useMemo(() => liveTurnsHere.filter((t) => t !== live), [liveTurnsHere, live]);
+  const activeKeys = useActiveAgentIds(room, here ? data?.live : null);
+  const ownAgentId = agent?.id ?? null;
+  const workingHere = useMemo(() => workingRosterIds(activeKeys, ownAgentId), [activeKeys, ownAgentId]);
+  const agentNames = useMemo(
+    () => ({ assistant, ownAgent: ownAgentId, agents: data?.agents, roster }),
+    [assistant, ownAgentId, data?.agents, roster],
+  );
+  const ownLiveAgent = useMemo(() => liveAgentLabel(live, agentNames), [live, agentNames]);
+  const laneAgent = useCallback((lane: Live) => liveAgentLabel(lane, agentNames), [agentNames]);
+  // The pill's faces: up to three of the Channel's Agents, those working now first.
+  const rosterFaces = useMemo(
+    () => stackedFaces(workingFirst(roster, workingHere)).shown.map((a) => ({ id: a.agent, name: rosterName(a, data?.agents, assistant) })),
+    [roster, workingHere, data?.agents, assistant],
+  );
   const rosterPill = useMemo(
-    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster }),
-    [emberLiteActive, roster.length, openRoster],
+    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster, working: workingHere.size, faces: rosterFaces }),
+    [emberLiteActive, roster.length, openRoster, workingHere.size, rosterFaces],
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
@@ -534,6 +575,9 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           startedAt={live?.startedAt ?? null}
           turnId={live?.turn ?? null}
           handedOffId={handedOffId}
+          agent={ownLiveAgent}
+          lanes={laneTurns}
+          laneAgent={laneAgent}
           hasEarlier={here && data?.earlier === true && !complete}
           onLoadEarlier={() => chatStore.getState().loadEarlier(room)}
           onReply={handleReply}
@@ -684,6 +728,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
         agents={data?.agents}
         assistant={assistant}
+        working={workingHere}
         onInviteOutside={() => {
           setRosterOpen(false);
           setInvitingOutside(true);
@@ -785,7 +830,7 @@ function useChatHeader(
   onBackToParent?: () => void,
   onOpenThreadTask?: () => void,
   islandRing?: ReactElement | null,
-  roster?: { count: number; onPress: () => void } | null,
+  roster?: { count: number; onPress: () => void; working?: number; faces?: readonly { id: string; name: string }[] } | null,
 ) {
   const { colors, radius, spacing } = useTheme();
   const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
@@ -870,7 +915,8 @@ function useChatHeader(
       </Pressable>
     );
     // The Agents in this Channel, as a pill with their count: a tap opens the roster sheet.
-    const agentsLabel = roster ? `Agents in this channel, ${roster.count}` : "";
+    const busyAgents = roster?.working ?? 0;
+    const agentsLabel = roster ? `Agents in this channel, ${roster.count}${busyAgents > 0 ? `, ${busyAgents} working now` : ""}` : "";
     const agentsPill = roster ? (
       <Pressable
         onPress={roster.onPress}
@@ -889,10 +935,20 @@ function useChatHeader(
           },
         ]}
       >
-        <Icon name="people-outline" size={15} color={colors.text} />
+        {roster.faces && roster.faces.length > 0 ? (
+          // Their faces overlap in clean cutouts, with no ring of their own: one quiet dot says when any of them works.
+          <View testID="room-agents-faces" style={styles.faces}>
+            {roster.faces.map((f, i) => (
+              <StackedFace key={f.id} id={f.id} name={f.name} size={18} first={i === 0} />
+            ))}
+          </View>
+        ) : (
+          <Icon name="people-outline" size={15} color={colors.text} />
+        )}
         <Text variant="caption" weight="600" style={styles.tabular}>
           {roster.count}
         </Text>
+        {busyAgents > 0 ? <WorkingDot /> : null}
       </Pressable>
     ) : null;
     const leftState = chatHeaderLeftState(thread && onBackToParent ? thread : null, unreadOtherRooms);
@@ -1053,6 +1109,35 @@ function useChatHeader(
   ]);
 }
 
+/** One small dot in the text colour, softly breathing while an Agent in the Channel works (steady when motion is reduced). */
+function WorkingDot() {
+  const { colors } = useTheme();
+  const reduced = useReducedMotion();
+  const breath = useSharedValue(1);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(breath);
+      breath.value = 1;
+      return;
+    }
+    breath.value = withRepeat(
+      withSequence(
+        withTiming(0.35, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+      ),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(breath);
+  }, [reduced, breath]);
+  const style = useAnimatedStyle(() => ({ opacity: breath.value }));
+  return (
+    <View testID="room-agents-working" style={styles.workingDot}>
+      <Animated.View style={[styles.workingCore, { backgroundColor: colors.text }, style]} />
+    </View>
+  );
+}
+
 const ios = Platform.OS === "ios";
 /** UIBarButtonItem badges, and the glass a custom header view gets wrapped in, are iOS 26's. */
 const nativeBarItems = ios && Number.parseInt(String(Platform.Version), 10) >= 26;
@@ -1071,6 +1156,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   tabular: { fontVariant: ["tabular-nums"] },
+  workingDot: { width: 8, height: 8, marginLeft: 2, alignItems: "center", justifyContent: "center" },
+  workingCore: { width: 6, height: 6, borderRadius: 3 },
+  faces: { flexDirection: "row", alignItems: "center", marginVertical: -3 },
   roomsBtn: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AgentMode, RosterAgent, ScopeAgent } from "@/api/types.ts";
-import { DropdownMenu, Icon, LivingEmberMark, Popover, SegmentedControl, Tooltip, cn } from "@/design-system/index.ts";
+import { DropdownMenu, Icon, Popover, SegmentedControl, Tooltip, cn } from "@/design-system/index.ts";
 import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
 import {
   AGENT_MODE_LABEL,
@@ -11,24 +11,31 @@ import {
   spaceAgents,
   type SpaceAgent,
 } from "@/features/shell/channels.ts";
-import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { MAIN_AGENT_ID, listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+import { AgentEmblem } from "./agent/AgentEmblem.tsx";
+import { phaseWord } from "./agent/agentSurfaces.ts";
+import { useChannelLiveAgents } from "./agent/useLiveAgents.ts";
 
 const MODES = (["active", "listen", "mention"] as const).map((m) => ({
   value: m,
   label: m === "mention" ? "Mention" : AGENT_MODE_LABEL[m],
 }));
 
-function AgentFace({ agent, size = 20 }: { agent: { id: string; name: string }; size?: number }) {
-  if (agent.id === "main") return <LivingEmberMark size={size} state="idle" />;
+function AgentFace({ agent, size = 20, active = false }: { agent: { id: string; name: string }; size?: number; active?: boolean }) {
+  return <AgentEmblem id={agent.id} name={agent.name} size={size} active={active} className="rounded-full bg-[var(--eh-surface)]" />;
+}
+
+/**
+ * The header pill's stacked faces: crisp 2px cutouts and no per-face ring, so circles never cross rings inside the
+ * overlap. Work shows once, as the pill's quiet status dot.
+ */
+function StackedFace({ agent, working }: { agent: { id: string; name: string }; working: boolean }) {
   return (
-    <span
-      style={{ width: size, height: size }}
-      className="inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--eh-surface)] bg-[var(--eh-control-fill)] text-micro font-semibold text-[var(--eh-text-secondary)]"
-    >
-      {agent.name.slice(0, 1).toUpperCase()}
+    <span data-testid={`roster-pill-face-${agent.id}`} data-working={working ? "true" : undefined} className="inline-flex">
+      <AgentEmblem id={agent.id} name={agent.name} size={22} cutout />
     </span>
   );
 }
@@ -53,6 +60,14 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
   const guests = room?.externalConnections ?? [];
   const missing = agents.filter((a) => !roster.some((r) => r.agent === a.id));
   const faces: SpaceAgent[] = roster.map((r) => ({ id: r.agent, name: rosterName(r, agents), room: 0, enabled: true }));
+  const working = useChannelLiveAgents(roomId);
+  // Agents at work first in the stack, so whoever works is never hidden behind the count.
+  // The assistant's mark leads the stack, so it never covers another Agent's initials.
+  const stack = [...faces]
+    .sort((a, b) => Number(working.has(b.id)) - Number(working.has(a.id)))
+    .slice(0, 3)
+    .sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
+  const workingNames = faces.filter((f) => working.has(f.id)).map((f) => f.name);
 
   const save = (next: RosterAgent[]) => fireAndForget(actions.setRoster(roomId, next));
   const setMode = (agent: string, mode: AgentMode) => save(toRoster(roster).map((r) => (r.agent === agent ? { ...r, mode } : r)));
@@ -64,21 +79,29 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
       <Popover
         align="start"
         trigger={({ toggle, ...aria }) => (
-          <Tooltip content="Agents in this channel">
+          <Tooltip content={workingNames.length > 0 ? `Working now: ${workingNames.join(", ")}` : "Agents in this channel"}>
             <button
               type="button"
               data-testid="room-roster-pill"
-              aria-label={`Agents: ${faces.map((f) => f.name).join(", ")}`}
+              data-working={workingNames.length > 0 ? "true" : undefined}
+              aria-label={`Agents: ${faces.map((f) => f.name).join(", ")}${workingNames.length > 0 ? `. Working now: ${workingNames.join(", ")}` : ""}`}
               onClick={toggle}
               {...aria}
               className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-light)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-secondary)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
             >
-              <span className="flex -space-x-1.5">
-                {faces.slice(0, 3).map((f) => (
-                  <AgentFace key={f.id} agent={f} size={18} />
+              <span className="flex -space-x-1 pl-0.5">
+                {stack.map((f) => (
+                  <StackedFace key={f.id} agent={f} working={working.has(f.id)} />
                 ))}
               </span>
               <span className="tabular-nums">{faces.length + guests.length}</span>
+              {workingNames.length > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-testid="room-roster-pill-working"
+                  className="eh-working-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-secondary)]"
+                />
+              )}
             </button>
           </Tooltip>
         )}
@@ -96,11 +119,28 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
               {roster.map((entry) => {
                 const name = rosterName(entry, agents);
                 const shared = entry.lanePolicy === "per_agent";
+                const isWorking = working.has(entry.agent);
+                const live = working.get(entry.agent) ?? null;
                 return (
-                  <li key={entry.agent} data-testid={`roster-agent-${entry.agent}`} className="flex flex-col gap-1.5 px-3.5 py-2">
+                  <li
+                    key={entry.agent}
+                    data-testid={`roster-agent-${entry.agent}`}
+                    data-working={isWorking ? "true" : undefined}
+                    className="flex flex-col gap-1.5 px-3.5 py-2"
+                  >
                     <div className="flex items-center gap-2">
-                      <AgentFace agent={{ id: entry.agent, name }} />
-                      <span className="min-w-0 flex-1 truncate text-list font-medium text-[var(--eh-text)]">{name}</span>
+                      <AgentFace agent={{ id: entry.agent, name }} active={isWorking} />
+                      <span className="min-w-0 flex-1 truncate text-list font-medium text-[var(--eh-text)]">
+                        {name}
+                        {isWorking && (
+                          <span
+                            data-testid={`roster-agent-status-${entry.agent}`}
+                            className="ml-2 font-normal text-caption text-[var(--eh-text-muted)]"
+                          >
+                            {live ? phaseWord(live) : "Working"}
+                          </span>
+                        )}
+                      </span>
                       {entry.role === "thread_guest" && <span className="text-caption text-[var(--eh-text-muted)]">Guest</span>}
                       <Tooltip content={`Remove ${name}`}>
                         <button

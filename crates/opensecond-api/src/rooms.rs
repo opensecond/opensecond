@@ -84,6 +84,11 @@ pub struct RoomRow {
     pub busy: bool,
     /// What it is doing, one line, while busy.
     pub doing: Option<String>,
+    /// The Agents taking a turn there now, by id (`main` for the owner's assistant): the room's
+    /// own, when its turn names it, and any other Agent working on its own lane beside it. Left
+    /// out when none is named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working: Vec<String>,
     /// The last thing said there, on one line (`Sent a file` for a file alone).
     pub last: Option<String>,
     /// When.
@@ -207,6 +212,7 @@ mod tests {
             ask_id: None,
             busy: false,
             doing: None,
+            working: Vec::new(),
             last: None,
             last_at: None,
             last_mine: false,

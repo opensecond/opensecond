@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLiveStore, isRoomWorking, reconcilePolledState } from "./liveStore.ts";
+import { activeAgentIds, createLiveStore, isRoomWorking, liveAgentKey, liveTurns, reconcilePolledState } from "./liveStore.ts";
 
 describe("Authoritative SSE v3 LiveTurn handoff", () => {
   it("accumulates live deltas/steps/plan and clears streaming bubble atomically on handoff", () => {
@@ -47,5 +47,95 @@ describe("Authoritative SSE v3 LiveTurn handoff", () => {
     store.getState().endTurn(1, 14);
     expect(store.getState().byRoom[1]?.turn).toBe(15);
     expect(store.getState().lastEndedTurn[1]).toBe(14);
+  });
+});
+
+describe("Agent-attributed live turns", () => {
+  const analyst = { agentId: "analyst", agentName: "Research Analyst" };
+  const ops = { agentId: "release-ops", agentName: "Release Ops" };
+
+  function twoLanes() {
+    const store = createLiveStore();
+    store.getState().setFollowing(5, true);
+    store.getState().applySnapshot(5, {
+      seq: 1,
+      live: { text: "", doing: "Thinking", turn: 3, agentId: "main", agentName: "Main" },
+      lanes: [
+        { text: "", doing: "Thinking", turn: 4, ...analyst },
+        { text: "", doing: "Thinking", turn: 5, ...ops },
+      ],
+    });
+    return store;
+  }
+
+  it("keeps two Agents streaming at once in one channel apart", () => {
+    const store = twoLanes();
+    const s = store.getState();
+    s.applyStep(5, { turn: 4, seq: 2, doing: "Reading files", ...analyst });
+    s.applyStep(5, { turn: 5, seq: 3, doing: "Verifying build", ...ops });
+    s.applyDelta(5, { turn: 4, seq: 4, start: true, text: "Three risks", ...analyst });
+    s.applyThink(5, { turn: 5, seq: 5, start: true, text: "CI is green", heading: "Checking CI", ...ops });
+    s.applyStep(5, { turn: 3, seq: 6, doing: "Writing", agentId: "main" });
+
+    const now = store.getState();
+    expect(now.lanes[5]?.analyst).toMatchObject({ doing: "Reading files", text: "Three risks" });
+    expect(now.lanes[5]?.analyst?.thinking ?? null).toBeNull();
+    expect(now.lanes[5]?.["release-ops"]).toMatchObject({ doing: "Verifying build", text: "", thinking: "CI is green" });
+    expect(now.byRoom[5]).toMatchObject({ doing: "Writing", text: "", agentId: "main" });
+    expect(liveTurns(now, 5).map(liveAgentKey)).toEqual(["main", "analyst", "release-ops"]);
+    expect([...activeAgentIds(now, 5)]).toEqual(["main", "analyst", "release-ops"]);
+  });
+
+  it("ends and hands off only the Agent whose turn it was", () => {
+    const store = twoLanes();
+    expect(store.getState().handOff(5, 4, 901, "analyst")).toBe(true);
+    expect(store.getState().lanes[5]?.analyst).toBeUndefined();
+    expect(store.getState().byRoom[5]?.turn).toBe(3);
+    expect(store.getState().lastEndedTurn[5]).toBeUndefined();
+
+    // A stale end for another turn id leaves the lane running.
+    store.getState().endTurn(5, 99, "release-ops");
+    expect(store.getState().lanes[5]?.["release-ops"]).toBeDefined();
+    store.getState().endTurn(5, 5, "release-ops");
+    expect(store.getState().lanes[5]).toEqual({});
+    expect(store.getState().byRoom[5]?.doing).toBe("Thinking");
+
+    store.getState().endTurn(5, 3, "main");
+    expect(store.getState().byRoom[5]).toBeNull();
+    expect(liveTurns(store.getState(), 5)).toEqual([]);
+  });
+
+  it("takes a snapshot as the room whole and keeps a lane's streamed text", () => {
+    const store = twoLanes();
+    store.getState().applyDelta(5, { turn: 4, seq: 2, start: true, text: "Three risks found", ...analyst });
+    store.getState().applySnapshot(5, {
+      seq: 3,
+      live: null,
+      lanes: [{ text: "Three", doing: "Comparing notes", turn: 4, ...analyst }],
+    });
+    const now = store.getState();
+    expect(now.byRoom[5]).toBeNull();
+    expect(Object.keys(now.lanes[5] ?? {})).toEqual(["analyst"]);
+    expect(now.lanes[5]?.analyst).toMatchObject({ text: "Three risks found", doing: "Comparing notes" });
+  });
+
+  it("reads an older server's unattributed events as the room's own turn", () => {
+    const store = createLiveStore();
+    store.getState().setFollowing(1, true);
+    store.getState().applySnapshot(1, { seq: 1, live: { text: "", doing: "Thinking", turn: 2 } });
+    store.getState().applyDelta(1, { turn: 2, seq: 2, start: true, text: "Hi" });
+    expect(store.getState().byRoom[1]?.text).toBe("Hi");
+    expect(store.getState().lanes[1] ?? {}).toEqual({});
+    expect([...activeAgentIds(store.getState(), 1)]).toEqual(["assistant"]);
+    // An event naming an Agent with no lane here stays the room's own.
+    store.getState().applyStep(1, { turn: 2, seq: 3, doing: "Reading", agentId: "main" });
+    expect(store.getState().byRoom[1]?.doing).toBe("Reading");
+  });
+
+  it("drops lanes when the stream stops following", () => {
+    const store = twoLanes();
+    store.getState().setFollowing(5, false);
+    expect(store.getState().lanes[5]).toEqual({});
+    expect(liveTurns(store.getState(), 5)).toEqual([]);
   });
 });

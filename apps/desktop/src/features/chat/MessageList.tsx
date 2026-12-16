@@ -12,6 +12,8 @@ import { EventBatch } from "./EventBatch.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
+import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
+import { WorkingGroupRow } from "./WorkingGroupRow.tsx";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
 import { readDomMessageSelection, type DomMessageSelection } from "./quoteSelection.ts";
@@ -23,6 +25,11 @@ export interface MessageListProps {
   messages: readonly ChatMsg[];
   pinnedIds: ReadonlySet<number>;
   liveTurn: Live | null;
+  /**
+   * Every live turn in the room with whose it is: the room's own and other Agents' working beside it, stacked. Left out,
+   * the list shows `liveTurn` alone, unattributed.
+   */
+  liveTurns?: readonly AttributedLive[];
   failedSends: readonly FailedOutgoing[];
   hasEarlier: boolean;
   loadingEarlier: boolean;
@@ -66,6 +73,7 @@ export function MessageList({
   messages,
   pinnedIds,
   liveTurn,
+  liveTurns,
   failedSends,
   hasEarlier,
   loadingEarlier,
@@ -93,6 +101,21 @@ export function MessageList({
   const issues = useWorkspace((s) => s.state?.issues);
   const mentionInfo = useMentionNames(roomId);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
+  const openLiveLink = (href: string) => {
+    if (isHtmlReportTarget(href)) {
+      onOpenReport(href.split("/").pop()?.split("?")[0] ?? "HTML Report", href);
+    } else if (href.startsWith("opensecond://")) {
+      const parsed = parseDeepLink(href);
+      if (parsed) {
+        onNavigate(parsed.route);
+        if (parsed.route.kind === "room" && parsed.draftText) {
+          store.getState().setDraft(parsed.route.roomId, parsed.draftText);
+        }
+      }
+    } else {
+      onOpenExternal(href);
+    }
+  };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
@@ -205,7 +228,10 @@ export function MessageList({
   }, [lastMsg, pinToBottom]);
 
   const totalVirtualHeight = virtualizer.getTotalSize();
-  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${liveTurn?.text.length ?? 0}:${failedSends.length}:${totalVirtualHeight}`;
+  const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
+  const liveTextLength = shownLive.reduce((n, t) => n + t.live.text.length, 0);
+  const liveSplit = splitLiveTurns(shownLive);
+  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${liveTextLength}:${failedSends.length}:${totalVirtualHeight}`;
   useEffect(() => {
     if (!pinnedRef.current) return undefined;
     snapFrameRef.current = requestAnimationFrame(() => {
@@ -215,7 +241,7 @@ export function MessageList({
     return cancelSnap;
   }, [tailSignature, snapToBottom, cancelSnap]);
 
-  const isEmpty = messages.length === 0 && !liveTurn && failedSends.length === 0;
+  const isEmpty = messages.length === 0 && shownLive.length === 0 && failedSends.length === 0;
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
@@ -506,28 +532,22 @@ export function MessageList({
             </div>
           ))}
 
-          {/* Live Turn V3 Chronicle Spine + Streaming Reply */}
-          {liveTurn && (
-            <div className="mt-2">
-              <LiveTurnView
-                live={liveTurn}
-                resolveTaskTitle={resolveTaskTitle}
-                onOpenLink={(href) => {
-                  if (isHtmlReportTarget(href)) {
-                    onOpenReport(href.split("/").pop()?.split("?")[0] ?? "HTML Report", href);
-                  } else if (href.startsWith("opensecond://")) {
-                    const parsed = parseDeepLink(href);
-                    if (parsed) {
-                      onNavigate(parsed.route);
-                      if (parsed.route.kind === "room" && parsed.draftText) {
-                        store.getState().setDraft(parsed.route.roomId, parsed.draftText);
-                      }
-                    }
-                  } else {
-                    onOpenExternal(href);
-                  }
-                }}
-              />
+          {/*
+           * Live turns: each Agent already streaming a reply keeps its own readable row; every Agent still thinking or
+           * working shares one compact grouped row beneath them.
+           */}
+          {shownLive.length > 0 && (
+            <div data-testid="live-turns" className="mt-2 flex flex-col gap-5">
+              {liveSplit.streaming.map(({ live, agent }) => (
+                <LiveTurnView
+                  key={`${agent?.id ?? "own"}:${live.turn ?? 0}`}
+                  live={live}
+                  agent={agent}
+                  resolveTaskTitle={resolveTaskTitle}
+                  onOpenLink={openLiveLink}
+                />
+              ))}
+              {liveSplit.working.length > 0 && <WorkingGroupRow turns={liveSplit.working} />}
             </div>
           )}
         </div>

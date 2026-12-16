@@ -89,6 +89,8 @@ async function follow(
 export const LIVE_STREAM_V2 = 2;
 /** Query version (`v=3`) for the sequenced v3 room live stream (plan, grouped activity, subagents). */
 export const LIVE_STREAM_V3 = 3;
+/** Query version (`v=4`): v3 plus every other Agent's live turn in the room, each on its own lane. */
+export const LIVE_STREAM_V4 = 4;
 
 /** SSE `event:` names for the v2/v3 room live stream. */
 export const SNAPSHOT_EVENT = "snapshot";
@@ -187,7 +189,7 @@ export function decodeRoomStreamEvent(http: OpenSecondHttp, event: string, data:
 }
 
 /**
- * A room's live stream while OpenSecond works (GET /api/live?v=3): handles v2/v3 incremental events
+ * A room's live stream while OpenSecond works (GET /api/live?v=4): handles v2/v3 incremental events
  * (`snapshot`, `delta`, `think`, `step`, `plan`, `subagent`, `chat_message`, `turn_end`), legacy
  * unnamed v1 `LiveEvent` frames, and `approvals` updates.
  */
@@ -198,7 +200,7 @@ export function followRoomLive(
   options: RoomLiveOptions,
 ): Promise<void> {
   return follow(
-    (signal) => openStream(http, "/api/live", { room, v: LIVE_STREAM_V3 }, { signal, idleMs: options.idleMs }),
+    (signal) => openStream(http, "/api/live", { room, v: LIVE_STREAM_V4 }, { signal, idleMs: options.idleMs }),
     (message) => {
       if (message.event === APPROVALS_EVENT) {
         const event = parseJson<ApprovalsEvent>(http, message.data);

@@ -30978,6 +30978,20 @@
                 "type": "null"
               }
             ]
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Agent whose turn this is (`main` for the owner's assistant), when the server knows."
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That Agent's name, as the apps show it."
           }
         }
       },
@@ -31193,6 +31207,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "agentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Agent whose turn this is (`main` for the owner's assistant), when the server knows."
+              },
+              "agentName": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "That Agent's name, as the apps show it."
               }
             }
           }
@@ -39142,6 +39170,13 @@
               "null"
             ],
             "description": "What it is doing, one line, while busy."
+          },
+          "working": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The Agents taking a turn there now, by id (`main` for the owner's assistant): the room's\nown, when its turn names it, and any other Agent working on its own lane beside it. Left\nout when none is named."
           },
           "last": {
             "type": [

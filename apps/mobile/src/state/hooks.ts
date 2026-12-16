@@ -1,4 +1,6 @@
+import { useMemo } from "react";
 import { useStore } from "zustand";
+import type { Live } from "@/api";
 import type { DiaryState } from "@/features/diary/store";
 import type { NeedsUiState } from "@/features/needsYou/store";
 import type { HealthState } from "@/health/sharing";
@@ -26,7 +28,7 @@ import type { ChatState } from "./chat";
 import type { ConnectionState } from "./connection";
 import type { FallbackState } from "./fallback";
 import type { LiteState } from "./lite";
-import type { LiveState } from "./live";
+import { liveAgentKey, liveLine, type LiveState } from "./live";
 import type { PrefsState } from "./prefs";
 import type { RoomNotificationsState } from "./roomNotifications";
 import type { SessionState } from "./session";
@@ -38,6 +40,27 @@ export const useSession = <T>(select: (s: SessionState) => T): T => useStore(ses
 export const usePrefs = <T>(select: (s: PrefsState) => T): T => useStore(prefsStore, select);
 export const useChat = <T>(select: (s: ChatState) => T): T => useStore(chatStore, select);
 export const useLive = <T>(select: (s: LiveState) => T): T => useStore(liveStore, select);
+
+const NO_LANES: Record<string, Live> = {};
+
+/**
+ * Every live turn in a Channel, each Agent's apart: its own Agent's (the stream's, else the last poll's) first, then
+ * the other Agents working beside it, in the order they started.
+ */
+export function useLiveTurns(room: number, polled?: Live | null): Live[] {
+  const own = useLive((s) => liveLine(s, room, polled));
+  const lanes = useLive((s) => (s.following[room] ? (s.lanes[room] ?? NO_LANES) : NO_LANES));
+  return useMemo(() => {
+    const others = Object.values(lanes).sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0));
+    return own ? [own, ...others] : others;
+  }, [own, lanes]);
+}
+
+/** The Agents running a live turn in a Channel now, by their live key (`assistant` for an unnamed own turn). */
+export function useActiveAgentIds(room: number, polled?: Live | null): ReadonlySet<string> {
+  const turns = useLiveTurns(room, polled);
+  return useMemo(() => new Set(turns.map(liveAgentKey)), [turns]);
+}
 export const useConnection = <T>(select: (s: ConnectionState) => T): T => useStore(connectionStore, select);
 export const useFallback = <T>(select: (s: FallbackState) => T): T => useStore(fallbackStore, select);
 /** The server requests go to now: a live stream opened on one is opened again on the other when it changes. */

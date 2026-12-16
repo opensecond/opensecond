@@ -589,6 +589,11 @@ impl StateService {
     ) -> RoomRow {
         let RoomLine { room, last, unread } = entry;
         let live = self.live.now(room.id);
+        let working: Vec<String> = live
+            .iter()
+            .chain(self.live.lanes(room.id).iter())
+            .filter_map(|live| live.agent_id.clone())
+            .collect();
         let archived = room.is_archived() && !room.is_main();
         RoomRow {
             id: room_to_api(room.id),
@@ -610,8 +615,9 @@ impl StateService {
             needs: 0,
             ask: None,
             ask_id: None,
-            busy: live.is_some(),
+            busy: live.is_some() || !working.is_empty(),
             doing: live.and_then(|live| live.doing),
+            working,
             last: last.as_ref().map(|message| {
                 let text = one_line(&message.text);
                 if text.is_empty() && files.contains_key(&message.id) {
@@ -773,6 +779,7 @@ mod tests {
             ask_id: None,
             busy: false,
             doing: None,
+            working: Vec::new(),
             last: None,
             last_at: last_at.map(api::time::Timestamp::from),
             last_mine: false,

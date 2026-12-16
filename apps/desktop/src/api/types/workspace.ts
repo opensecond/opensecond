@@ -18,6 +18,8 @@ export interface RoomRow {
   askId?: number | null;
   busy: boolean;
   doing?: string | null;
+  /** The Agents taking a turn there now, by id: its own and any working on their own lanes beside it. */
+  working?: string[];
   last?: string | null;
   lastAt?: Instant | null;
   lastMine?: boolean | null;

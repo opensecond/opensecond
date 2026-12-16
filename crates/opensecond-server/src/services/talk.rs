@@ -153,6 +153,8 @@ pub(crate) enum ExecutedTarget {
 pub struct LiveSink {
     hub: LiveHub,
     room: RoomId,
+    /// The Agent whose lane this turn runs on, when it is not the room's own.
+    lane: Option<String>,
     private: PrivatePaths,
     trace: Arc<Mutex<Option<RecordedTrace>>>,
     executed_target: Arc<Mutex<Option<ExecutedTarget>>>,
@@ -165,10 +167,19 @@ impl LiveSink {
         Self {
             hub,
             room,
+            lane: None,
             private: PrivatePaths::default(),
             trace: Arc::new(Mutex::new(None)),
             executed_target: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Sends the turn's steps to `agent`'s own lane in the room, beside the room's own turn,
+    /// rather than to the room's own live value.
+    #[must_use]
+    pub fn on_lane(mut self, agent: impl Into<String>) -> Self {
+        self.lane = Some(agent.into());
+        self
     }
 
     /// Attaches the server's private paths so steps touching them drop their detail.
@@ -225,7 +236,8 @@ impl LiveSink {
 
     /// Says what the assistant is doing now, in one plain line.
     pub fn doing(&self, step: impl Into<String>) {
-        self.hub.push_doing(self.room, step.into());
+        self.hub
+            .push_doing_in(self.room, self.lane.as_deref(), step.into());
     }
 
     /// Shows the turn's trail of steps, grouped summaries, and `doing` as one change, so a
@@ -236,48 +248,57 @@ impl LiveSink {
         steps: &[LiveStep],
         groups: &[LiveActivityGroup],
     ) {
-        self.hub.push_activity(self.room, doing, steps, groups);
+        self.hub
+            .push_activity_in(self.room, self.lane.as_deref(), doing, steps, groups);
     }
 
     /// Updates the turn's live checklist on the room's stream.
     pub fn plan(&self, source: Option<String>, items: &[LivePlanItem]) {
-        self.hub.push_plan(self.room, source, items);
+        self.hub
+            .push_plan_in(self.room, self.lane.as_deref(), source, items);
     }
 
     /// Updates active and finished helper subagents on the room's stream.
     pub fn subagents(&self, subagents: &[LiveSubagent]) {
-        self.hub.push_subagents(self.room, subagents);
+        self.hub
+            .push_subagents_in(self.room, self.lane.as_deref(), subagents);
     }
 
     /// Shows the answer as it is written so far.
     pub fn writing(&self, text: impl Into<String>) {
-        self.hub.push_delta(self.room, true, &text.into());
+        self.hub
+            .push_delta_in(self.room, self.lane.as_deref(), true, &text.into());
     }
 
     /// Starts a fresh answer text block on the live stream.
     pub fn text_start(&self) {
-        self.hub.push_delta(self.room, true, "");
+        self.hub
+            .push_delta_in(self.room, self.lane.as_deref(), true, "");
     }
 
     /// Appends an incremental reply text delta to the live stream.
     pub fn text_delta(&self, delta: &str) {
-        self.hub.push_delta(self.room, false, delta);
+        self.hub
+            .push_delta_in(self.room, self.lane.as_deref(), false, delta);
     }
 
     /// Starts a fresh thinking summary block on the live stream.
     pub fn think_start(&self) {
-        self.hub.push_think(self.room, true, "", None);
+        self.hub
+            .push_think_in(self.room, self.lane.as_deref(), true, "", None);
     }
 
     /// Appends an incremental thinking summary delta to the live stream.
     pub fn think_delta(&self, delta: &str, heading: Option<String>) {
-        self.hub.push_think(self.room, false, delta, heading);
+        self.hub
+            .push_think_in(self.room, self.lane.as_deref(), false, delta, heading);
     }
 
     /// Replaces the live thinking summary buffer on the live stream (for cross-chunk secret
     /// redaction or tail capping).
     pub fn think_replace(&self, text: &str, heading: Option<String>) {
-        self.hub.push_think(self.room, true, text, heading);
+        self.hub
+            .push_think_in(self.room, self.lane.as_deref(), true, text, heading);
     }
 }
 
@@ -1443,18 +1464,35 @@ impl TalkService {
             fresh_session: false,
             lane: start.lane.clone(),
         };
-        // Its steps stay off the room's live value, which the room's own turn shows.
-        let sink = LiveSink::new(LiveHub::default(), room).with_private(self.inner.private.clone());
+        // Its steps go to its own lane of the room's stream, beside the room's own turn (only
+        // streams that keep a live turn per Agent hear of them).
+        let agent = self.live_agent(room, Some(&start.agent)).await;
+        let lane_turn = self.inner.live.begin_lane_turn(
+            room,
+            &agent,
+            crate::convert::timestamp_to_api(self.inner.clock.now()),
+            Some(READING.to_owned()),
+        );
+        let sink = LiveSink::new(self.inner.live.clone(), room)
+            .on_lane(agent.id.clone())
+            .with_private(self.inner.private.clone());
         let assistant = Arc::clone(&self.inner.assistant);
         let answered = self
             .inner
             .tracker
             .spawn(async move { assistant.respond(turn, sink).await })
             .await;
+        let mut replied = None;
         let outcome = match answered {
             Ok(Ok(Some(text))) if !text.trim().is_empty() && text.trim() != NO_REPLY => {
-                match self.commit_lane_reply(&turns, &start, text.trim()).await {
-                    Ok(()) => TurnOutcome::Replied,
+                match self
+                    .commit_lane_reply(&turns, &start, lane_turn, text.trim())
+                    .await
+                {
+                    Ok(reply) => {
+                        replied = Some(crate::convert::message_to_api(reply));
+                        TurnOutcome::Replied
+                    }
                     Err(error) => {
                         tracing::warn!(%room, agent = %start.agent, %error, "an Agent's reply wasn't kept");
                         TurnOutcome::Failed
@@ -1469,6 +1507,15 @@ impl TalkService {
             }
             Err(_) => TurnOutcome::Failed,
         };
+        let reason = match outcome {
+            TurnOutcome::Replied => TurnEndReason::Replied,
+            TurnOutcome::NoReply => TurnEndReason::NoReply,
+            TurnOutcome::Interrupted => TurnEndReason::Stopped,
+            TurnOutcome::Failed => TurnEndReason::Failed,
+        };
+        self.inner
+            .live
+            .end_lane_turn(room, &agent.id, lane_turn, reason, replied);
         match turns.finish(&start.key, outcome).await {
             Ok(next) => next.into_iter().for_each(|next| self.spawn_lane_turn(next)),
             Err(error) => tracing::warn!(%room, %error, "an Agent's lane wasn't freed"),
@@ -1505,8 +1552,9 @@ impl TalkService {
         &self,
         turns: &crate::services::agent_turns::AgentTurns,
         start: &crate::services::agent_turns::LaneStart,
+        lane_turn: u64,
         text: &str,
-    ) -> Result<(), TalkError> {
+    ) -> Result<MessageId, TalkError> {
         let room = start.room;
         let masked = opensecond_core::guard::key_mask::mask(text, &[], None);
         let reply = self
@@ -1525,14 +1573,41 @@ impl TalkService {
         turns
             .record_hop(reply.id, &start.agent, start.reply_hop)
             .await?;
-        self.push_chat_message(room, None, &reply, &[], &[], Vec::new(), None)
+        self.push_chat_message(room, Some(lane_turn), &reply, &[], &[], Vec::new(), None)
             .await;
         let routed = self.route(room, &reply).await;
         if routed.own_answers {
             self.wake_own(room, &reply);
         }
         self.after_routing(room, &reply, routed);
-        Ok(())
+        Ok(reply.id)
+    }
+
+    /// The Agent a live turn in `room` belongs to, for the live stream: `lane`'s Agent, else the
+    /// room's own; named as the Agents list names it.
+    async fn live_agent(
+        &self,
+        room: RoomId,
+        lane: Option<&opensecond_core::agents::AgentId>,
+    ) -> crate::services::live::LiveAgent {
+        let id = match lane {
+            Some(agent) => agent.clone(),
+            None => match self.inner.agent_turns.get() {
+                Some(turns) => turns
+                    .scopes()
+                    .snapshot()
+                    .await
+                    .map_or(opensecond_core::agents::AgentId::MAIN, |snapshot| {
+                        snapshot.own_agent(room)
+                    }),
+                None => opensecond_core::agents::AgentId::MAIN,
+            },
+        };
+        let name = match self.inner.agents.get(&id).await {
+            Ok(Some(agent)) => Some(agent.name),
+            _ => None,
+        };
+        crate::services::live::LiveAgent::new(id.as_str(), name)
     }
 
     /// The room's own Agent takes a turn on another Agent's `message` that mentions it, on the
@@ -2702,10 +2777,12 @@ impl TalkService {
     ) {
         let room = said.room;
         let interrupt = active_turn.interrupt.clone();
-        let turn_id = self.inner.live.begin_turn(
+        let agent = self.live_agent(room, None).await;
+        let turn_id = self.inner.live.begin_turn_as(
             room,
             crate::convert::timestamp_to_api(self.inner.clock.now()),
             Some(start.doing.clone()),
+            Some(&agent),
         );
         // Whatever happens below, the room's live value ends with the turn before `_active`
         // releases the room lock and wakes the next queued turn.

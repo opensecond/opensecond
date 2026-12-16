@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { KeyboardChatScrollView, KeyboardEvents } from "react-native-keyboard-controller";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
-import type { ChatMsg, LiveActivityGroup, LiveStep, LiveSubagent, TaskStatus } from "@/api";
+import type { ChatMsg, Live, LiveActivityGroup, LiveStep, LiveSubagent, TaskStatus } from "@/api";
 import { inBackground } from "@/log";
 import type { Pending } from "@/state/talk";
 import { useTheme } from "@/theme";
@@ -23,7 +23,6 @@ import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
 import { EventBatch } from "./EventBatch";
 import { isMessagePinned } from "./pinnedMessages";
-import { StreamingBubble } from "./StreamingBubble";
 import { fromNewest, isAway, isNewSend, newestOffset } from "./pinning";
 import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
@@ -34,9 +33,16 @@ import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
 import { Welcome } from "./Welcome";
-import { Working } from "./Working";
+import { MAIN_AGENT_ID } from "./liveAgents";
+import { LiveTurns } from "./WorkingGroup";
+import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
 type Item = Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" };
+
+const NO_LANES: readonly Live[] = [];
+const NO_STEPS: readonly LiveStep[] = [];
+const NO_GROUPS: readonly LiveActivityGroup[] = [];
+const NO_SUBAGENTS: readonly LiveSubagent[] = [];
 
 export interface MessageListProps {
   /** The room on screen: another one opens at its newest message. */
@@ -69,6 +75,12 @@ export interface MessageListProps {
   turnId?: number | null;
   /** Id of the message that was just morphed atomically from the live stream. */
   handedOffId?: number | null;
+  /** The Agent whose turn the live row above shows: its emblem and name lead the phase word. */
+  agent?: { id: string; name: string } | null;
+  /** Other Agents' live turns running beside the Channel's own, each shown as its own row under it. */
+  lanes?: readonly Live[];
+  /** Names a lane's Agent. */
+  laneAgent?: (live: Live) => { id: string; name: string };
   hasEarlier: boolean;
   onLoadEarlier: () => Promise<void>;
   onReply: (m: ChatMsg) => void;
@@ -125,6 +137,9 @@ export function MessageList(props: MessageListProps) {
     startedAt = null,
     turnId = null,
     handedOffId = null,
+    agent = null,
+    lanes = NO_LANES,
+    laneAgent,
     hasEarlier,
     onLoadEarlier,
     onLink,
@@ -280,13 +295,67 @@ export function MessageList(props: MessageListProps) {
     return out;
   }, [chat]);
   const hasStreamText = liveText.trim() !== "";
+  // Every live turn in the Channel with whose it is: its own first (also while your message is on its way), then the
+  // other Agents' beside it in the order they started. Those streaming prose keep their own rows; the rest share a pill.
+  const liveSplit = useMemo(() => {
+    const turns: WorkingTurn[] = [];
+    if (working || hasStreamText || lanes.length === 0) {
+      turns.push({
+        key: `own-${turnId ?? 0}`,
+        agent: agent ?? { id: MAIN_AGENT_ID, name: noticer },
+        doing,
+        doingSeq,
+        steps: steps ?? NO_STEPS,
+        groups: groups ?? NO_GROUPS,
+        subagents: subagents ?? NO_SUBAGENTS,
+        thinking,
+        thinkingHeading,
+        startedAt,
+        turnId,
+        text: liveText,
+      });
+    }
+    for (const lane of lanes) {
+      turns.push({
+        key: `lane-${lane.agentId ?? ""}-${lane.turn ?? 0}`,
+        agent: laneAgent ? laneAgent(lane) : { id: lane.agentId ?? "", name: lane.agentName ?? lane.agentId ?? "" },
+        doing: lane.doing,
+        steps: lane.steps ?? NO_STEPS,
+        groups: lane.groups ?? NO_GROUPS,
+        subagents: lane.subagents ?? NO_SUBAGENTS,
+        thinking: lane.thinking ?? null,
+        thinkingHeading: lane.thinkingHeading ?? null,
+        startedAt: lane.startedAt ?? null,
+        turnId: lane.turn ?? null,
+        text: lane.text,
+      });
+    }
+    return splitLiveTurns(turns);
+  }, [
+    working,
+    hasStreamText,
+    lanes,
+    laneAgent,
+    turnId,
+    agent,
+    noticer,
+    doing,
+    doingSeq,
+    steps,
+    groups,
+    subagents,
+    thinking,
+    thinkingHeading,
+    startedAt,
+    liveText,
+  ]);
   const items = useMemo<Item[]>(() => {
     const top: Item[] = [];
-    if (working || hasStreamText || (pending && !delivered && pending.note === null && !pending.failed))
+    if (working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed))
       top.push({ kind: "working", key: "working" });
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
     return [...top, ...[...rows].reverse()];
-  }, [rows, pending, delivered, working, hasStreamText]);
+  }, [rows, pending, delivered, working, hasStreamText, lanes.length]);
 
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   const seenLatest = useRef(latest);
@@ -376,23 +445,7 @@ export function MessageList(props: MessageListProps) {
   const renderItem = ({ item }: { item: Item }) => {
     switch (item.kind) {
       case "working":
-        return (
-          <View style={{ gap: spacing.xs }}>
-            <Working
-              doing={doing}
-              doingSeq={doingSeq}
-              steps={steps}
-              groups={groups}
-              subagents={subagents}
-              thinking={thinking}
-              thinkingHeading={thinkingHeading}
-              startedAt={startedAt}
-              turnId={turnId}
-              hasStreamText={hasStreamText}
-            />
-            {hasStreamText ? <StreamingBubble text={liveText} turnId={turnId} onLink={onLink} /> : null}
-          </View>
-        );
+        return <LiveTurns turns={liveSplit} onLink={onLink} />;
       case "pending":
         return pending ? <PendingRow pending={pending} onRetry={props.onRetry} onLink={onLink} onQuote={jump} /> : null;
       case "events":

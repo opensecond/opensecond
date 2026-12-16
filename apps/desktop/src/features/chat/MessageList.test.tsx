@@ -1,10 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider, ThemeProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import type { ChatMsg, Live } from "@/api/types.ts";
 import { MessageList } from "./MessageList.tsx";
+import type { AttributedLive } from "./agent/workingGroup.ts";
 
 // jsdom has no layout: the scroller gets a fake geometry, and frames and resize callbacks run only when a test says so.
 let frames = new Map<number, FrameRequestCallback>();
@@ -57,7 +58,7 @@ function live(text: string): Live {
   return { turn: 7, doing: "Writing…", text };
 }
 
-function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | null }) {
+function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | null; liveTurns?: AttributedLive[] }) {
   return (
     <ThemeProvider initialReducedMotion>
       <ToastProvider>
@@ -69,6 +70,7 @@ function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | 
             messages={props.messages ?? baseMessages}
             pinnedIds={new Set()}
             liveTurn={props.liveTurn === undefined ? live("Thinking") : props.liveTurn}
+            liveTurns={props.liveTurns}
             failedSends={[]}
             hasEarlier={false}
             loadingEarlier={false}
@@ -274,5 +276,127 @@ describe("MessageList stick-to-bottom", () => {
     view.rerender(list({ messages: [...baseMessages, reply, mine], liveTurn: null }));
     expect(geo.scrollTop).toBe(bottom());
     expect(latestButton()).not.toBeInTheDocument();
+  });
+});
+
+const assistant = { id: "main", name: "Your assistant" };
+const analyst = { id: "analyst", name: "Research Analyst" };
+const releaseOps = { id: "release-ops", name: "Release Ops" };
+const designer = { id: "designer", name: "Design Lead" };
+const writer = { id: "writer", name: "Writer" };
+
+const said = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim();
+
+describe("MessageList grouped working row", () => {
+  it("shows one Agent working alone as a compact circle beside its typing pill", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(list({ liveTurn: null, liveTurns: [{ live: { turn: 3, doing: null, text: "" }, agent: assistant }] }));
+    const group = screen.getByTestId("working-group");
+    expect(group).toHaveAttribute("data-count", "1");
+    expect(group.className).toContain("self-start");
+    expect(screen.getAllByTestId("working-group-dots")).toHaveLength(1);
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Your assistant · Thinking");
+    expect(within(screen.getByTestId("working-group-faces")).getByTestId("agent-emblem-main")).toHaveAttribute("data-cutout", "true");
+    // No step trail yet: the chevron alone still opens the drawer.
+    expect(screen.queryByTestId("working-group-steps")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("live-turn-spine")).not.toBeInTheDocument();
+  });
+
+  it("groups two Agents in one pill, and opens each one's phase and steps beneath it", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(
+      list({
+        liveTurn: null,
+        liveTurns: [
+          {
+            live: {
+              turn: 4,
+              doing: "Reading files",
+              text: "",
+              thinking: "Comparing the launch notes",
+              steps: [
+                { id: "s1", kind: "tool", label: "Read launch-plan.md", status: "done" },
+                { id: "s2", kind: "tool", label: "Read pricing.md", status: "running" },
+              ],
+            },
+            agent: analyst,
+          },
+          {
+            live: {
+              turn: 5,
+              doing: "Verifying build",
+              text: "",
+              steps: [{ id: "s3", kind: "tool", label: "Run checks", status: "running" }],
+            },
+            agent: releaseOps,
+          },
+        ],
+      }),
+    );
+    const pill = screen.getByTestId("working-group-pill");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst & Release Ops");
+    expect(said(screen.getByTestId("working-group-steps"))).toBe("· 3");
+    const faces = within(screen.getByTestId("working-group-faces"));
+    expect(faces.getByTestId("agent-emblem-analyst").textContent).toBe("RA");
+    expect(faces.getByTestId("agent-emblem-release-ops").textContent).toBe("RO");
+    // Stacked circles take no breathing ring, so nothing crosses inside the overlap.
+    expect(screen.getByTestId("working-group-faces").querySelector('[data-slot="agent-ring"]')).toBeNull();
+    expect(pill).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
+
+    fireEvent.click(pill);
+    expect(pill).toHaveAttribute("aria-expanded", "true");
+    const drawer = within(screen.getByTestId("working-group-drawer"));
+    expect(said(drawer.getByTestId("working-agent-phase-analyst"))).toBe("Reading files");
+    expect(said(drawer.getByTestId("working-agent-phase-release-ops"))).toBe("Verifying build");
+    expect(drawer.getByText("Comparing the launch notes")).toBeInTheDocument();
+    expect(drawer.getByText("Read pricing.md")).toBeInTheDocument();
+    expect(drawer.getByText("Run checks")).toBeInTheDocument();
+  });
+
+  it("stacks three circles and a +N circle past three, naming two and counting the rest", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    const turns: AttributedLive[] = [analyst, releaseOps, designer, writer].map((agent, i) => ({
+      live: { turn: 10 + i, doing: null, text: "" },
+      agent,
+    }));
+    render(list({ liveTurn: null, liveTurns: turns }));
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst, Release Ops +2");
+    const faces = screen.getByTestId("working-group-faces");
+    expect(faces.querySelectorAll('[data-testid^="agent-emblem-"]')).toHaveLength(3);
+    expect(within(faces).getByTestId("working-group-more").textContent).toBe("+1");
+    expect(within(faces).getByTestId("agent-emblem-designer").textContent).toBe("DL");
+    expect(within(faces).queryByTestId("agent-emblem-writer")).not.toBeInTheDocument();
+  });
+
+  it("keeps a streaming reply readable on its own row while the others stay grouped below it", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(
+      list({
+        liveTurn: null,
+        liveTurns: [
+          { live: { turn: 3, doing: "Writing", text: "Here is the launch summary" }, agent: assistant },
+          { live: { turn: 4, doing: "Reading files", text: "" }, agent: analyst },
+          { live: { turn: 5, doing: "Verifying build", text: " " }, agent: releaseOps },
+        ],
+      }),
+    );
+    const rows = screen.getAllByTestId("live-turn-spine");
+    expect(rows.map((r) => r.getAttribute("data-agent"))).toEqual(["main"]);
+    expect(screen.getByTestId("streaming-bubble")).toHaveTextContent("Here is the launch summary");
+    expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "2");
+    expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst & Release Ops");
+    // The streaming row comes first, the grouped pill beneath it.
+    const order = screen.getByTestId("live-turns").children;
+    expect(order[0]).toHaveAttribute("data-testid", "live-turn-spine");
+    expect(order[order.length - 1]).toHaveAttribute("data-testid", "working-group");
+  });
+
+  it("still shows an unattributed live turn alone when no list of turns is given", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    render(list({ liveTurn: live("Half") }));
+    expect(screen.getAllByTestId("live-turn-spine")).toHaveLength(1);
+    expect(screen.queryByTestId("live-turn-agent")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("working-group")).not.toBeInTheDocument();
   });
 });
