@@ -6,7 +6,7 @@ This matrix inventories every screen, store slice, keyboard shortcut, menu item,
 
 | Historical Module | Surface / Route | Desktop Target | Phase |
 | --- | --- | --- | --- |
-| `window.rs`, `sidebar.rs`, `sidebar_ember.rs`, `sidebar_places.rs`, `sidebar_agents.rs`, `sidebar_views.rs` | Main window shell, resizable sidebar (`190..420px`, default `260px`), ember status row, pinned views, rooms, projects, goals, agents, More fold | `WorkspaceShell` + `SplitPane` + sidebar modules | Phase 1 (shell preview) -> Phase 2 (full) |
+| `window.rs`, `sidebar.rs`, `sidebar_ember.rs`, `sidebar_places.rs`, `sidebar_agents.rs`, `sidebar_views.rs` | Main window shell, resizable sidebar (`190..420px`, default `260px`), assistant status row, pinned views, rooms, projects, goals, agents, More fold | `WorkspaceShell` + `SplitPane` + sidebar modules | Phase 1 (shell preview) -> Phase 2 (full) |
 | `chat/*`, `message.rs`, `message_menu.rs`, `quote.rs`, `prose.rs`, `refs.rs` | Flagship Chat room (`Page::Room`) | Workspace Chat view | Phase 1 (preview) -> Phase 2 (full) |
 | `report.rs`, `report/*` | Resizable HTML Report panel (`MIN_PANEL=380`, `MIN_CHAT=360`, `46%` default, expandable full pane) | Sandboxed `<iframe>` report pane inside `SplitPane` | Phase 2 |
 | `spotlight.rs` | `Cmd/Ctrl+K` quick jump across rooms, tasks, projects, goals, people, sessions, settings | `SpotlightDialog` | Phase 2 |
@@ -17,12 +17,12 @@ This matrix inventories every screen, store slice, keyboard shortcut, menu item,
 | `approvals/*` | `Page::Approvals`, `Page::Approval(ApprovalId)` inbox and payload inspection | `ApprovalsView` & `ApprovalDetailView` | Phase 3 |
 | `places/project.rs`, `places/goal.rs`, `places/person.rs` | `Page::Project`, `Page::Goal`, `Page::Person` detail pages | `Places` views | Phase 4 |
 | `places/report.rs` | `Page::Report` weekly summary report | `WeeklyReportView` | Phase 4 |
-| `machines/*`, `add_hut.rs` | `Page::Machines` huts & runners status + Add Hut sheet | `MachinesView` | Phase 4 |
+| `machines/*`, `add_hut.rs` | `Page::Machines` servers & runners status + Add machine sheet | `MachinesView` | Phase 4 |
 | `working/*` | `Page::Environment`, `Page::Jobs`, `Page::Job` | `WorkingViews` | Phase 4 |
 | `scheduled/*` | `Page::Scheduled` cron jobs, check-ins, watches | `ScheduledView` | Phase 4 |
 | `chat/node_details.rs` | `Page::NodeDetails` distilled card & sideways links | `NodeDetailsPane` | Phase 4 |
 | `settings/*`, `settings_more.rs`, `look.rs`, `qr.rs`, `account/*` | `Page::Settings`, all 13 `SettingsPane` pages (including hosted OIDC/PKCE Apple/Google/GitHub/Email + device-grant sign-in, multi-account switcher, and self-service Delete Account with local vault cleanup) | `SettingsView`, `AccountSignInPanel`, `electron/accountAuth.ts` | Phase 4 -> Phase 6 (cloud OIDC parity) |
-| `setup/*`, `sign_in.rs`, `pairing.rs`, `gate.rs` | First-run Setup wizard (optional Account step with Apple/Google/GitHub/Email + Skip to local setup, Hosted Hut sign-in prompt, local/remote pairing), Sign-in / Pairing screen, Connecting gate | `ConnectScreen`, `OnboardingFlow`, `AccountSignInPanel` | Phase 1 / Phase 4 / Phase 6 |
+| `setup/*`, `sign_in.rs`, `pairing.rs`, `gate.rs` | First-run Setup wizard (optional Account step with Apple/Google/GitHub/Email + Skip to local setup, hosted server sign-in prompt, local/remote pairing), Sign-in / Pairing screen, Connecting gate | `ConnectScreen`, `OnboardingFlow`, `AccountSignInPanel` | Phase 1 / Phase 4 / Phase 6 |
 | `browser/*` | `WindowKind::Browser` live remote browser + Take over / Give back (`Cmd/Ctrl+Esc`) | Single-window `BrowserRoute` | Phase 4 |
 | `calendar/*` | `WindowKind::Calendar` Day/Week/Month read-only events & deadlines | Single-window `CalendarRoute` | Phase 4 |
 | `diary/*` | `WindowKind::Diary` & `WindowKind::QuickNote` daily notes + quick capture modal | `DiaryRoute` & `QuickNoteDialog` | Phase 4 |
@@ -47,7 +47,7 @@ This matrix inventories every screen, store slice, keyboard shortcut, menu item,
   - Per-room draft persistence across room switches.
   - File picker (`+` menu), clipboard image/file paste, drag-and-drop overlay across the chat pane.
   - Microphone voice dictation (`WAV` capture -> server transcription -> append to composer).
-  - Unified room header Runtime Capsule (`Model`, `Account & Usage`, `Target` picker, offline hut fallback action) and Task Thread header bar + parent/child rollups.
+  - Unified room header Runtime Capsule (`Model`, `Account & Usage`, `Target` picker, offline server fallback action) and Task Thread header bar + parent/child rollups.
   - Message context menu (`Quote selection`, `Reply`, `Copy`, `Copy Link`, `Explain simply`, `Pin`, `Branch as task…`), full step trace drawer (`GET /api/messages/{id}/trace`), inline video player (`InlineVideoPlayer.tsx`), HEIC photo previews (`electron/heic.ts` + `heicClient.ts`), interactive X reply cards (`XReplyCard.tsx`), and artifact/ref chips.
 
 ## 3. Store & Data Architecture Mapping (`src/state/` & `src/api/`)
@@ -56,7 +56,7 @@ This matrix inventories every screen, store slice, keyboard shortcut, menu item,
 | --- | --- | --- |
 | `live.rs`, `poll.rs`, `reconnect.rs` | SSE v3 stream, ETag polling, failover/reconnect | Phase 1 (SSE + client), Phase 2 (full poll/reconnect) |
 | `theme.rs`, `view_file.rs` | Theme sync, sidebar width, rooms fold, agents placement | Phase 1 (theme + sidebar width), Phase 2 (persisted layout) |
-| `credentials.rs`, `sign_in.rs`, `huts_add.rs` | Device session vault (`safeStorage`), pairing, hut onboarding | Phase 1 (vault + connect), Phase 4 (full multi-step setup) |
+| `credentials.rs`, `sign_in.rs`, `huts_add.rs` | Device session vault (`safeStorage`), pairing, server onboarding | Phase 1 (vault + connect), Phase 4 (full multi-step setup) |
 | `chats.rs`, `composer.rs`, `sending.rs`, `in_flight.rs`, `attachments.rs`, `pasted.rs`, `replying.rs`, `reading.rs`, `read_marks.rs`, `retention.rs` | Room history pagination, drafts, optimistic/queued sends, attachments, replies, unread read marks | Phase 2 |
 | `rooms.rs`, `room_actions.rs`, `room_line.rs`, `presence.rs`, `catch_up.rs` | Room switcher order, pause/archive, unread badges, active window presence | Phase 2 |
 | `needs.rs`, `needs_view.rs`, `need_card.rs`, `asks.rs`, `ask_text.rs`, `answers.rs`, `decision.rs`, `put_away.rs` | Needs you board, inline asks, decision drafts & submission | Phase 3 |
@@ -93,10 +93,10 @@ Native macOS menu bar items (`apps/desktop/electron/main.ts`):
 - **OpenSecond**: About, Check for Updates…, Settings…, Lock OpenSecond (`Cmd+Shift+L`), Services, Hide, Hide Others, Show All, Quit.
 - **File**: New Window (`Cmd+N` focuses/resets workspace in single-window architecture or opens route), Quick Note, Diary, Calendar, Close.
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Delete, Select All.
-- **View**: Hide/Show Sidebar (`Ctrl+Cmd+S`), active Ember room (`Cmd+0`), Needs you, Tasks, Huts, Back, Search… (`Cmd+K`), Full Screen.
+- **View**: Hide/Show Sidebar (`Ctrl+Cmd+S`), active assistant room (`Cmd+0`), Needs you, Tasks, Machines, Back, Search… (`Cmd+K`), Full Screen.
 - **Task**: Main Action, Not Now, Archive, Back.
 - **Window**: Minimize, Zoom, Bring All to Front, Your Tasks.
-- **Help**: OpenSecond Help (`https://opensecond.ai`), Use your ember from the terminal (`docs/cli.md`).
+- **Help**: OpenSecond Help (`https://opensecond.ai`), Use your assistant from the terminal (`docs/cli.md`).
 
 ## 5. Deep Links (`opensecond://`) & Native Capabilities
 
@@ -105,10 +105,10 @@ Native macOS menu bar items (`apps/desktop/electron/main.ts`):
   - `opensecond://task/N`, `opensecond://needs`, `opensecond://tasks`, `opensecond://machines`, `opensecond://settings`, `opensecond://scheduled`, `opensecond://approvals`, `opensecond://approval/N`
   - `opensecond://browser`, `opensecond://calendar`, `opensecond://sessions`, `opensecond://dark` (opens Main chat; the Dark room is hidden), `opensecond://diary`, `opensecond://note`
 - **Native capabilities:**
-  - Local `opensecond-server` sidecar lifecycle (spawn, port scan `18990..19010`, `/api/connect/probe` verification, `pair --json`, `hut.json`, `SIGTERM` drain, launchd/systemd Keep Lit management).
+  - Local `opensecond-server` sidecar lifecycle (spawn, port scan `18990..19010`, `/api/connect/probe` verification, `pair --json`, `hut.json`, `SIGTERM` drain, launchd/systemd keep-running management).
   - Encrypted device & cloud account vaults via Electron `safeStorage` (owner-only `0600` backing files, multi-account OIDC PKCE & device-grant sign-in, directory lookup).
   - App Lock with macOS `systemPreferences.promptTouchID`, idle/hide/sleep locking, and full-window privacy cover (`electron/lock.ts`, `LockScreen.tsx`).
-  - Owner-only (`0600`) atomic on-disk cold-start snapshot cache (`electron/snapshotCache.ts`, `src/state/offlineCache.ts`) with instant startup hydration, live `/api/state` reconciliation, and cache clearing on sign-out / hut switch.
+  - Owner-only (`0600`) atomic on-disk cold-start snapshot cache (`electron/snapshotCache.ts`, `src/state/offlineCache.ts`) with instant startup hydration, live `/api/state` reconciliation, and cache clearing on sign-out / server switch.
   - Native HEIC/HEIF to PNG image conversion (`sips` on macOS with cross-platform fallback in `electron/heic.ts`) for chat thumbnails and `FileViewerModal`.
   - Frameless native window chrome (`hiddenInset` + `trafficLightPosition` on macOS, `titleBarOverlay` + Aero Snap on Windows, native frame on Linux), background color sync to eliminate resize flash.
   - Native file open dialog (`dialog.showOpenDialog`), OS notifications (`Notification`), external URL allowlist (`https:`, `http:`, `mailto:`), dictation audio capture (Web Audio / MediaRecorder -> WAV upload), and static release feed auto-updater.

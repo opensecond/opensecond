@@ -1,0 +1,4 @@
+# Docs pages that moved to a new address.
+/docs/huts   /docs/servers/ 302
+/docs/huts/  /docs/servers/ 302
+/docs/huts/* /docs/servers/ 302

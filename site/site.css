@@ -1,40 +1,45 @@
 /* opensecond.ai: one quiet editorial system for the hand-written pages and the docs.
-   Warm Obsidian (#0B0B0C) by default, Warm Paper (#FAF9F6) on request. Structure comes from type, space and 1px
-   hairlines; copper (#D4713B) is used like ink, a few marks per page, never as a glow. */
+   Monochrome: a black canvas (#000000) by default, a white canvas (#FFFFFF) on request. Structure comes from type,
+   space and 1px hairlines; the accent is the ink itself, so nothing on a page is tinted. */
 @font-face { font-family: "Instrument Sans"; src: url("/shared/fonts/instrument-sans-var-latin.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: "Instrument Serif"; src: url("/shared/fonts/instrument-serif-latin.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Instrument Serif"; src: url("/shared/fonts/instrument-serif-italic-latin.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
 
+/* Dark (default): a black canvas, charcoal layers, white ink, neutral grays, hairlines of white. */
 :root,
 html[data-theme="dark"] {
-  --paper: #0b0b0c;
-  --sheet: #0e0e0f;
-  --paper-2: #151516;
-  --card: #111112;
-  --card-2: #161617;
-  --ink: #ededeb;
-  --ink-2: #c6c5c1;
-  --muted: #9a9994;
-  --faint: #7e7d78;
-  --line: rgba(255, 255, 255, .08);
-  --line-2: rgba(255, 255, 255, .13);
-  --line-3: rgba(255, 255, 255, .22);
-  --paper-line: rgba(255, 255, 255, .08);
-  --ember: #d4713b;
-  --ember-fill: #d4713b;
-  --ember-deep: #a9542a;
-  --ok: #86a98f;
+  --paper: #000000;
+  --sheet: #0a0a0a;
+  --paper-2: #171717;
+  --card: #111111;
+  --card-2: #171717;
+  --surface: #111111;
+  --surface-2: #171717;
+  --surface-3: #1f1f1f;
+  --ink: #ffffff;
+  --ink-2: #e5e5e5;
+  --muted: #a3a3a3;
+  --faint: #8a8a8a;
+  --line: rgba(255, 255, 255, .10);
+  --line-2: rgba(255, 255, 255, .14);
+  --line-3: rgba(255, 255, 255, .24);
+  --paper-line: rgba(255, 255, 255, .10);
+  --accent: #ffffff;
+  --accent-fill: #ffffff;
+  --accent-muted: rgba(255, 255, 255, .16);
+  --accent-soft: rgba(255, 255, 255, .08);
+  --ok: #d4d4d4;
   --shadow: none;
-  --shadow-lg: 0 40px 80px -40px rgba(0, 0, 0, .85);
-  --lift: 0 28px 56px -22px rgba(0, 0, 0, .8), 0 2px 8px rgba(0, 0, 0, .4);
+  --shadow-lg: 0 40px 80px -40px rgba(0, 0, 0, .9);
+  --lift: 0 28px 56px -22px rgba(0, 0, 0, .85), 0 2px 8px rgba(0, 0, 0, .5);
   --paper-shadow: none;
   --display: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --ui: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --cta-bg: #ededeb;
-  --cta-solid: #ededeb;
-  --cta-fg: #0b0b0c;
+  --cta-bg: #ffffff;
+  --cta-solid: #ffffff;
+  --cta-fg: #000000;
   --cta-edge: transparent;
   --cta-shadow: none;
   --cta-shadow-hover: none;
@@ -45,33 +50,38 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 
+/* Light: a white canvas, cool-neutral layers, near-black ink, neutral grays, 1px gray hairlines. */
 html[data-theme="light"] {
-  --paper: #faf9f6;
-  --sheet: #f5f4f0;
-  --paper-2: #efede8;
+  --paper: #ffffff;
+  --sheet: #f7f7f8;
+  --paper-2: #f0f0f2;
   --card: #ffffff;
-  --card-2: #fcfbf9;
-  --ink: #141413;
-  --ink-2: #3a3936;
-  --muted: #5e5d58;
-  --faint: #716f68;
-  --line: #e6e4df;
-  --line-2: #dcd9d2;
-  --line-3: #c4c0b7;
-  --paper-line: #e6e4df;
-  --ember: #b5561f;
-  --ember-fill: #d4713b;
-  --ember-deep: #96461a;
-  --ok: #3f7a52;
+  --card-2: #f7f7f8;
+  --surface: #ffffff;
+  --surface-2: #f7f7f8;
+  --surface-3: #f0f0f2;
+  --ink: #0a0a0a;
+  --ink-2: #262626;
+  --muted: #525252;
+  --faint: #737373;
+  --line: #e5e5e5;
+  --line-2: #d9d9d9;
+  --line-3: #b5b5b5;
+  --paper-line: #e5e5e5;
+  --accent: #0a0a0a;
+  --accent-fill: #0a0a0a;
+  --accent-muted: rgba(10, 10, 10, .12);
+  --accent-soft: rgba(10, 10, 10, .05);
+  --ok: #262626;
   --shadow: none;
-  --shadow-lg: 0 1px 2px rgba(20, 20, 19, .04), 0 32px 64px -36px rgba(20, 20, 19, .2);
-  --lift: 0 22px 48px -20px rgba(20, 20, 19, .24), 0 2px 6px rgba(20, 20, 19, .06);
-  --cta-bg: #141413;
-  --cta-solid: #141413;
-  --cta-fg: #faf9f6;
+  --shadow-lg: 0 1px 2px rgba(10, 10, 10, .04), 0 32px 64px -36px rgba(10, 10, 10, .18);
+  --lift: 0 22px 48px -20px rgba(10, 10, 10, .22), 0 2px 6px rgba(10, 10, 10, .06);
+  --cta-bg: #0a0a0a;
+  --cta-solid: #0a0a0a;
+  --cta-fg: #ffffff;
   --cta-edge: transparent;
-  --scroll-thumb: rgba(20, 20, 19, .2);
-  --scroll-thumb-hover: rgba(20, 20, 19, .34);
+  --scroll-thumb: rgba(10, 10, 10, .2);
+  --scroll-thumb-hover: rgba(10, 10, 10, .34);
   color-scheme: light;
 }
 
@@ -84,7 +94,7 @@ body {
   text-rendering: optimizeLegibility;
   font-kerning: normal;
 }
-::selection { background: color-mix(in srgb, var(--ember-fill) 32%, transparent); }
+::selection { background: var(--accent-muted); }
 .wrap { width: min(1200px, 100% - 64px); }
 code, pre, kbd { font-family: var(--mono); }
 
@@ -223,7 +233,7 @@ html[data-theme="light"] .nav-theme .ic-moon { display: block; }
   text-wrap: balance;
 }
 .hero h1 em { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 1.08em; letter-spacing: -.02em; }
-.hero h1 .stop { color: var(--ember); }
+.hero h1 .stop { color: var(--accent); }
 .hero-lead { margin: 24px 0 0; max-width: 40em; font-size: 19px; line-height: 1.5; letter-spacing: -.01em; color: var(--muted); text-wrap: balance; }
 .hero .cta-main { margin-top: 36px; }
 
@@ -433,7 +443,7 @@ html[data-theme="light"] .tm-mark img.on-light { display: block; }
 .doc-body h2 { margin: 44px 0 10px; font: 500 23px/1.2 var(--display); letter-spacing: -.025em; color: var(--ink); }
 .doc-body p, .doc-body li { color: var(--ink-2); font-size: 16px; line-height: 1.68; }
 .doc-body a { color: var(--ink); text-decoration-color: var(--line-3); text-underline-offset: 3px; }
-.doc-body a:hover { text-decoration-color: var(--ember); }
+.doc-body a:hover { text-decoration-color: var(--accent); }
 .doc-body ul, .doc-body ol { padding-left: 1.25em; }
 .doc-body .lede { font-size: 18px; color: var(--muted); }
 .doc-body pre { margin: 12px 0; padding: 14px 16px; border-radius: 8px; background: var(--sheet); border: 1px solid var(--paper-line); overflow-x: auto; font-size: 13px; line-height: 1.6; color: var(--ink-2); }

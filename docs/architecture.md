@@ -63,7 +63,7 @@ opensecond/
 | Folder | Why it exists |
 | --- | --- |
 | `apps/` | Everything a user installs or opens; each app is built and shipped on its own. |
-| `apps/desktop` | The macOS, Windows, and Linux desktop app, built with Electron, React, and TypeScript ([ADR 0040](adr/0040-electron-desktop-and-design-system.md)), speaking HTTP/SSE to `opensecond-server`. It can run the server on its own computer, the hut ([ADR 0030](adr/0030-the-hut-inside-the-app.md)): the binary ships in the bundle and is driven as a process, never linked. |
+| `apps/desktop` | The macOS, Windows, and Linux desktop app, built with Electron, React, and TypeScript ([ADR 0040](adr/0040-electron-desktop-and-design-system.md)), speaking HTTP/SSE to `opensecond-server`. It can run the server on its own computer, the built-in server ([ADR 0030](adr/0030-the-hut-inside-the-app.md)): the binary ships in the bundle and is driven as a process, never linked. |
 | `apps/mobile` | The iOS and Android app, in React Native, one codebase for both phones. |
 | `apps/web` | The browser app, in TypeScript and React, sharing the generated client with mobile. |
 | `crates/` | Every Rust library and the server, so `crates/*` is the Rust workspace's member glob. |
@@ -72,7 +72,7 @@ opensecond/
 | `crates/opensecond-db` | SeaORM entities, migrations and repositories in one place, the only crate that knows the server's schema. |
 | `crates/opensecond-api` | The contract types every Rust side shares, and their OpenAPI schemas (optional feature). |
 | `crates/opensecond-client` | A blocking Rust client for the contract, used by the CLI and integration tests. |
-| `crates/opensecond-cli` | The `opensecond` command line ([docs/cli.md](cli.md)): sign in with a pairing code, status, doctor, huts, rooms, ask, chat and tasks, as text or `--json`. A binary on `opensecond-client`, so it speaks the contract directly. |
+| `crates/opensecond-cli` | The `opensecond` command line ([docs/cli.md](cli.md)): sign in with a pairing code, status, doctor, machines (`huts`), rooms, ask, chat and tasks, as text or `--json`. A binary on `opensecond-client`, so it speaks the contract directly. |
 | `crates/opensecond-identity` | A machine's Ed25519 keys, the machine id derived from the public key, and the one encoding of every signed statement ([ADR 0007](adr/0007-connectivity.md)): [`opensecond-runtime-identity`](https://github.com/opensecond/runtime), pinned by commit, bound to OpenSecond's prefixes and pairing address. No I/O, so every side signs and checks the same bytes. |
 | `crates/opensecond-relay` | The relay machines dial out to and the account directory, one binary ([ADR 0007](adr/0007-connectivity.md)). The directory is built (`src/directory/`, with its own SQLite file and migrations, since the server's schema in `opensecond-db` is not the relay's); the gateway is planned. |
 | `crates/opensecond-sealed` | Sealed sessions between a device and a machine ([ADR 0008](adr/0008-end-to-end-encryption.md), [sealed.md](sealed.md)): the `Noise_XX_25519_ChaChaPoly_SHA256` handshake on snow, with a 25519 that refuses an all-zero key agreement, the hellos and static statements, records, rekeying and close codes, and the CPace pairing exchange on ristretto255, as state machines over bytes. It does no I/O: opensecond-client and opensecond-server drive it; the relay never depends on it. Its tests write and check the vectors in `crates/opensecond-api/tests/fixtures/connect/sealed/`. |
@@ -122,7 +122,7 @@ mobile, web ──► packages/connect ◄── crates/opensecond-api/tests/fix
   contains no SQL: the schema is defined in migrations.
 - `opensecond-server` wires everything once, in `main`, into axum `State`. It uses constructor
   injection with no container.
-- `apps/desktop` doesn't link `opensecond-server`: the hut it runs is the server's binary,
+- `apps/desktop` doesn't link `opensecond-server`: the built-in server it runs is the server's binary,
   bundled beside the app and started as a process (its `serve`, `pair --json`, `id` and
   `--version`), and spoken to over HTTP like any server.
 

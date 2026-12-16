@@ -484,7 +484,7 @@ request and fingerprints it:
 | `areas` | `Area[]` | each project's areas: `status`, the `state` rolled up from its tasks, `counts`, `questions`, `findings` and its `tree` of tasks with their steps; a done area comes bare |
 | `report` | `WeekReport` | the weekly report: `concern`, `weeks` (finished per week, this one last), `weekStarts`, `since`, `goals` with their projects, `done` |
 | `theme` | `ThemeChoice` | the theme choice only: a newer `at` than the client's means `GET /api/theme` |
-| `emberName` | `EmberName` | what the person calls their ember: `{ name, custom, at }`; `name` is "Your ember" and `custom` false when they gave none (an older server leaves it out: "Your ember") |
+| `emberName` | `EmberName` | what the person calls their assistant: `{ name, custom, at }`; `name` is the default `"Your ember"` and `custom` false when they gave none (an older server leaves it out: the default) |
 | `ui` | `{ hideGoals, hideProjects }` | screens to hide (by default both `true`) |
 | `account` | `Account` | the assistant's account and its use (`used5h`, `used7d` 0 to 1); every field `null` until the first turn |
 | `auth` | `{ mode, bound, devices[] }` | sign-in mode and the signed-in devices (`id`, `name`, `model`, `created`, `seen`; no tokens) |
@@ -1177,7 +1177,7 @@ without `--task-plans`.
 ### POST /api/runner/sessions/r-{id}/track
 
 "Track as task" on a direct runner session (`TrackSessionRequest`: `{ room?, title? }`, `room`
-defaulting to Main; signed-in device required). Atomically posts `"Started from a session on <hut>"`
+defaulting to Main; signed-in device required). Atomically posts `"Started from a session on <machine>"`
 into the chosen room as the anchor line, creates or links the session's task without restarting the
 session (preserving its id, machine, folder, and account), and opens a task thread room anchored to
 that line. 200 `TrackSessionReply`: `{ ok: true, task, key, room, parent, anchor, session, thread }`;
@@ -1247,8 +1247,8 @@ name, icon, tint, state, status, detail, at, error, hint, facts, lists, actions,
 
 ### GET /api/machines
 
-Every runner machine's capacity, warnings, sessions and its last day (`MachinesPage`; the apps call
-them huts and show them on their Huts page), from
+Every runner machine's capacity, warnings, sessions and its last day (`MachinesPage`; the apps show them
+on their machines page), from
 the samples of `POST /api/runner/machine`:
 `{ "at", "thresholds", "machines": [Machine] }`. A machine has `id`, `name`, `host`, `platform`,
 `state` (`ok`, `warn`, `low`, `stale`, `offline`, `unknown`), `status` (in words), `seen`, `age`
@@ -1298,7 +1298,7 @@ unknown thread); 401 `{ signIn: true }` without a session.
 - `contrast`: per appearance `{ accentOnBackground, accentOnSurface, onAccent, adjusted, asked }`
   (WCAG ratios rounded down to 2 places; `adjusted`: the asked accent was darkened or lightened to
   reach 4.5:1), and `aa` when every ratio is 4.5 or more.
-- `tints`: the colours the ember's face can be drawn in, the default (`ember`, the brand's own)
+- `tints`: the colours the assistant's face can be drawn in, the default (`ember`, the brand's own)
   first, then `amber`, `coral`, `blue` (Blue flame). The apps ship the face drawn in each tint they know and draw
   one they don't know as the default.
 - `version` is the presets' version: a client keeps its cache per version.
@@ -1316,20 +1316,20 @@ out without saving. 200 `{ "ok": true, ...ThemePage }` (`ThemeSetReply`); 400
 `"appearance: system, light or dark"`, `"accent: a hex colour like #3366FF (or null for the preset's own)"`
 or `"emberTint: one of ember, amber, coral, blue"`.
 
-## The ember's name
+## The assistant's name
 
-What the person calls their ember ("Pip", "Juniper"): one name for every device, kept per person
+What the person calls their assistant ("Pip", "Juniper"): one name for every device, kept per person
 (the owner), and the state's `emberName`, so every app shows a new name at its next poll. The
 assistant's prompt names it (its session starts again on the same conversation at its next turn
 after a rename), and the owner's reply alerts are titled with it in place of "OpenSecond". Without a
-name, everything says "Your ember" (alerts: "OpenSecond"), as before.
+name, everything says the default, `"Your ember"` (alerts: "OpenSecond"), as before.
 
-### GET /api/ember/name
+### GET `/api/ember/name`
 
 `EmberName`: `{ "name": "Pip", "custom": true, "at": "2026-11-28T10:00:00.000Z" }`. Without a
 name: `{ "name": "Your ember", "custom": false, "at": null }`.
 
-### POST /api/ember/name
+### POST `/api/ember/name`
 
 ```json
 { "name": "Pip" }
@@ -1338,7 +1338,7 @@ name: `{ "name": "Your ember", "custom": false, "at": null }`.
 `EmberNameChange`: the name is trimmed, each run of spaces inside it made one, and must be one
 line of 1 to 24 characters as a person counts them (grapheme clusters: an emoji, even one joined of
 several, is one), with no line breaks, control characters or characters that hide or reorder text
-(the joiner inside an emoji is fine). `null`, `""` (or only spaces) and "Your ember" (any case,
+(the joiner inside an emoji is fine). `null`, `""` (or only spaces) and `"Your ember"` (any case,
 any spacing) go back to the default. 200
 `{ "ok": true, "name": "Pip", "custom": true, "at": "2026-11-28T10:00:00.000Z" }`
 (`EmberNameReply`; a reset: `{ "ok": true, "name": "Your ember", "custom": false, "at": ... }`);
@@ -1349,7 +1349,7 @@ changes on a 400.
 ### GET /api/rooms/{id}/target and POST /api/rooms/{id}/target
 
 Reads or changes a room's execution target (`"auto"` or `{ machine, cwd, worktree? }`). `GET`
-returns `RoomTargetPage`: `{ room, target, current, pinnable, why?, huts, unavailable? }`. `POST`
+returns `RoomTargetPage`: `{ room, target, current, pinnable, why?, huts, unavailable? }` (`huts`: the machines it could run on). `POST`
 accepts `RoomTargetChange` (`{ target }` or `{ serverOnce: true }` to answer waiting messages from
 the server once without unpinning) and returns the updated `RoomTargetPage`; changing the target
 requires a signed-in device in both auth modes. Main, configured agent rooms, and family rooms
@@ -1377,7 +1377,7 @@ device, `404` when the room or link is not found.
 
 ## The MCP endpoint
 
-### POST /mcp/opensecond (and alias POST /mcp/emberhut)
+### POST /mcp/opensecond (and alias POST `/mcp/emberhut`)
 
 The tools a room's agent session calls, over MCP's Streamable HTTP transport, stateless: each
 request is one JSON-RPC 2.0 message (`RpcRequest`), answered in the same response as
@@ -1424,11 +1424,11 @@ only those tasks; a call naming no such session writes the task it names, as a r
 and leaving the task out is refused with a message naming the header (ADR 0035). The runner sets
 `OPENSECOND_SESSION` to each session's id, which the agent CLI puts in the header.
 
-### POST /mcp/hut
+### POST `/mcp/hut`
 
-The same transport and room tools as `POST /mcp/opensecond`, authenticated with a per-`(room, hut)`
+The same transport and room tools as `POST /mcp/opensecond`, authenticated with a per-`(room, machine)`
 in-memory hashed bearer token (`Authorization: Bearer <token>`) passed to runner `kind: "room"`
-sessions via `OPENSECOND_MCP_TOKEN`. `send_file` on a hut pulls non-secret files via the runner's
+sessions via `OPENSECOND_MCP_TOKEN`. `send_file` on a runner machine pulls non-secret files via the runner's
 `GET /files` and stores them under uploads. Tokens are revoked when the room's target changes,
 when the runner is forgotten, or on server restart (`401`).
 
@@ -1951,7 +1951,7 @@ closes it with 1008). Then the extension's protocol (`opensecond.start`, `opense
 Mac that the extension's folder there holds a newer version (ADR 0023,
 [mac-helper.md](mac-helper.md)). A request that isn't an upgrade is 400.
 
-### GET /chrome/pair, /chrome/pair/status?code=, /chrome/opensecond-extension.zip (and alias /chrome/emberhut-extension.zip)
+### GET /chrome/pair, /chrome/pair/status?code=, /chrome/opensecond-extension.zip (and alias `/chrome/emberhut-extension.zip`)
 
 No sign-in (the code is the key). The pairing page (its code after `#`) polls its status:
 `{ state: "waiting" | "paired" | "expired", label?, name?, email?, machine? }`. The zip is the

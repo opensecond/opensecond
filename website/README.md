@@ -1,7 +1,7 @@
 # website
 
 Builds [opensecond.ai](https://opensecond.ai): the hand-written pages in [`site/`](../site/README.md), published as
-they are, with the docs and the research built around them in the Direction 4 Warm Obsidian + Ember system. It's
+they are, with the docs and the research built around them in the same monochrome system. It's
 [Astro](https://astro.build) with [Starlight](https://starlight.astro.build) for the docs.
 
 | Source | Published at | Built by |
@@ -35,7 +35,7 @@ pnpm --dir website build                              # dist/, the whole site + 
   a piece's BibTeX file. Math is KaTeX (`remark-math`, `rehype-katex`); diagrams are drawn at build time by
   `rehype-mermaid`, so the pages carry pictures, not a diagram library.
 - `src/components/` replaces a few of Starlight's parts with the site's: the header, the footer, the title and the
-  theme switch (`shared/theme.js`: Warm Obsidian dark default unless a visitor picks light).
+  theme switch (`shared/theme.js`: dark by default unless a visitor picks light).
 - `src/styles/paper.css` maps the site's colours and type (from `site/site.css`, linked on every page at the same
   `?v=` version as the home page) onto Starlight's, and styles the research.
 - `src/lib/releases.mjs`: fetches published GitHub Releases (authenticated with `GITHUB_TOKEN` in CI) and their

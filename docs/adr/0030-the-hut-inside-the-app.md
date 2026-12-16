@@ -1,4 +1,4 @@
-# 0030. The hut inside the app: the desktop app runs the server on its own computer
+# 0030. The server inside the app: the desktop app runs the server on its own computer
 
 - Status: Proposed
 - Date: 2026-11-27

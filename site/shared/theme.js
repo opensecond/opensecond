@@ -1,5 +1,5 @@
-// Dark Warm Obsidian is the default theme. A visitor can switch to Light Warm Paper with the theme toggle; the choice
-// is kept in this browser's local storage and never leaves it. Loaded in <head> before paint so there is no flash.
+// Dark is the default theme. A visitor can switch to light with the theme toggle; the choice is kept in this
+// browser's local storage and never leaves it. Loaded in <head> before paint so there is no flash.
 (() => {
   const root = document.documentElement;
   const key = "opensecond-theme";
@@ -14,7 +14,7 @@
     root.dataset.theme = dark ? "dark" : "light";
     root.style.colorScheme = dark ? "dark" : "light";
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = dark ? "#0b0b0c" : "#faf9f6";
+    if (meta) meta.content = dark ? "#000000" : "#ffffff";
     for (const b of document.querySelectorAll("[data-theme-toggle]")) {
       const nextLabel = dark ? "Light mode" : "Dark mode";
       b.setAttribute("aria-pressed", String(!dark));

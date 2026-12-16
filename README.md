@@ -24,8 +24,8 @@ The docs are at [opensecond.ai/docs](https://opensecond.ai/docs/), built from [`
 repository:
 
 - [Getting started](https://opensecond.ai/docs/getting-started/), [Install](https://opensecond.ai/docs/install/)
-  and [the command line](https://opensecond.ai/docs/cli/), `opensecond`, for your ember from the terminal
-- Using it: [huts and runners](https://opensecond.ai/docs/huts/), [rooms](https://opensecond.ai/docs/rooms/),
+  and [the command line](https://opensecond.ai/docs/cli/), `opensecond`, for your assistant from the terminal
+- Using it: [servers and runners](https://opensecond.ai/docs/servers/), [rooms](https://opensecond.ai/docs/rooms/),
   [tasks](https://opensecond.ai/docs/tasks/), [memory](https://opensecond.ai/docs/memory/),
   [connections](https://opensecond.ai/docs/connections/)
 - How it's built: [architecture](https://opensecond.ai/docs/architecture/), [the API](https://opensecond.ai/docs/api/)

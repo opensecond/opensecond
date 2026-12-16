@@ -48,7 +48,7 @@ gitleaks dir --config .gitleaks-public.toml --redact .
 
 CI also measures library coverage (`cargo llvm-cov nextest`) and runs the tests and the
 release build on Windows and macOS once a change is gated for main (macOS when it touches what
-the Mac app, its hut or a release builds: the `changes` job lists the paths that skip it), and on
+the Mac app, its built-in server or a release builds: the `changes` job lists the paths that skip it), and on
 every push to main. A pull request runs them on Linux. Only main and those gating runs save the Rust build cache; on Windows it also runs the app's `--self-check` and
 builds, installs and uninstalls its installer. A maintainer merges a pull request only when the `ci-ok` check,
 which needs every other job, is green. A pull request that changes the release

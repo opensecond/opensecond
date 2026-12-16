@@ -33,15 +33,15 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0027](0027-agents-and-approvals.md) | Agents and approvals: configured assistants, one approval mechanism, and a fixed core | Proposed |
 | [0028](0028-agent-model-providers.md) | The agent's model provider: chosen from the apps, handed to the CLI in its environment | Proposed |
 | [0029](0029-openai-bridge.md) | The OpenAI bridge: Anthropic's Messages API on loopback, answered by a Chat Completions endpoint | Proposed |
-| [0030](0030-the-hut-inside-the-app.md) | The hut inside the app: the desktop app runs the server on its own computer | Proposed |
-| [0031](0031-extension-on-the-chrome-web-store.md) | The browser extension on the Chrome Web Store: one listing every hut pairs with | Proposed |
+| [0030](0030-the-hut-inside-the-app.md) | The server inside the app: the desktop app runs the server on its own computer | Proposed |
+| [0031](0031-extension-on-the-chrome-web-store.md) | The browser extension on the Chrome Web Store: one listing every server pairs with | Proposed |
 | [0032](0032-github-releases.md) | GitHub releases: built in CI, signed for macOS on the Mac, versions from the tag | Accepted; superseded in part by 0039 |
 | [0033](0033-the-runner-in-rust.md) | The runner in Rust, driving Claude Code through its command line | Proposed |
 | [0034](0034-memory-for-shipping.md) | Memory for shipping: a profile in the prompt, facts with provenance and time, trusted writes, real forgetting and an eval | Proposed |
 | [0035](0035-task-plans.md) | Task plans: a task's steps, ticked by its agent as it goes, a row per step | Proposed; superseded in part by 0044 |
 | [0036](0036-restarts-keep-turns.md) | Restarts keep the person's turns: drain on shutdown, mark and replay | Proposed |
 | [0037](0037-workers-on-the-acp-agent.md) | Workers on the ACP agent: the same worker, the same steps, the same gate | Proposed |
-| [0038](0038-conversation-tree-and-hut-execution.md) | One conversation tree: rooms, task threads, a glass-box trace, and any hut's turns | Accepted; superseded in part by 0045 |
+| [0038](0038-conversation-tree-and-hut-execution.md) | One conversation tree: rooms, task threads, a glass-box trace, and any machine's turns | Accepted; superseded in part by 0045 |
 | [0039](0039-static-release-feeds.md) | Static release feeds on opensecond.ai | Accepted |
 | [0040](0040-electron-desktop-and-design-system.md) | Electron desktop and foundational Design System | Accepted |
 | [0041](0041-three-plane-infrastructure-ux.md) | Three-plane desktop infrastructure UX: Machines, Activity, Connections, and System Health | Accepted |

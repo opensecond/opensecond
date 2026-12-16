@@ -1,8 +1,8 @@
 # The `opensecond` command line
 
-Use your ember from the terminal. `opensecond` signs a computer in to a hut's server with the
-same one-time pairing codes the apps use, then checks the server and its huts, asks and chats
-with your ember, and follows tasks. It is a plain, scriptable command line, not a full-screen
+Use your assistant from the terminal. `opensecond` signs a computer in to an OpenSecond server with
+the same one-time pairing codes the apps use, then checks the server and its machines, asks and
+chats with your assistant, and follows tasks. It is a plain, scriptable command line, not a full-screen
 program: every command prints text for a person, or JSON with `--json`, and ends with an exit
 code a script can test. Colour is used only on a terminal (and never with `NO_COLOR` set).
 
@@ -35,17 +35,17 @@ source: `cargo install --path crates/opensecond-cli --locked`.
 ```console
 $ opensecond login
 Make a pairing code on a device that is signed in (the app's Devices settings), or run
-`opensecond-server pair` on the hut's computer. A pairing link works too.
+`opensecond-server pair` on the server's computer. A pairing link works too.
 Pairing code or link: KQ7M-T2XD
-Server [http://127.0.0.1:18990]: https://hut.example.com
-Signed in to https://hut.example.com as device 12.
+Server [http://127.0.0.1:18990]: https://server.example.com
+Signed in to https://server.example.com as device 12.
 ```
 
 In a script, or with a link (which names the server, and whose answer must come from the
 machine it names):
 
 ```sh
-opensecond pair KQ7M-T2XD --server https://hut.example.com
+opensecond pair KQ7M-T2XD --server https://server.example.com
 opensecond pair 'https://opensecond.ai/pair#id=…&code=…&route=…'
 ```
 
@@ -62,12 +62,12 @@ file. `opensecond logout` signs this computer out on the server and forgets the 
 | `opensecond login` | Asks for a pairing code or link (and the server), and signs this computer in |
 | `opensecond pair CODE\|LINK` | Signs in without questions |
 | `opensecond logout [--here]` | Signs out, on the server too unless `--here` |
-| `opensecond status` | The server (reachable, how fast, its version), this device, the huts online, each account's room left |
+| `opensecond status` | The server (reachable, how fast, its version), this device, the machines online, each account's room left |
 | `opensecond doctor` | Checks everything and prints each problem with its fix |
-| `opensecond huts list` | Every hut, with its state, sessions and when it was last seen |
-| `opensecond huts show NAME` | One hut in full: platform, CPU, memory, disks, its runner and sessions |
+| `opensecond huts list` | Every machine, with its state, sessions and when it was last seen |
+| `opensecond huts show NAME` | One machine in full: platform, CPU, memory, disks, its runner and sessions |
 | `opensecond huts add [--reach URL] [--qr]` | A one-time code for a new computer, and the line that installs its runner and pairs it |
-| `opensecond huts forget NAME` | Forgets a paired hut: its runner's token stops working at once |
+| `opensecond huts forget NAME` | Forgets a paired machine: its runner's token stops working at once |
 | `opensecond rooms` | Every room, with what waits in it |
 | `opensecond ask "…" [--room R]` | Asks once and prints the answer as it comes |
 | `opensecond chat [--room R]` | Chats line by line, answers streamed, your lines kept in a history |
@@ -110,25 +110,25 @@ Now in Main.
 Lines are edited and recalled as in a shell; the history is kept between runs (`chat-history.txt`
 in the CLI's folder, 0600). With stdin piped, each line is one message. `//text` sends `/text`.
 
-### Adding a hut
+### Adding a machine
 
 ```console
 $ opensecond huts add --qr
 Pairing code KQ7M-T2XD  (works once, expires in 10m)
-The new hut reaches this server at https://hut.example.com.
+The new hut reaches this server at https://server.example.com.
 
 On the new computer, in a terminal (macOS, Linux):
-  curl -fsSL https://github.com/opensecond/opensecond/releases/download/v0.2.0/install-runner.sh | sh -s -- --server https://hut.example.com --pair KQ7M-T2XD
+  curl -fsSL https://github.com/opensecond/opensecond/releases/download/v0.2.0/install-runner.sh | sh -s -- --server https://server.example.com --pair KQ7M-T2XD
 Windows, in PowerShell as an administrator:
-  $env:OPENSECOND_SERVER="https://hut.example.com"; $env:OPENSECOND_PAIR_CODE="KQ7M-T2XD"; irm …/install-runner.ps1 | iex
+  $env:OPENSECOND_SERVER="https://server.example.com"; $env:OPENSECOND_PAIR_CODE="KQ7M-T2XD"; irm …/install-runner.ps1 | iex
 With the runner already installed:
-  opensecond-runner install --server https://hut.example.com --pair KQ7M-T2XD
+  opensecond-runner install --server https://server.example.com --pair KQ7M-T2XD
 ```
 
 `--reach URL` gives the address the new computer reaches the server at, when the server's own
 pick (its public address, else the one it listens on) isn't one that computer can reach; the
 command warns when the address only reaches the server's own computer. `--qr` adds the shell line
-as a QR code. `opensecond huts forget NAME` takes a paired hut off the server: its runner's token
+as a QR code. `opensecond huts forget NAME` takes a paired machine off the server: its runner's token
 stops working at once (a runner named in the server's own settings is taken out there instead).
 
 ### Tasks
@@ -160,11 +160,11 @@ sub-steps are indented under their step. Filters: `--status todo|working|waiting
 `--closed` (only finished ones), `--archived` (only archived ones), `--all` (open or not),
 `--limit N`. With no filter on the state, only open tasks are listed.
 
-### Checking a hut
+### Checking the server
 
 ```console
 $ opensecond doctor
-ok   server    https://hut.example.com answers (38 ms).
+ok   server    https://server.example.com answers (38 ms).
 ok   tls       HTTPS, with a certificate this computer trusts.
 ok   clock     The clock agrees with the server's.
 ok   sign-in   This computer is signed in.
@@ -179,7 +179,7 @@ warn extension No Chrome extension is paired: the assistant can't use your brows
 
 `doctor` checks that the server answers, TLS (a certificate this computer trusts, or plain HTTP
 only to this computer or a private network), this computer's clock against the server's (tokens
-expire by the server's clock), the sign-in, each hut's state and warnings, the runners the
+expire by the server's clock), the sign-in, each machine's state and warnings, the runners the
 server reaches, each account's login and limits, and the Chrome extension's pairing. It exits 1
 when a check fails; warnings alone exit 0.
 
@@ -189,11 +189,11 @@ when a check fails; warnings alone exit 0.
 # Is anything waiting on me?
 opensecond tasks --needs-me --json | jq -r '.[] | "\(.key) \(.title)"'
 
-# Alert when a hut goes offline
+# Alert when a machine goes offline
 opensecond status --json | jq -e '[.huts[] | select(.online | not)] | length == 0' > /dev/null \
-  || notify-send "A hut is offline"
+  || notify-send "A machine is offline"
 
-# Fail a job when the hut has a problem
+# Fail a job when the server has a problem
 opensecond doctor --json | jq -e .ok
 ```
 
@@ -206,7 +206,7 @@ Exit codes:
 | 2 | The command line is wrong |
 | 3 | This computer isn't signed in (or no longer is) |
 | 4 | The server can't be reached |
-| 5 | Not found: a task, a hut or a room |
+| 5 | Not found: a task, a machine or a room |
 
 With `--json`, an error is printed on stdout as `{"error": {"kind", "message", "fix"}}`, where
 `kind` is `failed`, `usage`, `signIn`, `unreachable` or `notFound`.

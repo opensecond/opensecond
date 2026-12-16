@@ -1,4 +1,4 @@
-# 0031. The browser extension on the Chrome Web Store: one listing every hut pairs with
+# 0031. The browser extension on the Chrome Web Store: one listing every server pairs with
 
 - Status: Proposed
 - Date: 2026-11-28
