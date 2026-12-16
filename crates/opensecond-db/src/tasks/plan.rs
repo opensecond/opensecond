@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use opensecond_core::task::plan::{
-    self, Edit, NewStep, Outcome, PlanRefusal, Step, StepId, StepState, UNPLANNED_TURN_LINE,
+    self, Edit, NewStep, Outcome, PlanRefusal, PreBlock, Step, StepId, StepState,
+    UNPLANNED_TURN_LINE,
 };
 use opensecond_core::task::{Status, TaskId, TaskRefusal, Who};
 use sea_orm::sea_query::Expr;
@@ -171,6 +172,98 @@ impl TaskStore {
         Ok(first)
     }
 
+    /// Blocks the steps `ids` of the task `id` that are still to do or being worked on, for
+    /// `reason` (`connection:<id>`) with `note` ([`plan::block`]): one history line per step,
+    /// as the assistant. The ids it blocked.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn block_steps(
+        &self,
+        id: TaskId,
+        ids: &std::collections::BTreeSet<StepId>,
+        reason: &str,
+        note: &str,
+        now: Timestamp,
+    ) -> Result<Vec<StepId>, DbError> {
+        self.mark_steps(id, now, |steps| plan::block(steps, ids, reason, note, now))
+            .await
+    }
+
+    /// Puts back every step of the task `id` the server blocked for `reason` and nobody
+    /// changed since ([`plan::resume`]): one history line per step, as the assistant. The ids
+    /// it resumed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn resume_steps(
+        &self,
+        id: TaskId,
+        reason: &str,
+        now: Timestamp,
+    ) -> Result<Vec<StepId>, DbError> {
+        self.mark_steps(id, now, |steps| plan::resume(steps, reason, now))
+            .await
+    }
+
+    /// The tasks with a step still blocked for `reason`, each with those steps' ids.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn blocked_for(&self, reason: &str) -> Result<Vec<(TaskId, Vec<StepId>)>, DbError> {
+        let rows: Vec<(i64, i32)> = plan_step::Entity::find()
+            .select_only()
+            .column(plan_step::Column::Issue)
+            .column(plan_step::Column::Step)
+            .filter(plan_step::Column::BlockedReason.eq(reason))
+            .filter(plan_step::Column::State.eq(StepState::Blocked.as_str()))
+            .order_by_asc(plan_step::Column::Issue)
+            .order_by_asc(plan_step::Column::Position)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        let mut out: Vec<(TaskId, Vec<StepId>)> = Vec::new();
+        for (issue, step) in rows {
+            let task = TaskId::new(issue);
+            match out.last_mut() {
+                Some((last, steps)) if *last == task => steps.push(from_column(step)),
+                _ => out.push((task, vec![from_column(step)])),
+            }
+        }
+        Ok(out)
+    }
+
+    async fn mark_steps(
+        &self,
+        id: TaskId,
+        now: Timestamp,
+        mark: impl FnOnce(&mut [Step]) -> Vec<StepId>,
+    ) -> Result<Vec<StepId>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(mut stored) = plans(&txn, &[id]).await?.remove(&id) else {
+            return Ok(Vec::new());
+        };
+        let before = stored.steps.clone();
+        let marked = mark(&mut stored.steps);
+        if marked.is_empty() {
+            return Ok(marked);
+        }
+        write_reconciled(&txn, id, &before, &stored.steps, now).await?;
+        for step in stored.steps.iter().filter(|s| marked.contains(&s.id)) {
+            let line = if step.state == StepState::Blocked {
+                plan::state_line(step)
+            } else {
+                format!("Resumed: {}", step.title)
+            };
+            note(&txn, id, Who::Assistant, &line, now).await?;
+        }
+        txn.commit().await?;
+        Ok(marked)
+    }
+
     /// Reconciles the plan of `id` for its transition to `status` at `now` (rolling up parent
     /// steps and clearing any `doing` steps that cannot remain on `status`). Returns whether any
     /// step changed.
@@ -254,7 +347,8 @@ async fn reconcile_with(
     Ok(true)
 }
 
-/// Persists only the steps modified by reconciliation without adding a history event.
+/// Persists only the steps modified by reconciliation (or by the server's block and resume)
+/// without adding a history event.
 async fn write_reconciled(
     conn: &impl ConnectionTrait,
     id: TaskId,
@@ -280,6 +374,19 @@ async fn write_reconciled(
                 Expr::value(new.finished.map(millis)),
             )
             .col_expr(plan_step::Column::Updated, Expr::value(millis(new.updated)))
+            .col_expr(plan_step::Column::Note, Expr::value(new.note.clone()))
+            .col_expr(
+                plan_step::Column::BlockedReason,
+                Expr::value(new.blocked_reason.clone()),
+            )
+            .col_expr(
+                plan_step::Column::PreBlockState,
+                Expr::value(new.pre_block.as_ref().map(|p| p.state.as_str().to_owned())),
+            )
+            .col_expr(
+                plan_step::Column::PreBlockNote,
+                Expr::value(new.pre_block.as_ref().and_then(|p| p.note.clone())),
+            )
             .filter(plan_step::Column::Issue.eq(id.get()))
             .filter(plan_step::Column::Step.eq(to_column(new.id)))
             .exec(conn)
@@ -338,6 +445,9 @@ async fn write(
             finished: Set(step.finished.map(millis)),
             created: Set(millis(step.created)),
             updated: Set(millis(step.updated)),
+            blocked_reason: Set(step.blocked_reason.clone()),
+            pre_block_state: Set(step.pre_block.as_ref().map(|p| p.state.as_str().to_owned())),
+            pre_block_note: Set(step.pre_block.as_ref().and_then(|p| p.note.clone())),
             ..Default::default()
         })
         .collect();
@@ -439,5 +549,14 @@ fn from_row(row: plan_step::Model) -> Result<Step, DbError> {
         finished: row.finished.map(instant).transpose()?,
         created: instant(row.created)?,
         updated: instant(row.updated)?,
+        pre_block: row
+            .pre_block_state
+            .as_deref()
+            .and_then(StepState::parse)
+            .map(|state| PreBlock {
+                state,
+                note: row.pre_block_note,
+            }),
+        blocked_reason: row.blocked_reason,
     })
 }

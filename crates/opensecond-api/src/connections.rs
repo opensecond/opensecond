@@ -16,6 +16,14 @@ pub const CONNECTION_CHANGED_EVENT: &str = "connection.changed";
 pub const CONNECTION_REMOVED_EVENT: &str = "connection.removed";
 /// The SSE event name when a sign-in flow starts, completes, fails or expires.
 pub const CONNECTION_FLOW_EVENT: &str = "connection.flow";
+/// The SSE event name when a connection's sign-in expires (or it stops answering): its
+/// Needs-you item is up, and the steps waiting on it are blocked.
+pub const CONNECTION_AUTH_EXPIRED_EVENT: &str = "connection.auth_expired";
+/// The SSE event name when a connection that was out works again: its Needs-you item is
+/// withdrawn, and the steps it blocked resume.
+pub const CONNECTION_RECOVERED_EVENT: &str = "connection.recovered";
+/// The kind of a connection's Needs-you item.
+pub const CONNECTION_AUTH_ALERT: &str = "connection_auth";
 
 open_enum! {
     /// What a connection is.
@@ -156,6 +164,142 @@ pub struct ConnectionView {
     /// pause and policy still apply, but its sign-in is changed where it lives.
     #[serde(default)]
     pub legacy: bool,
+    /// How many tasks, plan steps and routines wait on it.
+    #[serde(default)]
+    pub dependents: ConnectionDependents,
+    /// Its Needs-you item, while its sign-in is expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<ConnectionAlert>,
+    /// What waits on it, in detail: only on `GET /api/connections/{id}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<ConnectionImpact>,
+}
+
+/// How many tasks, plan steps and routines wait on a connection (open ones only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionDependents {
+    /// Open tasks that used it or a step of which did.
+    pub tasks: u32,
+    /// Open plan steps that used it.
+    pub steps: u32,
+    /// Routines that read through it (the morning brief).
+    pub routines: u32,
+}
+
+/// A connection's Needs-you item (`kind` `connection_auth`): one per connection however often
+/// it fails, out of sight while the owner's snooze lasts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionAlert {
+    /// `connection_auth`.
+    pub kind: String,
+    /// The connection.
+    pub connection: String,
+    /// The owner's task that carries it under Needs you.
+    pub task: i64,
+    /// What it asks, in words (`Sign in to Work Calendar again`).
+    pub title: String,
+    /// Snoozed: out of sight until the connection's `snoozedUntil`.
+    pub snoozed: bool,
+    /// What fixes it: `reauth`.
+    pub action: String,
+    /// Where that starts (`POST`).
+    pub reauth: String,
+}
+
+/// One open task that waits on a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImpactTask {
+    /// Its id.
+    pub id: i64,
+    /// Its key, as the apps show it.
+    pub key: String,
+    /// Its title.
+    pub title: String,
+    /// Its status.
+    pub status: String,
+}
+
+/// One plan step that waits on a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImpactStep {
+    /// Its task's id.
+    pub task: i64,
+    /// Its id within that task's plan.
+    pub step: u32,
+    /// Its title.
+    pub title: String,
+    /// Its state.
+    pub state: String,
+    /// The server blocked it until the connection works again.
+    pub blocked: bool,
+}
+
+/// One routine that reads through a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImpactRoutine {
+    /// Its id (`morning_brief`).
+    pub id: String,
+    /// Its name in words (`Morning brief`).
+    pub label: String,
+    /// What it reads through the connection (`read_calendar`).
+    pub capability: String,
+    /// What that means now, in plain words (`Your morning brief will skip your calendar
+    /// check until Work Calendar is signed in again`).
+    pub line: String,
+}
+
+/// What waits on a connection, in detail.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionImpact {
+    /// The open tasks.
+    pub tasks: Vec<ImpactTask>,
+    /// The open plan steps, blocked ones first.
+    pub steps: Vec<ImpactStep>,
+    /// The routines.
+    pub routines: Vec<ImpactRoutine>,
+}
+
+/// One dependency link: a task, plan step or routine that needs a connection's capability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DependencyLinkView {
+    /// `task`, `plan_step` or `routine`.
+    pub subject_kind: String,
+    /// Its id (`42`, `42:3`, `morning_brief`).
+    pub subject_id: String,
+    /// The connection.
+    pub connection: String,
+    /// An action group or a plugin capability (`read`, `read_calendar`).
+    pub capability: String,
+    /// `declared` by a routine or `observed` by the gate.
+    pub origin: String,
+    /// When it was first recorded.
+    pub created_at: Timestamp,
+    /// When a call last used it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+}
+
+/// `GET /api/connections/{id}/dependencies`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionDependenciesPage {
+    /// Its links, by subject.
+    pub links: Vec<DependencyLinkView>,
 }
 
 /// The week's numbers, from real state and the action ledger.
@@ -286,7 +430,28 @@ pub struct ConnectionActivityQuery {
     pub before: Option<i64>,
 }
 
-/// A `connection.changed` or `connection.removed` event on `GET /api/connections/events`.
+/// What a `connection.auth_expired` or `connection.recovered` event says happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionLifecycle {
+    /// `auth_expired` or `recovered`.
+    pub event: String,
+    /// Why it was out: `auth_expired`, `paused` or `down`.
+    pub reason: String,
+    /// The plan steps it blocked (on `auth_expired`).
+    #[serde(default)]
+    pub blocked_steps: u32,
+    /// The plan steps it resumed (on `recovered`).
+    #[serde(default)]
+    pub resumed_steps: u32,
+    /// Its Needs-you item: up on `auth_expired`, withdrawn on `recovered`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<ConnectionAlert>,
+}
+
+/// A `connection.changed`, `connection.removed`, `connection.flow`, `connection.auth_expired`
+/// or `connection.recovered` event on `GET /api/connections/events`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -299,6 +464,9 @@ pub struct ConnectionEvent {
     /// On a `connection.flow` event: the sign-in flow as it is now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<ConnectionFlow>,
+    /// On a `connection.auth_expired` or `connection.recovered` event: what happened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<ConnectionLifecycle>,
 }
 
 // ── Sign-in flows (the auth broker) ──

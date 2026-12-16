@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use opensecond_core::memory::cut;
 use opensecond_plugin_sdk::{
-    CalendarEventSummary, ContextFrame, MemorySnapshot, TaskSummary, TurnContextInput,
-    TurnMessageSummary,
+    CalendarEventSummary, ContextFrame, MemorySnapshot, SkippedSource, TaskSummary,
+    TurnContextInput, TurnMessageSummary,
 };
 
 use crate::BRIEFINGS_PLUGIN_ID;
@@ -116,6 +116,8 @@ pub(crate) fn build_context_frame(
 /// Inputs gathered from read-only kernel readers for digest synthesis.
 pub(crate) struct DigestInputs<'a> {
     pub(crate) kind: &'a str,
+    /// What it had to skip because a connection it reads through is out.
+    pub(crate) skipped: &'a [SkippedSource],
     pub(crate) now: Timestamp,
     pub(crate) zone: &'a TimeZone,
     pub(crate) config: &'a BriefingsConfigView,
@@ -151,12 +153,28 @@ fn finish_lines(mut lines: Vec<String>) -> String {
 fn render_morning_brief(inputs: &DigestInputs<'_>) -> (String, String) {
     let today = inputs.zone.to_datetime(inputs.now).date().to_string();
     let title = format!("Morning Brief ({today})");
-    let mut lines = vec![
-        format!("# {title}"),
-        String::new(),
-        format!("## Upcoming Meetings ({})", inputs.upcoming_events.len()),
-    ];
-    if inputs.upcoming_events.is_empty() {
+    let mut lines = vec![format!("# {title}"), String::new()];
+    if !inputs.skipped.is_empty() {
+        lines.push(format!("## Skipped ({})", inputs.skipped.len()));
+        for skip in inputs.skipped {
+            lines.push(format!("- {}.", skip.line));
+        }
+        lines.push(String::new());
+    }
+    let calendar_out = inputs
+        .skipped
+        .iter()
+        .find(|s| s.capability == "read_calendar");
+    lines.push(format!(
+        "## Upcoming Meetings ({})",
+        inputs.upcoming_events.len()
+    ));
+    if let Some(skip) = calendar_out.filter(|_| inputs.upcoming_events.is_empty()) {
+        lines.push(format!(
+            "- Not checked: {} needs attention in Connections.",
+            skip.label
+        ));
+    } else if inputs.upcoming_events.is_empty() {
         lines.push("- No meetings in the immediate prep window.".to_owned());
     } else {
         for ev in inputs.upcoming_events {
@@ -426,6 +444,7 @@ mod tests {
         let report = ReportDigestSnapshot::default();
         let inputs_for = |kind| DigestInputs {
             kind,
+            skipped: &[],
             now,
             zone: &zone,
             config: &config,
@@ -450,5 +469,61 @@ mod tests {
             assert!(md.starts_with('#'));
         }
         assert!(render_digest(&inputs_for("invalid_kind")).is_err());
+    }
+
+    #[test]
+    fn a_morning_brief_says_what_it_skipped_while_a_connection_is_out() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let config = BriefingsConfigView {
+            meeting_prep_enabled: true,
+            nightly_review_enabled: true,
+            report_digest_enabled: true,
+            context_token_budget: 420,
+            last_nightly_run_day: None,
+        };
+        let zone = TimeZone::UTC;
+        let memory = MemorySnapshot::default();
+        let report = ReportDigestSnapshot::default();
+        let skipped = [SkippedSource {
+            capability: "read_calendar".to_owned(),
+            connection: "google-calendar:work".to_owned(),
+            label: "Google Calendar".to_owned(),
+            reason: "auth_expired".to_owned(),
+            line: "Skipped calendar check because Google Calendar needs sign-in".to_owned(),
+        }];
+        let inputs = DigestInputs {
+            kind: "morning_brief",
+            skipped: &skipped,
+            now,
+            zone: &zone,
+            config: &config,
+            active_preps: &[],
+            upcoming_events: &[],
+            open_tasks: &[],
+            recent_turns: &[],
+            memory: &memory,
+            report: &report,
+        };
+        let (_, md) = render_digest(&inputs).unwrap();
+        assert!(
+            md.contains(
+                "## Skipped (1)\n- Skipped calendar check because Google Calendar needs sign-in."
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("- Not checked: Google Calendar needs attention in Connections."),
+            "{md}"
+        );
+        assert!(
+            !md.contains("No meetings in the immediate prep window"),
+            "{md}"
+        );
+        let quiet = DigestInputs {
+            skipped: &[],
+            ..inputs
+        };
+        let (_, md) = render_digest(&quiet).unwrap();
+        assert!(!md.contains("Skipped"), "{md}");
     }
 }

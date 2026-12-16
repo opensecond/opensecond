@@ -1161,3 +1161,59 @@ async fn briefings_openapi_routes_cover_every_documented_status() {
 
     assert_eq!(observed, expected_statuses);
 }
+
+#[tokio::test]
+async fn a_morning_brief_says_what_it_skipped_while_a_calendar_needs_sign_in() {
+    let (dir, clock, _assistant, _calendar, state) = setup_app().await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+    let bearer = sign_in_bearer(&state).await;
+    let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let links = db.dependencies();
+    links
+        .declare(
+            opensecond_db::SubjectKind::Routine,
+            "morning_brief",
+            &[(
+                "google-calendar:work".to_owned(),
+                "read_calendar".to_owned(),
+            )]
+            .into_iter()
+            .collect(),
+            clock.now(),
+        )
+        .await
+        .unwrap();
+    let brief = |router: Router, bearer: String| async move {
+        let (st, body) = post_json(
+            &router,
+            "/api/plugins/briefings/digests",
+            &bearer,
+            json!({ "kind": "morning_brief", "persist": false }),
+        )
+        .await;
+        assert_eq!(st, 200, "{body}");
+        serde_json::from_str::<BriefingsDigestResponse>(&body)
+            .unwrap()
+            .markdown
+    };
+    let quiet = brief(router.clone(), bearer.clone()).await;
+    assert!(!quiet.contains("Skipped"), "{quiet}");
+
+    links
+        .put_outage(&opensecond_db::ConnectionOutage {
+            connection_id: "google-calendar:work".to_owned(),
+            reason: "auth_expired".to_owned(),
+            label: "Work Calendar".to_owned(),
+            since: clock.now(),
+            alert_task: None,
+            alert_snoozed: false,
+        })
+        .await
+        .unwrap();
+    let skipped = brief(router, bearer).await;
+    assert!(
+        skipped.contains("- Skipped calendar check because Work Calendar needs sign-in."),
+        "{skipped}"
+    );
+}

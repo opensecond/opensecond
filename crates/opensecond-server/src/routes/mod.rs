@@ -186,6 +186,7 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
             connections::delete
         ))
         .routes(routes!(connections::activity))
+        .routes(routes!(connections::dependencies))
         .routes(routes!(connections::reauth))
         .routes(routes!(connections::oauth_start))
         .routes(routes!(connections::oauth_callback))

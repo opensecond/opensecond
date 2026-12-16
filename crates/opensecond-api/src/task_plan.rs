@@ -66,6 +66,10 @@ pub struct PlanStep {
     pub finished: Option<Timestamp>,
     /// When it last changed.
     pub updated: Timestamp,
+    /// Why the server blocked it (`connection:<id>`), while nobody changed it since: it resumes
+    /// by itself when that connection works again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
 }
 
 /// The step a task is on: the first one being worked on, else the first not started.

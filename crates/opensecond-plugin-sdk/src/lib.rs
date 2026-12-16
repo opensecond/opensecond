@@ -48,8 +48,8 @@ pub use plugin::OpenSecondPlugin;
 pub use readers::{
     CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot, EpisodeHit,
     EpisodeQuery, EpisodeSearch, HealthReader, HealthSyncSnapshot, MemoryReader, MemorySnapshot,
-    RecallIndexStats, RoomReader, RoomSummary, TaskPlanStepSummary, TaskReader, TaskSummary,
-    TurnMessageSummary, TurnReader,
+    OutageReader, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, TaskPlanStepSummary,
+    TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
 };
 pub use router::PluginRouter;
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};

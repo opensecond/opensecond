@@ -72,6 +72,49 @@ pub fn brief_text(what: &str, rooms_since: &str) -> String {
     }
 }
 
+/// What a routine reads through a connection (`read_calendar`: `calendar check`) and why that
+/// connection is out (`auth_expired`: `needs sign-in`), in words.
+#[must_use]
+pub fn skip_words(capability: &str, reason: &str) -> (&'static str, &'static str) {
+    let what = match capability {
+        "read_calendar" => "calendar check",
+        "read_messages" => "message check",
+        "read_email" => "email check",
+        _ => "check",
+    };
+    let why = match reason {
+        "auth_expired" => "needs sign-in",
+        "paused" => "is paused",
+        _ => "isn't answering",
+    };
+    (what, why)
+}
+
+/// The line a brief says for what it had to skip because a connection it reads is out:
+/// `Skipped calendar check because Google Calendar needs sign-in`. `capability` is what the
+/// routine reads through it (`read_calendar`, `read_messages`); `reason` is why it is out
+/// (`auth_expired`, `paused`, `down`).
+#[must_use]
+pub fn skipped_line(capability: &str, label: &str, reason: &str) -> String {
+    let (what, why) = skip_words(capability, reason);
+    format!("Skipped {what} because {label} {why}")
+}
+
+/// A brief's wake with what it had to skip: the brief must say so, in its own words.
+#[must_use]
+pub fn with_skipped(text: &str, skipped: &[String]) -> String {
+    if skipped.is_empty() {
+        return text.to_owned();
+    }
+    let mut out =
+        format!("{text}\nSome connections are out, so say plainly in the brief what was skipped:");
+    for line in skipped {
+        out.push_str("\n- ");
+        out.push_str(line);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +141,24 @@ mod tests {
             brief_text("Morning brief.", "## Main\nhello"),
             "Morning brief.\nWhat was said in the rooms since yesterday:\n## Main\nhello"
         );
+    }
+
+    #[test]
+    fn a_brief_says_what_it_skipped() {
+        assert_eq!(
+            skipped_line("read_calendar", "Google Calendar", "auth_expired"),
+            "Skipped calendar check because Google Calendar needs sign-in"
+        );
+        assert_eq!(
+            skipped_line("read_messages", "Work Slack", "paused"),
+            "Skipped message check because Work Slack is paused"
+        );
+        assert_eq!(with_skipped("Morning brief.", &[]), "Morning brief.");
+        let text = with_skipped(
+            "Morning brief.",
+            &["Skipped calendar check because Google Calendar needs sign-in".to_owned()],
+        );
+        assert!(text.starts_with("Morning brief.\n"));
+        assert!(text.ends_with("\n- Skipped calendar check because Google Calendar needs sign-in"));
     }
 }

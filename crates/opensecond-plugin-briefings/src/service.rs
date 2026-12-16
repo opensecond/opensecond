@@ -640,9 +640,15 @@ impl BriefingsService {
             .unwrap_or_default();
         let memory = self.load_memory_snapshot(ctx).await.unwrap_or_default();
         let report_snap = self.inner.report.snapshot();
+        // What the brief can't check because a connection it reads through is out: it says so.
+        let skipped = match ctx.outage_reader() {
+            Ok(reader) => reader.skipped(req.kind.trim()).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
 
         let (title, markdown) = render_digest(&DigestInputs {
             kind: req.kind.trim(),
+            skipped: &skipped,
             now,
             zone: ctx.time_zone(),
             config: &config,

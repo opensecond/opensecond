@@ -79,6 +79,10 @@ const TASKS_TICK: Duration = Duration::from_mins(5);
 /// How often approvals that are due expire.
 const APPROVALS_TICK: Duration = Duration::from_mins(1);
 
+/// How often the connections' lifecycle is looked at (a sign-in state change looks at once):
+/// outages acted on, snoozes ended.
+const CONNECTIONS_TICK: Duration = Duration::from_mins(1);
+
 /// How long the workers get to end as the server stops: the CLI's grace after `SIGTERM`, then
 /// its process group's `SIGKILL` and the wrap-up.
 const WORKERS_GRACE: Duration = services::claude::STOP_GRACE.saturating_add(Duration::from_secs(3));
@@ -291,6 +295,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .keep_looking(TICK_EVERY, state.stopping().clone()),
     );
     let calls_work = tokio::spawn(state.calls().clone().keep_working(state.stopping().clone()));
+    // Connections going out and coming back: the steps waiting on them, their Needs-you items.
+    let watching_connections = tokio::spawn(state.connections().clone().keep_watching(
+        state.clone(),
+        CONNECTIONS_TICK,
+        state.stopping().clone(),
+    ));
     let working = tokio::spawn(
         state
             .workers()
@@ -413,6 +423,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     reviewing.abort();
     looking.abort();
     calls_work.abort();
+    watching_connections.abort();
     live_ticks.abort();
     keeping_folder.abort();
     expiring.abort();

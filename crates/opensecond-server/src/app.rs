@@ -747,8 +747,13 @@ impl AppState {
         let hands = HandsService::new(Arc::clone(&mac), kit, db.settings(), &data_dir_of(db));
         let threads = ThreadService::new(db.threads(), Arc::clone(&clock), coding_app);
         let stopping = CancellationToken::new();
-        let routines =
-            RoutineService::new(db.settings(), db.events(), Arc::clone(&clock), zone.clone());
+        let routines = RoutineService::new(
+            db.settings(),
+            db.events(),
+            db.dependencies(),
+            Arc::clone(&clock),
+            zone.clone(),
+        );
         let notes = NoteService::new(db.notes(), db.settings(), Arc::clone(&clock), zone.clone());
         let memory_plugin = plugins
             .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
