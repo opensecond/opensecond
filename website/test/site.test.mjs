@@ -302,20 +302,71 @@ test("/oauth/callback hands a desktop sign-in's answer on to the app, unchanged,
   assert.ok(block?.includes("Cache-Control: no-store"));
 });
 
-test("site/ carries the OpenSecond name only: no Emberhut leftovers outside legacy release-asset prefixes and the contact address", () => {
+test("site/ carries the OpenSecond name only: no Emberhut, Ember or hut leftovers outside legacy release-asset prefixes", () => {
   // Releases published before the rename still name their files Emberhut-* / emberhut-server-*, so download.js keeps
-  // those prefixes; the "ember" colour tokens of the Warm Obsidian + Ember palette aren't the old name. The contact
-  // address stays hello@emberhut.com until mail for opensecond.ai is set up.
+  // those prefixes. Third-party logos in shared/logos/ are left as each brand publishes them.
   const legacyPrefixes = /"(Emberhut-|emberhut-server-|emberhut-)"/g;
   const leftovers = [];
   for (const ext of [".html", ".js", ".json", ".css", ".md", ".svg", ".txt", ".xml", "_headers"]) {
     for (const file of walkFiles(SITE_DIR, ext)) {
       const rel = path.relative(SITE_DIR, file);
-      let text = fs.readFileSync(file, "utf8").replaceAll("hello@emberhut.com", "");
+      let text = fs.readFileSync(file, "utf8");
       if (rel === path.join("shared", "download.js")) text = text.replace(legacyPrefixes, "");
       for (const [i, line] of text.split("\n").entries()) {
-        if (/emberhut|ember\s+hut/i.test(line)) leftovers.push(`${rel}:${i + 1}`);
+        if (/emberhut|\bember\b|--ember|\bhuts?\b/i.test(line)) leftovers.push(`${rel}:${i + 1}`);
       }
+    }
+  }
+  assert.deepEqual(leftovers, []);
+});
+
+test("site/ is monochrome: no orange or warm-beige colours in its pages, styles, scripts or brand files", () => {
+  const warm = /#(d4713b|b5561f|a9542a|96461a|fed7aa|ffedd5|faf9f6|f5f4f0|efede8|eb9862|faf6ee)\b/i;
+  const leftovers = [];
+  for (const ext of [".html", ".js", ".css", ".svg"]) {
+    for (const file of walkFiles(SITE_DIR, ext)) {
+      const rel = path.relative(SITE_DIR, file);
+      if (rel.startsWith(path.join("shared", "logos"))) continue;
+      for (const [i, line] of fs.readFileSync(file, "utf8").split("\n").entries()) {
+        if (warm.test(line)) leftovers.push(`${rel}:${i + 1}`);
+      }
+    }
+  }
+  for (const rel of ["website/src/styles/paper.css", "website/astro.config.mjs"]) {
+    for (const [i, line] of fs.readFileSync(path.join(ROOT, rel), "utf8").split("\n").entries()) {
+      if (warm.test(line) || /--ember/.test(line)) leftovers.push(`${rel}:${i + 1}`);
+    }
+  }
+  assert.deepEqual(leftovers, []);
+});
+
+test("docs pages that moved redirect to their new address, and nothing links to the old one", () => {
+  const moved = { huts: "servers", rooms: "channels" };
+  const rules = fs
+    .readFileSync(path.join(SITE_DIR, "_redirects"), "utf8")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .map((l) => l.split(/\s+/));
+  for (const rule of rules) assert.equal(rule.length, 3, `a redirect is "from to status": ${rule.join(" ")}`);
+  const to = new Map(rules.map(([from, target, status]) => [from, `${target} ${status}`]));
+  const docsDir = path.join(ROOT, "docs");
+  const sidebar = fs.readFileSync(path.join(ROOT, "website/sidebar.mjs"), "utf8");
+  for (const [old, now] of Object.entries(moved)) {
+    for (const from of [`/docs/${old}`, `/docs/${old}/`, `/docs/${old}/*`]) assert.equal(to.get(from), `/docs/${now}/ 302`, from);
+    assert.ok(fs.existsSync(path.join(docsDir, `${now}.md`)), `docs/${now}.md exists`);
+    assert.ok(!fs.existsSync(path.join(docsDir, `${old}.md`)), `docs/${old}.md is gone`);
+    assert.ok(sidebar.includes(`page("${now}",`), `the sidebar lists docs/${now}`);
+    assert.ok(!sidebar.includes(`page("${old}",`), `the sidebar no longer lists docs/${old}`);
+  }
+  // Release notes and ADRs are a record of their day and keep the links they had.
+  const stale = new RegExp(`(?:\\(|/docs/)(?:\\.\\./)?(?:${Object.keys(moved).join("|")})(?:\\.md|/)`);
+  const leftovers = [];
+  const files = [path.join(ROOT, "README.md"), ...walkFiles(docsDir, ".md").filter((f) => !/[/\\](releases|adr)[/\\]/.test(f))];
+  for (const ext of [".html", ".js"]) files.push(...walkFiles(SITE_DIR, ext));
+  for (const file of files) {
+    for (const [i, line] of fs.readFileSync(file, "utf8").split("\n").entries()) {
+      if (stale.test(line)) leftovers.push(`${path.relative(ROOT, file)}:${i + 1}`);
     }
   }
   assert.deepEqual(leftovers, []);

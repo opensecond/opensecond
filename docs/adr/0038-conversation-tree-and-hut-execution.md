@@ -1,4 +1,4 @@
-# 0038. One conversation tree: rooms, task threads, a glass-box trace, and any hut's turns
+# 0038. One conversation tree: rooms, task threads, a glass-box trace, and any machine's turns
 
 - Status: Accepted
 - Date: 2026-11-30

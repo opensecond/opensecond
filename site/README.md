@@ -31,7 +31,7 @@ shared/
   fonts/                Instrument Serif and Instrument Sans (Latin subsets) with licences
   brand/                the OpenSecond eclipse mark and lockup (white and ink), favicon, Presence Orb, Apple touch icon
   logos/                third-party service logos, unaltered from each brand's published files
-  theme.js              Warm Obsidian dark default; optional Warm Paper light switch kept in localStorage
+  theme.js              dark by default; an optional light switch kept in localStorage
 _headers                response headers: strict CSP (scripts and connections to this site only), HSTS, caching
 favicon.svg, favicon.ico, apple-touch-icon.png, og.png, robots.txt, sitemap.xml
 ```
@@ -45,7 +45,7 @@ tools and model choice live in the docs, the research and on GitHub, all linked 
 apps and tools is on /apps/.
 
 Every claim on the home page describes what the code does today. OpenSecond is in alpha (MIT or Apache-2.0): local-first
-engine on your own computer, rooms/tasks/approvals, unified AI providers (Claude Code, Codex, OpenCode, or API keys
+engine on your own computer, channels/tasks/approvals, unified AI providers (Claude Code, Codex, OpenCode, or API keys
 with failover) plus built-in Lite setup mode, Bunyan memory and cognitive plugins, and companion desktop/mobile apps.
 
 ## Caching
@@ -56,6 +56,6 @@ across every HTML and JS file in `site/`.
 
 ## Motion and accessibility
 
-All motion is CSS and stops under `prefers-reduced-motion`. The site defaults to Warm Obsidian dark mode
-(`html[data-theme="dark"]`); visitors can switch to Warm Paper light mode via the header icon or footer button, kept in
-`localStorage`.
+All motion is CSS and stops under `prefers-reduced-motion`. The site is monochrome: black, white and neutral grays,
+with no tinted accent. It defaults to dark mode (`html[data-theme="dark"]`, a black canvas); visitors can switch to light
+mode (a white canvas) via the header icon or footer button, kept in `localStorage`.

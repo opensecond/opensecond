@@ -1,7 +1,7 @@
 # Installing OpenSecond
 
 > **OpenSecond is in alpha.** It's early and changing fast: expect rough edges, missing pieces and
-> changes between releases. Your data stays on your own hut. If you'd rather wait for the beta,
+> changes between releases. Your data stays on your own computer. If you'd rather wait for the beta,
 > [watch the releases](https://github.com/opensecond/opensecond/releases) on GitHub to hear when it's out.
 
 Every build is a release on GitHub: <https://github.com/opensecond/opensecond/releases>. The
@@ -19,17 +19,17 @@ Each release holds these files, where `V` is its version (for example `0.1.0-alp
 
 | File | What it is |
 | --- | --- |
-| `OpenSecond-V-macos-arm64.dmg`, `OpenSecond-V-macos-x64.dmg` | The Mac app, with the hut inside it, for Apple silicon and Intel (macOS 13 or later). |
-| `OpenSecond-V-windows-x64.exe` | The Windows app installer, with the hut inside it. Windows 10 and 11, 64-bit. |
-| `opensecond-server-V-linux-x64.tar.gz` | The hut on its own, as a server, for Linux on x86-64. |
+| `OpenSecond-V-macos-arm64.dmg`, `OpenSecond-V-macos-x64.dmg` | The Mac app, with the server built in, for Apple silicon and Intel (macOS 13 or later). |
+| `OpenSecond-V-windows-x64.exe` | The Windows app installer, with the server built in. Windows 10 and 11, 64-bit. |
+| `opensecond-server-V-linux-x64.tar.gz` | The server on its own, for Linux on x86-64. |
 | `opensecond-server-V-linux-arm64.tar.gz` | The same for Linux on 64-bit ARM. |
 | `opensecond-server-V-macos-universal.tar.gz` | The same for macOS, Apple silicon and Intel. |
 | `opensecond-server-V-windows-x64.zip` | The same for Windows, 64-bit. |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | The SHA-256 of every other file, and its signature. |
 | `opensecond-desktop-macos.json`, `opensecond-desktop-windows.json` | What the apps read to update themselves. You don't need them. |
 
-The hut is OpenSecond's server: the program that keeps your chats, tasks and accounts and runs your
-agent. The desktop app starts one on its own computer, or connects to one you run elsewhere.
+Your OpenSecond server is the program that keeps your chats, tasks and accounts and runs your
+assistant. The desktop app starts one on its own computer, or connects to one you run elsewhere.
 
 - [macOS](#macos)
 - [Windows](#windows)
@@ -50,8 +50,8 @@ Intel download for x64 Macs.
 The app and the disk image are signed with a Developer ID and notarized by Apple, so on the first
 launch macOS asks only whether to open an app downloaded from the internet. Choose **Open**.
 
-On first launch the app offers to make this Mac the home of your agent (it starts the hut inside
-the app) or to connect to a hut you run elsewhere.
+On first launch the app offers to make this Mac the home of your agent (it starts the server built
+into the app) or to connect to a server you run elsewhere.
 
 To remove it, quit OpenSecond and drag it from Applications to the Bin. Its data stays in
 `~/Library/Application Support/OpenSecond/` until you delete that folder too.
@@ -85,7 +85,7 @@ Open **Settings → Apps** (**Installed apps** on Windows 11, **Apps & features*
 
 ## The server on its own
 
-Run the hut on its own on a computer that stays on, such as a Linux box, a home server or a
+Run the server on its own on a computer that stays on, such as a Linux box, a home server or a
 spare Mac, and pair the desktop and phone apps with it. There's one archive per system; each
 holds the `opensecond-server` binary, `LICENSE-MIT`, `LICENSE-APACHE` and a `README.md`.
 
@@ -122,7 +122,7 @@ the repository's flake has a module for the server and the runner: [nixos.md](ni
 ## The phone
 
 The iPhone and Android apps are in testing, through TestFlight and Google Play's testing track, and
-not in the stores yet. They pair with your hut: start a pairing from the desktop app or with
+not in the stores yet. They pair with your server: start a pairing from the desktop app or with
 `opensecond-server pair`, then type the code or scan the QR code in the phone app. To hear when they
 are out, [watch the releases](https://github.com/opensecond/opensecond/releases) on GitHub.
 
@@ -188,6 +188,6 @@ for example "0.1.0-alpha.1 · Alpha channel".
 - When an update is ready it's downloaded and its signature checked; choose **Install and restart**.
 
 The check reads a static release feed from `opensecond.ai` (falling back to GitHub's public API if
-`opensecond.ai` can't be reached), with no account and nothing about you or your hut beyond what any
+`opensecond.ai` can't be reached), with no account and nothing about you or your server beyond what any
 web request carries. The server archives don't update themselves: download the new archive and
 replace the binary.

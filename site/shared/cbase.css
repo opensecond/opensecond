@@ -12,9 +12,9 @@ a { color: inherit; }
 button { font: inherit; color: inherit; }
 img { max-width: 100%; }
 .wrap { width: min(1200px, 100% - 48px); margin-inline: auto; }
-.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; border-radius: 8px; z-index: 60; background: #faf6ee; color: #0d0c0b; font-weight: 600; text-decoration: none; }
+.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; border-radius: 8px; z-index: 60; background: #ffffff; color: #000000; font-weight: 600; text-decoration: none; }
 .skip:focus { left: 10px; }
-:focus-visible { outline: 2px solid var(--ember, #eb9862); outline-offset: 3px; border-radius: 8px; }
+:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 3px; border-radius: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .undo { border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; padding: 0 0 0 6px; text-decoration: underline; text-underline-offset: 3px; color: inherit; }
 .inl { max-width: none; }

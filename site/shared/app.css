@@ -17,9 +17,9 @@
   color: var(--ink);
 }
 html[data-theme="light"] .card {
-  --bubble: #f2f0eb;
-  --btn-fill: rgba(20, 20, 19, .07);
-  --btn-fill-hover: rgba(20, 20, 19, .11);
+  --bubble: #f0f0f2;
+  --btn-fill: rgba(10, 10, 10, .07);
+  --btn-fill-hover: rgba(10, 10, 10, .11);
 }
 
 /* three small tabs, centred, underlined when chosen */

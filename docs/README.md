@@ -5,7 +5,7 @@ description: Install, use and extend OpenSecond, the open-source personal assist
 # OpenSecond docs
 
 OpenSecond is an open-source personal assistant you run yourself: a desktop app, a phone app, and the server they talk
-to, called your hut. These docs cover installing it, using it, and how it's built. They live in the repository beside
+to, your OpenSecond server. These docs cover installing it, using it, and how it's built. They live in the repository beside
 the code and change with it; every page has an edit link.
 
 > **OpenSecond is in alpha.** It's early and changing fast. Where a page describes something that isn't built yet, it
@@ -13,23 +13,23 @@ the code and change with it; every page has an edit link.
 
 ## Start here
 
-- [Getting started](getting-started.md): install the app, light your hut, pair your phone.
+- [Getting started](getting-started.md): install the app, set up your server, pair your phone.
 - [Install](install.md): every download, the server on its own, checking a download, updates.
-- [The command line](cli.md): `opensecond`, your ember from the terminal.
+- [The command line](cli.md): `opensecond`, your assistant from the terminal.
 - [NixOS and Nix](nixos.md): the server and the runner as NixOS services, from the repository's flake.
 
 ## Using OpenSecond
 
-- [Huts and runners](huts.md): the machines your assistant runs on.
-- [Rooms](rooms.md), [Tasks and plans](tasks.md), [Memory](memory.md).
+- [Servers and runners](servers.md): the machines your assistant runs on.
+- [Channels](channels.md), [Tasks and plans](tasks.md), [Memory](memory.md).
 - [Connections](connections.md): the accounts and services it works with.
 
 ## How it works
 
 - [Architecture overview](architecture.md): the repository, the server, the apps and how they fit.
-- [The HTTP and SSE API](api.md): the contract between the hut and its apps.
+- [The HTTP and SSE API](api.md): the contract between the server and its apps.
 - [How a client picks a route](connect.md), [the account directory](directory.md), [the relay protocol](relay.md)
-  and [sealed sessions](sealed.md): how a device reaches its hut.
+  and [sealed sessions](sealed.md): how a device reaches its server.
 - [Decisions](adr/README.md): the architecture decision records, each with its reasons.
 
 ## Contributing

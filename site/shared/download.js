@@ -11,7 +11,7 @@ const GUIDE = "/docs/install/";
 const FROM_SOURCE = "/docs/contributing/";
 export const ANDROID_BETA_URL = "https://play.google.com/apps/internaltest/4701039477728004495";
 export const IOS_TESTFLIGHT_URL = "";
-const IOS_NOTIFY = "mailto:hello@emberhut.com?subject=OpenSecond%20iPhone%20TestFlight&body=Please%20send%20me%20the%20OpenSecond%20iPhone%20TestFlight%20link%20when%20it%20opens.";
+const IOS_NOTIFY = "mailto:hello@opensecond.ai?subject=OpenSecond%20iPhone%20TestFlight&body=Please%20send%20me%20the%20OpenSecond%20iPhone%20TestFlight%20link%20when%20it%20opens.";
 // The Windows installer has no Authenticode signature yet, so SmartScreen warns. Flip this when it does.
 const WINDOWS_SIGNED = false;
 const CACHE = "opensecond-releases-v1";

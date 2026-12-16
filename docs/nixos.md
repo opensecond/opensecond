@@ -11,8 +11,8 @@ Home Manager module for the runner as your own user.
 | Output                              | What it is                                                                             |
 | ----------------------------------- | -------------------------------------------------------------------------------------- |
 | `packages.<system>.opensecond`        | The command line, `opensecond` ([cli.md](cli.md))                                        |
-| `packages.<system>.opensecond-server` | The server, your hut; also `packages.<system>.default`                                 |
-| `packages.<system>.opensecond-runner` | The runner ([huts.md](huts.md))                                                        |
+| `packages.<system>.opensecond-server` | The server, your OpenSecond server; also `packages.<system>.default`                   |
+| `packages.<system>.opensecond-runner` | The runner ([Servers and runners](servers.md))                                                        |
 | `nixosModules.default`              | `services.opensecond` and `services.opensecond-runner`                                     |
 | `homeManagerModules.default`        | `programs.opensecond` and `services.opensecond-runner` (a systemd user service)            |
 | `overlays.default`                  | The three packages, as `pkgs.opensecond`, `pkgs.opensecond-server`, `pkgs.opensecond-runner` |
@@ -45,7 +45,7 @@ Add the flake to your system's `flake.nix` and import its module:
   };
 
   outputs = { nixpkgs, opensecond, ... }: {
-    nixosConfigurations.hut = nixpkgs.lib.nixosSystem {
+    nixosConfigurations.server = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
         opensecond.nixosModules.default
@@ -92,13 +92,13 @@ The server listens on this machine only until you say otherwise. To reach it ove
 services.opensecond = {
   bind = "0.0.0.0";
   openFirewall = true;
-  publicUrl = "http://hut.lan:18990";
+  publicUrl = "http://server.lan:18990";
 };
 ```
 
 For your own HTTPS address, keep the default `bind` and put a reverse proxy in front, for example
-`services.caddy.virtualHosts."hut.example.com".extraConfig = "reverse_proxy 127.0.0.1:18990";`, with `publicUrl`
-set to `https://hut.example.com`. [connect.md](connect.md) has the ways a device can reach its hut.
+`services.caddy.virtualHosts."server.example.com".extraConfig = "reverse_proxy 127.0.0.1:18990";`, with `publicUrl`
+set to `https://server.example.com`. [connect.md](connect.md) has the ways a device can reach its server.
 
 ### Options
 
@@ -121,19 +121,19 @@ and the system-service set of system calls. It isn't run with `MemoryDenyWriteEx
 run on Node.js. To give it more, set `systemd.services.opensecond.serviceConfig` yourself, for example
 `ReadWritePaths = [ "/srv/projects" ];` for a folder its sessions work in.
 
-Builds from source have no opensecond.ai account settings, so linking the hut to an account is off unless you set them
+Builds from source have no opensecond.ai account settings, so linking the server to an account is off unless you set them
 (`OPENSECOND_ACCOUNT_ISSUER`, `OPENSECOND_ACCOUNT_CLIENT_ID`, `OPENSECOND_RELAY_DOMAIN`) in `environment`.
 
 ## The runner on NixOS
 
-The runner runs coding-agent sessions on a machine for a server ([huts.md](huts.md)). As a system service:
+The runner runs coding-agent sessions on a machine for a server ([Servers and runners](servers.md)). As a system service:
 
 ```nix
 services.opensecond-runner = {
   enable = true;
-  server = "https://hut.example.com";
+  server = "https://server.example.com";
   extraPackages = [ pkgs.git pkgs.claude-code ];
-  # OPENSECOND_PAIR_CODE=ABCD-1234, from the app's Machines → Add a hut.
+  # OPENSECOND_PAIR_CODE=ABCD-1234, from `opensecond-server pair-runner` on the server's computer.
   environmentFile = "/run/secrets/opensecond-runner.env";
 };
 ```
@@ -179,7 +179,7 @@ Sessions run as the runner's user, with that user's folders and agent logins. To
         programs.opensecond.enable = true;
         services.opensecond-runner = {
           enable = true;
-          server = "https://hut.example.com";
+          server = "https://server.example.com";
           extraPackages = [ pkgs.git ];
         };
       })

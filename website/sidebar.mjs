@@ -28,7 +28,7 @@ const folder = (dir, label = (t) => t) =>
 
 export const sidebar = [
   group("Start here", [page("", "Overview"), page("getting-started", "Getting started"), page("install", "Install"), page("cli", "The command line"), page("nixos", "NixOS and Nix")]),
-  group("Using OpenSecond", [page("huts", "Huts and runners"), page("rooms", "Rooms"), page("tasks", "Tasks and plans"), page("memory", "Memory"), page("connections", "Connections")]),
+  group("Using OpenSecond", [page("servers", "Servers and runners"), page("channels", "Channels"), page("tasks", "Tasks and plans"), page("memory", "Memory"), page("connections", "Connections")]),
   group("How it works", [
       page("architecture", "Architecture overview"),
       page("api", "The HTTP and SSE API"),

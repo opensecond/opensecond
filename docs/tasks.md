@@ -1,22 +1,22 @@
 ---
-description: Tasks are every piece of work, yours and your ember's. Statuses, decisions, projects, workers, and the step-by-step plans behind a hut flag.
+description: Tasks are every piece of work, yours and your assistant's. Statuses, decisions, projects, workers, and the step-by-step plans behind a server flag.
 ---
 
 # Tasks and plans
 
-Every piece of work in OpenSecond is a task, whether it's yours or your ember's. A task has an
+Every piece of work in OpenSecond is a task, whether it's yours or your assistant's. A task has an
 owner, a status, a history, and anything it produced. When it needs you, it says so and waits.
 Plans, a task's steps ticked off as the work goes, are newer and off by default.
 
 ## A task
 
-- **Owner.** You, or your ember.
+- **Owner.** You, or your assistant.
 - **Status.** To do, working, waiting on you (shown as **Needs you**), done, or archived.
 - **Subtasks.** A task can have subtasks, in a tree. A parent is done when every subtask is.
 - **History.** Every change, note and reply, in order. Keys that look like secrets are masked
   before a line is stored.
 - **What it produced.** Files, links and drafts, opened from the task's page.
-- **Runs.** Every turn of work on it, by your ember or a worker.
+- **Runs.** Every turn of work on it, by your assistant or a worker.
 
 ## The Tasks list
 
@@ -37,27 +37,27 @@ A task that waits on you carries one decision: a question with a few plain answe
 most), or up to six cards to compare. Answer it on the task's page, or reply there in your own
 words. Your answer goes back to whoever was working on it.
 
-Your ember is reminded of an ask that has waited 12 hours, once per check.
+Your assistant is reminded of an ask that has waited 12 hours, once per check.
 
 Some steps always wait for your OK, whatever the task: a message sent as you, a post, a final step
 in the browser, and steps that reach outside such as a push, a merge or a deploy.
 [ADR 0018](adr/0018-workers-ultra-and-guard-rails.md) has the rules.
 
-## Your ember's tasks
+## Your assistant's tasks
 
-A task your ember owns, with a brief, gets a **worker**: a Claude Code session of its own on the
-hut, whose tools reach only that task. A worker writes notes into the task's history, can ask you
+A task your assistant owns, with a brief, gets a **worker**: a Claude Code session of its own on the
+server, whose tools reach only that task. A worker writes notes into the task's history, can ask you
 one question, and marks the task done. Your answer resumes the same session. You can stop a
 worker from the task.
 
-Programs on the hut's computer can hand your ember a job too, with `POST /api/tasks` and the key
+Programs on the server's computer can hand your assistant a job too, with `POST /api/tasks` and the key
 in the file `--program-key-file` names. Without that file, no program can make a task.
 
 A program that owns a decision, such as a posting queue, can put its own ask on a task with the
 same key: `POST /api/tasks/{id}/ask` puts the card under Needs you exactly as the program wrote it,
 and can alert your phone; `GET /api/tasks/{id}/answers` reads your answer back; and
 `POST /api/tasks/{id}/ask/withdraw` takes the card down when the program settled it another way.
-Your ember isn't woken to ask it, and your answer carries the task on as any answer does.
+Your assistant isn't woken to ask it, and your answer carries the task on as any answer does.
 [The API](api.md) has the details.
 
 ### Asks that settle themselves
@@ -74,7 +74,7 @@ says what settled it, for example `Ask withdrawn: settled elsewhere: PR #42 merg
   it names is uploaded, as an event from a program says (`POST /api/events`, with words such as
   `PR #42 merged`, `v1.4.0 released` or `build 120 uploaded`).
 
-Chat never takes a card down on its own, and your ember's own claims are kept but never believed.
+Chat never takes a card down on its own, and your assistant's own claims are kept but never believed.
 An ask that names more than eight things is left to you. `GET /api/plugins/beliefs/receipts` lists
 what came down and why; `POST /api/plugins/beliefs/sweep` with `{"dryRun": true}` shows what would,
 and `POST /api/plugins/beliefs/config` with `{"closeStaleAsks": false}` keeps every card up and only
@@ -92,7 +92,7 @@ Goals screens are hidden by default.
 ## Plans
 
 A plan is a task's ordered list of steps, kept by whoever does the work, so you can see where it
-is without reading the history. Plans are off by default: start the hut with `--task-plans` (or
+is without reading the history. Plans are off by default: start the server with `--task-plans` (or
 `OPENSECOND_TASK_PLANS=true`) to turn them on.
 
 - **Steps.** Each has a title and a state: to do, doing, done, blocked or skipped, with an
@@ -114,8 +114,8 @@ so no work leaves the screen.
 
 ## See also
 
-- [Rooms](rooms.md)
-- [Huts and runners](huts.md)
+- [Channels](channels.md)
+- [Servers and runners](servers.md)
 - [Memory](memory.md)
 - [ADR 0015: tasks, projects, areas and the plan](adr/0015-tasks-projects-and-plan.md)
 - [ADR 0035: task plans](adr/0035-task-plans.md)
