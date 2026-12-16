@@ -1,4 +1,5 @@
-//! `gmail_connect`: a one-time link that signs one of the owner's Gmail accounts in, read-only.
+//! `gmail_connect`: a sign-in link (the auth broker's) for one of the owner's Gmail accounts,
+//! read-only.
 
 use serde::Deserialize;
 
@@ -31,10 +32,10 @@ impl Tool for GmailConnect {
         "Sign one of the user's Gmail accounts in to be read here (read-only: gmail.readonly), or \
          again when messages_chats says Google no longer takes its sign-in. account: a short name \
          for it (personal, work): its mail reads as \"Email\" (personal) or \"Email Work\". email: \
-         the address they sign in with (it's refused if they pick another). Returns a one-time \
-         link (a day): open it in their browser for that account so they sign in and allow it on \
-         Google's screen; it saves the sign-in on the server (never in a chat) and its mail comes \
-         with the messages."
+         the address they sign in with, kept as its label. Returns a sign-in link (ten minutes): \
+         open it in their browser for that account so they sign in and allow it on Google's \
+         screen; the sign-in is sealed on the server (never in a chat) and its mail comes with \
+         the messages. It shows in Connections as gmail:<account>."
     }
 
     async fn call(
@@ -42,15 +43,24 @@ impl Tool for GmailConnect {
         ctx: &ToolContext,
         args: GmailConnectArgs,
     ) -> Result<ToolOutput, ToolError> {
-        let link = ctx
-            .app
-            .messaging()
-            .gmail()
-            .connect_link(&args.account, args.email.as_deref())
-            .await;
-        Ok(ToolOutput::text(match link {
-            Ok(link) => format!("{link} (works once, for a day)"),
-            Err(error) => format!("Can't yet: {error}."),
+        if !opensecond_core::messaging::mail::is_account_name(&args.account) {
+            return Ok(ToolOutput::text(
+                "Can't yet: account: 2 to 20 lowercase letters and digits (home, work).",
+            ));
+        }
+        let start = opensecond_api::connections::ConnectionStart {
+            connector: "gmail".to_owned(),
+            name: Some(args.account.clone()),
+            label: args.email.clone().filter(|e| !e.trim().is_empty()),
+            ..opensecond_api::connections::ConnectionStart::default()
+        };
+        let flow = ctx.app.connections().start_app(&start).await;
+        Ok(ToolOutput::text(match flow {
+            Ok(flow) => format!(
+                "{} (a sign-in for gmail:{}; it waits ten minutes)",
+                flow.authorize_url, args.account
+            ),
+            Err(error) => format!("Can't yet: {error}"),
         }))
     }
 }

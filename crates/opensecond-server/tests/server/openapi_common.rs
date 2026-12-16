@@ -111,7 +111,6 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
     "/api/whatsapp/in",
     "/wa/{token}",
     paths::ULTRA_GATE,
-    "/gmail/connect/{token}",
     "/gmail/callback",
 ];
 

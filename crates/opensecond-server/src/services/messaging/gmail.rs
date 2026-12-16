@@ -1,15 +1,14 @@
-//! The owner's email, read only: each Gmail account the owner signed in, through the server's
-//! own Google OAuth client (scope `gmail.readonly`).
+//! The owner's email, read only: each Gmail account the owner signed in (`gmail:<account>` in
+//! Connections).
 //!
-//! - Secrets: `gmail-client-id` and `gmail-client-secret` (the client), and
-//!   `gmail-<account>-refresh` (each account's refresh token, saved by the callback: no token
-//!   passes through a chat, a log or the assistant).
-//! - Signing in: `gmail_connect` gives a one-time link (`/gmail/connect/<token>`, a day) that
-//!   sends the owner's browser to Google's consent screen; Google sends it back to
-//!   `/gmail/callback`, which trades the code for the refresh token. The owner signs in and
-//!   consents themselves.
+//! - Signing in is the auth broker's (`services::connections::auth`): `gmail_connect` starts a
+//!   flow and hands back its link; Google sends the owner's browser back to the broker, whose
+//!   tokens are sealed in the vault. No token passes through a chat, a log or the assistant.
+//!   Each access token comes fresh from the broker ([`MailAuth`]), refreshed by
+//!   `opensecond-connector-oauth`.
 //! - New mail: every 2 minutes, Gmail's history since the last look (no push, no public
-//!   address). Each message is kept with when the server got it.
+//!   address); the history id is the connection's cursor in the connector store. Each message
+//!   is kept with when the server got it.
 //! - A chat is one correspondent in one account: `email:<account>:<address>`. Promotions,
 //!   Social and Forums, and mail that skipped the inbox, are kept for search but never wake
 //!   the assistant.
@@ -17,21 +16,21 @@
 //!
 //! Nothing here sends mail.
 //!
-//! [`GoogleApi`] is the seam: [`HttpGoogle`] is Google's, [`NoGoogleApi`] stands in.
+//! [`GoogleApi`] is the seam for Gmail's API: [`HttpGoogle`] is Google's, [`NoGoogleApi`] stands
+//! in.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::messaging::OWNER;
 use opensecond_core::messaging::mail::{
-    Address, CLIENT_ID_SECRET, CLIENT_SECRET_SECRET, MailMessage, SCOPE, account_of_secret,
-    addresses, body_text, chat_id, html_text, is_account_name, is_loud, is_skipped, parse_chat,
-    refresh_secret, source_of,
+    Address, CLIENT_ID_SECRET, CLIENT_SECRET_SECRET, MailMessage, addresses, body_text, chat_id,
+    html_text, is_loud, is_skipped, parse_chat, source_of,
 };
 use opensecond_core::messaging::text::{first_chars, html_decode};
 use opensecond_db::{DbError, MailStore, SettingKey};
@@ -44,15 +43,11 @@ use super::web::{WebClient, WebRequest};
 
 /// How long a call to Google may take.
 const WAIT: Duration = Duration::from_secs(30);
-/// How long a sign-in link works.
-const LINK_FOR: SignedDuration = SignedDuration::from_hours(24);
 /// What the first look reads.
 const FIRST_LOOK: &str = "newer_than:7d -in:spam -in:trash -in:drafts";
 
 /// Each account's state.
 const ACCOUNTS: SettingKey<BTreeMap<String, MailAccount>> = SettingKey::new("gmail");
-/// The sign-in links, by token.
-const LINKS: SettingKey<BTreeMap<String, ConnectLink>> = SettingKey::new("gmailLinks");
 
 /// An account the server reads: its address, Gmail's history id as of the last look, when
 /// that was, and what went wrong.
@@ -61,7 +56,8 @@ pub struct MailAccount {
     /// Its address.
     #[serde(default)]
     pub email: Option<String>,
-    /// Gmail's history id at the last look.
+    /// Gmail's history id at the last look, as kept before it moved into the connector store
+    /// (read once, by the move).
     #[serde(default)]
     pub history: Option<String>,
     /// When the last look was.
@@ -70,18 +66,6 @@ pub struct MailAccount {
     /// What went wrong last.
     #[serde(default)]
     pub error: Option<String>,
-}
-
-/// A one-time sign-in link.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConnectLink {
-    /// The account it signs in.
-    pub account: String,
-    /// The address the owner is to sign in with.
-    #[serde(default)]
-    pub email: Option<String>,
-    /// When it stops working, in milliseconds since the epoch.
-    pub exp: i64,
 }
 
 /// An answer from Google: its status and JSON (`null` when it had none).
@@ -99,23 +83,52 @@ impl GoogleAnswer {
     }
 }
 
-/// Google's OAuth and Gmail APIs.
+/// Gmail's API.
 pub trait GoogleApi: fmt::Debug + Send + Sync {
-    /// `POST`s `form` to the token endpoint.
-    fn token<'a>(
-        &'a self,
-        form: &'a [(&'a str, String)],
-    ) -> BoxFuture<'a, Result<GoogleAnswer, String>>;
-
     /// `GET`s `users/me/<path>` with `access`.
     fn get<'a>(
         &'a self,
         access: &'a str,
         path: &'a str,
     ) -> BoxFuture<'a, Result<GoogleAnswer, String>>;
+}
 
-    /// The consent screen's address, without its query.
-    fn consent_url(&self) -> String;
+/// The Gmail accounts signed in, their access tokens and their cursors: the connector store
+/// and the auth broker's (`services::connections`).
+pub trait MailAuth: fmt::Debug + Send + Sync {
+    /// The accounts signed in (`gmail:<account>`'s `<account>`), sorted.
+    fn accounts(&self) -> BoxFuture<'_, Vec<String>>;
+
+    /// A fresh access token for `account`, or why there is none.
+    fn token<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Result<String, String>>;
+
+    /// `account`'s Gmail history id as of the last look.
+    fn cursor<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<String>>;
+
+    /// Keeps `account`'s history id; none forgets it (the next look is a first look).
+    fn set_cursor<'a>(&'a self, account: &'a str, history: Option<&'a str>) -> BoxFuture<'a, ()>;
+}
+
+/// No Gmail account is signed in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoMailAuth;
+
+impl MailAuth for NoMailAuth {
+    fn accounts(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    fn token<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { Err(format!("{account} isn't signed in (gmail_connect)")) })
+    }
+
+    fn cursor<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    fn set_cursor<'a>(&'a self, _: &'a str, _: Option<&'a str>) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Google isn't set up.
@@ -123,72 +136,33 @@ pub trait GoogleApi: fmt::Debug + Send + Sync {
 pub struct NoGoogleApi;
 
 impl GoogleApi for NoGoogleApi {
-    fn token<'a>(
-        &'a self,
-        _: &'a [(&'a str, String)],
-    ) -> BoxFuture<'a, Result<GoogleAnswer, String>> {
-        Box::pin(async { Err("Google isn't set up on this server".to_owned()) })
-    }
-
     fn get<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<GoogleAnswer, String>> {
         Box::pin(async { Err("Google isn't set up on this server".to_owned()) })
     }
-
-    fn consent_url(&self) -> String {
-        "https://accounts.google.com/o/oauth2/v2/auth".to_owned()
-    }
 }
 
-/// Google over HTTPS: its own addresses, or all three under one stand-in `base` (`<base>/token`,
-/// `<base>/auth`, `<base>/gmail/v1/...`).
+/// Gmail over HTTPS: Google's own address, or a stand-in `base` (`<base>/gmail/v1/...`).
 #[derive(Clone, Debug)]
 pub struct HttpGoogle {
     web: WebClient,
     api: String,
-    token: String,
-    auth: String,
 }
 
 impl HttpGoogle {
-    /// Google's own addresses, or `base`'s.
+    /// Google's own address, or `base`'s.
     #[must_use]
     pub fn new(web: WebClient, base: Option<&str>) -> Self {
-        match base.map(|b| b.trim_end_matches('/')) {
-            Some(base) => Self {
-                web,
-                api: base.to_owned(),
-                token: format!("{base}/token"),
-                auth: format!("{base}/auth"),
-            },
-            None => Self {
-                web,
-                api: "https://gmail.googleapis.com".to_owned(),
-                token: "https://oauth2.googleapis.com/token".to_owned(),
-                auth: "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
-            },
+        Self {
+            web,
+            api: base.map_or_else(
+                || "https://gmail.googleapis.com".to_owned(),
+                |b| b.trim_end_matches('/').to_owned(),
+            ),
         }
     }
 }
 
 impl GoogleApi for HttpGoogle {
-    fn token<'a>(
-        &'a self,
-        form: &'a [(&'a str, String)],
-    ) -> BoxFuture<'a, Result<GoogleAnswer, String>> {
-        Box::pin(async move {
-            let fields: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-            let answer = self
-                .web
-                .send(WebRequest::form(self.token.as_str(), &fields, WAIT))
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(GoogleAnswer {
-                status: answer.status.as_u16(),
-                json: answer.json(),
-            })
-        })
-    }
-
     fn get<'a>(
         &'a self,
         access: &'a str,
@@ -206,10 +180,6 @@ impl GoogleApi for HttpGoogle {
                 json: answer.json(),
             })
         })
-    }
-
-    fn consent_url(&self) -> String {
-        self.auth.clone()
     }
 }
 
@@ -257,24 +227,15 @@ pub struct MailRead {
     pub messages: Vec<String>,
 }
 
-/// What a sign-in page shows: its status and its HTML body, or a redirect.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// A page.
-    Html(u16, String),
-    /// On to this address.
-    Redirect(String),
-}
-
 /// What the Gmail service is made of besides the context.
 #[derive(Clone, Debug)]
 pub struct GmailParts {
     /// The mail.
     pub store: MailStore,
-    /// Google.
+    /// Gmail's API.
     pub api: Arc<dyn GoogleApi>,
-    /// Where Google sends the owner back (`<public url>/gmail/callback`).
-    pub callback: String,
+    /// The accounts, their tokens and their cursors.
+    pub auth: Arc<dyn MailAuth>,
 }
 
 /// The owner's Gmail accounts.
@@ -282,7 +243,6 @@ pub struct GmailParts {
 pub struct GmailService {
     ctx: Context,
     parts: GmailParts,
-    access: Arc<Mutex<HashMap<String, (String, Timestamp)>>>,
     collecting: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -304,7 +264,6 @@ impl GmailService {
         Self {
             ctx,
             parts,
-            access: Arc::default(),
             collecting: Arc::default(),
         }
     }
@@ -316,18 +275,9 @@ impl GmailService {
             && !self.ctx.secrets.read(CLIENT_SECRET_SECRET).await.is_empty()
     }
 
-    /// The accounts signed in: a refresh token each, in name order.
+    /// The accounts signed in (`gmail:<account>` in Connections), in name order.
     pub async fn accounts(&self) -> Vec<String> {
-        let mut accounts: Vec<String> = self
-            .ctx
-            .secrets
-            .names()
-            .await
-            .iter()
-            .filter_map(|name| account_of_secret(name).map(str::to_owned))
-            .collect();
-        accounts.sort();
-        accounts
+        self.parts.auth.accounts().await
     }
 
     async fn states(&self) -> BTreeMap<String, MailAccount> {
@@ -356,58 +306,7 @@ impl GmailService {
     /// An access token for `account`, from its refresh token (kept until a minute before it
     /// expires).
     async fn access_token(&self, account: &str) -> Result<String, GmailError> {
-        let now = self.ctx.now();
-        if let Some((token, exp)) = self.access().get(account)
-            && *exp > now + SignedDuration::from_mins(1)
-        {
-            return Ok(token.clone());
-        }
-        let refresh = self.ctx.secrets.read(&refresh_secret(account)).await;
-        if refresh.is_empty() {
-            return Err(GmailError(format!(
-                "{account} isn't signed in (gmail_connect)"
-            )));
-        }
-        let form = [
-            ("client_id", self.ctx.secrets.read(CLIENT_ID_SECRET).await),
-            (
-                "client_secret",
-                self.ctx.secrets.read(CLIENT_SECRET_SECRET).await,
-            ),
-            ("refresh_token", refresh),
-            ("grant_type", "refresh_token".to_owned()),
-        ];
-        let answer = self.parts.api.token(&form).await.map_err(GmailError)?;
-        let token = answer.json["access_token"]
-            .as_str()
-            .filter(|t| !t.is_empty());
-        let Some(token) = token.filter(|_| answer.ok()) else {
-            self.access().remove(account);
-            let error = answer.json["error"].as_str().unwrap_or_default();
-            return Err(GmailError(if error == "invalid_grant" {
-                format!("Google no longer takes {account}'s sign-in: gmail_connect again")
-            } else {
-                format!("Google's token endpoint said {} {error}", answer.status)
-                    .trim_end()
-                    .to_owned()
-            }));
-        };
-        self.remember(account, token, &answer.json);
-        Ok(token.to_owned())
-    }
-
-    fn access(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Timestamp)>> {
-        self.access.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn remember(&self, account: &str, token: &str, json: &Value) {
-        let seconds = json["expires_in"]
-            .as_i64()
-            .filter(|s| *s > 0)
-            .unwrap_or(3600);
-        let exp = self.ctx.now() + SignedDuration::from_secs(seconds);
-        self.access()
-            .insert(account.to_owned(), (token.to_owned(), exp));
+        self.parts.auth.token(account).await.map_err(GmailError)
     }
 
     /// `GET users/me/<path>`: its JSON, or none for a 404 (gone).
@@ -416,9 +315,6 @@ impl GmailService {
         let answer = self.parts.api.get(&token, path).await.map_err(GmailError)?;
         if answer.status == 404 {
             return Ok(None);
-        }
-        if answer.status == 401 {
-            self.access().remove(account);
         }
         if !answer.ok() {
             let why = answer.json["error"]["message"].as_str().unwrap_or_default();
@@ -556,7 +452,8 @@ impl GmailService {
 
     async fn collect_one(&self, account: &str) -> Result<(), GmailError> {
         let state = self.state(account).await;
-        let (Some(start), Some(_)) = (state.history.clone(), state.email.clone()) else {
+        let (Some(start), Some(_)) = (self.parts.auth.cursor(account).await, state.email.clone())
+        else {
             return self.first_look(account).await;
         };
         let mut ids = Vec::new();
@@ -589,11 +486,9 @@ impl GmailService {
         }
         let now = self.ctx.now();
         let kept = self.fetch(account, &ids, |_| now).await?;
-        self.set_state(account, |s| {
-            s.history = Some(history);
-            s.at = Some(now.to_string());
-        })
-        .await?;
+        self.parts.auth.set_cursor(account, Some(&history)).await;
+        self.set_state(account, |s| s.at = Some(now.to_string()))
+            .await?;
         if kept > 0 {
             self.ctx
                 .activity(format!("Email ({account}): {kept} new"))
@@ -612,11 +507,9 @@ impl GmailService {
             .ok_or_else(|| GmailError("Gmail has no profile for this sign-in".to_owned()))?;
         let history = profile["historyId"].as_str().map(str::to_owned);
         let email = profile["emailAddress"].as_str().map(str::to_owned);
-        self.set_state(account, |s| {
-            s.email.clone_from(&email);
-            s.history = None;
-        })
-        .await?;
+        self.set_state(account, |s| s.email.clone_from(&email))
+            .await?;
+        self.parts.auth.set_cursor(account, None).await;
         let listed = self
             .get(
                 account,
@@ -641,11 +534,12 @@ impl GmailService {
                 }
             })
             .await?;
-        self.set_state(account, |s| {
-            s.history = history;
-            s.at = Some(now.to_string());
-        })
-        .await?;
+        self.parts
+            .auth
+            .set_cursor(account, history.as_deref())
+            .await;
+        self.set_state(account, |s| s.at = Some(now.to_string()))
+            .await?;
         self.ctx
             .activity(format!(
                 "Email ({account}, {}): read the last week ({kept} messages); new mail comes in \
@@ -907,292 +801,6 @@ impl GmailService {
     }
 
     // ── Signing in ──
-
-    /// `gmail_connect`: a one-time link (a day) that signs `account` in; `email`: the address
-    /// the owner is to sign in with.
-    ///
-    /// # Errors
-    ///
-    /// [`GmailError`] for a bad account name, no OAuth client saved yet, or no randomness.
-    pub async fn connect_link(
-        &self,
-        account: &str,
-        email: Option<&str>,
-    ) -> Result<String, GmailError> {
-        if !is_account_name(account) {
-            return Err(GmailError(
-                "account: a short lowercase name (home, work)".to_owned(),
-            ));
-        }
-        if !self.client_saved().await {
-            return Err(GmailError(format!(
-                "the server's Google OAuth client isn't saved yet (secrets {CLIENT_ID_SECRET} and \
-                 {CLIENT_SECRET_SECRET})"
-            )));
-        }
-        let token = self.ctx.token(24).map_err(|e| GmailError(e.to_string()))?;
-        let now = self.ctx.now();
-        let mut links = self.ctx.settings.get_or(&LINKS, BTreeMap::new()).await?;
-        links.retain(|_, link| link.exp >= now.as_millisecond());
-        links.insert(
-            token.clone(),
-            ConnectLink {
-                account: account.to_owned(),
-                email: email.map(str::to_owned).filter(|e| !e.is_empty()),
-                exp: (now + LINK_FOR).as_millisecond(),
-            },
-        );
-        self.ctx.settings.set(&LINKS, &links).await?;
-        Ok(format!(
-            "{}/gmail/connect/{token}",
-            origin(&self.parts.callback)
-        ))
-    }
-
-    async fn link(&self, token: &str) -> Option<ConnectLink> {
-        let now = self.ctx.now().as_millisecond();
-        self.ctx
-            .settings
-            .get_or(&LINKS, BTreeMap::new())
-            .await
-            .ok()?
-            .remove(token)
-            .filter(|link| link.exp >= now)
-    }
-
-    /// Takes the link `token` out of the kept ones, in one step (so two callbacks with it
-    /// can't both get it): it, unless it has expired.
-    async fn take_link(&self, token: &str) -> Option<ConnectLink> {
-        let now = self.ctx.now().as_millisecond();
-        match self
-            .ctx
-            .settings
-            .update(&LINKS, BTreeMap::new(), |links| links.remove(token))
-            .await
-        {
-            Ok(link) => link.filter(|link| link.exp >= now),
-            Err(error) => {
-                tracing::warn!(%error, "the sign-in links can't be read");
-                None
-            }
-        }
-    }
-
-    /// `GET /gmail/connect/<token>`: on to Google's consent screen for that account.
-    pub async fn connect_page(&self, token: &str) -> Page {
-        let Some(link) = self.link(token).await else {
-            return Page::Html(
-                404,
-                "<p>This link has expired or was already used. Ask for a new one.</p>".to_owned(),
-            );
-        };
-        let client = self.ctx.secrets.read(CLIENT_ID_SECRET).await;
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        for (key, value) in [
-            ("client_id", Some(client.as_str())),
-            ("redirect_uri", Some(self.parts.callback.as_str())),
-            ("response_type", Some("code")),
-            ("scope", Some(SCOPE)),
-            ("access_type", Some("offline")),
-            ("prompt", Some("consent")),
-            ("include_granted_scopes", Some("false")),
-            ("login_hint", link.email.as_deref()),
-            ("state", Some(token)),
-        ] {
-            if let Some(value) = value.filter(|v| !v.is_empty()) {
-                query.append_pair(key, value);
-            }
-        }
-        Page::Redirect(format!(
-            "{}?{}",
-            self.parts.api.consent_url(),
-            query.finish()
-        ))
-    }
-
-    /// `GET /gmail/callback?code&state`: Google's code for a refresh token, saved as the
-    /// account's secret. The link is used up whatever happens.
-    pub async fn callback(
-        &self,
-        state: Option<&str>,
-        code: Option<&str>,
-        error: Option<&str>,
-    ) -> Page {
-        let token = state.unwrap_or_default();
-        let link = if token.is_empty() {
-            None
-        } else {
-            self.take_link(token).await
-        };
-        let Some(link) = link else {
-            return Page::Html(
-                404,
-                "<p>This sign-in link has expired or was already used. Ask for a new one.</p>"
-                    .to_owned(),
-            );
-        };
-        match self.sign_in(&link, code, error).await {
-            Ok(email) => Page::Html(
-                200,
-                format!(
-                    "<p>Now readable here: {} (read-only). You can close this tab.</p>",
-                    escape(&email)
-                ),
-            ),
-            Err(page) => page,
-        }
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the callback's checks in order, each refusing with its own page"
-    )]
-    async fn sign_in(
-        &self,
-        link: &ConnectLink,
-        code: Option<&str>,
-        error: Option<&str>,
-    ) -> Result<String, Page> {
-        let account = link.account.as_str();
-        if let Some(error) = error.filter(|e| !e.is_empty()) {
-            return Err(Page::Html(
-                400,
-                format!(
-                    "<p>Google said {}: nothing was saved. Ask for a new link.</p>",
-                    escape(error)
-                ),
-            ));
-        }
-        let form = [
-            ("code", code.unwrap_or_default().to_owned()),
-            ("client_id", self.ctx.secrets.read(CLIENT_ID_SECRET).await),
-            (
-                "client_secret",
-                self.ctx.secrets.read(CLIENT_SECRET_SECRET).await,
-            ),
-            ("redirect_uri", self.parts.callback.clone()),
-            ("grant_type", "authorization_code".to_owned()),
-        ];
-        let answer = self.parts.api.token(&form).await.map_err(|e| {
-            Page::Html(
-                400,
-                format!(
-                    "<p>Google didn't answer ({}). Nothing was saved.</p>",
-                    escape(&e)
-                ),
-            )
-        })?;
-        let refresh = answer.json["refresh_token"]
-            .as_str()
-            .filter(|r| !r.is_empty());
-        let Some(refresh) = refresh.filter(|_| answer.ok()) else {
-            let why = answer.json["error"]
-                .as_str()
-                .map_or_else(|| answer.status.to_string(), str::to_owned);
-            self.ctx
-                .activity(format!(
-                    "Email ({account}): Google didn't give a refresh token ({why})"
-                ))
-                .await;
-            return Err(Page::Html(
-                400,
-                format!(
-                    "<p>Google didn't give a sign-in to keep ({}). Nothing was saved.</p>",
-                    escape(&why)
-                ),
-            ));
-        };
-        let scopes = answer.json["scope"].as_str().unwrap_or(SCOPE);
-        if !scopes.split(' ').any(|s| s == SCOPE) {
-            return Err(Page::Html(
-                400,
-                "<p>Reading Gmail wasn't allowed on Google's screen, so nothing was saved. Ask for a \
-                 new link and tick it.</p>"
-                    .to_owned(),
-            ));
-        }
-        let access = answer.json["access_token"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let profile = self.parts.api.get(&access, "profile").await.map_err(|e| {
-            Page::Html(
-                400,
-                format!(
-                    "<p>Gmail didn't answer ({}). Nothing was saved.</p>",
-                    escape(&e)
-                ),
-            )
-        })?;
-        let Some(email) = profile.json["emailAddress"]
-            .as_str()
-            .filter(|_| profile.ok())
-        else {
-            return Err(Page::Html(
-                400,
-                format!(
-                    "<p>Gmail didn't answer ({}). Nothing was saved.</p>",
-                    profile.status
-                ),
-            ));
-        };
-        if let Some(want) = &link.email
-            && !want.eq_ignore_ascii_case(email)
-        {
-            return Err(Page::Html(
-                400,
-                format!(
-                    "<p>That was {}, not {}: nothing was saved. Ask for a new link and pick {}.</p>",
-                    escape(email),
-                    escape(want),
-                    escape(want)
-                ),
-            ));
-        }
-        if let Err(e) = self
-            .ctx
-            .secrets
-            .write(&refresh_secret(account), refresh)
-            .await
-        {
-            tracing::error!(%e, "a Gmail sign-in wasn't saved");
-            return Err(Page::Html(
-                500,
-                "<p>The sign-in couldn't be saved here. Nothing was kept.</p>".to_owned(),
-            ));
-        }
-        self.remember(account, &access, &answer.json);
-        let email = email.to_owned();
-        let all = async {
-            let mut states = self.states().await;
-            states.insert(
-                account.to_owned(),
-                MailAccount {
-                    email: Some(email.clone()),
-                    ..MailAccount::default()
-                },
-            );
-            self.ctx.settings.set(&ACCOUNTS, &states).await
-        };
-        if let Err(e) = all.await {
-            tracing::warn!(%e, "a Gmail account's state wasn't kept");
-        }
-        self.ctx
-            .event(
-                opensecond_core::RoomId::MAIN,
-                "secret",
-                format!(
-                    "The owner signed in {email} to be read here ({}, read-only): its new mail comes \
-                     with the messages from now on.",
-                    source_of(account)
-                ),
-                None,
-            )
-            .await;
-        let gmail = self.clone();
-        drop(tokio::spawn(async move { gmail.collect().await }));
-        Ok(email)
-    }
 }
 
 /// A message's header.
@@ -1274,24 +882,6 @@ pub fn line(m: &MailMessage, chars: usize) -> String {
     )
 }
 
-/// `url`'s scheme and authority.
-fn origin(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.trim_end_matches('/').to_owned();
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    format!("{scheme}://{host}")
-}
-
-/// `text` safe in HTML.
-pub(crate) fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1320,18 +910,6 @@ mod tests {
         assert_eq!(
             internal_date(&m).map(Timestamp::as_millisecond),
             Some(1_800_000_000_000)
-        );
-    }
-
-    #[test]
-    fn the_link_goes_on_the_callback_s_origin() {
-        assert_eq!(
-            origin("https://box.example:8443/gmail/callback"),
-            "https://box.example:8443"
-        );
-        assert_eq!(
-            origin("http://127.0.0.1:18990/gmail/callback?x"),
-            "http://127.0.0.1:18990"
         );
     }
 

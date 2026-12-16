@@ -11,8 +11,9 @@
 //! | `pool:<id>` | `ai` | failover pools (`/api/pools`) |
 //! | `chrome:<profile id>` | `device` | paired Chrome profiles |
 //! | `hands` | `device` | the Mac helper (Hands, and the calendar through it) |
-//! | `slack:<workspace>`, `gmail:<account>`, `whatsapp:assistant`, `whatsapp:owner` | `app` | the legacy messaging modules, until they move onto the connector library |
-//! | `mcp:<server>` | `mcp` | the MCP servers the sessions report |
+//! | `gmail:<account>`, `slack:<workspace>`, `google-calendar:<account>`, `outlook:<account>` | `app` | the connector library (`connector_connections`), signed in through the auth broker |
+//! | `whatsapp:assistant`, `whatsapp:owner` | `app` | the messaging area's WhatsApp executors, under connection records the server keeps |
+//! | `mcp:<server>` | `mcp` | MCP servers added through the MCP host (`connector_connections`), and the ones the sessions report |
 
 use opensecond_api::connections::GroupPolicy;
 use opensecond_capability::{EffectClass, PayloadDigest};
@@ -70,6 +71,11 @@ pub enum Source {
     Slack(String),
     /// A Gmail account.
     Gmail(String),
+    /// A Google Calendar account (`google-calendar:<account>`), through the connector library.
+    GoogleCalendar(String),
+    /// A Microsoft 365 / Outlook account (`outlook:<account>`): mail and calendar, through the
+    /// connector library.
+    Outlook(String),
     /// The assistant's own WhatsApp number.
     WhatsAppAssistant,
     /// The owner's WhatsApp, through WhatsApp Web.
@@ -117,6 +123,8 @@ impl Source {
             "chrome" => Self::Chrome(rest.parse().ok()?),
             "slack" => Self::Slack(rest.to_owned()),
             "gmail" => Self::Gmail(rest.to_owned()),
+            "google-calendar" => Self::GoogleCalendar(rest.to_owned()),
+            "outlook" => Self::Outlook(rest.to_owned()),
             "mcp" => Self::Mcp(rest.to_owned()),
             _ => return None,
         })
@@ -136,6 +144,8 @@ impl Source {
             Self::Hands => "hands".to_owned(),
             Self::Slack(workspace) => format!("slack:{workspace}"),
             Self::Gmail(account) => format!("gmail:{account}"),
+            Self::GoogleCalendar(account) => format!("google-calendar:{account}"),
+            Self::Outlook(account) => format!("outlook:{account}"),
             Self::WhatsAppAssistant => "whatsapp:assistant".to_owned(),
             Self::WhatsAppOwner => "whatsapp:owner".to_owned(),
             Self::Mcp(name) => format!("mcp:{name}"),
@@ -149,6 +159,8 @@ impl Source {
             Self::Bridge { .. }
             | Self::Slack(_)
             | Self::Gmail(_)
+            | Self::GoogleCalendar(_)
+            | Self::Outlook(_)
             | Self::WhatsAppAssistant
             | Self::WhatsAppOwner => Kind::App,
             Self::Provider { .. } | Self::Pool(_) => Kind::Ai,
@@ -183,8 +195,11 @@ impl Source {
             Self::Bridge { .. } => &BRIDGE_GROUPS,
             Self::Slack(_) | Self::WhatsAppOwner => &OWNER_SEND_GROUPS,
             Self::WhatsAppAssistant => &ASSISTANT_SEND_GROUPS,
-            Self::Gmail(_) => &READ_ONLY_GROUPS,
-            Self::Provider { .. } | Self::Pool(_) | Self::Mcp(_) => &[],
+            Self::Gmail(_) => &GMAIL_GROUPS,
+            Self::GoogleCalendar(_) => &CALENDAR_GROUPS,
+            Self::Outlook(_) => &OUTLOOK_GROUPS,
+            Self::Mcp(_) => &MCP_GROUPS,
+            Self::Provider { .. } | Self::Pool(_) => &[],
         }
     }
 
@@ -197,14 +212,7 @@ impl Source {
     /// Its own subsystem keeps it until it moves onto the connector library.
     #[must_use]
     pub const fn legacy(&self) -> bool {
-        matches!(
-            self,
-            Self::Slack(_)
-                | Self::Gmail(_)
-                | Self::WhatsAppAssistant
-                | Self::WhatsAppOwner
-                | Self::Mcp(_)
-        )
+        matches!(self, Self::WhatsAppAssistant | Self::WhatsAppOwner)
     }
 }
 
@@ -343,8 +351,32 @@ const ASSISTANT_SEND_GROUPS: [GroupSpec; 2] = [
     GroupSpec::new("send", "Answer as the assistant", Policy::Allow),
 ];
 
-/// Read only, until the account moves onto the connector library.
-const READ_ONLY_GROUPS: [GroupSpec; 1] = [GroupSpec::new("read", "Read messages", Policy::Allow)];
+/// Gmail: reading, and (with the send scope) sending as the owner, which always asks.
+const GMAIL_GROUPS: [GroupSpec; 2] = [
+    GroupSpec::new("read", "Search and read mail", Policy::Allow),
+    GroupSpec::new("send", "Send mail as you", Policy::Ask).as_owner(),
+];
+
+/// A cloud calendar: reading it, and adding or changing events.
+const CALENDAR_GROUPS: [GroupSpec; 2] = [
+    GroupSpec::new("read", "See your calendar", Policy::Allow),
+    GroupSpec::new("change", "Add and change events", Policy::Ask),
+];
+
+/// Microsoft 365: mail and calendar, reading, changing events, and sending as the owner.
+const OUTLOOK_GROUPS: [GroupSpec; 3] = [
+    GroupSpec::new("read", "Read mail and calendar", Policy::Allow),
+    GroupSpec::new("change", "Add and change events", Policy::Ask),
+    GroupSpec::new("send", "Send mail as you", Policy::Ask).as_owner(),
+];
+
+/// An MCP server's tools, as `opensecond-connector-mcp` classifies them: reading is allowed,
+/// changing and deleting ask.
+const MCP_GROUPS: [GroupSpec; 3] = [
+    GroupSpec::new("read", "Look up and read", Policy::Allow),
+    GroupSpec::new("change", "Make changes", Policy::Ask),
+    GroupSpec::new("delete", "Delete", Policy::Ask),
+];
 
 /// The longest key kept as it is; longer or unusual ones are hashed.
 const KEY_MAX: usize = 100;
@@ -403,6 +435,8 @@ mod tests {
             "whatsapp:assistant",
             "whatsapp:owner",
             "mcp:linear",
+            "google-calendar:work",
+            "outlook:home",
         ] {
             let source = Source::of(id).unwrap_or_else(|| panic!("{id}"));
             assert_eq!(source.id(), id);

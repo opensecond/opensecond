@@ -2,8 +2,11 @@
 //! `PUT /api/account/lite-token`: starting and following guided setup on a device, one setup at
 //! a time, the refusals, and the apps' sign-in held in memory.
 
+use opensecond_api::connections::ConnectionView;
 use opensecond_api::engine_setup::{EngineSetupJob, EngineSetupState, SetupEngine};
 use opensecond_api::paths;
+use opensecond_api::spaces::SpaceView;
+use opensecond_core::session::Session;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -147,4 +150,178 @@ pub(crate) async fn the_lite_sign_in_is_held_in_memory_and_forgotten() {
         .await;
     assert_eq!(gone.json(), json!({ "signedIn": false }));
     assert!(!app.state.ember_lite().signed_in());
+}
+
+/// `workstation` has npm, so the Codex CLI can be installed there.
+fn with_npm(app: &TestApp) {
+    app.runners.answer(
+        "workstation",
+        "/engines/doctor",
+        json!({
+            "os": "linux", "arch": "x86_64",
+            "tools": { "curl": true, "bash": true, "npm": true },
+            "engines": { "codex": { "installed": false } },
+        }),
+    );
+}
+
+/// A Codex account on `workstation`, as its runner lists it.
+fn codex_instance() -> serde_json::Value {
+    json!({
+        "instances": [{
+            "id": "codex-main",
+            "driver": "codex",
+            "device": "workstation",
+            "label": "Codex",
+            "initials": "CX",
+            "enabled": true,
+            "health": { "installed": true, "auth": "authenticated" },
+            "source": "runner",
+        }],
+    })
+}
+
+/// Reads the job `id` until `done` says it's where the test wants it.
+#[expect(
+    clippy::expect_used,
+    reason = "test helper: a job that never gets there fails the test"
+)]
+async fn job_until(
+    app: &TestApp,
+    session: &Session,
+    id: &str,
+    done: impl Fn(&EngineSetupJob) -> bool,
+) -> EngineSetupJob {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let now: EngineSetupJob = app
+                .call(Call::get(&paths::runner_setup_engine_job("workstation", id)).token(session))
+                .await
+                .read_as();
+            if done(&now) {
+                return now;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the job never got there")
+}
+
+#[tokio::test]
+pub(crate) async fn an_unknown_space_is_refused_before_anything_starts() {
+    let app = app_with_a_device().await;
+    let session = app.sign_in().await;
+    let path = paths::runner_setup_engine("workstation");
+    for body in [
+        json!({ "engine": "codex", "spaceId": 999 }),
+        json!({ "engine": "antigravity", "spaces": [1, 998] }),
+    ] {
+        let refused = app
+            .call(Call::post(&path).token(&session).json(&body))
+            .await;
+        assert_eq!(refused.status, 422, "{body}");
+        let error = refused.json()["error"].as_str().unwrap().to_owned();
+        assert!(error.starts_with("unknown_space"), "{error}");
+    }
+    assert!(
+        !app.runners
+            .requests()
+            .iter()
+            .any(|r| r.path.starts_with("/engines")),
+        "a refused setup reached the device"
+    );
+    let personal = app
+        .call(
+            Call::post(&path)
+                .token(&session)
+                .json(&json!({ "engine": "codex", "spaceId": 1 })),
+        )
+        .await;
+    assert_eq!(personal.status, 200);
+}
+
+#[tokio::test]
+pub(crate) async fn codex_hands_back_its_sign_in_page_and_code() {
+    let app = app_with_a_device().await;
+    with_npm(&app);
+    app.runners.answer(
+        "workstation",
+        "/engines/setup/",
+        json!({
+            "phase": "signing_in",
+            "signInUrl": "https://auth.example.com/codex/device",
+            "signInCode": "WXYZ-9876",
+        }),
+    );
+    let session = app.sign_in().await;
+    let started = app
+        .call(
+            Call::post(&paths::runner_setup_engine("workstation"))
+                .token(&session)
+                .json(&json!({ "engine": "codex" })),
+        )
+        .await;
+    assert_eq!(started.status, 200);
+    let job: EngineSetupJob = started.read_as();
+    assert_eq!(job.engine, SetupEngine::Codex);
+    assert_eq!(job.steps[1].title, "Installing Codex CLI");
+    let signing = job_until(&app, &session, &job.job_id, |j| {
+        j.state == EngineSetupState::SignIn
+    })
+    .await;
+    assert_eq!(
+        signing.sign_in_url.as_deref(),
+        Some("https://auth.example.com/codex/device")
+    );
+    assert_eq!(signing.sign_in_code.as_deref(), Some("WXYZ-9876"));
+    let on_device = app
+        .runners
+        .requests()
+        .into_iter()
+        .find(|r| r.verb == "POST" && r.path == "/engines/setup")
+        .expect("the setup started on the device");
+    assert_eq!(on_device.body.unwrap()["engine"], "codex");
+}
+
+#[tokio::test]
+pub(crate) async fn a_ready_engine_binds_its_accounts_to_the_space_picked_first() {
+    let app = app_with_a_device().await;
+    with_npm(&app);
+    app.runners.answer(
+        "workstation",
+        "/engines/setup/",
+        json!({ "phase": "done", "version": "codex-cli 0.99.0" }),
+    );
+    app.runners
+        .answer("workstation", "/providers", codex_instance());
+    let session = app.sign_in().await;
+    let office: SpaceView = app
+        .call(
+            Call::post(paths::SPACES)
+                .token(&session)
+                .json(&json!({ "name": "Office" })),
+        )
+        .await
+        .read_as();
+    let started = app
+        .call(
+            Call::post(&paths::runner_setup_engine("workstation"))
+                .token(&session)
+                .json(&json!({ "engine": "codex", "spaceId": office.id })),
+        )
+        .await;
+    assert_eq!(started.status, 200);
+    let job: EngineSetupJob = started.read_as();
+    assert_eq!(job.spaces, vec![office.id]);
+    let done = job_until(&app, &session, &job.job_id, |j| {
+        matches!(j.state, EngineSetupState::Ready | EngineSetupState::Failed)
+    })
+    .await;
+    assert_eq!(done.state, EngineSetupState::Ready, "{done:?}");
+    let codex: ConnectionView = app
+        .call(Call::get(&paths::connection("provider:workstation:codex-main")).token(&session))
+        .await
+        .read_as();
+    assert_eq!(codex.spaces, vec![office.id]);
 }

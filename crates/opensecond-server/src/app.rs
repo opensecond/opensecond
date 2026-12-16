@@ -314,6 +314,8 @@ pub struct Dependencies {
     pub personal: PersonalDependencies,
     /// The outside services the owner's messages come from and go to.
     pub messaging: MessagingDeps,
+    /// The connections' outside world: OAuth providers, the apps' APIs, local MCP servers.
+    pub connections: crate::services::connections::ConnectionDeps,
     /// The guard rails' setup and outside services.
     pub guard: GuardDeps,
     /// How the server runs the assistant's workers.
@@ -447,6 +449,7 @@ impl Default for Dependencies {
             private_files: Vec::new(),
             personal: PersonalDependencies::default(),
             messaging: MessagingDeps::default(),
+            connections: crate::services::connections::ConnectionDeps::default(),
             guard: GuardDeps::default(),
             worker_setup: WorkerSetup::default(),
             browser: Arc::new(NoBrowser),
@@ -511,6 +514,7 @@ impl AppState {
             mut private_files,
             personal,
             mut messaging,
+            connections: connections_deps,
             guard,
             worker_setup,
             browser,
@@ -562,6 +566,8 @@ impl AppState {
         let runner_token =
             crate::mcp::runner_token::RunnerToken::kept_in(Arc::clone(&random), &secrets_dir);
         let (secrets_dir_for_messaging, public_url_for_messaging) =
+            (secrets_dir.clone(), public_url.clone());
+        let (connections_secrets_dir, connections_public_url) =
             (secrets_dir.clone(), public_url.clone());
         let direct_scheme = direct_scheme(&public_url);
         let configured_public_url = approval_deps.public_url.clone();
@@ -1097,6 +1103,25 @@ impl AppState {
         )
         .with_push(push.clone());
         let backups = BackupService::new(db.backups(), Arc::clone(&clock), stopping.clone());
+        let connections = crate::services::connections::ConnectionService::new(
+            db,
+            crate::services::connections::ConnectionParts {
+                clock: Arc::clone(&clock),
+                random: Arc::clone(&random),
+                secrets_dir: connections_secrets_dir,
+                public_url: connections_public_url,
+                google_redirect: messaging.gmail_callback.clone(),
+                deps: connections_deps,
+            },
+        );
+        // Sending as the owner through WhatsApp Web goes through the server's own browser
+        // whenever none other was given; without a browser it reads `read_only`.
+        if !messaging.wa_web.available() {
+            messaging.wa_web = Arc::new(
+                crate::services::messaging::whatsapp_web::BrowserWhatsAppWeb::new(browser.clone()),
+            );
+        }
+        connections.set_whatsapp_web(messaging.wa_web.available());
         let messaging = Messaging::new(
             db,
             messaging,
@@ -1115,8 +1140,11 @@ impl AppState {
                     Arc::clone(&clock),
                 )),
                 facts: Some(facts.clone()),
+                mail_auth: Arc::new(connections.clone()),
+                slack_poster: Arc::new(connections.clone()),
             },
         );
+        messaging.use_ledger(Arc::new(connections.clone()));
         tasks.hand_answers_to(Arc::new(WhatsAppAnswers(messaging.whatsapp().clone())));
         let mut server_accounts = worker_runtime
             .as_ref()
@@ -1266,10 +1294,7 @@ impl AppState {
                 ember_models,
                 room_targets,
                 pools,
-                connections: crate::services::connections::ConnectionService::new(
-                    db,
-                    Arc::clone(&clock),
-                ),
+                connections: connections.clone(),
                 agent_account_ids,
                 room_notifications,
                 room_context,

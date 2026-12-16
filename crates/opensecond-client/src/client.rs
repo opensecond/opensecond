@@ -1042,7 +1042,7 @@ impl Client {
     ) -> Result<opensecond_api::engine_setup::EngineSetupJob, Error> {
         exchange::json(self.post(
             &paths::runner_setup_engine(machine),
-            &opensecond_api::engine_setup::EngineSetupRequest { engine },
+            &opensecond_api::engine_setup::EngineSetupRequest::new(engine),
         )?)
     }
 

@@ -1,5 +1,7 @@
-//! `calendar`, `reminders`, `add_event` and `add_reminder`: the owner's calendar and reminders
-//! (every account on their Mac). Reads give the last copy, with its time, when the Mac sleeps.
+//! `calendar`, `reminders`, `add_event` and `add_reminder`: the owner's calendar and reminders.
+//! The calendar is the cloud calendar (Google Calendar, Outlook) the room's Space uses when
+//! there is one, through the connector library; else every account on the owner's Mac. Mac
+//! reads give the last copy, with its time, when the Mac sleeps.
 
 use serde::Deserialize;
 
@@ -38,6 +40,20 @@ impl Tool for Calendar {
     }
 
     async fn call(&self, ctx: &ToolContext, args: CalendarArgs) -> Result<ToolOutput, ToolError> {
+        let (space, _) = crate::services::connections::gate::caller_space(ctx).await;
+        if let Some(cloud) = ctx.app.connections().cloud_calendar(space).await {
+            return Ok(
+                match ctx
+                    .app
+                    .connections()
+                    .calendar_upcoming(&cloud, args.days)
+                    .await
+                {
+                    Ok(events) => ToolOutput::text(events),
+                    Err(why) => ToolOutput::error(format!("{}: {why}", cloud.id)),
+                },
+            );
+        }
         ctx.app
             .calendar()
             .upcoming(args.days)
@@ -169,6 +185,22 @@ impl Tool for AddEvent {
     }
 
     async fn call(&self, ctx: &ToolContext, args: AddEventArgs) -> Result<ToolOutput, ToolError> {
+        let (space, _) = crate::services::connections::gate::caller_space(ctx).await;
+        if let Some(cloud) = ctx.app.connections().cloud_calendar(space).await {
+            let event = crate::services::connections::calendar::NewEvent {
+                title: args.title.clone(),
+                start: args.start.clone(),
+                end: args.end.clone(),
+                location: args.location.clone(),
+                notes: args.notes.clone(),
+            };
+            return Ok(
+                match ctx.app.connections().calendar_add(&cloud, &event).await {
+                    Ok(said) => ToolOutput::text(said),
+                    Err(why) => ToolOutput::error(format!("{}: {why}", cloud.id)),
+                },
+            );
+        }
         let event = pick(&[
             ("title", Some(args.title.as_str())),
             ("start", Some(args.start.as_str())),

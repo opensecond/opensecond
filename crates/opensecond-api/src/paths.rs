@@ -236,6 +236,19 @@ pub const CONNECTION_ACTIVITY: &str = "/api/connections/{id}/activity";
 /// `GET`: server-sent `connection.changed` and `connection.removed` events
 /// ([`crate::connections::ConnectionEvent`]).
 pub const CONNECTION_EVENTS: &str = "/api/connections/events";
+/// `POST`: start signing the connection in again ([`crate::connections::ConnectionFlow`]).
+pub const CONNECTION_REAUTH: &str = "/api/connections/{id}/reauth";
+/// `POST`: start signing in a new app connection ([`crate::connections::ConnectionStart`]).
+pub const CONNECTION_OAUTH_START: &str = "/api/connections/oauth/start";
+/// `GET`: where a provider sends the owner's browser back after a sign-in. No token: the
+/// flow's one-time state is the proof.
+pub const CONNECTION_OAUTH_CALLBACK: &str = "/api/connections/oauth/callback";
+/// `GET`: one sign-in flow ([`crate::connections::ConnectionFlow`]).
+pub const CONNECTION_FLOW: &str = "/api/connections/flows/{flowId}";
+/// `POST`: what an MCP server is and offers, nothing saved ([`crate::connections::McpProbe`]).
+pub const CONNECTION_MCP_PROBE: &str = "/api/connections/mcp/probe";
+/// `POST`: add an MCP server ([`crate::connections::McpAddRequest`]).
+pub const CONNECTION_MCP: &str = "/api/connections/mcp";
 
 /// The Space `id` ([`SPACE`]).
 #[must_use]
@@ -247,6 +260,18 @@ pub fn space(id: i64) -> String {
 #[must_use]
 pub fn connection(id: &str) -> String {
     format!("{CONNECTIONS}/{id}")
+}
+
+/// Signing the connection `id` in again ([`CONNECTION_REAUTH`]).
+#[must_use]
+pub fn connection_reauth(id: &str) -> String {
+    format!("{CONNECTIONS}/{id}/reauth")
+}
+
+/// The sign-in flow `id` ([`CONNECTION_FLOW`]).
+#[must_use]
+pub fn connection_flow(id: &str) -> String {
+    format!("{CONNECTIONS}/flows/{id}")
 }
 
 /// The connection `id`'s activity ([`CONNECTION_ACTIVITY`]).

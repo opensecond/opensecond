@@ -492,11 +492,11 @@ async fn with_the_default_guard_nothing_goes_out_as_the_owner_and_nothing_waits(
                 json!({ "chat": "wa:12", "text": "On my way", "task_id": 8 }),
             )
             .await;
-        assert!(
-            text(&answer).starts_with("WhatsApp Web isn't available on this server"),
-            "{}",
-            text(&answer)
-        );
+        // WhatsApp Web is driven through the app's own browser, where it isn't linked: the
+        // owner is handed the browser, and nothing is typed, asked or sent.
+        let said = text(&answer);
+        assert!(!said.starts_with("Sent"), "{said}");
+        assert!(said.contains("browser"), "{said}");
     }
     assert_eq!(messaging.whatsapp_send().card(8).await.unwrap(), None);
 }

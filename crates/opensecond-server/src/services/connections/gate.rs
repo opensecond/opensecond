@@ -242,7 +242,7 @@ const MAC_READS: [&str; 3] = ["mac_apps", "mac_app_snapshot", "mac_screen"];
 
 /// Every tool that touches a connection, by name prefix or name (the test that every one is
 /// routed through the gate reads this list).
-pub const GATED: [&str; 11] = [
+pub const GATED: [&str; 12] = [
     "browser_*",
     "mac_*",
     "calendar",
@@ -254,6 +254,7 @@ pub const GATED: [&str; 11] = [
     "wa_group_reply",
     "jisr_sync",
     "jisr_recent",
+    "mcp_call",
 ];
 
 /// The connection, group and Space of `tool` called with `args` by `ctx`'s session, if it
@@ -296,18 +297,43 @@ pub(crate) async fn bind(tool: &str, args: &Value, ctx: &ToolContext) -> Option<
         (Source::Hands, group, false)
     } else {
         match tool {
-            "calendar" | "reminders" => (Source::Hands, "read", false),
-            "add_event" | "add_reminder" => (Source::Hands, "change", false),
+            // A cloud calendar usable from the caller's Space takes the calendar; the Mac's
+            // is used only when there is none.
+            "calendar" | "add_event" => {
+                let (space, _) = caller_space(ctx).await;
+                let group = if tool == "calendar" { "read" } else { "change" };
+                match Box::pin(ctx.app.connections().cloud_calendar(space)).await {
+                    Some(cloud) => (Source::of(&cloud.id).unwrap_or(Source::Hands), group, false),
+                    None => (Source::Hands, group, false),
+                }
+            }
+            "reminders" => (Source::Hands, "read", false),
+            "add_reminder" => (Source::Hands, "change", false),
             "slack_send" => {
                 let chat = text("chat")?;
                 let workspace = chat.strip_prefix("slack:")?.split(':').next()?;
                 if workspace.is_empty() {
                     return None;
                 }
-                (Source::Slack(workspace.to_owned()), "send", true)
+                // A workspace's connection is its short name, as its token's secret names it.
+                (Source::Slack(workspace.to_lowercase()), "send", true)
             }
             "whatsapp_send" => (Source::WhatsAppOwner, "send", true),
             "wa_group_reply" => (Source::WhatsAppAssistant, "send", false),
+            "mcp_call" => {
+                // Always bound: a call the gate can't place is refused by it, never let through.
+                let id = crate::mcp::tools::mcp_server_id(text("server").unwrap_or_default());
+                let source = Source::of(&id).unwrap_or_else(|| Source::Mcp(id.clone()));
+                let group = match text("tool").filter(|t| !t.is_empty()) {
+                    // Boxed: the tool list's look-up is a deep future, and this one is awaited
+                    // on every tool call.
+                    Some(name) => Box::pin(ctx.app.connections().mcp_group(&ctx.app, &id, name))
+                        .await
+                        .unwrap_or("change"),
+                    None => "change",
+                };
+                (source, group, false)
+            }
             "jisr_sync" | "jisr_recent" => {
                 let connection = text("connectionId")
                     .or_else(|| text("connection_id"))
@@ -342,7 +368,7 @@ pub(crate) async fn bind(tool: &str, args: &Value, ctx: &ToolContext) -> Option<
 
 /// The calling Scope and its Space: a worker's task's Scope, else the calling room; the
 /// Personal Space when the database doesn't say.
-async fn caller_space(ctx: &ToolContext) -> (SpaceId, Option<RoomId>) {
+pub(crate) async fn caller_space(ctx: &ToolContext) -> (SpaceId, Option<RoomId>) {
     let scopes = ctx.app.connections().scopes();
     if let Some(task) = ctx.worker
         && let Ok(all) = scopes.all_meta().await

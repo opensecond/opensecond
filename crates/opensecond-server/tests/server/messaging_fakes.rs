@@ -92,6 +92,58 @@ impl FakeSlack {
     }
 }
 
+impl FakeSlack {
+    /// Slack's Web API over HTTP, as the connector library reaches it (`<base>/<method>` with a
+    /// JSON body): each call goes through [`SlackApi::call`] here, so it is scripted and kept
+    /// the same way. Its base address.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a stand-in for Slack's own API, not a route of the server's document"
+    )]
+    pub(crate) async fn serve_api(self: &Arc<Self>) -> String {
+        let me = Arc::clone(self);
+        let route = axum::routing::post(
+            move |axum::extract::Path(method): axum::extract::Path<String>,
+                  headers: axum::http::HeaderMap,
+                  body: Bytes| {
+                let me = Arc::clone(&me);
+                async move {
+                    let token = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.strip_prefix("Bearer "))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let args: Vec<(String, String)> = json.as_object().map_or_default(|o| {
+                        o.iter()
+                            .map(|(k, v)| {
+                                let v = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+                                (k.clone(), v)
+                            })
+                            .collect()
+                    });
+                    let borrowed: Vec<(&str, String)> =
+                        args.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+                    let answer = match me.call(&token, &method, &borrowed).await {
+                        Ok(answer) => answer.json,
+                        Err(SlackError::Refused { error, .. }) => {
+                            json!({ "ok": false, "error": error })
+                        }
+                        Err(other) => json!({ "ok": false, "error": other.to_string() }),
+                    };
+                    axum::Json(answer)
+                }
+            },
+        );
+        let router = axum::Router::new().route("/{method}", route);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://{address}")
+    }
+}
+
 impl SlackApi for FakeSlack {
     fn call<'a>(
         &'a self,
@@ -203,6 +255,7 @@ pub(crate) struct FakeGoogle {
     gets: Mutex<HashMap<String, GoogleAnswer>>,
     forms: Mutex<Vec<Vec<(String, String)>>>,
     paths: Mutex<Vec<String>>,
+    revoked: Mutex<Vec<Vec<(String, String)>>>,
 }
 
 impl FakeGoogle {
@@ -227,31 +280,76 @@ impl FakeGoogle {
         self.forms.lock().unwrap().clone()
     }
 
+    /// Forgets the token endpoint's answers (the next [`Self::token`] is the only one).
+    pub(crate) fn clear_tokens(&self) {
+        self.tokens.lock().unwrap().clear();
+    }
+
+    /// The forms sent to the revocation endpoint.
+    pub(crate) fn revoked(&self) -> Vec<Vec<(String, String)>> {
+        self.revoked.lock().unwrap().clone()
+    }
+
     /// The paths asked.
     pub(crate) fn paths(&self) -> Vec<String> {
         self.paths.lock().unwrap().clone()
     }
 }
 
-impl GoogleApi for FakeGoogle {
-    fn token<'a>(
-        &'a self,
-        form: &'a [(&'a str, String)],
-    ) -> BoxFuture<'a, Result<GoogleAnswer, String>> {
-        self.forms.lock().unwrap().push(
-            form.iter()
-                .map(|(k, v)| ((*k).to_owned(), v.clone()))
-                .collect(),
-        );
-        let mut tokens = self.tokens.lock().unwrap();
-        let answer = if tokens.len() > 1 {
-            Some(tokens.remove(0))
-        } else {
-            tokens.first().cloned()
-        };
-        Box::pin(async move { answer.ok_or_else(|| "fetch failed".to_owned()) })
+impl FakeGoogle {
+    /// Google's token endpoint, as the auth broker reaches it over HTTP: its address. Each
+    /// form it gets is kept ([`Self::forms`]) and answered with [`Self::token`]'s next answer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a stand-in for Google's own endpoints, not a route of the server's document"
+    )]
+    pub(crate) async fn serve_tokens(self: &Arc<Self>) -> String {
+        let me = Arc::clone(self);
+        let route = axum::routing::post(move |body: Bytes| {
+            let me = Arc::clone(&me);
+            async move {
+                let form: Vec<(String, String)> =
+                    form_urlencoded::parse(&body).into_owned().collect();
+                me.forms.lock().unwrap().push(form);
+                let answer = {
+                    let mut tokens = me.tokens.lock().unwrap();
+                    if tokens.len() > 1 {
+                        Some(tokens.remove(0))
+                    } else {
+                        tokens.first().cloned()
+                    }
+                };
+                let answer = answer.unwrap_or(GoogleAnswer {
+                    status: 503,
+                    json: json!({ "error": "temporarily_unavailable" }),
+                });
+                (
+                    axum::http::StatusCode::from_u16(answer.status).unwrap(),
+                    axum::Json(answer.json),
+                )
+            }
+        });
+        let revoked = Arc::clone(self);
+        let revoke = axum::routing::post(move |body: Bytes| {
+            let me = Arc::clone(&revoked);
+            async move {
+                let form: Vec<(String, String)> =
+                    form_urlencoded::parse(&body).into_owned().collect();
+                me.revoked.lock().unwrap().push(form);
+                axum::http::StatusCode::OK
+            }
+        });
+        let router = axum::Router::new()
+            .route("/token", route)
+            .route("/revoke", revoke);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://{address}/token")
     }
+}
 
+impl GoogleApi for FakeGoogle {
     fn get<'a>(&'a self, _: &'a str, path: &'a str) -> BoxFuture<'a, Result<GoogleAnswer, String>> {
         self.paths.lock().unwrap().push(path.to_owned());
         let gets = self.gets.lock().unwrap();
@@ -263,10 +361,6 @@ impl GoogleApi for FakeGoogle {
                 json: json!({ "error": { "message": "not found" } }),
             }))
         })
-    }
-
-    fn consent_url(&self) -> String {
-        "https://consent.example/auth".to_owned()
     }
 }
 
@@ -734,8 +828,9 @@ impl Kit {
     }
 
     /// A new app over fresh fakes, with no tasks at all ([`NoTasks`]) and the other OKs and
-    /// WhatsApp Web the server's defaults ([`MessagingDeps::default`]: only the card's OK, no
-    /// browser). The kit's fakes of those three are then not wired in.
+    /// WhatsApp Web the server's defaults ([`MessagingDeps::default`]: only the card's OK, and
+    /// WhatsApp Web through the app's own browser). The kit's fakes of those three are then
+    /// not wired in.
     pub(crate) async fn with_default_guard() -> Self {
         Self::with(|deps| {
             let defaults = MessagingDeps::default();
@@ -761,10 +856,17 @@ impl Kit {
         let web = Arc::new(FakeWaWeb::default());
         let tasks = Arc::new(FakeTasks::default());
         let oks = Arc::new(FakeOks::default());
+        let token_url = google.serve_tokens().await;
+        let slack_api = slack.serve_api().await;
         let mut secrets = PathBuf::new();
         let app = TestApp::with_dependencies(mode, |mut deps, _| {
             secrets.clone_from(&deps.secrets_dir);
             "https://box.example".clone_into(&mut deps.public_url);
+            "https://consent.example/auth"
+                .clone_into(&mut deps.connections.endpoints.google_authorize);
+            deps.connections.endpoints.google_revoke = token_url.replace("/token", "/revoke");
+            deps.connections.endpoints.google_token = token_url;
+            deps.connections.endpoints.slack_api = slack_api;
             deps.messaging = MessagingDeps {
                 slack: Arc::clone(&slack) as _,
                 google: Arc::clone(&google) as _,

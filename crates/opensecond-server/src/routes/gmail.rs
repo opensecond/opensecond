@@ -1,101 +1,35 @@
-//! `GET /gmail/connect/{token}` and `GET /gmail/callback`: signing one of the owner's Gmail
-//! accounts in, read-only. The one-time link is the key (its token is the `state` Google sends
-//! back), so these need no session.
+//! `GET /gmail/callback`: where Google sends the owner's browser back when the server's own
+//! Google client signs an account in (the address that client was always registered with). It
+//! is the auth broker's callback under its old name: the flow's one-time `state` is the key, so
+//! it needs no session.
 
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use opensecond_api::connections::OAuthCallbackQuery;
 
 use crate::app::AppState;
-use crate::services::messaging::gmail::Page;
 
-/// On to Google's consent screen for the link's account.
-#[utoipa::path(
-    get,
-    path = "/gmail/connect/{token}",
-    tag = "messaging",
-    params(("token" = String, Path, description = "The one-time link's token: the link is the key")),
-    responses(
-        (status = 302, description = "On to Google's consent screen for the account"),
-        (
-            status = 404,
-            description = "The link expired, was used, or never existed",
-            body = String,
-            content_type = "text/html"
-        ),
-    )
-)]
-pub(super) async fn connect(State(app): State<AppState>, Path(token): Path<String>) -> Response {
-    page(app.messaging().gmail().connect_page(&token).await)
-}
-
-/// Google's way back with the code: the account's refresh token is saved on the server.
+/// Google's way back with the code, for the server's own Google client.
 #[utoipa::path(
     get,
     path = "/gmail/callback",
     tag = "messaging",
-    params(
-        ("state" = Option<String>, Query, description = "The one-time link's token"),
-        ("code" = Option<String>, Query, description = "Google's code"),
-        ("error" = Option<String>, Query, description = "Why Google gave no code"),
-    ),
+    params(OAuthCallbackQuery),
     responses(
-        (status = 200, description = "Signed in", body = String, content_type = "text/html"),
-        (
-            status = 400,
-            description = "Nothing was saved: Google refused, the reading scope wasn't allowed, or \
-                another address signed in",
-            body = String,
-            content_type = "text/html"
-        ),
-        (
-            status = 404,
-            description = "The link expired, was used, or never existed",
-            body = String,
-            content_type = "text/html"
-        ),
-        (
-            status = 500,
-            description = "The sign-in couldn't be saved",
-            body = String,
-            content_type = "text/html"
-        ),
+        (status = 200, description = "Signed in: the tokens are sealed in the vault", body = String, content_type = "text/html"),
+        (status = 400, description = "Nothing was saved: Google refused, or the flow waited too long", body = String, content_type = "text/html"),
+        (status = 404, description = "No sign-in this server started has that state", body = String, content_type = "text/html"),
+        (status = 502, description = "Google's token endpoint refused the code", body = String, content_type = "text/html"),
     )
 )]
-pub(super) async fn callback(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    let fields: Vec<(String, String)> =
-        form_urlencoded::parse(query.unwrap_or_default().as_bytes())
-            .into_owned()
-            .collect();
-    let field = |name: &str| {
-        fields
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    };
-    page(
-        app.messaging()
-            .gmail()
-            .callback(field("state"), field("code"), field("error"))
-            .await,
-    )
-}
-
-/// A page's answer.
-fn page(page: Page) -> Response {
-    match page {
-        Page::Redirect(to) => {
-            let mut response = StatusCode::FOUND.into_response();
-            if let Ok(to) = HeaderValue::from_str(&to) {
-                response.headers_mut().insert(header::LOCATION, to);
-            }
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            response
-        }
-        Page::Html(status, body) => html(status, &body),
-    }
+pub(super) async fn callback(
+    State(app): State<AppState>,
+    query: Result<Query<OAuthCallbackQuery>, QueryRejection>,
+) -> Response {
+    let query = query.map_or_default(|Query(q)| q);
+    super::connections::callback_page(&app, &query).await
 }
 
 /// A page: `body` in the pages' frame, never cached, never sent on as a referrer.

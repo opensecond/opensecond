@@ -10,7 +10,12 @@
 //!    ever picks a word from the list; the runner maps it to a fixed command.
 //! 3. **Configure** and **verify**: the runner finds the binary, switches it on and checks its
 //!    version; the server re-reads the device's engines so the model unlocks.
-//! 4. **Sign in** when Claude Code needs it: the page to sign in on is handed to the apps.
+//! 4. **Sign in** when Claude Code or the Codex CLI needs it: the page to sign in on (and, for
+//!    Codex's device sign-in, the one-time code) is handed to the apps.
+//! 5. **Bind**: a Space selected before signing in gets every account of that engine on the
+//!    device once it is ready (the same Space bindings `PATCH /api/connections/{id}` writes).
+//!
+//! A job that fails carries a typed [`EngineSetupErrorCode`] next to its plain sentence.
 //!
 //! Bounded throughout: two install tries at most, one job per device at a time, and a time
 //! limit on every wait. Nothing secret is kept in a job: install output stays on the runner
@@ -21,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use opensecond_api::engine_setup::{
-    EngineSetupJob, EngineSetupState, EngineSetupStep, EngineSetupStepState, SetupEngine,
+    EngineSetupErrorCode, EngineSetupJob, EngineSetupState, EngineSetupStep, EngineSetupStepState,
+    SetupEngine,
 };
 use opensecond_api::time::Timestamp;
 use serde_json::{Value, json};
@@ -77,6 +83,56 @@ impl SetupRunner for crate::services::runners::RunnerService {
     }
 }
 
+/// Binds the accounts a setup signed in to the Spaces selected before it started.
+pub trait SpaceBinder: Send + Sync + std::fmt::Debug {
+    /// Binds every account on `machine` whose provider driver is `driver` to `spaces`; how many.
+    fn bind<'a>(
+        &'a self,
+        machine: &'a str,
+        driver: &'a str,
+        spaces: &'a [i64],
+    ) -> BoxFuture<'a, Result<usize, String>>;
+}
+
+/// The server's own binder: the device's provider instances, bound through the connections'
+/// Space bindings.
+#[derive(Clone, Debug)]
+pub struct AppSpaces(pub crate::app::AppState);
+
+impl SpaceBinder for AppSpaces {
+    fn bind<'a>(
+        &'a self,
+        machine: &'a str,
+        driver: &'a str,
+        spaces: &'a [i64],
+    ) -> BoxFuture<'a, Result<usize, String>> {
+        Box::pin(async move {
+            let app = &self.0;
+            let spaces: Vec<opensecond_core::SpaceId> = spaces
+                .iter()
+                .copied()
+                .map(opensecond_core::SpaceId::new)
+                .collect();
+            let mut bound = 0;
+            for instance in app.providers().page().await.instances {
+                if instance.device != machine || instance.driver.as_str() != driver {
+                    continue;
+                }
+                let source = crate::services::connections::catalog::Source::Provider {
+                    device: instance.device.clone(),
+                    instance: instance.id.clone(),
+                };
+                app.connections()
+                    .bind_spaces(app, &source, &spaces)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                bound += 1;
+            }
+            Ok(bound)
+        })
+    }
+}
+
 /// Why a setup can't start.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SetupError {
@@ -122,7 +178,8 @@ impl EngineSetupService {
         self
     }
 
-    /// Starts setting up `engine` on `machine` (named `label` for people); its job.
+    /// Starts setting up `engine` on `machine` (named `label` for people); its job. Once it is
+    /// ready, `binder` binds the engine's accounts there to `spaces` (checked by the caller).
     ///
     /// # Errors
     ///
@@ -132,6 +189,8 @@ impl EngineSetupService {
         machine: &str,
         label: &str,
         engine: SetupEngine,
+        spaces: Vec<i64>,
+        binder: Option<Arc<dyn SpaceBinder>>,
     ) -> Result<EngineSetupJob, SetupError> {
         let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         if jobs.iter().any(|j| {
@@ -152,7 +211,10 @@ impl EngineSetupService {
             state: EngineSetupState::Running,
             steps: first_steps(label, engine),
             sign_in_url: None,
+            sign_in_code: None,
             message: None,
+            error_code: None,
+            spaces,
             started_at: now(),
             finished_at: None,
         };
@@ -162,7 +224,7 @@ impl EngineSetupService {
         jobs.drain(..excess);
         drop(jobs);
         let this = self.clone();
-        tokio::spawn(async move { this.run(shared).await });
+        tokio::spawn(async move { this.run(shared, binder).await });
         Ok(job)
     }
 
@@ -181,17 +243,27 @@ impl EngineSetupService {
             .ok_or_else(|| SetupError::NotFound("No such setup".to_owned()))
     }
 
-    async fn run(&self, job: Arc<Mutex<EngineSetupJob>>) {
-        let (machine, engine, label) = {
+    async fn run(&self, job: Arc<Mutex<EngineSetupJob>>, binder: Option<Arc<dyn SpaceBinder>>) {
+        let (machine, engine, label, spaces) = {
             let j = job.lock().unwrap_or_else(PoisonError::into_inner);
             (
                 j.machine.as_str().to_owned(),
                 j.engine,
                 j.device_label.clone(),
+                j.spaces.clone(),
             )
         };
         let outcome = self.drive(&job, &machine, engine, &label).await;
         self.runner.refresh(&machine).await;
+        if outcome.is_ok()
+            && !spaces.is_empty()
+            && let Some(binder) = binder
+        {
+            // The accounts it signed in go to the Spaces selected before it started.
+            if let Err(error) = binder.bind(&machine, engine.runner_engine(), &spaces).await {
+                tracing::warn!(%machine, %error, "binding a set-up engine's accounts to their Spaces");
+            }
+        }
         let mut j = job.lock().unwrap_or_else(PoisonError::into_inner);
         match outcome {
             Ok(()) => {
@@ -208,9 +280,10 @@ impl EngineSetupService {
                     "Ready".clone_into(&mut finish.title);
                 }
                 j.sign_in_url = None;
+                j.sign_in_code = None;
                 j.message = Some(format!("{} is ready on {label}.", engine.product()));
             }
-            Err(why) => {
+            Err(Stopped { code, why }) => {
                 j.state = EngineSetupState::Failed;
                 for step in &mut j.steps {
                     if step.state == EngineSetupStepState::Doing {
@@ -218,6 +291,7 @@ impl EngineSetupService {
                     }
                 }
                 j.message = Some(why);
+                j.error_code = code;
             }
         }
         j.finished_at = Some(now());
@@ -229,13 +303,18 @@ impl EngineSetupService {
         machine: &str,
         engine: SetupEngine,
         label: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Stopped> {
         step(job, "check", EngineSetupStepState::Doing, None);
         let doctor = self
             .runner
             .call(machine, Verb::Get, "/engines/doctor", None)
             .await
-            .map_err(|e| format!("Couldn't reach {label}: {e}"))?;
+            .map_err(|e| {
+                Stopped::coded(
+                    EngineSetupErrorCode::RunnerUnreachable,
+                    format!("Couldn't reach {label}: {e}"),
+                )
+            })?;
         let report = Report::of(&doctor, engine);
         step(
             job,
@@ -255,7 +334,9 @@ impl EngineSetupService {
             "none".to_owned()
         } else {
             step(job, "install", EngineSetupStepState::Doing, None);
-            self.pick(&report, &tried, job).await?
+            self.pick(&report, &tried, job)
+                .await
+                .map_err(|why| Stopped::coded(EngineSetupErrorCode::InstallFailed, why))?
         };
         loop {
             let started = self
@@ -264,31 +345,51 @@ impl EngineSetupService {
                     machine,
                     Verb::Post,
                     "/engines/setup",
-                    Some(json!({ "engine": engine.as_str(), "recipe": recipe })),
+                    Some(json!({ "engine": engine.runner_engine(), "recipe": recipe })),
                 )
                 .await
-                .map_err(|e| format!("{label} couldn't start the setup: {e}"))?;
+                .map_err(|e| {
+                    Stopped::coded(
+                        EngineSetupErrorCode::RunnerUnreachable,
+                        format!("{label} couldn't start the setup: {e}"),
+                    )
+                })?;
             let id = started
                 .get("id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{label} didn't start the setup"))?
+                .ok_or_else(|| Stopped {
+                    code: None,
+                    why: format!("{label} didn't start the setup"),
+                })?
                 .to_owned();
             match self.follow(job, machine, &id).await {
                 Ok(()) => return Ok(()),
-                Err(Followed::Failed { phase, error }) if phase == "installing" => {
+                Err(Followed::Failed { phase, error, code }) if phase == "installing" => {
+                    let code = code.or(Some(EngineSetupErrorCode::InstallFailed));
                     tried.push((recipe.clone(), error.clone()));
                     if tried.len() >= MAX_TRIES {
-                        return Err(self.explain(engine, label, &error).await);
+                        return Err(Stopped {
+                            code,
+                            why: self.explain(engine, label, &error).await,
+                        });
                     }
                     match self.pick(&report, &tried, job).await {
                         Ok(next) => recipe = next,
-                        Err(_) => return Err(self.explain(engine, label, &error).await),
+                        Err(_) => {
+                            return Err(Stopped {
+                                code,
+                                why: self.explain(engine, label, &error).await,
+                            });
+                        }
                     }
                 }
-                Err(Followed::Failed { error, .. }) => {
-                    return Err(self.explain(engine, label, &error).await);
+                Err(Followed::Failed { error, code, .. }) => {
+                    return Err(Stopped {
+                        code,
+                        why: self.explain(engine, label, &error).await,
+                    });
                 }
-                Err(Followed::Gone(why)) => return Err(why),
+                Err(Followed::Gone(stopped)) => return Err(stopped),
             }
         }
     }
@@ -385,7 +486,12 @@ impl EngineSetupService {
                 .runner
                 .call(machine, Verb::Get, &format!("/engines/setup/{id}"), None)
                 .await
-                .map_err(|e| Followed::Gone(format!("Lost touch with the device: {e}")))?;
+                .map_err(|e| {
+                    Followed::Gone(Stopped::coded(
+                        EngineSetupErrorCode::RunnerUnreachable,
+                        format!("Lost touch with the device: {e}"),
+                    ))
+                })?;
             let phase = view.get("phase").and_then(Value::as_str).unwrap_or("");
             apply_phase(job, phase, &view);
             match phase {
@@ -407,25 +513,31 @@ impl EngineSetupService {
                             "after"
                         }
                     };
+                    let code = view
+                        .get("errorCode")
+                        .and_then(Value::as_str)
+                        .and_then(EngineSetupErrorCode::parse);
                     return Err(Followed::Failed {
                         phase: failed_phase.to_owned(),
                         error,
+                        code,
                     });
                 }
                 "signing_in" => {
                     let since = *signing_since.get_or_insert_with(Instant::now);
                     if since.elapsed() > SIGN_IN_WAIT {
-                        return Err(Followed::Gone(
-                            "The sign-in wasn't finished in time; try again when you're ready"
-                                .to_owned(),
-                        ));
+                        return Err(Followed::Gone(Stopped::coded(
+                            EngineSetupErrorCode::LoginTimeout,
+                            "The sign-in wasn't finished in time; try again when you're ready",
+                        )));
                     }
                 }
                 _ => {
                     if started.elapsed() > INSTALL_WAIT {
-                        return Err(Followed::Gone(
-                            "The setup took too long and was stopped".to_owned(),
-                        ));
+                        return Err(Followed::Gone(Stopped::coded(
+                            EngineSetupErrorCode::InstallFailed,
+                            "The setup took too long and was stopped",
+                        )));
                     }
                 }
             }
@@ -434,8 +546,28 @@ impl EngineSetupService {
 }
 
 enum Followed {
-    Failed { phase: String, error: String },
-    Gone(String),
+    Failed {
+        phase: String,
+        error: String,
+        code: Option<EngineSetupErrorCode>,
+    },
+    Gone(Stopped),
+}
+
+/// Why a job stopped: its typed code, when known, and its plain sentence.
+#[derive(Debug)]
+struct Stopped {
+    code: Option<EngineSetupErrorCode>,
+    why: String,
+}
+
+impl Stopped {
+    fn coded(code: EngineSetupErrorCode, why: impl Into<String>) -> Self {
+        Self {
+            code: Some(code),
+            why: why.into(),
+        }
+    }
 }
 
 /// What the built-in AI is told when it picks a recipe.
@@ -469,7 +601,8 @@ impl Report {
         let yes = |p: &str| doctor.pointer(p).and_then(Value::as_bool).unwrap_or(false);
         let installed = match engine {
             SetupEngine::Claude => yes("/engines/claude/installed"),
-            SetupEngine::Acp => yes("/engines/acp/found/installed"),
+            SetupEngine::Acp | SetupEngine::Antigravity => yes("/engines/acp/found/installed"),
+            SetupEngine::Codex => yes("/engines/codex/installed"),
         };
         Self {
             os: text("/os"),
@@ -490,14 +623,19 @@ impl Report {
                 .unwrap_or(false)
         };
         let windows = self.os == "windows";
+        let unknown = self.tools.as_object().is_none_or(serde_json::Map::is_empty);
         let mut out = Vec::new();
-        if (windows && has("powershell"))
-            || (!windows && has("curl") && has("bash"))
-            || self.tools.as_object().is_none_or(serde_json::Map::is_empty)
+        // The Codex CLI has no official install script: npm only.
+        if self.engine != SetupEngine::Codex
+            && ((windows && has("powershell"))
+                || (!windows && has("curl") && has("bash"))
+                || unknown)
         {
             out.push("official_script");
         }
-        if self.engine == SetupEngine::Claude && has("npm") {
+        if matches!(self.engine, SetupEngine::Claude | SetupEngine::Codex)
+            && (has("npm") || (self.engine == SetupEngine::Codex && unknown))
+        {
             out.push("npm_global");
         }
         out
@@ -584,6 +722,12 @@ fn apply_phase(job: &Mutex<EngineSetupJob>, phase: &str, view: &Value) {
             .and_then(Value::as_str)
             .filter(|u| u.starts_with("https://"))
             .map(str::to_owned);
+        j.sign_in_code = view
+            .get("signInCode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|c| !c.is_empty() && c.len() <= 32)
+            .map(str::to_owned);
         j.message = Some(format!(
             "Sign in to {} to finish setting it up on {}.",
             j.engine.product(),
@@ -649,6 +793,7 @@ mod tests {
                         "tools": { "curl": true, "bash": true, "npm": true },
                         "engines": {
                             "claude": { "installed": self.installed },
+                            "codex": { "installed": self.installed },
                             "acp": { "enabled": false, "found": { "installed": self.installed } },
                         },
                     })),
@@ -661,7 +806,9 @@ mod tests {
                         let tries = self.starts.lock().unwrap().len();
                         let n = self.reads.fetch_add(1, Ordering::SeqCst);
                         if tries <= self.fails {
-                            return Ok(json!({ "phase": "failed", "error": "download failed" }));
+                            return Ok(
+                                json!({ "phase": "failed", "error": "download failed", "errorCode": "install_failed" }),
+                            );
                         }
                         let _ = p;
                         Ok(if !self.sign_in {
@@ -669,7 +816,7 @@ mod tests {
                         } else if n == 0 {
                             json!({ "phase": "verifying", "version": "2.1.0" })
                         } else if !self.release_sign_in.load(Ordering::SeqCst) {
-                            json!({ "phase": "signing_in", "signInUrl": "https://example.com/sign-in" })
+                            json!({ "phase": "signing_in", "signInUrl": "https://example.com/sign-in", "signInCode": "ABCD-1234" })
                         } else {
                             json!({ "phase": "done", "version": "2.1.0" })
                         })
@@ -718,12 +865,24 @@ mod tests {
         let runner = Arc::new(FakeRunner::default());
         let service = service(Arc::clone(&runner));
         let job = service
-            .start("workstation", "Workstation", SetupEngine::Acp)
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Acp,
+                Vec::new(),
+                None,
+            )
             .unwrap();
         assert_eq!(job.steps[0].title, "Checking Workstation");
         assert_eq!(job.steps[1].title, "Installing Gemini CLI");
         assert!(matches!(
-            service.start("workstation", "Workstation", SetupEngine::Acp),
+            service.start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Acp,
+                Vec::new(),
+                None
+            ),
             Err(SetupError::Busy(_))
         ));
         let done = finished(&service, &job.job_id).await;
@@ -752,7 +911,13 @@ mod tests {
         });
         let service = service(Arc::clone(&runner));
         let job = service
-            .start("workstation", "Workstation", SetupEngine::Claude)
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Claude,
+                Vec::new(),
+                None,
+            )
             .unwrap();
         let done = finished(&service, &job.job_id).await;
         assert_eq!(done.state, EngineSetupState::Failed);
@@ -781,7 +946,13 @@ mod tests {
         });
         let service = service(Arc::clone(&runner));
         let job = service
-            .start("workstation", "Workstation", SetupEngine::Claude)
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Claude,
+                Vec::new(),
+                None,
+            )
             .unwrap();
         // The runner stays on its sign-in until released, so the job waits there for us.
         let signing = tokio::time::timeout(Duration::from_secs(10), async {
@@ -825,6 +996,152 @@ mod tests {
             Report::of(&bare, SetupEngine::Acp).recipes(),
             Vec::<&str>::new()
         );
+    }
+
+    /// Records what it was asked to bind.
+    #[derive(Debug, Default)]
+    struct FakeBinder {
+        calls: Mutex<Vec<(String, String, Vec<i64>)>>,
+    }
+
+    impl SpaceBinder for FakeBinder {
+        fn bind<'a>(
+            &'a self,
+            machine: &'a str,
+            driver: &'a str,
+            spaces: &'a [i64],
+        ) -> BoxFuture<'a, Result<usize, String>> {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push((
+                    machine.to_owned(),
+                    driver.to_owned(),
+                    spaces.to_vec(),
+                ));
+                Ok(1)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_hands_back_its_code_and_binds_its_accounts_once_ready() {
+        let runner = Arc::new(FakeRunner {
+            sign_in: true,
+            ..FakeRunner::default()
+        });
+        let binder = Arc::new(FakeBinder::default());
+        let service = service(Arc::clone(&runner));
+        let job = service
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Codex,
+                vec![2],
+                Some(Arc::clone(&binder) as Arc<dyn SpaceBinder>),
+            )
+            .unwrap();
+        assert_eq!(job.steps[1].title, "Installing Codex CLI");
+        assert_eq!(job.spaces, vec![2]);
+        let signing = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let now = service.job("workstation", &job.job_id).unwrap();
+                if now.state == EngineSetupState::SignIn {
+                    return now;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the job never asked for a sign-in");
+        assert_eq!(signing.sign_in_code.as_deref(), Some("ABCD-1234"));
+        assert_eq!(
+            *binder.calls.lock().unwrap(),
+            Vec::new(),
+            "bound before ready"
+        );
+        runner.release_sign_in.store(true, Ordering::SeqCst);
+        let done = finished(&service, &job.job_id).await;
+        assert_eq!(done.state, EngineSetupState::Ready);
+        assert_eq!(done.sign_in_code, None);
+        assert_eq!(
+            done.message.as_deref(),
+            Some("Codex is ready on Workstation.")
+        );
+        assert_eq!(
+            runner.starts.lock().unwrap()[0],
+            json!({ "engine": "codex", "recipe": "npm_global" })
+        );
+        assert_eq!(
+            *binder.calls.lock().unwrap(),
+            vec![("workstation".to_owned(), "codex".to_owned(), vec![2])]
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_is_the_runners_agy_engine() {
+        let runner = Arc::new(FakeRunner::default());
+        let binder = Arc::new(FakeBinder::default());
+        let service = service(Arc::clone(&runner));
+        let job = service
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Antigravity,
+                vec![3, 4],
+                Some(Arc::clone(&binder) as Arc<dyn SpaceBinder>),
+            )
+            .unwrap();
+        assert_eq!(job.steps[1].title, "Installing Antigravity CLI (agy)");
+        let done = finished(&service, &job.job_id).await;
+        assert_eq!(done.state, EngineSetupState::Ready, "{done:?}");
+        assert_eq!(runner.starts.lock().unwrap()[0]["engine"], "acp");
+        assert_eq!(
+            *binder.calls.lock().unwrap(),
+            vec![("workstation".to_owned(), "acp".to_owned(), vec![3, 4])]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_setup_says_why_in_a_code_and_binds_nothing() {
+        let runner = Arc::new(FakeRunner {
+            fails: 5,
+            ..FakeRunner::default()
+        });
+        let binder = Arc::new(FakeBinder::default());
+        let service = service(Arc::clone(&runner));
+        let job = service
+            .start(
+                "workstation",
+                "Workstation",
+                SetupEngine::Codex,
+                vec![2],
+                Some(Arc::clone(&binder) as Arc<dyn SpaceBinder>),
+            )
+            .unwrap();
+        let done = finished(&service, &job.job_id).await;
+        assert_eq!(done.state, EngineSetupState::Failed);
+        assert_eq!(done.error_code, Some(EngineSetupErrorCode::InstallFailed));
+        assert_eq!(*binder.calls.lock().unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn codex_installs_from_npm_only() {
+        let doctor = json!({ "os": "linux", "tools": { "curl": true, "bash": true, "npm": true } });
+        assert_eq!(
+            Report::of(&doctor, SetupEngine::Codex).recipes(),
+            vec!["npm_global"]
+        );
+        let no_npm = json!({ "os": "linux", "tools": { "curl": true, "bash": true } });
+        assert_eq!(
+            Report::of(&no_npm, SetupEngine::Codex).recipes(),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            Report::of(&no_npm, SetupEngine::Antigravity).recipes(),
+            vec!["official_script"]
+        );
+        let installed = json!({ "engines": { "codex": { "installed": true } } });
+        assert!(Report::of(&installed, SetupEngine::Codex).installed);
+        assert!(!Report::of(&installed, SetupEngine::Antigravity).installed);
     }
 
     #[test]

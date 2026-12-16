@@ -529,10 +529,13 @@ impl RoomTargetService {
             }
             let engines = runners.engines(other);
             match engine {
-                SetupEngine::Acp => engines.acp,
+                SetupEngine::Acp | SetupEngine::Antigravity => engines.acp,
                 SetupEngine::Claude => {
                     engines.claude_accounts == Some(true) && engines.claude_installed != Some(false)
                 }
+                SetupEngine::Codex => engines.advert.iter().any(|e| {
+                    e.kind == opensecond_api::providers::ProviderDriver::Codex && e.available
+                }),
             }
         });
         UnavailableModel {
