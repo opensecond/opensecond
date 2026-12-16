@@ -49,3 +49,4 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0043](0043-jisr-connector-bridge.md) | Jisr external connector bridge (`opensecond-plugin-connectors`) | Proposed |
 | [0044](0044-unified-session-execution.md) | One session primitive: a device, a workspace and a policy, and one list of the work going on | Proposed |
 | [0045](0045-spaces-scopes-agents-and-turns.md) | Spaces, Scopes, Agents and turns: one ontology, `opensecond-scope` and `opensecond-agent-turn`, a static prompt prefix, and Slack-style Channels | Proposed |
+| [0046](0046-connections-architecture.md) | Connections: connectors own integrations, the runtime owns authority, the server composes | Proposed |
