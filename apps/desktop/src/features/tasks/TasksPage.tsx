@@ -286,7 +286,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
 
   const group = (key: string, heading: ReactNode, tasks: readonly Issue[], hideProject = false) => (
     <section key={key} data-testid={`personal-group-${key}`} className="flex flex-col gap-1">
-      <h2 className="flex items-center gap-2 border-b border-[var(--eh-border-subtle)] px-3 pb-1.5 text-caption font-semibold text-[var(--eh-text-secondary)]">
+      <h2 className="flex items-center gap-2 border-b border-[var(--eh-border-subtle)] px-3 pb-1.5 text-caption font-semibold text-[var(--eh-text-muted)]">
         {heading}
         <span className="font-normal tabular-nums text-[var(--eh-text-faint)]">{tasks.length}</span>
       </h2>
@@ -322,13 +322,13 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   const dateLine = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
   return (
-    <div data-testid="tasks-page" data-view={view} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="tasks-page" data-view={view} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-8 pt-8 pb-16">
           <header className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-col gap-0.5">
               <h1 className="text-page-title font-semibold tracking-[-0.02em] text-[var(--eh-text)]">Tasks</h1>
-              <p className="text-caption text-[var(--eh-text-tertiary)]">{dateLine}</p>
+              <p className="text-caption text-[var(--eh-text-faint)]">{dateLine}</p>
             </div>
             <SegmentedControl
               size="sm"

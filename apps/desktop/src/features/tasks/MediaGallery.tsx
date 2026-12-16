@@ -162,7 +162,7 @@ function Thumb({ frame, active, onSelect }: { frame: ResultFrame; active: boolea
           "relative flex h-[70px] w-[112px] items-center justify-center overflow-hidden rounded-[var(--eh-radius-md)] border bg-[var(--eh-inset-bg)]",
           active
             ? "border-[var(--eh-text)] ring-[1.5px] ring-[var(--eh-text)]"
-            : "border-[var(--eh-border)] group-hover/thumb:border-[var(--eh-outline)]",
+            : "border-[var(--eh-border)] group-hover/thumb:border-[var(--eh-border-heavy)]",
         )}
       >
         {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
@@ -322,7 +322,7 @@ function WipeCompare({ pair, before, after, zoom }: { pair: FramePair; before: R
           aria-valuetext={`${Math.round(wipe)}% Round ${before.n}`}
           data-testid="media-wipe-handle"
           onKeyDown={onKeyDown}
-          className="absolute top-1/2 inline-flex h-[34px] w-[34px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--eh-text)] text-[var(--eh-surface)] shadow-[var(--eh-shadow-md)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"
+          className="absolute top-1/2 inline-flex h-[34px] w-[34px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--eh-text)] text-[var(--eh-bg)] shadow-[var(--eh-shadow-md)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"
           style={{ left: `${wipe}%` }}
         >
           <Icon name="arrow-left-right" className="h-4 w-4" aria-hidden="true" />
@@ -384,10 +384,10 @@ export function RoundTag({ latest, children }: { latest: boolean; children?: Rea
       data-testid={latest ? "round-tag-latest" : "round-tag-superseded"}
       className={cn(
         "inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-micro font-semibold tracking-[0.01em]",
-        latest ? "bg-[var(--eh-text)] text-[var(--eh-surface)]" : "border border-[var(--eh-outline)] text-[var(--eh-text-faint)]",
+        latest ? "bg-[var(--eh-text)] text-[var(--eh-bg)]" : "border border-[var(--eh-border-heavy)] text-[var(--eh-text-faint)]",
       )}
     >
-      {latest && <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full bg-[var(--eh-surface)]" />}
+      {latest && <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full bg-[var(--eh-bg)]" />}
       {children ?? (latest ? "Latest" : "Superseded")}
     </span>
   );
@@ -411,7 +411,7 @@ function PairThumb({ pair, active, onSelect }: { pair: FramePair; active: boolea
           "grid h-[70px] w-[112px] grid-cols-2 gap-px overflow-hidden rounded-[var(--eh-radius-md)] border bg-[var(--eh-border)]",
           active
             ? "border-[var(--eh-text)] ring-[1.5px] ring-[var(--eh-text)]"
-            : "border-[var(--eh-border)] group-hover/thumb:border-[var(--eh-outline)]",
+            : "border-[var(--eh-border)] group-hover/thumb:border-[var(--eh-border-heavy)]",
         )}
       >
         <span className="h-full overflow-hidden bg-[var(--eh-inset-bg)]">
@@ -440,7 +440,7 @@ function NewThumb({ frame, round }: { frame: ResultFrame; round: ResultRound }) 
     >
       <span className="relative h-[70px] w-[112px] overflow-hidden rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)]">
         {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
-        <span className="absolute bottom-1 right-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface)] px-1.5 text-micro font-semibold text-[var(--eh-text-muted)]">
+        <span className="absolute bottom-1 right-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-bg)] px-1.5 text-micro font-semibold text-[var(--eh-text-muted)]">
           New
         </span>
       </span>
@@ -523,7 +523,7 @@ export function MediaGallery({
   return (
     <section data-testid="task-media-gallery" data-round={shown.n} className="flex flex-col gap-2.5">
       <div className="flex min-h-7 items-center gap-2 text-caption">
-        <span className="font-semibold text-[var(--eh-text-secondary)]">Media</span>
+        <span className="font-semibold text-[var(--eh-text-muted)]">Media</span>
         {many && (
           <DropdownMenu
             aria-label="Result rounds"
@@ -550,7 +550,7 @@ export function MediaGallery({
                 aria-expanded={t["aria-expanded"]}
                 aria-haspopup={t["aria-haspopup"]}
                 onClick={t.toggle}
-                className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-surface)] pl-2.5 pr-2 font-semibold text-[var(--eh-text)] hover:border-[var(--eh-outline)]"
+                className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-bg)] pl-2.5 pr-2 font-semibold text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
               >
                 <Icon name="layers" className="h-3 w-3 text-[var(--eh-text-muted)]" aria-hidden="true" />
                 Round {shown.n}
@@ -683,7 +683,7 @@ export function MediaGallery({
               <div
                 data-testid="media-superseded"
                 role="status"
-                className="flex items-center gap-2 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] px-3 py-1.5 text-caption text-[var(--eh-text-muted)]"
+                className="flex items-center gap-2 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-1.5 text-caption text-[var(--eh-text-muted)]"
               >
                 <Icon name="history" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">

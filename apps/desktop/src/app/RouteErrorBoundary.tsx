@@ -47,7 +47,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
       <div
         data-testid="route-error-boundary"
         role="alert"
-        className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[var(--eh-surface)] px-6 py-10"
+        className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[var(--eh-bg)] px-6 py-10"
       >
         <EmptyState
           icon={<Icon name="triangle-alert" className="h-5 w-5 text-[var(--eh-danger)]" />}

@@ -82,7 +82,7 @@ export function PluginSettingsCard({
       <CardHeader className="items-center">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <Icon name={icon} className="h-4 w-4 text-[var(--eh-accent)]" />
+            <Icon name={icon} className="h-4 w-4 text-[var(--eh-text)]" />
             <CardTitle>{plugin.name}</CardTitle>
             <Badge tone={pluginHealthTone(plugin.health.status)} dot>
               {plugin.health.status}
@@ -107,7 +107,7 @@ export function PluginSettingsCard({
 
       <CardBody className="flex flex-col gap-3 pt-1">
         {plugin.health.message && (
-          <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
+          <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
             {plugin.health.message}
           </div>
         )}
@@ -116,7 +116,7 @@ export function PluginSettingsCard({
           {kpis.map((item) => (
             <div
               key={item.label}
-              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] p-2.5"
+              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] p-2.5"
             >
               <div className="text-micro text-[var(--eh-text-faint)]">{item.label}</div>
               <div

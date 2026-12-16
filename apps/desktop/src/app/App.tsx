@@ -25,7 +25,6 @@ interface StartupParams {
   view: AppRoute;
   roomId: number;
   appearance?: Appearance;
-  preset?: string;
   reducedMotion: boolean | null;
   demoMode: string | null;
   routeOverride?: DesktopRoute;
@@ -47,7 +46,6 @@ function readStartupParams(): StartupParams {
   const rawTheme = params.get("theme");
   const appearance: Appearance | undefined = rawTheme === "dark" || rawTheme === "light" || rawTheme === "system" ? rawTheme : undefined;
 
-  const preset = params.get("preset") ?? undefined;
   const rawMotion = params.get("reducedMotion");
   const reducedMotion = rawMotion === "1" || rawMotion === "true" ? true : rawMotion === "0" || rawMotion === "false" ? false : null;
   const demoMode = params.get("demo");
@@ -63,7 +61,7 @@ function readStartupParams(): StartupParams {
     routeOverride = parseDeepLink(`opensecond://${encodeURIComponent(host)}${suffix}`)?.route;
   }
 
-  return { view, roomId, appearance, preset, reducedMotion, demoMode, routeOverride, openFileViewer };
+  return { view, roomId, appearance, reducedMotion, demoMode, routeOverride, openFileViewer };
 }
 
 function topRouteFromDesktopRoute(route: DesktopRoute): AppRoute {
@@ -472,9 +470,17 @@ function AppInner({ startup }: { startup: StartupParams }) {
   // Onboarding fills the window: no workspace (or its preview rooms) behind Day-0.
   const isStandaloneRoute = route.kind === "connect" || route.kind === "onboarding" || (route.kind === "gallery" && devToolsEnabled);
 
+  // On macOS the setup header is the window's top bar (the traffic lights sit in its inset), as on the canvas.
+  const onboardingOwnsChrome = route.kind === "onboarding" && platform.isElectron && platform.platform === "darwin";
+  useEffect(() => {
+    if (!platform.isElectron || platform.platform !== "darwin") return;
+    // The setup header is 72px tall; everywhere else the window's own 36px strip holds the traffic lights.
+    bridge.window.setTitleBarHeight(onboardingOwnsChrome ? 72 : 36).catch(() => undefined);
+  }, [bridge, onboardingOwnsChrome, platform.isElectron, platform.platform]);
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--eh-bg)] text-[var(--eh-text)]">
-      {isStandaloneRoute && (
+      {isStandaloneRoute && !onboardingOwnsChrome && (
         <TitleBar
           route={topRoute}
           onRouteChange={handleTopRouteChange}
@@ -501,7 +507,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
       {isStandaloneRoute && (
         <Suspense
           fallback={
-            <div className="flex flex-1 items-center justify-center bg-[var(--eh-surface)] p-8 text-list text-[var(--eh-text-muted)]">
+            <div className="flex flex-1 items-center justify-center bg-[var(--eh-bg)] p-8 text-list text-[var(--eh-text-muted)]">
               Loading…
             </div>
           }
@@ -513,6 +519,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
               onMintLocalPairCode={handleMintCode}
               onSaveSession={handleSaveSession}
               onSyncServerTheme={applyServerThemePage}
+              windowChrome={onboardingOwnsChrome}
             />
           )}
           {route.kind === "connect" && (
@@ -604,12 +611,7 @@ export function App() {
   );
 
   return (
-    <ThemeProvider
-      initialAppearance={startup.appearance}
-      initialPreset={startup.preset}
-      initialReducedMotion={startup.reducedMotion}
-      onSyncChrome={syncChrome}
-    >
+    <ThemeProvider initialAppearance={startup.appearance} initialReducedMotion={startup.reducedMotion} onSyncChrome={syncChrome}>
       <ToastProvider>
         <WorkspaceStoreProvider value={store}>
           <AppInner startup={startup} />

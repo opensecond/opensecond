@@ -18,7 +18,7 @@ export function LockScreen({ snapshot, onUnlock }: LockScreenProps) {
       role="dialog"
       aria-modal="true"
       aria-label="OpenSecond is locked"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--eh-surface)] px-6 text-[var(--eh-text)] select-none"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--eh-bg)] px-6 text-[var(--eh-text)] select-none"
     >
       <div className="flex max-w-[360px] flex-col items-center gap-4 text-center">
         <LivingEmberMark size={72} state="idle" alt="OpenSecond emblem" />

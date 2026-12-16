@@ -47,7 +47,7 @@ export function SidebarGroup({ id, title, count, defaultOpen = true, action, chi
             writeGroupOpen(id, !open);
             setOpen(!open);
           }}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-[var(--eh-radius-sm)] text-left text-caption font-medium text-[var(--eh-text-tertiary)] transition-colors hover:text-[var(--eh-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-[var(--eh-radius-sm)] text-left text-caption font-medium text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
         >
           <span className="truncate">{title}</span>
           {count !== undefined && count > 0 && <span className="tabular-nums opacity-70">{count}</span>}
@@ -80,14 +80,12 @@ export function Count({ value, waiting = false, testId }: { value: number; waiti
   if (value <= 0) return null;
   return (
     <span className="inline-flex items-center gap-1.5">
-      {waiting && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />}
+      {waiting && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />}
       <span
         data-testid={testId}
         className={cn(
           "text-caption tabular-nums",
-          waiting
-            ? "rounded-full bg-[var(--eh-focal-soft)] px-1.5 font-semibold text-[var(--eh-focal-text)]"
-            : "text-[var(--eh-text-tertiary)]",
+          waiting ? "rounded-full bg-[var(--eh-selected-bg)] px-1.5 font-semibold text-[var(--eh-text)]" : "text-[var(--eh-text-faint)]",
         )}
       >
         {value}
@@ -102,7 +100,7 @@ export const NAV_ICON = "h-3.5 w-3.5 text-[var(--eh-text-muted)]";
 export function FocalRow({ className, ...rest }: ListRowProps) {
   return (
     <ListRow
-      className={cn("mt-1.5 border border-[var(--eh-border-default)]", !rest.selected && "bg-[var(--eh-control-fill)]", className)}
+      className={cn("mt-1.5 border border-[var(--eh-border)]", !rest.selected && "bg-[var(--eh-control-fill)]", className)}
       {...rest}
     />
   );
@@ -142,7 +140,7 @@ export function SidebarHeader({ isMac, children }: { isMac: boolean; children: R
   const store = useWorkspaceStoreApi();
   return (
     <div
-      className="eh-drag-region flex shrink-0 select-none items-center justify-between gap-1 border-b border-[var(--eh-border-light)] px-2"
+      className="eh-drag-region flex shrink-0 select-none items-center justify-between gap-1 border-b border-[var(--eh-border-subtle)] px-2"
       style={{ height: 47 }}
     >
       <div className="eh-no-drag flex min-w-0 flex-1 items-center">{children}</div>
@@ -183,7 +181,7 @@ export function SidebarFooter({ children }: { children?: ReactNode }) {
   const degradedTone = connectionMode === "offline" || connectionMode === "signed_out" ? ("danger" as const) : ("warn" as const);
 
   return (
-    <div className="shrink-0 border-t border-[var(--eh-border-light)] px-2 pt-1.5 pb-2">
+    <div className="shrink-0 border-t border-[var(--eh-border-subtle)] px-2 pt-1.5 pb-2">
       {isDegraded && (
         <div className="mb-1 flex flex-col gap-1.5 rounded-[var(--eh-radius-row)] bg-[var(--eh-control-fill)] px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
@@ -195,7 +193,7 @@ export function SidebarFooter({ children }: { children?: ReactNode }) {
             <button
               type="button"
               onClick={() => navigate({ kind: "connect" })}
-              className="text-caption font-medium text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)] hover:underline"
+              className="text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline"
             >
               {connectionMode === "signed_out" ? "Pair again" : "Switch device"}
             </button>

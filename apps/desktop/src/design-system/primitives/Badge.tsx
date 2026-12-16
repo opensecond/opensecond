@@ -14,17 +14,17 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 /** Soft: a tinted pill whose word carries the status ink. */
 const SOFT_CLASSES: Record<BadgeTone, string> = {
   neutral: "bg-[var(--eh-control-fill)] text-[var(--eh-text-muted)] border border-transparent",
-  accent: "bg-[var(--eh-brand-accent-bg)] text-[var(--eh-text)] border border-transparent",
-  focal: "bg-[var(--eh-focal-soft)] text-[var(--eh-focal-text)] border border-transparent font-semibold",
-  success: "bg-[var(--eh-status-success-bg)] text-[var(--eh-status-success-text)] border border-transparent",
-  warn: "bg-[var(--eh-status-warning-bg)] text-[var(--eh-status-warning-text)] border border-transparent",
-  danger: "bg-[var(--eh-status-error-bg)] text-[var(--eh-status-error-text)] border border-transparent",
-  info: "bg-[var(--eh-status-info-bg)] text-[var(--eh-status-info-text)] border border-transparent",
+  accent: "bg-[var(--eh-selected-bg)] text-[var(--eh-text)] border border-transparent",
+  focal: "bg-[var(--eh-selected-bg)] text-[var(--eh-text)] border border-transparent font-semibold",
+  success: "bg-[var(--eh-success-soft)] text-[var(--eh-success-text)] border border-transparent",
+  warn: "bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)] border border-transparent",
+  danger: "bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)] border border-transparent",
+  info: "bg-[var(--eh-info-soft)] text-[var(--eh-info-text)] border border-transparent",
 };
 
 const SOLID_CLASSES: Record<BadgeTone, string> = {
-  neutral: "bg-[var(--eh-text-muted)] text-[var(--eh-surface)] border border-transparent",
-  accent: "bg-[var(--eh-brand)] text-[var(--eh-brand-fg)] border border-transparent",
+  neutral: "bg-[var(--eh-text-muted)] text-[var(--eh-bg)] border border-transparent",
+  accent: "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent",
   focal: "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent",
   success: "bg-[var(--eh-success)] text-[var(--eh-on-status)] border border-transparent",
   warn: "bg-[var(--eh-warn)] text-[var(--eh-on-status)] border border-transparent",
@@ -34,23 +34,23 @@ const SOLID_CLASSES: Record<BadgeTone, string> = {
 
 /** Outline: quiet `dot + word` — neutral ink and hairline, the dot carries the status colour. */
 const OUTLINE_CLASSES: Record<BadgeTone, string> = {
-  neutral: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border-default)]",
-  accent: "bg-transparent text-[var(--eh-text)] border border-[var(--eh-border-default)]",
-  focal: "bg-transparent text-[var(--eh-focal-text)] border border-[var(--eh-focal)]",
-  success: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border-default)]",
-  warn: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border-default)]",
-  danger: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border-default)]",
-  info: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border-default)]",
+  neutral: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border)]",
+  accent: "bg-transparent text-[var(--eh-text)] border border-[var(--eh-border)]",
+  focal: "bg-transparent text-[var(--eh-text)] border border-[var(--eh-text)]",
+  success: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border)]",
+  warn: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border)]",
+  danger: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border)]",
+  info: "bg-transparent text-[var(--eh-text-muted)] border border-[var(--eh-border)]",
 };
 
 const DOT_CLASSES: Record<BadgeTone, string> = {
   neutral: "bg-[var(--eh-text-faint)]",
-  accent: "bg-[var(--eh-brand)]",
-  focal: "bg-[var(--eh-focal)]",
-  success: "bg-[var(--eh-status-success)]",
-  warn: "bg-[var(--eh-status-warning)]",
-  danger: "bg-[var(--eh-status-error)]",
-  info: "bg-[var(--eh-status-info)]",
+  accent: "bg-[var(--eh-cta)]",
+  focal: "bg-[var(--eh-text)]",
+  success: "bg-[var(--eh-success)]",
+  warn: "bg-[var(--eh-warn)]",
+  danger: "bg-[var(--eh-danger)]",
+  info: "bg-[var(--eh-info)]",
 };
 
 /**

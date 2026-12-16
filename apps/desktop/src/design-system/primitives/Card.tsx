@@ -13,8 +13,8 @@ export function Card({ interactive = false, elevated = false, className, ref, ..
     <div
       ref={ref}
       className={cn(
-        "rounded-[var(--eh-radius-card)] border border-[var(--eh-border-default)] text-[var(--eh-text)] eh-plane-1",
-        elevated ? "bg-[var(--eh-surface-l2)]" : "bg-[var(--eh-card-bg)]",
+        "rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] text-[var(--eh-text)] eh-plane-1",
+        elevated ? "bg-[var(--eh-surface-popover)]" : "bg-[var(--eh-card-bg)]",
         interactive && "transition-[border-color,background-color] duration-150 hover:border-[var(--eh-border-heavy)]",
         className,
       )}
@@ -47,7 +47,10 @@ export function CardBody({ className, ...rest }: HTMLAttributes<HTMLDivElement>)
 export function CardFooter({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("flex items-center justify-end gap-2 border-t border-[var(--eh-border-light)] px-[var(--eh-card-pad)] py-3", className)}
+      className={cn(
+        "flex items-center justify-end gap-2 border-t border-[var(--eh-border-subtle)] px-[var(--eh-card-pad)] py-3",
+        className,
+      )}
       {...rest}
     />
   );

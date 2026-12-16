@@ -8,7 +8,7 @@ const STATUS_WORDS: Record<CallStatus, string> = { running: "running", failed: "
 
 /** A call's mark: a spinner while it runs, a cross when it failed, a tick when it's done. */
 function StatusMark({ status }: { status: CallStatus }) {
-  if (status === "running") return <ActivityGlyph size="sm" tone="accent" className="shrink-0" />;
+  if (status === "running") return <ActivityGlyph size="sm" className="shrink-0" />;
   return (
     <Icon
       name={status === "failed" ? "x-circle" : "check-circle"}
@@ -27,7 +27,7 @@ function DetailBlock({ title, text, tone }: { title: string; text: string; tone?
       <span className="text-micro font-medium text-[var(--eh-text-faint)]">{title}</span>
       <pre
         className={cn(
-          "m-0 max-h-60 overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-code-bg)] p-2.5 font-mono text-caption leading-relaxed whitespace-pre-wrap select-text",
+          "m-0 max-h-60 overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] p-2.5 font-mono text-caption leading-relaxed whitespace-pre-wrap select-text",
           tone === "danger" ? "text-[var(--eh-danger)]" : "text-[var(--eh-text)]",
         )}
       >
@@ -37,7 +37,7 @@ function DetailBlock({ title, text, tone }: { title: string; text: string; tone?
         <button
           type="button"
           onClick={() => setAll((v) => !v)}
-          className="self-start text-micro font-medium text-[var(--eh-accent-text)] hover:underline"
+          className="self-start text-micro font-medium text-[var(--eh-text)] hover:underline"
         >
           {all ? "Show less" : "Show all"}
         </button>
@@ -52,7 +52,7 @@ function TodoChecklist({ todos }: { todos: readonly TodoItem[] }) {
       {todos.map((todo, idx) => (
         <div key={todo.id ?? idx} className="flex items-center gap-2 text-caption">
           {todo.status === "in_progress" ? (
-            <ActivityGlyph size="sm" tone="accent" className="shrink-0" />
+            <ActivityGlyph size="sm" className="shrink-0" />
           ) : (
             <Icon
               name={todo.status === "completed" ? "check-circle" : "circle"}

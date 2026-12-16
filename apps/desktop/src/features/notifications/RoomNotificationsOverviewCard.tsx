@@ -56,7 +56,7 @@ export function RoomNotificationsOverviewCard() {
         <CardBody className="flex flex-col gap-3 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-              <Icon name="bell-ring" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="bell-ring" className="h-4 w-4 text-[var(--eh-text)]" />
               <span>Per-Room Notification Rules</span>
             </div>
             <Badge tone={customizedCount > 0 ? "accent" : "neutral"} variant="soft">
@@ -68,11 +68,11 @@ export function RoomNotificationsOverviewCard() {
           </p>
 
           {rooms.length === 0 ? (
-            <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
+            <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
               No active rooms loaded yet.
             </div>
           ) : (
-            <div className="flex flex-col divide-y divide-[var(--eh-border-subtle)] rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)]">
+            <div className="flex flex-col divide-y divide-[var(--eh-border-subtle)] rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]">
               {rooms.map((room) => {
                 const prefs = prefsForRoom(room.id, room.notifications);
                 const effMode = effectiveNotificationMode(prefs);

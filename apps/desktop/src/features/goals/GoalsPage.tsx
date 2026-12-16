@@ -129,7 +129,7 @@ export function GoalsPage() {
   };
 
   return (
-    <div data-testid="goals-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="goals-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -144,12 +144,12 @@ export function GoalsPage() {
         </div>
 
         {/* Ultimate Concern Banner */}
-        <Card className="border-[var(--eh-accent)]/30 bg-[var(--eh-accent-soft)]">
+        <Card className="border-[var(--eh-text)]/30 bg-[var(--eh-selected-bg)]">
           <CardBody className="flex flex-wrap items-center justify-between gap-3 py-3.5">
             <div className="flex min-w-0 items-start gap-3">
-              <Icon name="compass" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--eh-accent)]" />
+              <Icon name="compass" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--eh-text)]" />
               <div className="min-w-0">
-                <div className="text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-accent)]">Ultimate Concern</div>
+                <div className="text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-text)]">Ultimate Concern</div>
                 {concern ? (
                   <>
                     <div className="text-body font-semibold text-[var(--eh-text)]">{concern.title}</div>
@@ -178,7 +178,7 @@ export function GoalsPage() {
 
         {goals.length === 0 ? (
           <EmptyState
-            icon={<Icon name="target" className="h-5 w-5 text-[var(--eh-accent)]" />}
+            icon={<Icon name="target" className="h-5 w-5 text-[var(--eh-text)]" />}
             title="No ranked goals yet"
             description="Add a goal to track weekly momentum across projects."
             action={

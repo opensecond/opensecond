@@ -32,7 +32,7 @@ export function Disclosure(props: {
           aria-hidden="true"
           className={`h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)] transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="shrink-0 text-list font-medium text-[var(--eh-text-secondary)] group-hover/fold:text-[var(--eh-text)]">
+        <span className="shrink-0 text-list font-medium text-[var(--eh-text-muted)] group-hover/fold:text-[var(--eh-text)]">
           {props.label}
         </span>
         {props.count ? <span className="shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]">{props.count}</span> : null}
@@ -224,7 +224,7 @@ export function OutputSummary(props: {
             <div
               key={i}
               data-testid="task-result-callout"
-              className="flex gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-status-warning-bg)] px-3 py-2 text-caption text-[var(--eh-status-warning-text)]"
+              className="flex gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-warn-soft)] px-3 py-2 text-caption text-[var(--eh-warn-text)]"
             >
               <Icon name="alert-circle" className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>

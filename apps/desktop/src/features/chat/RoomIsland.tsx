@@ -88,7 +88,7 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
       pushToast({ tone: "danger", title: "Could not stop", description: err instanceof Error ? err.message : thread.title });
     }
   };
-  const shell = "eh-overlay-surface border border-[var(--eh-border-default)] bg-[var(--eh-popover-bg)]";
+  const shell = "eh-overlay-surface border border-[var(--eh-border)] bg-[var(--eh-surface-popover)]";
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-4">
@@ -108,7 +108,7 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
           >
             <header className="flex items-center gap-2 py-2 pr-2 pl-4">
               <span className="truncate text-caption font-semibold text-[var(--eh-text)]">Live in {roomName}</span>
-              <span className="text-caption text-[var(--eh-text-tertiary)]">{threads.length}</span>
+              <span className="text-caption text-[var(--eh-text-faint)]">{threads.length}</span>
               <Button
                 size="sm"
                 variant="ghost"
@@ -179,18 +179,18 @@ export function RoomIsland({ roomId, roomName }: { roomId: number; roomName: str
               <ThreadRing thread={lead} />
               <span className="min-w-0 truncate text-caption font-medium text-[var(--eh-text)]">{lead.title}</span>
               {lead.planTotal ? (
-                <span className="shrink-0 text-caption font-semibold tabular-nums text-[var(--eh-text-secondary)]">
+                <span className="shrink-0 text-caption font-semibold tabular-nums text-[var(--eh-text-muted)]">
                   {lead.planDone ?? 0}/{lead.planTotal}
                 </span>
               ) : null}
               {more > 0 && (
                 <span
                   data-testid="room-island-more"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-control-fill)] px-1.5 text-micro font-semibold tabular-nums text-[var(--eh-text-secondary)]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-control-fill)] px-1.5 text-micro font-semibold tabular-nums text-[var(--eh-text-muted)]"
                 >
                   {/* Another thread waits on you: an amber dot by the count. */}
                   {threads.slice(1).some((t) => t.waiting) && (
-                    <span aria-hidden="true" data-tone="waiting" className="block h-2 w-2 rounded-full bg-[var(--eh-status-warning)]" />
+                    <span aria-hidden="true" data-tone="waiting" className="block h-2 w-2 rounded-full bg-[var(--eh-text)]" />
                   )}
                   +{more}
                 </span>

@@ -8,7 +8,7 @@
   flex: 1 1 0%;
   flex-direction: column;
   overflow-y: auto;
-  background: var(--eh-surface);
+  background: var(--eh-bg);
   padding: 20px 24px 32px;
   color: var(--eh-text);
 }
@@ -197,7 +197,7 @@
 }
 
 .lab-receipt-anomaly {
-  border-left: 3px solid var(--eh-status-warning, var(--eh-warn));
+  border-left: 3px solid var(--eh-warn, var(--eh-warn));
 }
 
 .lab-receipt-head {
@@ -234,7 +234,7 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--eh-text-tertiary, var(--eh-text-muted));
+  color: var(--eh-text-faint, var(--eh-text-muted));
 }
 
 .lab-receipt-summary {
@@ -295,7 +295,7 @@
 }
 
 .lab-pipe-lit {
-  background: var(--eh-brand-accent-bg, var(--eh-accent-soft));
+  background: var(--eh-selected-bg, var(--eh-selected-bg));
   color: var(--eh-text);
   font-weight: 600;
 }
@@ -344,18 +344,18 @@
   height: 4px;
   margin: 2px 0 1px;
   border-radius: 2px;
-  background: var(--eh-track, var(--eh-control-fill));
+  background: var(--eh-control-fill, var(--eh-control-fill));
 }
 
 .lab-meter-fill {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 2px;
-  background: var(--eh-status-success, var(--eh-success));
+  background: var(--eh-success, var(--eh-success));
 }
 
 .lab-meter-fill-under {
-  background: var(--eh-status-warning, var(--eh-warn));
+  background: var(--eh-warn, var(--eh-warn));
 }
 
 .lab-meter-tick {
@@ -552,15 +552,15 @@
 
 .lab-split-empty {
   flex: 1;
-  background: var(--eh-track, var(--eh-control-fill));
+  background: var(--eh-control-fill, var(--eh-control-fill));
 }
 
 .lab-split-good {
-  background: var(--eh-status-success, var(--eh-success));
+  background: var(--eh-success, var(--eh-success));
 }
 
 .lab-split-warn {
-  background: var(--eh-status-warning, var(--eh-warn));
+  background: var(--eh-warn, var(--eh-warn));
 }
 
 .lab-split-quiet {
@@ -630,7 +630,7 @@
 .lab-bar-track {
   height: 10px;
   border-radius: 4px;
-  background: var(--eh-track, var(--eh-control-fill));
+  background: var(--eh-control-fill, var(--eh-control-fill));
 }
 
 .lab-bar-fill {
@@ -641,7 +641,7 @@
 }
 
 .lab-bar-strong {
-  background: var(--eh-brand, var(--eh-text));
+  background: var(--eh-cta, var(--eh-text));
 }
 
 .lab-bar-value {
@@ -697,7 +697,7 @@
 }
 
 .lab-knob-changed {
-  color: var(--eh-focal-text, var(--eh-text));
+  color: var(--eh-text, var(--eh-text));
   font-weight: 600;
 }
 
@@ -716,7 +716,7 @@
   height: 18px;
   margin: 0;
   background: transparent;
-  accent-color: var(--eh-brand, var(--eh-text));
+  accent-color: var(--eh-cta, var(--eh-text));
   cursor: pointer;
   appearance: none;
 }
@@ -724,7 +724,7 @@
 .lab-range::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--eh-track, var(--eh-control-fill));
+  background: var(--eh-control-fill, var(--eh-control-fill));
 }
 
 .lab-range::-webkit-slider-thumb {

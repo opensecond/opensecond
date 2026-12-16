@@ -33,7 +33,7 @@ export function HealthSidebarSection({ events }: PluginSlotComponentProps) {
         <button
           type="button"
           onClick={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: "health" })}
-          className="text-micro font-medium text-[var(--eh-accent)] hover:underline"
+          className="text-micro font-medium text-[var(--eh-text)] hover:underline"
         >
           Manage
         </button>
@@ -47,7 +47,7 @@ export function HealthSidebarSection({ events }: PluginSlotComponentProps) {
               type="button"
               data-testid="health-sidebar-empty-action"
               onClick={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: "health" })}
-              className="text-micro font-medium text-[var(--eh-accent)] hover:underline"
+              className="text-micro font-medium text-[var(--eh-text)] hover:underline"
             >
               Configure health
             </button>
@@ -58,7 +58,7 @@ export function HealthSidebarSection({ events }: PluginSlotComponentProps) {
             data-testid="health-sidebar-today"
             title={stepsLabel}
             subtitle={exerciseLabel}
-            leading={<Icon name="activity" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />}
+            leading={<Icon name="activity" className="h-3.5 w-3.5 text-[var(--eh-text)]" />}
             trailing={
               <Badge tone="neutral" variant="outline">
                 {summary.today.date}

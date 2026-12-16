@@ -223,7 +223,7 @@ export function NewTabPage({ roomId, isMac }: NewTabPageProps) {
 
   let index = 0;
   return (
-    <div data-testid="new-tab-page" className="nt-mono flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)]">
+    <div data-testid="new-tab-page" className="nt-mono flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)]">
       <div
         className="mx-auto flex w-full max-w-[600px] flex-col items-center px-6 pb-16"
         style={{ paddingTop: "clamp(40px, 13vh, 128px)" }}

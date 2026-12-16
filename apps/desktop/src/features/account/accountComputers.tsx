@@ -191,9 +191,9 @@ export function HomeSetupStep({ auth, serverUrl, getClient }: HomeSetupStepProps
       onClick={() => {
         link(join).catch(() => undefined);
       }}
-      className="flex gap-3 rounded-[12px] border border-[var(--eh-border-subtle)] p-4 text-left hover:border-[var(--eh-accent)]"
+      className="flex gap-3 rounded-[12px] border border-[var(--eh-border-subtle)] p-4 text-left hover:border-[var(--eh-text)]"
     >
-      <Icon name={icon} className="h-5 w-5 text-[var(--eh-accent)]" aria-hidden="true" />
+      <Icon name={icon} className="h-5 w-5 text-[var(--eh-text)]" aria-hidden="true" />
       <span>
         <b>{title}</b> {join && <Badge tone="accent">Recommended</Badge>}
         <span className={`block ${muted}`}>{text}</span>

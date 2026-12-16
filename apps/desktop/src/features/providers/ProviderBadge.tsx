@@ -23,7 +23,7 @@ export function ProviderBadge({ instance, size = "sm", colors: given, className 
         "inline-flex shrink-0 items-center justify-center font-semibold",
         size === "md" && "h-8 w-8 rounded-[var(--eh-radius-md)] text-caption",
         size === "sm" && "h-4 rounded-[4px] px-1 text-micro leading-none",
-        !colors && "bg-[var(--eh-control-fill)] text-[var(--eh-text-secondary)]",
+        !colors && "bg-[var(--eh-control-fill)] text-[var(--eh-text-muted)]",
         className,
       )}
     >

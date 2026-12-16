@@ -34,7 +34,7 @@ function clampPct(v: number | null | undefined): number {
 function usageColorClass(pct: number): string {
   if (pct >= 90) return "bg-[var(--eh-danger)]";
   if (pct >= 75) return "bg-[var(--eh-warn)]";
-  return "bg-[var(--eh-accent)]";
+  return "bg-[var(--eh-text)]";
 }
 
 function MicroUsageBars({ instance }: { instance: Pick<ProviderInstance, "driver" | "used5h" | "used7d"> }) {
@@ -47,10 +47,10 @@ function MicroUsageBars({ instance }: { instance: Pick<ProviderInstance, "driver
       className="flex flex-col gap-[2px] pl-0.5"
       aria-label={`5h quota ${pct5h} percent, 7d quota ${pct7d} percent`}
     >
-      <span className="block h-[2.5px] w-5 overflow-hidden rounded-full bg-[var(--eh-track)]">
+      <span className="block h-[2.5px] w-5 overflow-hidden rounded-full bg-[var(--eh-control-fill)]">
         <span style={{ width: `${pct5h}%` }} className={cn("block h-full rounded-full", usageColorClass(pct5h))} />
       </span>
-      <span className="block h-[2.5px] w-5 overflow-hidden rounded-full bg-[var(--eh-track)]">
+      <span className="block h-[2.5px] w-5 overflow-hidden rounded-full bg-[var(--eh-control-fill)]">
         <span style={{ width: `${pct7d}%` }} className={cn("block h-full rounded-full", usageColorClass(pct7d))} />
       </span>
     </span>
@@ -141,14 +141,14 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
         className={cn(
           "max-w-[160px] truncate font-medium",
           isInline ? "text-body" : "text-caption",
-          unavailableModel ? "text-[var(--eh-warn)]" : isInline ? "text-[var(--eh-text-secondary)]" : "text-[var(--eh-text)]",
+          unavailableModel ? "text-[var(--eh-warn)]" : isInline ? "text-[var(--eh-text-muted)]" : "text-[var(--eh-text)]",
         )}
       >
         {picked ? [picked.model.shortName, picked.reasoning].filter(Boolean).join(" · ") : "Default model"}
       </span>
       {pickedProvider && <MicroUsageBars instance={pickedProvider} />}
       {hasOwn && (
-        <span data-testid="runtime-capsule-own" title="Room override active" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-accent)]" />
+        <span data-testid="runtime-capsule-own" title="Room override active" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
       )}
       {(offlineHut || unavailableModel || limitedAccount) && (
         <Icon name="alert-triangle" className="h-3 w-3 text-[var(--eh-warn)]" aria-hidden="true" />
@@ -187,7 +187,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
                         ? "border-[var(--eh-danger)] bg-[var(--eh-danger-soft)]"
                         : offlineHut || unavailableModel
                           ? "border-[var(--eh-warn)] bg-[var(--eh-warn-soft)]"
-                          : "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] hover:border-[var(--eh-outline)] hover:bg-[var(--eh-hover)]",
+                          : "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] hover:border-[var(--eh-border-heavy)] hover:bg-[var(--eh-hover)]",
                     ),
               )}
               {...aria}

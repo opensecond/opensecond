@@ -51,7 +51,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <EmptyState
-          icon={<Icon name="terminal" className="h-5 w-5 text-[var(--eh-accent)]" />}
+          icon={<Icon name="terminal" className="h-5 w-5 text-[var(--eh-text)]" />}
           title="Not running anymore"
           description="This job ended or is no longer present."
           action={
@@ -99,7 +99,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
   };
 
   return (
-    <div data-testid="job-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="job-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-column flex-col gap-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--eh-border-subtle)] pb-4">
           <div>
@@ -115,7 +115,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
               <button
                 type="button"
                 onClick={() => store.getState().navigate({ kind: "machines" })}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>{job.place ?? job.machine ?? "Hut"}</span>
@@ -192,7 +192,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
             {job.command && (
               <div className="sm:col-span-2">
                 <div className="text-micro uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Command</div>
-                <pre className="mt-1 overflow-x-auto rounded-[var(--eh-radius-md)] bg-[var(--eh-code-bg)] p-2.5 font-mono text-caption text-[var(--eh-text)]">
+                <pre className="mt-1 overflow-x-auto rounded-[var(--eh-radius-md)] bg-[var(--eh-inset-bg)] p-2.5 font-mono text-caption text-[var(--eh-text)]">
                   {job.command}
                 </pre>
               </div>

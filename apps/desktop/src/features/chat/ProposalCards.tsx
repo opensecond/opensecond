@@ -51,12 +51,12 @@ export function ProposalCards({ message, roomId, onNavigate }: ProposalCardsProp
     <div className="flex max-w-[520px] flex-col gap-2">
       {message.proposals?.map((p) =>
         p.state === "dismissed" ? (
-          <p key={p.id} className="truncate text-caption text-[var(--eh-text-tertiary)]">
+          <p key={p.id} className="truncate text-caption text-[var(--eh-text-faint)]">
             Skipped · {p.title}
           </p>
         ) : (
           <Card key={p.id} className="flex flex-col gap-0.5 px-3.5 py-2.5">
-            <span className="text-micro font-medium uppercase tracking-wide text-[var(--eh-text-tertiary)]">
+            <span className="text-micro font-medium uppercase tracking-wide text-[var(--eh-text-faint)]">
               Proposed {p.kind === "routine" ? "routine" : "task"}
             </span>
             <CardTitle className="truncate">{p.title}</CardTitle>

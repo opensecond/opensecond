@@ -7,21 +7,6 @@
 /* Quiet Monochrome: inside onboarding the one loud action, selection, focus and progress use the theme's ink. */
 .ob-mono {
   --ob-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ob-halo: 0.075;
-  --eh-cta: var(--eh-brand);
-  --eh-cta-hover: var(--eh-brand-hover);
-  --eh-cta-fg: var(--eh-brand-fg);
-  --eh-focal: var(--eh-text);
-  --eh-focal-soft: var(--eh-control-fill);
-  --eh-focal-text: var(--eh-text);
-  --eh-selected-bg: var(--eh-control-fill);
-  --eh-selected-border: var(--eh-text);
-  --eh-selected-bar: var(--eh-text);
-  --eh-focus-ring: var(--eh-text-muted);
-}
-
-:root[data-scheme="light"] .ob-mono {
-  --ob-halo: 0.04;
 }
 
 /* Every art piece is drawn in the theme's text colour; layers set their own opacity. */
@@ -40,17 +25,13 @@
 
 .ob-spin,
 .ob-spin-rev,
-.ob-orbit,
-.ob-scene,
-.ob-pop,
-.ob-breathe,
-.ob-ripple {
+.ob-pop {
   transform-box: view-box;
   transform-origin: center;
 }
 
 /* Art drawn around (0, 0): the view box's reference box starts at the origin, so turn about the origin itself. */
-.ob-centered :is(.ob-spin, .ob-spin-rev, .ob-orbit, .ob-pop, .ob-breathe, .ob-ripple, .ob-converge) {
+.ob-centered :is(.ob-spin, .ob-spin-rev, .ob-pop) {
   transform-origin: 0 0;
 }
 
@@ -60,15 +41,6 @@
 
 .ob-spin-rev {
   animation: ob-spin 90s linear infinite reverse;
-}
-
-.ob-orbit {
-  animation: ob-spin 16s linear infinite;
-}
-
-.ob-breathe {
-  opacity: var(--ob-halo);
-  animation: ob-breathe 6s ease-in-out infinite;
 }
 
 /* Line-draw: give the shape pathLength="1". */
@@ -89,73 +61,10 @@
   animation-delay: var(--d, 0ms);
 }
 
-.ob-converge {
-  transform-box: view-box;
-  transform-origin: center;
-  animation: ob-converge 760ms var(--ob-ease) both;
-  animation-delay: var(--d, 0ms);
-}
-
-.ob-ripple {
-  opacity: 0;
-  animation: ob-ripple 3.6s var(--ob-ease) 700ms infinite;
-}
-
-/* A packet riding a straight track: --dx is the track's length in user units. */
-.ob-packet {
-  opacity: 0;
-  animation: ob-packet 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  animation-delay: var(--d, 0ms);
-}
-
 /* A bright segment running down a conduit (pathLength="1"). */
 .ob-pulse {
   stroke-dasharray: 0.12 0.88;
   animation: ob-pulse 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-
-/* Step 2 hero: the scene for the hovered or picked option is in front, the others rest behind it. */
-.ob-scene {
-  opacity: 0;
-  transform: scale(0.94);
-  transition:
-    opacity 380ms var(--ob-ease),
-    transform 520ms var(--ob-ease);
-}
-
-.ob-scene[data-on="true"] {
-  opacity: 1;
-  transform: none;
-}
-
-/* Hovering or focusing an option previews its scene; the browser tracks :hover, so it always settles back. */
-.ob-brain:has([data-intent]:is(:hover, :focus-visible)) .ob-scene {
-  opacity: 0;
-  transform: scale(0.94);
-}
-
-.ob-brain:has([data-intent="lite"]:is(:hover, :focus-visible)) .ob-scene[data-scene="lite"],
-.ob-brain:has([data-intent="subscription"]:is(:hover, :focus-visible)) .ob-scene[data-scene="subscription"],
-.ob-brain:has([data-intent="api_key"]:is(:hover, :focus-visible)) .ob-scene[data-scene="api_key"] {
-  opacity: 1;
-  transform: none;
-}
-
-.ob-scene .ob-rays line {
-  transform-box: view-box;
-  transform-origin: 160px 56px;
-  transform: scale(0.6);
-  opacity: 0;
-  transition:
-    transform 620ms var(--ob-ease),
-    opacity 380ms var(--ob-ease);
-  transition-delay: var(--d, 0ms);
-}
-
-.ob-scene[data-on="true"] .ob-rays line,
-.ob-brain:has([data-intent="lite"]:is(:hover, :focus-visible)) .ob-rays line {
-  transform: none;
-  opacity: 1;
 }
 
 /* Step transitions: forward slides in from the right, Back from the left. */
@@ -171,22 +80,6 @@
 .ob-rise {
   animation: ob-rise 440ms var(--ob-ease) both;
   animation-delay: var(--d, 0ms);
-}
-
-/* Step bars glide between steps. */
-.ob-bar {
-  height: 3px;
-  border-radius: 2px;
-  width: 18px;
-  background: var(--eh-border);
-  transition:
-    width 420ms var(--ob-ease),
-    background-color 420ms var(--ob-ease);
-}
-
-.ob-bar[data-active="true"] {
-  width: 26px;
-  background: var(--eh-text);
 }
 
 /* Drawers open smoothly from nothing to their natural height. */
@@ -217,56 +110,11 @@
 }
 
 .ob-mono button:not(:disabled) {
-  transition-property: color, background-color, border-color, transform, box-shadow;
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
 }
 
 .ob-mono button:not(:disabled):active {
   transform: scale(0.985);
-}
-
-/* Option rows and theme tiles: a crisp ink border when picked. */
-.ob-option {
-  transition:
-    border-color 240ms var(--ob-ease),
-    background-color 240ms var(--ob-ease),
-    box-shadow 240ms var(--ob-ease);
-}
-
-.ob-option[aria-checked="true"],
-.ob-option[aria-pressed="true"] {
-  border-color: var(--eh-text);
-  box-shadow: inset 0 0 0 0.5px var(--eh-text);
-  background: var(--eh-control-fill);
-}
-
-.ob-radio {
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  border: 1px solid var(--eh-border-heavy);
-  transition: border-color 240ms var(--ob-ease);
-}
-
-.ob-radio::after {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--eh-text);
-  transform: scale(0);
-  transition: transform 320ms var(--ob-ease);
-}
-
-[aria-checked="true"] > .ob-radio {
-  border-color: var(--eh-text);
-}
-
-[aria-checked="true"] > .ob-radio::after {
-  transform: scale(1);
 }
 
 /* The First Chat's "Start my first task" cue: its tick draws again on hover. */
@@ -292,13 +140,6 @@ button:hover .ob-cue-tick {
   }
 }
 
-@keyframes ob-breathe {
-  50% {
-    opacity: calc(var(--ob-halo) * 1.6);
-    transform: scale(1.04);
-  }
-}
-
 @keyframes ob-draw {
   from {
     stroke-dashoffset: 1;
@@ -315,40 +156,6 @@ button:hover .ob-cue-tick {
   from {
     opacity: 0;
     transform: scale(0.86);
-  }
-}
-
-@keyframes ob-converge {
-  from {
-    opacity: 0;
-    transform: scale(1.32) rotate(-50deg);
-  }
-}
-
-@keyframes ob-ripple {
-  0% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  45%,
-  100% {
-    opacity: 0;
-    transform: scale(2.4);
-  }
-}
-
-@keyframes ob-packet {
-  0% {
-    opacity: 0;
-    transform: translateX(0);
-  }
-  15%,
-  80% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(var(--dx));
   }
 }
 

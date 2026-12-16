@@ -41,7 +41,7 @@ export function SettingsOverlay({ isMac, onClose, children }: SettingsOverlayPro
       aria-label="Settings"
       data-testid="settings-overlay"
       data-platform-mac={isMac || undefined}
-      className="eh-settings-enter fixed inset-0 z-40 flex flex-col bg-[var(--eh-desktop-chrome)] text-[var(--eh-text)]"
+      className="eh-settings-enter fixed inset-0 z-40 flex flex-col bg-[var(--eh-sidebar-bg)] text-[var(--eh-text)]"
     >
       {children}
     </div>

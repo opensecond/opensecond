@@ -117,7 +117,7 @@ export function HutSparkline({ history, memTotalBytes, cpuCores }: HutSparklineP
 
       <svg
         viewBox={`0 0 ${computed.width} ${computed.height}`}
-        className="h-11 w-full rounded-[var(--eh-radius-sm)] bg-[var(--eh-surface)]"
+        className="h-11 w-full rounded-[var(--eh-radius-sm)] bg-[var(--eh-bg)]"
         role="img"
         aria-label="24-hour memory free and CPU trend"
       >

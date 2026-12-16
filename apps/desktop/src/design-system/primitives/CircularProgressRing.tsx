@@ -21,9 +21,9 @@ export function ringFraction(done: number, total: number, state: RingState): num
 }
 
 const COLOR: Record<RingState, string> = {
-  running: "var(--eh-focal)",
-  waiting: "var(--eh-status-warning)",
-  done: "var(--eh-status-success)",
+  running: "var(--eh-text)",
+  waiting: "var(--eh-warn)",
+  done: "var(--eh-success)",
   idle: "var(--eh-text-faint)",
 };
 
@@ -55,7 +55,7 @@ export function CircularProgressRing({ done, total, state, size = 16, className,
         />
       )}
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" className="relative block">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--eh-border-default)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--eh-border)" strokeWidth={stroke} />
         <circle
           cx={size / 2}
           cy={size / 2}

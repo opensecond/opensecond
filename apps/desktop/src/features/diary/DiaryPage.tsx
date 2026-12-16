@@ -206,7 +206,7 @@ export function DiaryPage() {
   };
 
   return (
-    <div data-testid="diary-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="diary-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-column flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -257,7 +257,7 @@ export function DiaryPage() {
 
         {groupedDays.length === 0 ? (
           <EmptyState
-            icon={<Icon name="square-pen" className="h-5 w-5 text-[var(--eh-accent)]" />}
+            icon={<Icon name="square-pen" className="h-5 w-5 text-[var(--eh-text)]" />}
             title="No notes yet"
             description="Jot down quick thoughts anytime; they sync automatically with your diary."
             action={
@@ -293,11 +293,11 @@ export function DiaryPage() {
 
                   if (isAssistant) {
                     return (
-                      <Card key={note.uid} className="border-[var(--eh-accent)]/25 bg-[var(--eh-accent-soft)]">
+                      <Card key={note.uid} className="border-[var(--eh-text)]/25 bg-[var(--eh-selected-bg)]">
                         <CardBody className="flex items-start gap-2.5 py-3">
-                          <Icon name="sparkles" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-accent)]" />
+                          <Icon name="sparkles" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-text)]" />
                           <div className="min-w-0 flex-1">
-                            <div className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-accent)]">
+                            <div className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text)]">
                               Ember on the day
                             </div>
                             <p className="mt-0.5 whitespace-pre-wrap text-list text-[var(--eh-text)]">{note.text}</p>

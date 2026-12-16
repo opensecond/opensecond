@@ -126,7 +126,8 @@ export function buildProviderRequest(input: {
   return req;
 }
 
-export type OnboardingApiProviderId = "anthropic" | "openai" | "gemini" | "ollama" | "anthropic-compatible" | "openai-compatible";
+export type OnboardingApiProviderId =
+  "openrouter" | "mistral" | "anthropic" | "openai" | "gemini" | "ollama" | "anthropic-compatible" | "openai-compatible";
 
 export interface OnboardingApiProviderMeta {
   id: OnboardingApiProviderId;
@@ -139,6 +140,24 @@ export interface OnboardingApiProviderMeta {
 }
 
 export const ONBOARDING_API_PROVIDERS: readonly OnboardingApiProviderMeta[] = [
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    serverProvider: "openrouter",
+    defaultUrl: "https://openrouter.ai/api",
+    defaultModel: "",
+    takesKey: "required",
+    takesBaseUrl: "no",
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    serverProvider: "openai-compatible",
+    defaultUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-medium-latest",
+    takesKey: "required",
+    takesBaseUrl: "optional",
+  },
   {
     id: "anthropic",
     label: "Anthropic (Claude API)",

@@ -56,7 +56,7 @@ export function TraceStepsList({ steps, cut, sessionId, onOpenSession }: TraceSt
                 type="button"
                 aria-expanded={detailsOpen}
                 onClick={() => setOpenDetails((prev) => ({ ...prev, [step.id]: !prev[step.id] }))}
-                className="mt-1.5 text-micro font-medium text-[var(--eh-accent-text)] hover:underline"
+                className="mt-1.5 text-micro font-medium text-[var(--eh-text)] hover:underline"
               >
                 {detailsOpen ? "Hide details" : "Show details"}
               </button>
@@ -121,7 +121,7 @@ function TraceOutput({ text, all, onAll }: { text: string; all: boolean; onAll: 
         {all ? text : short.text}
       </pre>
       {short.more && (
-        <button type="button" onClick={onAll} className="mt-1 text-micro font-medium text-[var(--eh-accent-text)] hover:underline">
+        <button type="button" onClick={onAll} className="mt-1 text-micro font-medium text-[var(--eh-text)] hover:underline">
           {all ? "Show less" : "Show all"}
         </button>
       )}

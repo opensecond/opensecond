@@ -22,7 +22,7 @@ function StepMark({ state, isRunning, waiting }: { state: string; isRunning: boo
     case "done":
       return <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
     case "doing":
-      if (waiting) return <Icon name="circle-dot" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-status-warning)]" aria-hidden="true" />;
+      if (waiting) return <Icon name="circle-dot" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-warn)]" aria-hidden="true" />;
       return isRunning ? (
         <Icon name="loader" className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--eh-text)]" aria-hidden="true" />
       ) : (

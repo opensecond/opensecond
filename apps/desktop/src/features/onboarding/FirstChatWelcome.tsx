@@ -1,20 +1,10 @@
 import { useState } from "react";
 import type { PairingCode } from "@/api/types.ts";
-import {
-  Button,
-  Dialog,
-  Icon,
-  IconButton,
-  Input,
-  LivingEmberMark,
-  QUIET_THEME_OPTIONS,
-  useTheme,
-  useToast,
-} from "@/design-system/index.ts";
+import { Button, Dialog, Icon, IconButton, Input, LivingEmberMark, useTheme, useToast } from "@/design-system/index.ts";
 import { firstChatBrain } from "@/features/onboarding/firstChat.ts";
 import { ChipGlyph, PhoneHandoffArt, delay } from "@/features/onboarding/onboardingArt.tsx";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
-import { QuietThemeTile } from "@/features/settings/QuietThemeTile.tsx";
+import { THEME_OPTIONS, ThemeTile } from "@/features/settings/ThemeTile.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface FirstChatWelcomeProps {
@@ -30,7 +20,7 @@ const CHIP =
 function Bubble({ children, testId }: { children: React.ReactNode; testId?: string }) {
   return (
     <div data-testid={testId} className="ob-rise flex gap-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface)] text-[var(--eh-text)]">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-bg)] text-[var(--eh-text)]">
         <LivingEmberMark size={18} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -51,7 +41,7 @@ function Bubble({ children, testId }: { children: React.ReactNode; testId?: stri
 export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomeProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
-  const { quietTheme, setPreset, setAppearance } = useTheme();
+  const { choice, setAppearance } = useTheme();
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const activeUrl = useWorkspace((s) => s.activeUrl);
   // Only a name the person gave; the server default stays a placeholder.
@@ -165,20 +155,20 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
                 Save
               </Button>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Theme">
-              {QUIET_THEME_OPTIONS.map((option, i) => (
-                <div key={option.id} className="ob-rise" style={delay(i * 50)}>
-                  <QuietThemeTile
-                    option={option}
-                    testId={`first-chat-theme-${option.id}`}
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
+              {THEME_OPTIONS.map((option, i) => (
+                <div key={option.appearance} className="ob-rise" style={delay(i * 50)}>
+                  <ThemeTile
+                    appearance={option.appearance}
+                    name={option.name}
+                    testId={`first-chat-theme-${option.appearance}`}
                     className="h-full w-full"
-                    active={quietTheme === option.id}
+                    active={choice.appearance === option.appearance}
                     onSelect={() => {
-                      setPreset(option.preset);
                       setAppearance(option.appearance);
                       store
                         .getState()
-                        .syncThemeToServer({ preset: option.preset, appearance: option.appearance })
+                        .syncThemeToServer({ appearance: option.appearance })
                         .catch(() => undefined);
                     }}
                   />

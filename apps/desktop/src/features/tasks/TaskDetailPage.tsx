@@ -399,7 +399,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
 
   if (!task) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-[var(--eh-surface)] p-8">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-[var(--eh-bg)] p-8">
         <EmptyState
           title={loading ? "Loading task…" : loadError ? "Could not load task" : `Task #${taskId} not found`}
           description={loadError ?? "Select another task from Tasks or return to the previous page."}
@@ -725,7 +725,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         }
         className="flex w-full items-start gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] px-3 py-2 text-left transition-colors hover:bg-[var(--eh-hover)]"
       >
-        <Icon name={isPr ? "git-branch" : "file-code"} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+        <Icon name={isPr ? "git-branch" : "file-code"} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-list font-medium text-[var(--eh-text)]">{art.name}</span>
           {art.caption && <span className="block text-caption text-[var(--eh-text-muted)]">{art.caption}</span>}
@@ -815,7 +815,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           setTitleDraft(task.title);
           setRenaming(true);
         }}
-        className="group/title inline-flex items-center gap-2 text-left text-page-title font-semibold tracking-[-0.02em] text-[var(--eh-text)] hover:text-[var(--eh-accent)] focus-visible:outline-none focus-visible:underline"
+        className="group/title inline-flex items-center gap-2 text-left text-page-title font-semibold tracking-[-0.02em] text-[var(--eh-text)] hover:text-[var(--eh-text)] focus-visible:outline-none focus-visible:underline"
       >
         <span>{task.title}</span>
         <Icon
@@ -903,7 +903,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   <th className="border-b border-[var(--eh-border)] px-3.5 py-2">Fix</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--eh-border-subtle)] bg-[var(--eh-surface)]">
+              <tbody className="divide-y divide-[var(--eh-border-subtle)] bg-[var(--eh-bg)]">
                 {task.findings.map((finding) => (
                   <tr key={finding.id} className="hover:bg-[var(--eh-hover)]/45">
                     <td className="px-3.5 py-2.5">
@@ -973,8 +973,8 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               </div>
             ) : (
               <section data-testid="task-waiting-ask" className="flex flex-col gap-1">
-                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-[var(--eh-status-warning-text)]">
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-[var(--eh-text)]">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
                   Needs you
                 </span>
                 <p className="text-list font-semibold leading-snug text-[var(--eh-text)]">
@@ -1101,7 +1101,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 type="date"
                 value={task.deadline ?? ""}
                 onChange={(e) => fireAndForget(handleTaskSet({ deadline: e.target.value || null }))}
-                className="h-9 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)] px-2.5 text-list text-[var(--eh-text)] focus:border-[var(--eh-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--eh-focus-ring)]"
+                className="h-9 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2.5 text-list text-[var(--eh-text)] focus:border-[var(--eh-text)] focus:outline-none focus:ring-2 focus:ring-[var(--eh-focus-ring)]"
               />
             </div>
             <Switch
@@ -1158,11 +1158,11 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   );
 
   return (
-    <div data-testid={`task-detail-${task.id}`} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid={`task-detail-${task.id}`} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {/* One header row: where it sits, its key and state, a few facts, and the actions. */}
       <div
         data-testid="task-header"
-        className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-5 py-2"
+        className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-5 py-2"
       >
         {docked ? (
           <span data-testid="task-split-title" className="flex min-w-0 shrink items-center gap-1.5 text-caption">
@@ -1261,7 +1261,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           {/* One action, the one this state calls for; a decision is answered in the rail. */}
           {status.state === "running" ? (
             confirmStop ? (
-              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-default)] bg-[var(--eh-control-fill)] px-2 py-1">
+              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-control-fill)] px-2 py-1">
                 <span className="text-caption font-medium text-[var(--eh-text)]">Stop this run?</span>
                 <Button size="sm" variant="danger" data-testid="task-stop-confirm" onClick={() => fireAndForget(handleStopWorker())}>
                   Stop
