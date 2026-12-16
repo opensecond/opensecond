@@ -1,5 +1,4 @@
-// Where each source file in the repository is published. The docs loader, the research pages and the link rewriter
-// all use these, so a Markdown link between two files in the repo always lands on the right page of the site.
+// Where each source file in the repository is published. The docs loader and the link rewriter use these, so a Markdown link between two files in the repo always lands on the right page of the site.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -13,7 +12,8 @@ export const ROOT = (() => {
   }
 })();
 export const DOCS_DIR = path.join(ROOT, "docs");
-export const RESEARCH_DIR = path.join(ROOT, "research");
+/** The research is published on its own site; a link to the research folder goes there. */
+export const RESEARCH_URL = "https://opensecond.github.io/";
 
 /** A path inside docs/ (like `adr/0001-x.md` or `README.md`) to its entry id, which is also its URL path. */
 export function docsId(relInDocs) {
@@ -27,11 +27,7 @@ export function pageFor(absPath) {
   if (rel.startsWith("..")) return null;
   if (/^docs\/.+\.mdx?$/i.test(rel)) return `/${docsId(rel.slice(5))}/`;
   if (rel === "CONTRIBUTING.md") return "/docs/contributing/";
-  if (rel === "research/README.md" || rel === "research") return "/research/";
-  if (rel === "research/about.md") return "/research/about/";
-  if (rel === "research/how-to-write.md") return "/research/how-to-write/";
-  const post = rel.match(/^research\/([^/]+)\/index\.mdx?$/i);
-  if (post) return `/research/${post[1]}/`;
+  if (rel === "research/README.md" || rel === "research") return RESEARCH_URL;
   return null;
 }
 

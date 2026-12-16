@@ -1,5 +1,6 @@
-// opensecond.ai: the hand-written pages in ../site, published as they are, with the docs (../docs, by Starlight) and
-// the research (../research) built around them in the same Warm Obsidian + Ember system. One build, one deploy: dist/.
+// opensecond.ai: the hand-written pages in ../site, published as they are, with the docs (../docs, by Starlight) built
+// around them in the same look. One build, one deploy: dist/. The research is its own site:
+// /research/ redirects there (site/_redirects).
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import { unified } from "@astrojs/markdown-remark";
@@ -104,7 +105,6 @@ export default defineConfig({
         { tag: "meta", attrs: { name: "theme-color", content: "#000000" } },
         { tag: "meta", attrs: { property: "og:image", content: `${SITE_URL}/og.png` } },
         { tag: "link", attrs: { rel: "apple-touch-icon", href: "/shared/brand/apple-touch-icon.png" } },
-        { tag: "link", attrs: { rel: "alternate", type: "application/rss+xml", title: "OpenSecond research", href: "/research/rss.xml" } },
       ],
       components: {
         Header: "./src/components/Header.astro",

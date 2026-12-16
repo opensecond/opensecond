@@ -36,7 +36,7 @@ research/2027-01-recall-misses/
   figure-misses.svg        a figure, and figure-misses.dark.svg for dark paper if you like
 ```
 
-The folder's name is the piece's address: `opensecond.ai/research/2027-01-recall-misses/`. The
+The folder's name is the piece's name, dated: `2027-01-recall-misses`. The
 [template](2026-11-template/index.md) shows every part with made-up numbers; its
 [folder](https://github.com/opensecond/opensecond/tree/main/research/2026-11-template) is what `research new` copies.
 
@@ -94,12 +94,10 @@ the end.
 **Data from real use** is published only in aggregate, never one person's data and nothing an assistant saw or said;
 [About this research](about.md) says exactly what that means.
 
-## Preview and publish
+## Publish
 
-1. Open a pull request. A comment on it links a preview of the whole site with your piece, updated on every push.
-   Locally, `pnpm --dir website install` once, then `pnpm --dir website dev` shows it at
-   `http://localhost:4321/research/`, drafts included.
+1. Open a pull request with the piece, so it can be read and discussed there.
 2. When it's ready, delete `draft: true`.
-3. Merge. The piece is on opensecond.ai/research and in the RSS feed a few minutes later.
+3. Merge. Published pieces are on [opensecond.github.io](https://opensecond.github.io/).
 
 The docs are written the same way; [Writing docs and research](../docs/writing.md) covers the docs' side.

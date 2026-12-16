@@ -1,16 +1,9 @@
 ---
-// Docs pages: the title, from the file's first heading or its front matter. Research pieces draw their own header.
+// Docs pages: the title, from the file's first heading or its front matter.
 const PAGE_TITLE_ID = "_top"; // Starlight's id for the page title, which its "Overview" link points at
 const { entry } = Astro.locals.starlightRoute;
-const isResearch = Astro.url.pathname.startsWith("/research/");
 const section = entry.id.startsWith("docs/adr/") ? "Decision record" : entry.id.startsWith("docs/releases/") ? "Release notes" : null;
 ---
 
-{
-  !isResearch && (
-    <>
-      {section && <p class="eh-kicker">{section}</p>}
-      <h1 id={PAGE_TITLE_ID}>{entry.data.title}</h1>
-    </>
-  )
-}
+{section && <p class="eh-kicker">{section}</p>}
+<h1 id={PAGE_TITLE_ID}>{entry.data.title}</h1>

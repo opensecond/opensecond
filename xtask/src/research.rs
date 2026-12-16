@@ -95,7 +95,7 @@ fn start(args: &NewArgs) -> anyhow::Result<()> {
         folder.strip_prefix(&root).unwrap_or(&folder).display()
     ));
     say(
-        "it's a draft: `pnpm --dir website dev` shows it; delete `draft: true` when it's ready, then open a pull request",
+        "it's a draft: delete `draft: true` when it's ready, then open a pull request",
     );
 
     if !args.no_open {
@@ -156,7 +156,7 @@ tags: []
 <!--
   The page shows the title, date, authors, abstract and the "Method and data" box from the front matter above, so
   start with the text. These notes don't show on the site; delete them as you go. How to write a piece, with every
-  feature: https://opensecond.ai/research/how-to-write/
+  feature: https://github.com/opensecond/opensecond/blob/main/research/how-to-write.md
 -->
 
 ## The question

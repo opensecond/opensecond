@@ -1,4 +1,4 @@
-// Figures, diagrams and references for the docs and the research.
+// Figures, diagrams and references for the docs.
 import path from "node:path";
 import rehypeCitation from "rehype-citation";
 import { visit, SKIP } from "unist-util-visit";
