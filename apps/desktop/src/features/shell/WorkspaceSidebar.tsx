@@ -16,10 +16,10 @@ export interface WorkspaceSidebarProps {
 }
 
 /**
- * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), then the Slack-style sections (Starred, External
+ * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), Connections, then the Slack-style sections (Starred, External
  * connections, Channels and Agents, ADR 0045), two quiet folded groups (Work, Tools) and a quiet footer with a live pill
  * only while agent work runs. External
- * agents never show here; each has its own Space on the rail. Memory, Connections, Agents & Approvals, Devices, Activity
+ * agents never show here; each has its own Space on the rail. Memory, Agents & Approvals, Devices, Activity
  * and the Weekly Review & Goals live in Settings (and Spotlight); Approvals also under Needs You.
  */
 export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
@@ -116,6 +116,13 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
             leading={<Icon name="check-square" className={NAV_ICON} />}
             trailing={<Count value={openTaskCount} />}
             onClick={() => navigateTo({ kind: "tasks" })}
+          />
+          <NavRow
+            data-testid="sidebar-nav-connections"
+            title={PHASE_ROUTE_META.connections.label}
+            selected={route.kind === "connections"}
+            leading={<Icon name="plug" className={NAV_ICON} />}
+            onClick={() => navigateTo({ kind: "connections" })}
           />
           {developerMode && (
             <NavRow

@@ -144,11 +144,11 @@ describe("First Chat conversational welcome", () => {
     fireEvent.click(screen.getByTestId("first-chat-save-name"));
     await waitFor(() => expect(calls.renames).toEqual([{ name: "Juniper" }]));
 
-    for (const id of ["light", "warm-dark", "pure-black", "liquid-glass"]) {
+    for (const id of ["light", "dark", "system"]) {
       expect(screen.getByTestId(`first-chat-theme-${id}`)).toBeInTheDocument();
     }
-    fireEvent.click(screen.getByTestId("first-chat-theme-pure-black"));
-    expect(screen.getByTestId("first-chat-theme-pure-black")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("first-chat-theme-dark"));
+    expect(screen.getByTestId("first-chat-theme-dark")).toHaveAttribute("aria-pressed", "true");
     expect(syncTheme).toHaveBeenCalledWith(expect.objectContaining({ appearance: "dark" }));
     store.getState().dispose();
   });

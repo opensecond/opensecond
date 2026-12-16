@@ -74,7 +74,7 @@ export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAdd
   return (
     <div
       data-testid="quick-add"
-      className="flex items-center gap-2 rounded-[var(--eh-radius-field)] border border-[var(--eh-border-default)] bg-[var(--eh-input-bg)] py-1.5 pr-1.5 pl-3 eh-recessed transition-colors focus-within:border-[var(--eh-focal)]"
+      className="flex items-center gap-2 rounded-[var(--eh-radius-field)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] py-1.5 pr-1.5 pl-3 eh-recessed transition-colors focus-within:border-[var(--eh-text)]"
     >
       <Icon name="plus" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
       <input
@@ -130,7 +130,7 @@ export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAdd
               PILL,
               effectiveDate === "none"
                 ? "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
-                : "bg-[var(--eh-control-fill)] font-medium text-[var(--eh-text-secondary)] hover:bg-[var(--eh-control-fill-hover)]",
+                : "bg-[var(--eh-control-fill)] font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-control-fill-hover)]",
             )}
             {...aria}
           >
@@ -152,7 +152,7 @@ export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAdd
               "h-[22px] w-[24px] rounded-full font-mono text-micro font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]",
               effort === e
                 ? "bg-[var(--eh-surface-raised)] text-[var(--eh-text)] shadow-[var(--eh-shadow-xs)]"
-                : "text-[var(--eh-text-tertiary)] hover:text-[var(--eh-text)]",
+                : "text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]",
             )}
           >
             {e}

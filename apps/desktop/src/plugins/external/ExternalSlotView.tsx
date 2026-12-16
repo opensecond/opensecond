@@ -131,8 +131,8 @@ const NOTICE_STYLE: Record<ExternalSlotTone, string> = {
   danger: "border-[var(--eh-danger)]/35 bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)]",
   warning: "border-[var(--eh-warn)]/35 bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]",
   success: "border-[var(--eh-success)]/35 bg-[var(--eh-success-soft)] text-[var(--eh-success-text)]",
-  accent: "border-[var(--eh-accent)]/35 bg-[var(--eh-accent-soft)] text-[var(--eh-accent)]",
-  neutral: "border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] text-[var(--eh-text-muted)]",
+  accent: "border-[var(--eh-text)]/35 bg-[var(--eh-selected-bg)] text-[var(--eh-text)]",
+  neutral: "border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] text-[var(--eh-text-muted)]",
 };
 
 /** Pure React renderer for validated declarative external UI slot ASTs using `--eh-*` tokens. */
@@ -173,7 +173,7 @@ export function ExternalSlotPayloadRenderer({
                 {block.items.map((item, idx) => (
                   <div
                     key={`${item.label}-${idx}`}
-                    className={cn(BOX_CLS, "border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] px-2.5 py-2")}
+                    className={cn(BOX_CLS, "border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-2.5 py-2")}
                   >
                     <div className="text-micro text-[var(--eh-text-faint)]">{item.label}</div>
                     <div className="mt-0.5 text-list font-semibold tabular-nums text-[var(--eh-text)]">{item.value}</div>

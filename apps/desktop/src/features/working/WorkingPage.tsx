@@ -248,7 +248,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
           "flex items-start justify-between gap-3 rounded-[10px] border px-3.5 py-2.5 transition-colors",
           failed
             ? "border-[var(--eh-danger)]/35 bg-[var(--eh-danger-soft)]"
-            : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:bg-[var(--eh-hover)]",
+            : "border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] hover:bg-[var(--eh-hover)]",
         )}
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5 text-left">
@@ -260,7 +260,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
               <button
                 type="button"
                 onClick={() => store.getState().navigate({ kind: "job", jobId: job.id })}
-                className="truncate text-left text-list font-semibold text-[var(--eh-text)] hover:text-[var(--eh-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--eh-accent)]"
+                className="truncate text-left text-list font-semibold text-[var(--eh-text)] hover:text-[var(--eh-text)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
               >
                 {job.title ?? job.name ?? job.id}
               </button>
@@ -270,7 +270,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                   type="button"
                   data-testid={`job-task-link-${job.id}`}
                   onClick={() => store.getState().navigate({ kind: "task", taskId: taskRef.id })}
-                  className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                  className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                 >
                   E-{taskRef.id} · {taskRef.title}
                 </button>
@@ -296,7 +296,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                 type="button"
                 data-testid={`job-machine-link-${job.id}`}
                 onClick={() => store.getState().navigate({ kind: "machines" })}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
               >
                 <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>{job.place ?? job.machine ?? "Hut"}</span>
@@ -339,10 +339,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
   const sessionTabCount = runnerSessions.length + extraSessionJobs.length;
 
   return (
-    <div
-      data-testid="working-page"
-      className={cn("flex flex-col", embedded ? "" : "flex-1 overflow-y-auto bg-[var(--eh-surface)] px-6 py-5")}
-    >
+    <div data-testid="working-page" className={cn("flex flex-col", embedded ? "" : "flex-1 overflow-y-auto bg-[var(--eh-bg)] px-6 py-5")}>
       <div className={cn("flex w-full flex-col gap-5", !embedded && "mx-auto max-w-[960px]")}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -409,7 +406,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                             <button
                               type="button"
                               onClick={() => store.getState().navigate({ kind: "machines" })}
-                              className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                             >
                               <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
                               <span>{w.machine}</span>
@@ -456,7 +453,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
 
             {workJobs.length === 0 && activeWorkers.length === 0 ? (
               <EmptyState
-                icon={<Icon name="activity" className="h-5 w-5 text-[var(--eh-accent)]" />}
+                icon={<Icon name="activity" className="h-5 w-5 text-[var(--eh-text)]" />}
                 title="No active workers or jobs running"
                 description={problem ?? "Active workers, coding sessions, and systemd units will appear here."}
               />
@@ -489,7 +486,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
 
             {filteredSessions.length === 0 && extraSessionJobs.length === 0 ? (
               <EmptyState
-                icon={<Icon name="terminal" className="h-5 w-5 text-[var(--eh-accent)]" />}
+                icon={<Icon name="terminal" className="h-5 w-5 text-[var(--eh-text)]" />}
                 title="No runs on your devices"
                 description="Runs on your devices start from a task."
                 action={
@@ -504,14 +501,14 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                   <div
                     key={sess.id}
                     data-testid={`activity-session-row-${sess.id}`}
-                    className="flex items-start justify-between gap-3 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3.5 py-2.5 transition-colors hover:bg-[var(--eh-hover)]"
+                    className="flex items-start justify-between gap-3 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3.5 py-2.5 transition-colors hover:bg-[var(--eh-hover)]"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => store.getState().navigate({ kind: "session", sessionId: sess.id })}
-                          className="truncate text-left text-list font-semibold text-[var(--eh-text)] hover:text-[var(--eh-accent)] hover:underline"
+                          className="truncate text-left text-list font-semibold text-[var(--eh-text)] hover:text-[var(--eh-text)] hover:underline"
                         >
                           {sess.title}
                         </button>
@@ -525,7 +522,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                             type="button"
                             data-testid={`activity-session-task-${sess.id}-${taskId}`}
                             onClick={() => store.getState().navigate({ kind: "task", taskId })}
-                            className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                            className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                           >
                             Task #{taskId}
                           </button>
@@ -541,7 +538,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                           type="button"
                           data-testid={`activity-session-machine-${sess.id}`}
                           onClick={() => store.getState().navigate({ kind: "machines" })}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-accent)]/40 hover:text-[var(--eh-text)]"
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                         >
                           <Icon name="server" className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span>{sess.place || sess.machine}</span>
@@ -582,7 +579,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
 
             {serviceJobs.length === 0 ? (
               <EmptyState
-                icon={<Icon name="network" className="h-5 w-5 text-[var(--eh-accent)]" />}
+                icon={<Icon name="network" className="h-5 w-5 text-[var(--eh-text)]" />}
                 title="No background services reported"
                 description="Always-on servers, feeds, and listeners will appear here."
               />

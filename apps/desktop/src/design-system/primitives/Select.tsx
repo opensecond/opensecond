@@ -135,7 +135,7 @@ export function Select<T extends string>({
               "flex cursor-pointer items-center justify-between gap-2",
               MENU_ITEM,
               isActive && "bg-[var(--eh-nav-hover)]",
-              isSelected && "bg-[var(--eh-brand-accent-bg)] font-medium text-[var(--eh-text)]",
+              isSelected && "bg-[var(--eh-selected-bg)] font-medium text-[var(--eh-text)]",
               option.disabled && "pointer-events-none opacity-45",
             )}
           >

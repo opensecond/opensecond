@@ -189,11 +189,11 @@ export function QuickNoteView() {
   const overCount = ctrl.text.trim().length - MAX_NOTE_LEN;
 
   return (
-    <div data-testid="quick-note-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-6">
+    <div data-testid="quick-note-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-6">
       <div className="mx-auto flex w-full max-w-[620px] flex-col gap-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Icon name="sticky-note" className="h-5 w-5 text-[var(--eh-accent)]" />
+            <Icon name="sticky-note" className="h-5 w-5 text-[var(--eh-text)]" />
             <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Quick Note</h1>
           </div>
           <Button size="sm" variant="secondary" onClick={() => store.getState().navigate({ kind: "diary" })}>

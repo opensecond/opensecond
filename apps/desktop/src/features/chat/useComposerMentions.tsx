@@ -117,18 +117,18 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       role="listbox"
       aria-label="Mention someone"
       data-testid="mention-typeahead"
-      className="absolute right-3 bottom-full left-3 z-30 mb-2 max-h-[280px] overflow-y-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-default)] bg-[var(--eh-surface-raised)] p-1 shadow-[var(--eh-shadow-lg)]"
+      className="absolute right-3 bottom-full left-3 z-30 mb-2 max-h-[280px] overflow-y-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-1 shadow-[var(--eh-shadow-lg)]"
     >
       {candidates.map((c, i) => {
         const firstOutside = c.outside && !candidates[i - 1]?.outside;
         return (
           <div key={c.key}>
             {firstOutside && (
-              <div className="mt-1 border-t border-[var(--eh-border-light)] px-2 pt-1.5 pb-1 text-micro text-[var(--eh-text-faint)]">
+              <div className="mt-1 border-t border-[var(--eh-border-subtle)] px-2 pt-1.5 pb-1 text-micro text-[var(--eh-text-faint)]">
                 Other Agents
               </div>
             )}
-            {c.kind === "invite" && <div className="my-1 border-t border-[var(--eh-border-light)]" />}
+            {c.kind === "invite" && <div className="my-1 border-t border-[var(--eh-border-subtle)]" />}
             <button
               type="button"
               role="option"
@@ -139,7 +139,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
               onClick={() => choose(c)}
               className={cn(
                 "flex h-9 w-full items-center gap-2.5 rounded-[var(--eh-radius-row)] px-2 text-left",
-                i === index ? "bg-[var(--eh-nav-hover)] text-[var(--eh-text)]" : "text-[var(--eh-text-secondary)]",
+                i === index ? "bg-[var(--eh-nav-hover)] text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]",
               )}
             >
               {c.kind === "invite" ? (
@@ -165,12 +165,12 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const chips: ReactNode =
     mentioned.length > 0 ? (
       <div data-testid="composer-mention-chips" className="flex flex-wrap items-center gap-1.5 px-4 pt-2.5">
-        <Icon name="at-sign" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />
+        <Icon name="at-sign" className="h-3.5 w-3.5 text-[var(--eh-text-faint)]" aria-hidden="true" />
         {mentioned.map((n) => (
           <span
             key={n}
             data-testid="composer-mention-chip"
-            className="inline-flex h-6 items-center rounded-full bg-[var(--eh-accent-soft)] px-2 text-caption font-medium text-[var(--eh-accent)]"
+            className="inline-flex h-6 items-center rounded-full bg-[var(--eh-selected-bg)] px-2 text-caption font-medium text-[var(--eh-text)]"
           >
             @{n}
           </span>

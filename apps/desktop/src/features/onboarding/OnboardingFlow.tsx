@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { ClaudeCliStatus } from "@/api/types.ts";
-import { Badge, Button, Icon, Input, LivingEmberMark, ProgressBar, Select, cn, useToast } from "@/design-system/index.ts";
+import { Badge, Button, Icon, Input, ItemRow, LogoTile, ProgressBar, cn, useToast } from "@/design-system/index.ts";
 import { AccountSignInPanel, QUIET_LINK } from "@/features/account/AccountSignInPanel.tsx";
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import {
@@ -13,10 +13,17 @@ import {
   type EmberLiteQuota,
 } from "@/features/onboarding/emberLiteClient.ts";
 import { markFirstChat } from "@/features/onboarding/firstChat.ts";
-import { BrainGlyph, BrainHero, RadarLockArt, TunnelArt, WelcomeOrbit, delay } from "@/features/onboarding/onboardingArt.tsx";
-import { ObShell, ObTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
+import antigravityLogo from "@/design-system/logos/antigravity.svg";
+import claudeLogo from "@/design-system/logos/claude.svg";
+import cursorLogo from "@/design-system/logos/cursor.svg";
+import geminiLogo from "@/design-system/logos/gemini.svg";
+import mistralLogo from "@/design-system/logos/mistral.svg";
+import ollamaLogo from "@/design-system/logos/ollama.svg";
+import openaiLogo from "@/design-system/logos/openai.svg";
+import openrouterLogo from "@/design-system/logos/openrouter.svg";
+import { WelcomeOrbit } from "@/features/onboarding/onboardingArt.tsx";
+import { BackLine, Eyebrow, OsMark, PlanCard, SetupShell, SubTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
 import {
-  ONBOARDING_API_PROVIDERS,
   buildOnboardingProviderRequest,
   buildProviderRequest,
   getOnboardingApiProviderMeta,
@@ -31,34 +38,139 @@ export interface OnboardingFlowProps {
   onMintLocalPairCode: () => Promise<string>;
   onSaveSession: (tokens: SessionTokens) => Promise<void>;
   onSyncServerTheme: (page: import("@/design-system/theme/types.ts").ThemePage) => void;
+  /** macOS: the setup header is the window's top bar, inset for the traffic lights. */
+  windowChrome?: boolean;
 }
 
-/** `welcome`: one Get started button. `connect`: join an OpenSecond server on another computer. `brain`: Smart Match. */
-type Stage = "welcome" | "connect" | "brain";
-type AiSetupChoice = "lite" | "subscription" | "api_key";
+/**
+ * `welcome`: one Get started button. `connect`: join an OpenSecond server on another computer. `think`: which AI the
+ * person already uses. `other`: every other AI, by plan or by key. `claude`: guided Claude sign-in. `lite`: the free
+ * starter AI.
+ */
+type Stage = "welcome" | "connect" | "think" | "other" | "claude" | "lite";
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
-const INTENTS: readonly { id: AiSetupChoice; title: string; text: string; tag?: string }[] = [
-  { id: "lite", title: "Start free right now", text: "Included starter AI — ready in seconds", tag: "Recommended" },
-  { id: "subscription", title: "Use an AI plan you pay for", text: "Claude Pro/Max or ChatGPT/Codex — guided sign-in" },
-  { id: "api_key", title: "100% Private / Bring your own", text: "Local Ollama on this device or an API key" },
-];
-const INTENT_TEST_IDS: Record<AiSetupChoice, string> = {
-  lite: "onboarding-choice-lite",
-  subscription: "onboarding-choice-subscription",
-  api_key: "onboarding-choice-api-key",
-};
+/** AIs signed in with a plan that are set up from Connections for now (their sign-in lives there). */
+type PlanRowId = "gemini-plan" | "cursor";
 
-const PANEL = "flex flex-col gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-4";
-const LINK = "text-caption text-[var(--eh-text-muted)] underline underline-offset-4 hover:text-[var(--eh-text)]";
+interface OtherAi {
+  id: OnboardingApiProviderId | PlanRowId;
+  title: string;
+  detail: string;
+  icon: ReactNode;
+  action: string;
+  group: "plan" | "key";
+}
+
+const linkIcon = (
+  <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[10px] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]">
+    <Icon name="link" className="h-[18px] w-[18px]" />
+  </span>
+);
+
+/** The Use another AI list: the same AIs as Connections › AI assistants & agents. */
+const OTHER_AIS: readonly OtherAi[] = [
+  {
+    id: "gemini-plan",
+    title: "Gemini",
+    detail: "Google AI Pro or Ultra · sign in with Google",
+    icon: <LogoTile src={geminiLogo} size="md" />,
+    action: "Connect",
+    group: "plan",
+  },
+  {
+    id: "cursor",
+    title: "Cursor",
+    detail: "Uses your Cursor plan for code",
+    icon: <LogoTile src={cursorLogo} mono size="md" />,
+    action: "Connect",
+    group: "plan",
+  },
+  {
+    id: "openrouter",
+    title: "OpenRouter",
+    detail: "One key, hundreds of models",
+    icon: <LogoTile src={openrouterLogo} mono size="md" />,
+    action: "Add key",
+    group: "key",
+  },
+  {
+    id: "mistral",
+    title: "Mistral",
+    detail: "Fast European models",
+    icon: <LogoTile src={mistralLogo} mono size="md" />,
+    action: "Add key",
+    group: "key",
+  },
+  {
+    id: "openai-compatible",
+    title: "Any OpenAI-compatible URL",
+    detail: "DeepSeek, Groq, your own server",
+    icon: linkIcon,
+    action: "Set up",
+    group: "key",
+  },
+  {
+    id: "anthropic",
+    title: "Claude API",
+    detail: "An Anthropic API key",
+    icon: <LogoTile src={claudeLogo} size="md" />,
+    action: "Add key",
+    group: "key",
+  },
+  {
+    id: "openai",
+    title: "OpenAI API",
+    detail: "An OpenAI API key",
+    icon: <LogoTile src={openaiLogo} mono size="md" />,
+    action: "Add key",
+    group: "key",
+  },
+  {
+    id: "gemini",
+    title: "Gemini API",
+    detail: "A Google AI Studio key",
+    icon: <LogoTile src={geminiLogo} size="md" />,
+    action: "Add key",
+    group: "key",
+  },
+  {
+    id: "anthropic-compatible",
+    title: "Any Anthropic-compatible URL",
+    detail: "A proxy or your own server",
+    icon: linkIcon,
+    action: "Set up",
+    group: "key",
+  },
+  {
+    id: "ollama",
+    title: "Ollama",
+    detail: "Runs on this computer, free",
+    icon: <LogoTile src={ollamaLogo} mono size="md" />,
+    action: "Set up",
+    group: "key",
+  },
+];
+
+const isPlanRow = (id: OtherAi["id"]): id is PlanRowId => id === "gemini-plan" || id === "cursor";
+
+const PANEL = "flex flex-col gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] p-4";
+const MORE_LINK =
+  "text-[var(--eh-text-muted)] underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] hover:text-[var(--eh-text)] hover:decoration-[var(--eh-text)]";
 
 /**
- * Day-0 onboarding, Flow B (local-first). Step 1 is one Get started button and starts nothing until it is pressed;
- * someone who already runs OpenSecond on another computer takes the quiet Connect link instead. Step 2 matches a brain
- * on this computer (Claude Code found → one click, else three plain-intent cards); Step 3 is the First Chat in the
- * main room.
+ * Day-0 onboarding, Flow B (local-first), drawn from the approved canvas frames. Step 1 is one Get started button and
+ * starts nothing until it is pressed; someone who already runs OpenSecond on another computer takes the quiet Connect
+ * link instead. Step 2 asks which AI the person already uses (Claude found on this computer → one click); Step 3 is
+ * the First Chat in the main room.
  */
-export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession, onSyncServerTheme }: OnboardingFlowProps) {
+export function OnboardingFlow({
+  onStartHut,
+  onMintLocalPairCode,
+  onSaveSession,
+  onSyncServerTheme,
+  windowChrome = false,
+}: OnboardingFlowProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const hutStatus = useWorkspace((s) => s.hutStatus);
@@ -87,8 +199,6 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
 
   // Smart Match: undefined while checking this computer for AI it already has.
   const [detected, setDetected] = useState<ClaudeCliStatus | null | undefined>(undefined);
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const [authChoice, setAuthChoice] = useState<AiSetupChoice>("lite");
   // "100% Private" leads with Ollama on this device; an API key is one pick away.
   const [apiProvider, setApiProvider] = useState<OnboardingApiProviderId>("ollama");
   const [apiKey, setApiKey] = useState("");
@@ -193,8 +303,9 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
 
   // Smart Match: probe for Claude Code in the background — through this computer's server once it is up, else the
   // desktop helper, which needs no server.
+  const thinking = stage !== "welcome" && stage !== "connect";
   useEffect(() => {
-    if (stage !== "brain") return;
+    if (!thinking) return;
     let active = true;
     const client = localSetup === "ready" && !isPreview ? store.getState().getClient() : null;
     const claude = getDesktopBridge().claude;
@@ -213,7 +324,7 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
     return () => {
       active = false;
     };
-  }, [isPreview, localSetup, stage, store]);
+  }, [isPreview, localSetup, thinking, store]);
 
   // Check the free starter allowance whenever the person is signed in.
   useEffect(() => {
@@ -371,9 +482,35 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
     }
   };
 
+  const [openRow, setOpenRow] = useState<OnboardingApiProviderId | null>(null);
+  const [search, setSearch] = useState("");
+
   const getStarted = () => {
-    setStage("brain");
+    setStage("think");
     ensureLocal().catch(() => undefined);
+  };
+  const backToThink = () => setStage("think", "back");
+  const backToWelcome = () => setStage("welcome", "back");
+
+  /** AIs whose sign-in lives in Connections for now: finish setup there. */
+  const openConnections = () => {
+    ensureLocal()
+      .then((ok) => {
+        if (!ok) return;
+        markFirstChat();
+        store.getState().navigate({ kind: "settings", pane: "account" });
+      })
+      .catch(() => undefined);
+  };
+
+  const openKeyRow = (id: OnboardingApiProviderId) => {
+    if (openRow === id) {
+      setOpenRow(null);
+      return;
+    }
+    pickProvider(id);
+    setApiKey("");
+    setOpenRow(id);
   };
 
   const quotaSummary = liteQuota ? summarizeEmberLiteQuota(liteQuota) : null;
@@ -382,36 +519,47 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
   // ── Step 1: Welcome · one button, one quiet link ───────────────────────────────────────────────────────────────
   if (stage === "welcome") {
     return (
-      <ObShell step={1} view="welcome" direction={direction}>
-        <div data-testid="onboarding-step-welcome" className="flex w-full max-w-[400px] flex-col items-center">
+      <SetupShell windowChrome={windowChrome} step={1} view="welcome" direction={direction} align="center">
+        <div data-testid="onboarding-step-welcome" className="grid items-center gap-12 lg:grid-cols-[1fr_420px]">
+          <section>
+            <Eyebrow>Step 1 · Welcome</Eyebrow>
+            <h1 className="text-display font-semibold tracking-[-0.035em]">
+              Welcome to
+              <br />
+              OpenSecond
+            </h1>
+            <p className="mt-[18px] max-w-[440px] text-lead text-[var(--eh-text-muted)]">
+              Private AI that lives on your computer. Your chats, memory and keys stay here.
+            </p>
+            <div className="mt-9 flex flex-wrap items-center gap-3.5">
+              <Button
+                variant="primary"
+                size="lg"
+                data-testid="onboarding-get-started"
+                iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
+                onClick={getStarted}
+              >
+                Get started
+              </Button>
+              <span className="text-caption text-[var(--eh-text-faint)]">Sets up this computer. Nothing starts until you press it.</span>
+            </div>
+            <p className="mt-14 max-w-[440px] border-t border-[var(--eh-border-subtle)] pt-5 text-list text-[var(--eh-text-faint)]">
+              Already use OpenSecond on another computer?{" "}
+              <button
+                type="button"
+                data-testid="onboarding-connect-link"
+                className={cn(MORE_LINK, "text-[var(--eh-text)]")}
+                onClick={() => setStage("connect")}
+              >
+                Connect to it
+              </button>
+            </p>
+          </section>
           <WelcomeOrbit>
-            <LivingEmberMark size={52} alt="OpenSecond" />
+            <OsMark size={96} />
           </WelcomeOrbit>
-          <h1 className="ob-rise mt-6 text-center text-[28px] leading-[34px] font-semibold tracking-[-0.028em] text-[var(--eh-text)]">
-            Welcome to OpenSecond
-          </h1>
-          <p className="ob-rise mt-2.5 text-center text-body text-[var(--eh-text-muted)]" style={delay(60)}>
-            Private AI that lives on your computer.
-          </p>
-          <Button
-            variant="primary"
-            size="lg"
-            data-testid="onboarding-get-started"
-            className="ob-rise mt-9 w-full max-w-[320px] justify-center"
-            style={delay(120)}
-            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
-            onClick={getStarted}
-          >
-            Get started
-          </Button>
-          <p className="ob-rise mt-12 text-center text-caption text-[var(--eh-text-faint)]" style={delay(180)}>
-            Already use OpenSecond on another computer?{" "}
-            <button type="button" data-testid="onboarding-connect-link" className={QUIET_LINK} onClick={() => setStage("connect")}>
-              Connect
-            </button>
-          </p>
         </div>
-      </ObShell>
+      </SetupShell>
     );
   }
 
@@ -429,26 +577,33 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
       </button>
     );
     return (
-      <ObShell step={2} view="connect" direction={direction} onBack={() => setStage("welcome")}>
-        <div data-testid="onboarding-step-connect" className="flex w-full max-w-[400px] flex-col items-center gap-5">
-          <ObTitle title="Connect to your OpenSecond server" text="Your chats, tasks and AI stay on the other computer." />
-          <TunnelArt />
-          <AccountSignInPanel
-            variant="connect"
-            layout="stack"
-            activeServerUrl={activeUrl}
-            onOpenSession={openServerSession}
-            onAuthChange={setAccountAuth}
-            links={accountSignedIn ? undefined : pairToggle}
-          />
-          {accountSignedIn && <div className="flex justify-center">{pairToggle}</div>}
-          {pairOpen && (
-            <div data-testid="onboarding-pair-panel" className={cn(PANEL, "ob-drawer w-full")}>
-              <p className="text-caption text-[var(--eh-text-muted)]">
-                Signed in, your account connects you to its Homes with no code. Without an account: on the other computer, open Settings ›
-                Devices and generate a pairing code, then enter its address and the code here.
-              </p>
-              <div className="flex flex-col gap-3">
+      <SetupShell
+        windowChrome={windowChrome}
+        step={1}
+        view="connect"
+        direction={direction}
+        onBack={backToWelcome}
+        onWelcome={backToWelcome}
+      >
+        <div data-testid="onboarding-step-connect" className="flex max-w-[440px] flex-col">
+          <BackLine onClick={backToWelcome}>Back to Welcome</BackLine>
+          <SubTitle title="Connect to your OpenSecond server" text="Your chats, tasks and AI stay on the other computer." />
+          <div className="mt-6 flex flex-col gap-5">
+            <AccountSignInPanel
+              variant="connect"
+              layout="stack"
+              activeServerUrl={activeUrl}
+              onOpenSession={openServerSession}
+              onAuthChange={setAccountAuth}
+              links={accountSignedIn ? undefined : pairToggle}
+            />
+            {accountSignedIn && <div className="flex">{pairToggle}</div>}
+            {pairOpen && (
+              <div data-testid="onboarding-pair-panel" className={cn(PANEL, "ob-drawer")}>
+                <p className="text-caption text-[var(--eh-text-muted)]">
+                  Signed in, your account connects you to its Homes with no code. Without an account: on the other computer, open Settings ›
+                  Devices and generate a pairing code, then enter its address and the code here.
+                </p>
                 <Input
                   label="Server address"
                   monospace
@@ -463,15 +618,14 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                   onChange={(e) => setPairCodeInput(e.target.value)}
                   placeholder="e.g. PAIR-1234"
                 />
-              </div>
-              <div className="flex">
                 <Button
                   variant="primary"
-                  className="w-full justify-center"
+                  size="lg"
+                  className="w-full"
                   data-testid="onboarding-pair-connect"
                   loading={connectingRemote}
                   disabled={!remoteUrl.trim() || !pairCodeInput.trim()}
-                  iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
+                  iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
                   onClick={() => {
                     handlePairRemote().catch(() => undefined);
                   }}
@@ -479,19 +633,19 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
                   Connect
                 </Button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </ObShell>
+      </SetupShell>
     );
   }
 
-  // ── Step 2: Smart Match · pick a brain ──────────────────────────────────────────────────────────────────────────
+  // ── Step 2 · every Think page shows how this computer's own setup is going ────────────────────────────────────
   const localLine =
     localSetup === "error" ? (
       <div
         data-testid="onboarding-local-error"
-        className="flex w-full flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3.5 py-2.5 text-caption text-[var(--eh-warn-text)]"
+        className="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3.5 py-2.5 text-caption text-[var(--eh-warn-text)]"
       >
         <span>{localError ?? "Could not start on this computer."}</span>
         <Button
@@ -504,316 +658,374 @@ export function OnboardingFlow({ onStartHut, onMintLocalPairCode, onSaveSession,
           Retry
         </Button>
       </div>
-    ) : (
-      <span data-testid="onboarding-local-status" className="flex items-center gap-1.5 text-micro text-[var(--eh-text-faint)]">
-        <Icon name={localSetup === "ready" ? "check" : "loader"} className={cn("h-3 w-3", localSetup !== "ready" && "animate-spin")} />
-        {localSetup === "ready" ? "Ready on this computer" : "Setting up this computer…"}
+    ) : localSetup === "ready" ? null : (
+      <span data-testid="onboarding-local-status" className="mt-6 flex items-center gap-1.5 text-micro text-[var(--eh-text-faint)]">
+        <Icon name="loader" className="h-3 w-3 animate-spin" />
+        Setting up this computer…
       </span>
     );
 
-  if (claudeReady && !optionsOpen) {
-    return (
-      <ObShell step={2} view="detected" direction={direction} onBack={() => setStage("welcome")}>
-        <div data-testid="onboarding-step-detected" className="flex w-full max-w-[520px] flex-col items-center gap-5">
-          <RadarLockArt />
-          <ObTitle
-            eyebrow={
-              <>
-                <Icon name="search" className="h-3 w-3" />
-                Checked this computer for AI you already have
-              </>
-            }
-            title="You're all set to go"
-            text="OpenSecond can use the AI plan you already pay for."
-          />
-          <div
-            className="ob-rise flex w-full items-center gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface)] p-4"
-            style={delay(320)}
-          >
-            <span className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] p-2">
-              <Icon name="terminal" className="h-4 w-4 text-[var(--eh-text)]" />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span data-testid="onboarding-detected-title" className="text-list font-semibold text-[var(--eh-text)]">
-                Found Claude Code on this computer · Signed in
-              </span>
-              <span className="text-caption text-balance text-[var(--eh-text-muted)]">
-                Uses your existing <span className="whitespace-nowrap">{detected?.subscription ?? "Claude"}</span> plan — nothing extra to
-                pay.
-              </span>
-            </span>
-            <Badge tone="neutral">
-              <Icon name="check" className="h-3 w-3" /> Ready
-            </Badge>
-          </div>
-          <Button
-            variant="primary"
-            data-testid="onboarding-use-claude-code"
-            className="ob-rise w-full max-w-[300px] justify-center"
-            style={delay(380)}
-            loading={testingModel}
-            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
-            onClick={() => {
+  const thinkShell = (view: Stage, note: ReactNode, children: ReactNode) => (
+    <SetupShell
+      windowChrome={windowChrome}
+      step={2}
+      view={view}
+      direction={direction}
+      note={note}
+      onBack={view === "think" ? backToWelcome : backToThink}
+      onWelcome={backToWelcome}
+      align={view === "think" ? "top" : "tight"}
+    >
+      {children}
+      {localLine}
+    </SetupShell>
+  );
+  const signInNote = (
+    <>
+      <Icon name="lock" className="h-3.5 w-3.5" />
+      Your sign-in stays on this computer. You can add more or switch any time in Connections.
+    </>
+  );
+  const backLine = <BackLine onClick={backToThink}>Back to Claude, ChatGPT and Antigravity</BackLine>;
+
+  // ── Claude: guided install and sign-in ─────────────────────────────────────────────────────────────────────────
+  if (stage === "claude") {
+    return thinkShell(
+      "claude",
+      signInNote,
+      <div data-testid="onboarding-plan-panel" className="flex max-w-[640px] flex-col">
+        {backLine}
+        <SubTitle title="Use your Claude plan" text="Claude Code on this computer signs in with your Pro or Max plan." />
+        <div className="mt-6">
+          <ClaudeSubscriptionCard
+            client={isPreview || localSetup !== "ready" ? null : store.getState().getClient()}
+            endpointUrl={activeEndpointUrl}
+            isPreview={isPreview}
+            binaryPath={claudeBinaryPath}
+            configDir={claudeConfigDir}
+            onBinaryPathChange={setClaudeBinaryPath}
+            onConfigDirChange={setClaudeConfigDir}
+            primaryActionLabel="Continue with Claude"
+            primaryActionLoading={testingModel}
+            onPrimaryAction={() => {
               handleSaveClaudeSubscription().catch(() => undefined);
             }}
-          >
-            Use Claude Code
-          </Button>
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            <button
-              type="button"
-              data-testid="onboarding-detected-lite"
-              className={LINK}
-              onClick={() => {
-                setAuthChoice("lite");
-                setOptionsOpen(true);
-              }}
-            >
-              Or start with free OpenSecond Lite
-            </button>
-            <button type="button" data-testid="onboarding-detected-other" className={LINK} onClick={() => setOptionsOpen(true)}>
-              Other options
-            </button>
-          </div>
-          {localLine}
+            onSwitchToApiKey={() => {
+              setStage("other");
+              if (openRow !== "anthropic") openKeyRow("anthropic");
+            }}
+          />
         </div>
-      </ObShell>
+      </div>,
     );
   }
 
-  return (
-    <ObShell step={2} view="brain" direction={direction} onBack={() => setStage("welcome")}>
-      <div data-testid="onboarding-step-ai" className="ob-brain flex w-full max-w-[520px] flex-col items-center gap-5">
-        <BrainHero scene={authChoice} />
-        <ObTitle title="How should OpenSecond think?" text="Pick what fits — you can change it anytime in Settings." />
-        {detected === undefined && (
-          <span data-testid="onboarding-probing" className="flex items-center gap-1.5 text-micro text-[var(--eh-text-faint)]">
-            <Icon name="loader" className="h-3 w-3 animate-spin" />
-            Checking this computer for AI you already have…
-          </span>
-        )}
-
-        <div className="flex w-full flex-col gap-2" role="radiogroup" aria-label="How OpenSecond thinks">
-          {INTENTS.map((intent, i) => {
-            const selected = authChoice === intent.id;
-            return (
-              <button
-                key={intent.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-testid={INTENT_TEST_IDS[intent.id]}
-                onClick={() => {
-                  setAuthChoice(intent.id);
-                  setOptionsOpen(true);
-                }}
-                data-intent={intent.id}
-                style={delay(i * 60)}
-                className={cn(
-                  "ob-option ob-rise flex items-center gap-3 rounded-[var(--eh-radius-md)] border p-3 text-left",
-                  selected ? "" : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:border-[var(--eh-border-heavy)]",
-                )}
-              >
-                <span className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2 text-[var(--eh-text)]">
-                  <BrainGlyph scene={intent.id} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex flex-wrap items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-                    {intent.title}
-                    {intent.tag && <span className="text-micro font-normal text-[var(--eh-text-faint)]">{intent.tag}</span>}
-                  </span>
-                  <span className="text-caption text-[var(--eh-text-muted)]">{intent.text}</span>
-                </span>
-                <span className="ob-radio" aria-hidden="true" />
-              </button>
-            );
-          })}
+  // ── Lite: the free starter AI ──────────────────────────────────────────────────────────────────────────────────
+  if (stage === "lite") {
+    const canStart = accountSignedIn || !accountAuth?.configured;
+    return thinkShell(
+      "lite",
+      signInNote,
+      <div data-testid="onboarding-lite-panel" className="flex max-w-[440px] flex-col">
+        {backLine}
+        <SubTitle
+          title="Start free with OpenSecond Lite"
+          text="An included starter AI, ready in seconds. You can switch any time in Connections."
+        />
+        <div className="mt-6 flex flex-col gap-3">
+          {accountSignedIn && liteQuotaLoading && (
+            <div className="flex items-center gap-2 text-caption text-[var(--eh-text-muted)]">
+              <Icon name="loader" className="h-4 w-4 animate-spin" />
+              <span>Checking your free allowance…</span>
+            </div>
+          )}
+          {accountSignedIn && liteQuota && quotaSummary && (
+            <div data-testid="lite-quota-card" className={PANEL}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+                <span className="font-medium text-[var(--eh-text)]">{quotaSummary.headline}</span>
+                {liteQuota.tier && <Badge tone="neutral">{liteQuota.tier}</Badge>}
+              </div>
+              {liteQuota.limit > 0 && (
+                <ProgressBar
+                  value={quotaPct}
+                  tone={quotaSummary.tone === "danger" ? "danger" : quotaSummary.tone === "warn" ? "warn" : "accent"}
+                  size="sm"
+                />
+              )}
+              {liteQuota.resetsAt && <div className="text-caption text-[var(--eh-text-faint)]">Resets {liteQuota.resetsAt}</div>}
+            </div>
+          )}
+          {accountSignedIn && liteQuotaError && (
+            <div className="text-caption text-[var(--eh-text-muted)]">
+              Could not preview your allowance right now ({liteQuotaError}). You can still start chatting.
+            </div>
+          )}
+          {accountSignedIn && (liteQuota?.nearingLimit || liteQuota?.exhausted) && quotaSummary?.nudge && (
+            <div
+              data-testid="lite-upgrade-nudge"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3 py-2.5 text-caption text-[var(--eh-warn-text)]"
+            >
+              <span>{quotaSummary.nudge}</span>
+              <Button size="sm" variant="secondary" onClick={backToThink}>
+                Use my AI plan
+              </Button>
+            </div>
+          )}
+          {!accountSignedIn && accountAuth?.configured && (
+            <div data-testid="lite-signin-box" className="flex flex-col gap-3">
+              <p className="text-caption text-[var(--eh-text-muted)]">
+                Sign in once with your OpenSecond account to unlock the free starter AI. No API key needed.
+              </p>
+              <AccountSignInPanel variant="onboarding" layout="stack" onAuthChange={setAccountAuth} />
+            </div>
+          )}
+          {canStart && (
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="onboarding-start-lite-btn"
+              className="self-start"
+              loading={startingLite}
+              iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
+              onClick={() => {
+                handleStartWithEmberLite().catch(() => undefined);
+              }}
+            >
+              Start free
+            </Button>
+          )}
         </div>
+      </div>,
+    );
+  }
 
-        {authChoice === "lite" && (accountSignedIn || accountAuth?.configured) && (
-          <div
-            data-testid="onboarding-lite-panel"
-            className={accountSignedIn ? cn(PANEL, "w-full") : "flex w-full max-w-[380px] flex-col gap-3 self-center"}
-          >
-            {accountSignedIn ? (
-              <>
-                {liteQuotaLoading && (
-                  <div className="flex items-center gap-2 text-caption text-[var(--eh-text-muted)]">
-                    <Icon name="loader" className="h-4 w-4 animate-spin" />
-                    <span>Checking your free allowance…</span>
-                  </div>
-                )}
-                {liteQuota && quotaSummary && (
-                  <div
-                    data-testid="lite-quota-card"
-                    className="flex flex-col gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
-                      <span className="font-medium text-[var(--eh-text)]">{quotaSummary.headline}</span>
-                      {liteQuota.tier && <Badge tone="neutral">{liteQuota.tier}</Badge>}
-                    </div>
-                    {liteQuota.limit > 0 && (
-                      <ProgressBar
-                        value={quotaPct}
-                        tone={quotaSummary.tone === "danger" ? "danger" : quotaSummary.tone === "warn" ? "warn" : "accent"}
-                        size="sm"
-                      />
-                    )}
-                    {liteQuota.resetsAt && <div className="text-caption text-[var(--eh-text-faint)]">Resets {liteQuota.resetsAt}</div>}
-                  </div>
-                )}
-                {liteQuotaError && (
-                  <div className="text-caption text-[var(--eh-text-muted)]">
-                    Could not preview your allowance right now ({liteQuotaError}). You can still start chatting.
-                  </div>
-                )}
-                {(liteQuota?.nearingLimit || liteQuota?.exhausted) && quotaSummary?.nudge && (
-                  <div
-                    data-testid="lite-upgrade-nudge"
-                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3 py-2.5 text-caption text-[var(--eh-warn-text)]"
-                  >
-                    <span>{quotaSummary.nudge}</span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button size="sm" variant="secondary" onClick={() => setAuthChoice("subscription")}>
-                        Use my AI plan
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => setAuthChoice("api_key")}>
-                        Use API key / Ollama
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              accountAuth?.configured && (
-                <div data-testid="lite-signin-box" className="flex flex-col gap-3">
-                  <p className="text-center text-caption text-[var(--eh-text-muted)]">
-                    Sign in once with your OpenSecond account to unlock the free starter AI — no API key needed.
-                  </p>
-                  <AccountSignInPanel variant="onboarding" layout="stack" onAuthChange={setAccountAuth} />
-                </div>
-              )
-            )}
-          </div>
+  // ── Use another AI: by plan, or by key ─────────────────────────────────────────────────────────────────────────
+  if (stage === "other") {
+    const q = search.trim().toLowerCase();
+    const shown = OTHER_AIS.filter((ai) => !q || `${ai.title} ${ai.detail}`.toLowerCase().includes(q));
+    const keyForm = (
+      <div data-testid="onboarding-byo-panel" className={cn(PANEL, "ob-drawer mt-3")}>
+        {selectedApiMeta.takesKey !== "no" && (
+          <Input
+            label={selectedApiMeta.takesKey === "optional" ? "API key (optional)" : "API key"}
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            placeholder={`Paste your ${selectedApiMeta.label} key`}
+          />
         )}
-        {authChoice === "lite" && (accountSignedIn || !accountAuth?.configured) && (
+        {selectedApiMeta.takesBaseUrl !== "no" && (
+          <Input
+            label={selectedApiMeta.takesBaseUrl === "required" ? "Base URL" : "Base URL (optional)"}
+            monospace
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder={selectedApiMeta.defaultUrl || "https://api.example.com/v1"}
+          />
+        )}
+        {(selectedApiMeta.defaultModel !== "" || selectedApiMeta.serverProvider === "openai-compatible") && (
+          <Input
+            label="Model (optional)"
+            monospace
+            value={apiModel}
+            onChange={(e) => setApiModel(e.target.value)}
+            placeholder={selectedApiMeta.defaultModel || "model-id"}
+          />
+        )}
+        <div className="flex items-center justify-end gap-2 pt-1">
           <Button
-            variant="primary"
-            data-testid="onboarding-start-lite-btn"
-            className="w-full max-w-[300px] justify-center"
-            loading={startingLite}
-            iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
+            variant="secondary"
+            loading={testingModel}
             onClick={() => {
-              handleStartWithEmberLite().catch(() => undefined);
+              handleTestProvider().catch(() => undefined);
             }}
           >
-            Start free
+            Test connection
           </Button>
-        )}
-
-        {authChoice === "subscription" && (
-          <div data-testid="onboarding-plan-panel" className="flex w-full flex-col gap-3">
-            <ClaudeSubscriptionCard
-              client={isPreview || localSetup !== "ready" ? null : store.getState().getClient()}
-              endpointUrl={activeEndpointUrl}
-              isPreview={isPreview}
-              binaryPath={claudeBinaryPath}
-              configDir={claudeConfigDir}
-              onBinaryPathChange={setClaudeBinaryPath}
-              onConfigDirChange={setClaudeConfigDir}
-              primaryActionLabel="Continue with Claude Subscription"
-              primaryActionLoading={testingModel}
-              onPrimaryAction={() => {
-                handleSaveClaudeSubscription().catch(() => undefined);
-              }}
-              onSwitchToApiKey={() => {
-                pickProvider("anthropic");
-                setAuthChoice("api_key");
-              }}
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-[var(--eh-text-muted)]">
-              <span>Using ChatGPT / Codex instead?</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="onboarding-plan-other"
-                onClick={() => {
-                  ensureLocal()
-                    .then((ok) => {
-                      if (!ok) return;
-                      markFirstChat();
-                      store.getState().navigate({ kind: "settings", pane: "account" });
-                    })
-                    .catch(() => undefined);
-                }}
+          <Button
+            variant="primary"
+            loading={testingModel}
+            iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
+            onClick={() => {
+              handleTestAndSaveProvider().catch(() => undefined);
+            }}
+          >
+            Save &amp; start chatting
+          </Button>
+        </div>
+      </div>
+    );
+    const column = (group: OtherAi["group"], label: string) => {
+      const rows = shown.filter((ai) => ai.group === group);
+      return (
+        <div>
+          <div className="mt-[18px] mb-1 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">{label}</div>
+          {rows.map((ai) => {
+            const open = !isPlanRow(ai.id) && openRow === ai.id;
+            return (
+              <ItemRow
+                key={ai.id}
+                testId={`onboarding-ai-${ai.id}`}
+                icon={ai.icon}
+                title={ai.title}
+                detail={ai.detail}
+                action={
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    aria-expanded={isPlanRow(ai.id) ? undefined : open}
+                    onClick={() => {
+                      if (isPlanRow(ai.id)) openConnections();
+                      else openKeyRow(ai.id);
+                    }}
+                  >
+                    {ai.action}
+                  </Button>
+                }
               >
-                Set it up in Settings › Providers
-              </Button>
-            </div>
-          </div>
-        )}
+                {open && keyForm}
+              </ItemRow>
+            );
+          })}
+          {rows.length === 0 && (
+            <p className="border-t border-[var(--eh-border-subtle)] py-3.5 text-caption text-[var(--eh-text-faint)]">No match.</p>
+          )}
+        </div>
+      );
+    };
+    return thinkShell(
+      "other",
+      "Same list as Connections › AI assistants & agents",
+      <div data-testid="onboarding-step-other" className="flex flex-col">
+        {backLine}
+        <SubTitle title="Use another AI" text="Pick any one to start. You can add more later in Connections." />
+        <label className="mt-[22px] flex h-[42px] items-center gap-2.5 rounded-[var(--eh-radius-pill)] border border-[var(--eh-border)] px-4 text-list text-[var(--eh-text-faint)] focus-within:border-[var(--eh-border-heavy)]">
+          <Icon name="search" className="h-[15px] w-[15px]" />
+          <input
+            data-testid="onboarding-ai-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={`Search ${OTHER_AIS.length} AIs`}
+            aria-label="Search AIs"
+            className="min-w-0 flex-1 bg-transparent text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
+          />
+        </label>
+        <div className="mt-3 grid gap-x-9 md:grid-cols-2">
+          {column("plan", "With a plan you pay for")}
+          {column("key", "With an API key, pay as you go")}
+        </div>
+      </div>,
+    );
+  }
 
-        {authChoice === "api_key" && (
-          <div data-testid="onboarding-byo-panel" className={cn(PANEL, "w-full")}>
-            <Select
-              label="Provider"
-              value={apiProvider}
-              onChange={pickProvider}
-              options={ONBOARDING_API_PROVIDERS.map((p) => ({ value: p.id, label: p.label }))}
-            />
-            {selectedApiMeta.takesKey !== "no" && (
-              <Input
-                label={selectedApiMeta.takesKey === "optional" ? "API Key (optional)" : "API Key"}
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Paste provider API key"
-              />
-            )}
-            {selectedApiMeta.takesBaseUrl !== "no" && (
-              <Input
-                label={selectedApiMeta.takesBaseUrl === "required" ? "Base URL" : "Base URL (optional)"}
-                monospace
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder={selectedApiMeta.defaultUrl || "https://api.example.com/v1"}
-              />
-            )}
-            {(selectedApiMeta.defaultModel !== "" || selectedApiMeta.serverProvider === "openai-compatible") && (
-              <Input
-                label="Model (optional)"
-                monospace
-                value={apiModel}
-                onChange={(e) => setApiModel(e.target.value)}
-                placeholder={selectedApiMeta.defaultModel || "model-id"}
-              />
-            )}
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                loading={testingModel}
-                onClick={() => {
-                  handleTestProvider().catch(() => undefined);
-                }}
-              >
-                Test connection
-              </Button>
+  // ── Step 2: Which AI do you already use? ──────────────────────────────────────────────────────────────────────
+  const claudeFound = claudeReady;
+  const claudeHint =
+    detected === undefined ? (
+      <span data-testid="onboarding-probing" className="flex items-center gap-1.5">
+        <Icon name="loader" className="h-3 w-3 animate-spin" />
+        Checking this computer…
+      </span>
+    ) : claudeFound ? (
+      <>
+        <Icon name="check" className="h-[13px] w-[13px] text-[var(--eh-success)]" />
+        Found, signed in
+      </>
+    ) : undefined;
+  const claudeNote = claudeFound
+    ? detected?.email
+      ? `Signed in on this computer as ${detected.email}. One click adds it, no browser needed.`
+      : "Signed in on this computer. One click adds it, no browser needed."
+    : "Uses Claude Code on this computer. We'll guide you through installing it and signing in.";
+  const claudePlans =
+    claudeFound && detected?.subscription ? `${detected.subscription[0]!.toUpperCase()}${detected.subscription.slice(1)}` : "Pro or Max";
+
+  return thinkShell(
+    "think",
+    signInNote,
+    <div data-testid="onboarding-step-ai" className="flex flex-col">
+      <Eyebrow>Step 2 · Think</Eyebrow>
+      <h1 className="text-hero font-semibold tracking-[-0.03em]">Which AI do you already use?</h1>
+      <p className="mt-2.5 max-w-[760px] text-body-lg text-[var(--eh-text-faint)]">
+        Sign in with the plan you pay for and OpenSecond thinks with it. No API keys, nothing extra to pay.
+      </p>
+      <section className="mt-7 grid gap-4 md:grid-cols-3">
+        <PlanCard
+          testId="onboarding-plan-claude"
+          logo={<LogoTile src={claudeLogo} />}
+          name="Claude"
+          plans={claudePlans}
+          note={<span data-testid={claudeFound ? "onboarding-detected-title" : undefined}>{claudeNote}</span>}
+          detected={claudeFound}
+          hint={claudeHint}
+          action={
+            claudeFound ? (
               <Button
                 variant="primary"
+                size="lg"
+                data-testid="onboarding-use-claude-code"
                 loading={testingModel}
-                iconRight={<Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
+                iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
                 onClick={() => {
-                  handleTestAndSaveProvider().catch(() => undefined);
+                  handleSaveClaudeSubscription().catch(() => undefined);
                 }}
               >
-                Save &amp; start chatting
+                Use this account
               </Button>
-            </div>
-          </div>
-        )}
-
-        {localLine}
-      </div>
-    </ObShell>
+            ) : (
+              <Button variant="secondary" size="lg" data-testid="onboarding-choice-claude" onClick={() => setStage("claude")}>
+                Continue with Claude
+              </Button>
+            )
+          }
+        />
+        <PlanCard
+          testId="onboarding-plan-chatgpt"
+          logo={<LogoTile src={openaiLogo} mono />}
+          name="ChatGPT"
+          plans="Plus, Pro or Team"
+          note="Sign in on OpenAI's page. Works with Codex too."
+          action={
+            <Button variant="secondary" size="lg" data-testid="onboarding-choice-chatgpt" onClick={openConnections}>
+              Continue with ChatGPT
+            </Button>
+          }
+        />
+        <PlanCard
+          testId="onboarding-plan-antigravity"
+          logo={<LogoTile src={antigravityLogo} />}
+          name="Antigravity"
+          plans="Google AI Pro or Ultra"
+          note="Google's agent. Sign in with your Google account."
+          action={
+            <Button variant="secondary" size="lg" data-testid="onboarding-choice-antigravity" onClick={openConnections}>
+              Continue with Antigravity
+            </Button>
+          }
+        />
+      </section>
+      <p className="mt-[26px] flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-list text-[var(--eh-text-faint)]">
+        Something else?
+        <button type="button" data-testid="onboarding-choice-lite" className={MORE_LINK} onClick={() => setStage("lite")}>
+          Start free with OpenSecond Lite
+        </button>
+        <i className="text-[var(--eh-border-heavy)] not-italic">·</i>
+        <button
+          type="button"
+          data-testid="onboarding-choice-ollama"
+          className={MORE_LINK}
+          onClick={() => {
+            setStage("other");
+            if (openRow !== "ollama") openKeyRow("ollama");
+          }}
+        >
+          Run it on this computer with Ollama
+        </button>
+        <i className="text-[var(--eh-border-heavy)] not-italic">·</i>
+        <button type="button" data-testid="onboarding-choice-other" className={MORE_LINK} onClick={() => setStage("other")}>
+          Use another AI or an API key
+        </button>
+      </p>
+    </div>,
   );
 }

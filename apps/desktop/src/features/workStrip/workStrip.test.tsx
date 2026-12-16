@@ -172,7 +172,7 @@ describe("Work strip", () => {
     expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
     const tab = screen.getByTestId("work-strip-tab-task-301");
     expect(tab).toHaveAttribute("data-active", "true");
-    expect(tab.style.background).toBe("var(--eh-surface)");
+    expect(tab.style.background).toBe("var(--eh-bg)");
     expect(tab.style.marginBottom).toBe("-1px");
     expect(screen.getByTestId("work-strip-tab-chat")).toHaveAttribute("aria-selected", "false");
   });

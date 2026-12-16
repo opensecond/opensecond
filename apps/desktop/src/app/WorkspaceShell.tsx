@@ -118,7 +118,7 @@ export function WorkspaceShell({
       data-connection-mode={connectionMode}
       data-sidebar={sidebarOpen ? "open" : "rail"}
       data-space={space?.agent.id ?? "personal"}
-      className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-desktop-sidebar)]"
+      className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-sidebar-bg)]"
     >
       {hasRail && <SpacesRail spaces={spaces} spaceOf={spaceOf} active={space} hidden={settingsOpen} />}
       <SidebarFrame
@@ -157,7 +157,7 @@ export function WorkspaceShell({
         <main
           data-testid="workspace-panel"
           inert={settingsOpen || undefined}
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border-default)] bg-[var(--eh-surface)] shadow-xs"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-bg)] shadow-xs"
         >
           <WorkspaceHeader
             isMac={isMac}
@@ -308,7 +308,7 @@ function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, on
               "h-full w-px transition-colors duration-150",
               dragging
                 ? "bg-[var(--eh-border-heavy)]"
-                : "bg-transparent group-hover:bg-[var(--eh-border-default)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+                : "bg-transparent group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
             )}
           />
         </div>

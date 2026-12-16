@@ -65,7 +65,7 @@ export function TabList({ "aria-label": ariaLabel, children, className }: TabLis
       onKeyDown={handleKeyDown}
       className={cn(
         ctx.variant === "underline"
-          ? "flex items-center gap-1 border-b border-[var(--eh-border-light)]"
+          ? "flex items-center gap-1 border-b border-[var(--eh-border-subtle)]"
           : "inline-flex items-center gap-0.5 rounded-full bg-[var(--eh-control-fill)] p-0.5",
         className,
       )}

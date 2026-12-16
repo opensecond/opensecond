@@ -25,7 +25,7 @@ const MODES = (["active", "listen", "mention"] as const).map((m) => ({
 }));
 
 function AgentFace({ agent, size = 20, active = false }: { agent: { id: string; name: string }; size?: number; active?: boolean }) {
-  return <AgentEmblem id={agent.id} name={agent.name} size={size} active={active} className="rounded-full bg-[var(--eh-surface)]" />;
+  return <AgentEmblem id={agent.id} name={agent.name} size={size} active={active} className="rounded-full bg-[var(--eh-bg)]" />;
 }
 
 /**
@@ -87,7 +87,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
               aria-label={`Agents: ${faces.map((f) => f.name).join(", ")}${workingNames.length > 0 ? `. Working now: ${workingNames.join(", ")}` : ""}`}
               onClick={toggle}
               {...aria}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-light)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-secondary)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
             >
               <span className="flex -space-x-1 pl-0.5">
                 {stack.map((f) => (
@@ -99,7 +99,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                 <span
                   aria-hidden="true"
                   data-testid="room-roster-pill-working"
-                  className="eh-working-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-secondary)]"
+                  className="eh-working-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-muted)]"
                 />
               )}
             </button>
@@ -109,7 +109,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
       >
         {(close) => (
           <div data-testid="room-roster" className="flex flex-col">
-            <div className="flex items-center justify-between border-b border-[var(--eh-border-light)] px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--eh-border-subtle)] px-3.5 py-2.5">
               <span className="text-list font-semibold text-[var(--eh-text)]">Agents</span>
               <span className="text-caption text-[var(--eh-text-muted)]">
                 {bounded ? "This thread" : isPrivate ? "Private channel" : "Public channel"}
@@ -148,7 +148,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                           aria-label={`Remove ${name}`}
                           disabled={roster.length <= 1}
                           onClick={() => remove(entry.agent)}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] disabled:opacity-40"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-faint)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] disabled:opacity-40"
                         >
                           <Icon name="x" className="h-3.5 w-3.5" />
                         </button>
@@ -164,7 +164,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                       />
                       <span
                         title={isPrivate && !shared ? "A private channel keeps its own session." : undefined}
-                        className={cn("truncate text-caption", shared ? "text-[var(--eh-text-secondary)]" : "text-[var(--eh-text-muted)]")}
+                        className={cn("truncate text-caption", shared ? "text-[var(--eh-text-muted)]" : "text-[var(--eh-text-muted)]")}
                       >
                         {shared ? "Shared across channels" : "This channel"}
                       </span>
@@ -181,14 +181,14 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                     type="button"
                     aria-label={`Remove ${g.name ?? g.address}`}
                     onClick={() => fireAndForget(actions.removeExternal(roomId, g.id))}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-faint)] hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
                   >
                     <Icon name="x" className="h-3.5 w-3.5" />
                   </button>
                 </li>
               ))}
             </ul>
-            <div className="flex flex-col gap-px border-t border-[var(--eh-border-light)] p-1.5">
+            <div className="flex flex-col gap-px border-t border-[var(--eh-border-subtle)] p-1.5">
               <DropdownMenu
                 align="start"
                 aria-label="Add agent"
@@ -208,7 +208,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                     data-testid="roster-add-agent"
                     onClick={toggle}
                     {...aria}
-                    className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-secondary)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                    className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
                   >
                     <Icon name="plus" className="h-3.5 w-3.5" />
                     Add agent
@@ -223,7 +223,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                     close();
                     setInviting(true);
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-secondary)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                  className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
                 >
                   <Icon name="user-plus" className="h-3.5 w-3.5" />
                   Invite someone outside…

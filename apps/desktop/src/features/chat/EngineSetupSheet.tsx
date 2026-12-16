@@ -13,7 +13,7 @@ const ENGINE_NAME: Record<SetupEngine, string> = { acp: "Gemini", claude: "Claud
 
 const STEP_LOOK: Record<EngineSetupStep["state"], [IconName, string]> = {
   done: ["check-circle", "text-[var(--eh-success)]"],
-  doing: ["loader", "animate-spin text-[var(--eh-accent)]"],
+  doing: ["loader", "animate-spin text-[var(--eh-text)]"],
   todo: ["circle", "text-[var(--eh-text-faint)]"],
   failed: ["x-circle", "text-[var(--eh-danger)]"],
   skipped: ["minus-circle", "text-[var(--eh-text-faint)]"],

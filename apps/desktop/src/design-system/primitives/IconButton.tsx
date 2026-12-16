@@ -21,7 +21,7 @@ const VARIANT_CLASSES: Record<IconButtonVariant, string> = {
     "bg-transparent text-[var(--eh-text-muted)] border border-transparent hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)] active:bg-[var(--eh-control-fill-hover)]",
   secondary:
     "bg-[var(--eh-control-fill)] text-[var(--eh-text)] border border-transparent hover:bg-[var(--eh-control-fill-hover)] active:bg-[var(--eh-control-active)]",
-  subtle: "bg-[var(--eh-brand-accent-bg)] text-[var(--eh-text)] border border-transparent hover:bg-[var(--eh-control-fill-hover)]",
+  subtle: "bg-[var(--eh-selected-bg)] text-[var(--eh-text)] border border-transparent hover:bg-[var(--eh-control-fill-hover)]",
   primary: "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent hover:bg-[var(--eh-cta-hover)]",
 };
 
@@ -57,7 +57,7 @@ export function IconButton({
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
         "disabled:pointer-events-none disabled:opacity-40",
         VARIANT_CLASSES[variant],
-        active && variant === "ghost" && "bg-[var(--eh-brand-accent-bg)] text-[var(--eh-text)]",
+        active && variant === "ghost" && "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]",
         SIZE_CLASSES[size],
         className,
       )}

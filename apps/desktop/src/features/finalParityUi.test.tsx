@@ -259,7 +259,7 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     await waitFor(() => expect(unlinkMachine).toHaveBeenCalledWith("hut-1"));
   });
 
-  it("renders Apple/Google/GitHub/Email inline on the Start free card of Flow B onboarding, and confirms Delete Account", async () => {
+  it("renders Apple/Google/GitHub/Email inline on the Lite page of Flow B onboarding, and confirms Delete Account", async () => {
     const startPkce = vi.fn<(cfg?: AccountProviderConfig, provider?: AccountSignInProvider) => Promise<AccountAuthState>>(() =>
       Promise.resolve(currentBase()),
     );
@@ -347,10 +347,10 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
       />,
     );
 
-    // Step 1 starts nothing; "Start on this computer" opens Smart Match, where Start free signs in inline.
+    // Step 1 starts nothing; Get started opens Think, and its Lite link signs in on the Lite page.
     fireEvent.click(screen.getByTestId("onboarding-get-started"));
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
-    expect(screen.getByTestId("onboarding-choice-lite")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByTestId("onboarding-choice-lite"));
     expect(await screen.findByTestId("lite-signin-box")).toBeInTheDocument();
 
     const appleBtn = await screen.findByTestId("cloud-signin-apple");
@@ -384,8 +384,8 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
       expect(btn).toBeTruthy();
     }
 
-    // Signing in never leaves the step.
-    expect(screen.getByTestId("onboarding-step-ai")).toBeInTheDocument();
+    // Signing in never leaves the Lite page.
+    expect(screen.getByTestId("onboarding-lite-panel")).toBeInTheDocument();
 
     // When signed in, Delete account opens confirmation dialog and wipes local credentials upon confirm
     const acc = {
@@ -405,6 +405,8 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     expect(await screen.findByTestId("onboarding-start-lite-btn")).toBeInTheDocument();
 
     // The Connect screen shows the signed-in account in its calm column, without account management.
+    // Back from Lite returns to Think, and Back again to the welcome.
+    fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
     expect(await screen.findByText("del@example.com")).toBeInTheDocument();

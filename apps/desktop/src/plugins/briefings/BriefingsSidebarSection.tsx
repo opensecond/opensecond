@@ -25,7 +25,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
         <button
           type="button"
           onClick={() => store.getState().navigate({ kind: "settings", pane: "connections" })}
-          className="text-micro font-medium text-[var(--eh-accent)] hover:underline"
+          className="text-micro font-medium text-[var(--eh-text)] hover:underline"
         >
           Manage
         </button>
@@ -39,7 +39,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
             data-testid={`briefings-sidebar-prep-${prep.dedupKey}`}
             title={prep.meetingTitle}
             subtitle={prep.location ? `${prep.localTime} · ${prep.location}` : prep.localTime}
-            leading={<Icon name="calendar-clock" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />}
+            leading={<Icon name="calendar-clock" className="h-3.5 w-3.5 text-[var(--eh-text)]" />}
             trailing={
               prep.taskId ? (
                 <Badge tone="neutral" variant="outline">
@@ -64,7 +64,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
               type="button"
               data-testid="briefings-sidebar-empty-action"
               onClick={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: "briefings" })}
-              className="text-micro font-medium text-[var(--eh-accent)] hover:underline"
+              className="text-micro font-medium text-[var(--eh-text)] hover:underline"
             >
               Configure briefings
             </button>

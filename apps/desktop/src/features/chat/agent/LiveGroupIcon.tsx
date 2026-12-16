@@ -12,5 +12,5 @@ const ICON_BY_KIND: Partial<Record<LiveActivityGroup["kind"], "file-text" | "sea
 
 /** A live activity group's quiet glyph (reading, searching, running, browsing, a helper; a wrench for the rest). */
 export function LiveGroupIcon({ kind }: { kind: LiveActivityGroup["kind"] }) {
-  return <Icon name={ICON_BY_KIND[kind] ?? "wrench"} className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
+  return <Icon name={ICON_BY_KIND[kind] ?? "wrench"} className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
 }

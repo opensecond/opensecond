@@ -123,7 +123,7 @@ export default function ExternalPluginsPanel() {
         <CardHeader className="items-center">
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <Icon name="plug" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="plug" className="h-4 w-4 text-[var(--eh-text)]" />
               <CardTitle>External Plugins ({records.length})</CardTitle>
               <Badge tone="neutral">Loopback Only</Badge>
             </div>
@@ -203,7 +203,7 @@ export default function ExternalPluginsPanel() {
           {notice && (
             <div
               data-testid="external-plugin-notice"
-              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] px-3 py-2 text-caption text-[var(--eh-text-muted)]"
+              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]"
             >
               {notice}
             </div>
@@ -212,7 +212,7 @@ export default function ExternalPluginsPanel() {
           {preview && (
             <div
               data-testid="external-plugin-preview"
-              className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-accent)]/35 bg-[var(--eh-surface-subtle)] p-3"
+              className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-text)]/35 bg-[var(--eh-inset-bg)] p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -247,7 +247,7 @@ export default function ExternalPluginsPanel() {
         <Card data-testid="external-plugins-empty">
           <CardBody className="py-5">
             <EmptyState
-              icon={<Icon name="plug" className="h-5 w-5 text-[var(--eh-accent)]" />}
+              icon={<Icon name="plug" className="h-5 w-5 text-[var(--eh-text)]" />}
               title="No external plugins attached yet"
               description="Enter a local loopback plugin endpoint above and run Probe preview to inspect its permissions before installing."
               action={

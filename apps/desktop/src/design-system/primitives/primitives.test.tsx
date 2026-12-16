@@ -27,7 +27,7 @@ import {
 
 function withProviders(ui: React.ReactNode) {
   return (
-    <ThemeProvider initialAppearance="dark" initialPreset="paper">
+    <ThemeProvider initialAppearance="dark">
       <ToastProvider>{ui}</ToastProvider>
     </ThemeProvider>
   );
@@ -299,12 +299,11 @@ const port = 18990;
   });
 
   it("renders LivingEmberMark states cleanly", () => {
-    const { rerender } = render(withProviders(<LivingEmberMark size={32} tint="amber" state="working" alt="Ember" />));
+    const { rerender } = render(withProviders(<LivingEmberMark size={32} state="working" alt="Ember" />));
     const img = screen.getByRole("img", { name: "Ember" });
-    expect(img).toHaveAttribute("data-ember-tint", "amber");
     expect(img).toHaveAttribute("data-ember-state", "working");
 
-    rerender(withProviders(<LivingEmberMark size={32} tint="blue" state="offDuty" alt="Ember" />));
+    rerender(withProviders(<LivingEmberMark size={32} state="offDuty" alt="Ember" />));
     expect(img).toHaveAttribute("data-ember-state", "offDuty");
   });
 

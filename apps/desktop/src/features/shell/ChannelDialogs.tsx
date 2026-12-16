@@ -103,7 +103,7 @@ export function CreateChannelDialog({ open, onOpenChange }: { open: boolean; onO
           {visibility === "public" ? "Everyone in this Space can see and join it." : "Only its members know it exists."}
         </p>
         <div className="flex flex-col gap-1">
-          <span className="text-caption font-medium text-[var(--eh-text-secondary)]">Agents</span>
+          <span className="text-caption font-medium text-[var(--eh-text-muted)]">Agents</span>
           {agents.map((agent) => {
             const mode = picked[agent.id];
             return (

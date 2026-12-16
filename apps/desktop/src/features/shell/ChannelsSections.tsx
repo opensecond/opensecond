@@ -36,7 +36,7 @@ import { useScopeActions } from "./useScopeActions.ts";
 
 const ROW_ICON = "h-4 w-4 shrink-0";
 const HEAD_BUTTON =
-  "inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
+  "inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-faint)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
 
 function readPref<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
   try {
@@ -83,7 +83,7 @@ function SectionHeading({
         aria-expanded={open}
         aria-controls={`section-${id}`}
         onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--eh-radius-sm)] text-left text-list text-[var(--eh-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--eh-radius-sm)] text-left text-list text-[var(--eh-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
       >
         {icon ? (
           <Icon name={icon} className={cn(ROW_ICON, "text-[var(--eh-text-muted)]")} aria-hidden="true" />
@@ -274,7 +274,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
       <section data-testid="sidebar-starred-section" className="flex flex-col gap-px">
         <div className="flex h-[30px] items-center gap-1.5 px-2.5 text-list text-[var(--eh-text-muted)]">
           <Icon name="star" className={cn(ROW_ICON, "text-[var(--eh-text-muted)]")} aria-hidden="true" />
-          <span className={cn("font-medium", starred.length > 0 && "text-[var(--eh-text-secondary)]")}>Starred</span>
+          <span className={cn("font-medium", starred.length > 0 && "text-[var(--eh-text-muted)]")}>Starred</span>
         </div>
         {starred.map((room) => (
           <ScopeRow
@@ -307,7 +307,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
                   key={`ext-${person.id}`}
                   data-testid={`sidebar-external-${person.id}`}
                   className="pl-6"
-                  title={<span className="text-[var(--eh-text-secondary)]">{person.name?.trim() || person.address}</span>}
+                  title={<span className="text-[var(--eh-text-muted)]">{person.name?.trim() || person.address}</span>}
                   subtitle={where ? `${person.role === "thread_guest" ? "Guest in" : "In"} ${where.name}` : undefined}
                   leading={<Icon name="user" className={cn("h-3.5 w-3.5", "text-[var(--eh-text-muted)]")} />}
                   selected={false}

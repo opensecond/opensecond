@@ -69,7 +69,7 @@
   padding: 12px 14px;
   border: 1px solid var(--eh-border-subtle);
   border-radius: var(--eh-radius-md);
-  background: var(--eh-surface);
+  background: var(--eh-bg);
   text-align: left;
   transition:
     border-color 150ms,
@@ -82,9 +82,9 @@
 }
 
 .pe-card[aria-checked="true"] {
-  border-color: var(--eh-accent);
+  border-color: var(--eh-text);
   background: var(--eh-selected-bg);
-  box-shadow: 0 0 0 1px var(--eh-accent);
+  box-shadow: 0 0 0 1px var(--eh-text);
 }
 
 .pe-card:disabled {
@@ -126,14 +126,14 @@
 }
 
 .pe-steps [aria-current] > span {
-  border-color: var(--eh-accent);
-  background: var(--eh-accent);
-  color: var(--eh-on-accent);
+  border-color: var(--eh-text);
+  background: var(--eh-text);
+  color: var(--eh-cta-fg);
 }
 
 .pe-steps [data-done] > span {
-  border-color: var(--eh-accent);
-  color: var(--eh-accent);
+  border-color: var(--eh-text);
+  color: var(--eh-text);
 }
 
 .pe-swatch {
@@ -146,7 +146,7 @@
 }
 
 .pe-swatch[aria-checked="true"] {
-  outline: 2px solid var(--eh-accent);
+  outline: 2px solid var(--eh-text);
   outline-offset: 2px;
 }
 
@@ -163,7 +163,7 @@
   padding: 0 4px 0 12px;
   border: 1px dashed var(--eh-border);
   border-radius: var(--eh-radius-field);
-  color: var(--eh-text-secondary);
+  color: var(--eh-text-muted);
   font-size: var(--text-caption);
 }
 
@@ -254,9 +254,9 @@
   top: 14px;
   width: 9px;
   height: 9px;
-  border: 2px solid var(--eh-surface);
+  border: 2px solid var(--eh-bg);
   border-radius: 50%;
-  background: var(--eh-accent);
+  background: var(--eh-text);
 }
 
 .pe-tl-row {

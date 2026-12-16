@@ -21,8 +21,8 @@ export function formatRunningFor(since: string | null, nowMs = Date.now()): stri
 function BreathingDot({ className }: { className?: string }) {
   return (
     <span aria-hidden="true" className={cn("relative inline-flex h-2 w-2 shrink-0", className)}>
-      <span className="eh-ember-glow-working absolute inset-0 rounded-full bg-[var(--eh-focal)] opacity-40" />
-      <span className="relative m-auto h-1.5 w-1.5 rounded-full bg-[var(--eh-focal)]" />
+      <span className="eh-ember-glow-working absolute inset-0 rounded-full bg-[var(--eh-text)] opacity-40" />
+      <span className="relative m-auto h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
     </span>
   );
 }
@@ -47,7 +47,7 @@ function LiveWorkRow({ item, nowMs, onOpen }: { item: LiveAgentWorkItem; nowMs: 
       onClick={onOpen}
       className="group flex w-full min-w-0 flex-col gap-1 rounded-[var(--eh-radius-row)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
     >
-      <span className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--eh-text-tertiary)]">
+      <span className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
         <RoomIconBadge icon={icon} roomName={item.roomName} roomKey={String(item.roomId)} size="xs" />
         <span className="min-w-0 truncate">{item.roomName}</span>
         {elapsed && <span className="ml-auto shrink-0 tabular-nums">{elapsed}</span>}
@@ -56,7 +56,7 @@ function LiveWorkRow({ item, nowMs, onOpen }: { item: LiveAgentWorkItem; nowMs: 
       {(plan || item.step) && (
         <span className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
           <LiveRing items={[item]} />
-          {plan && <span className="shrink-0 font-medium tabular-nums text-[var(--eh-text-secondary)]">{plan}</span>}
+          {plan && <span className="shrink-0 font-medium tabular-nums text-[var(--eh-text-muted)]">{plan}</span>}
           {item.step && <span className="min-w-0 truncate">{item.step}</span>}
           <Icon
             name="arrow-right"
@@ -90,7 +90,7 @@ function LiveWorkPopoverBody({ items, close }: { items: readonly LiveAgentWorkIt
       <div className="flex items-center gap-2 border-b border-[var(--eh-border-subtle)] px-3 py-2.5">
         <BreathingDot />
         <span className="text-caption font-semibold text-[var(--eh-text)]">Working now</span>
-        <span className="text-caption tabular-nums text-[var(--eh-text-tertiary)]">{items.length}</span>
+        <span className="text-caption tabular-nums text-[var(--eh-text-faint)]">{items.length}</span>
       </div>
       <div className="flex max-h-[360px] flex-col gap-px overflow-y-auto p-1.5">
         {items.map((item) => (
@@ -105,7 +105,7 @@ function LiveWorkPopoverBody({ items, close }: { items: readonly LiveAgentWorkIt
             close();
             store.getState().navigate({ kind: "settings", pane: "activity" });
           }}
-          className="rounded-[var(--eh-radius-sm)] text-caption font-medium text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+          className="rounded-[var(--eh-radius-sm)] text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
         >
           All activity →
         </button>
@@ -138,13 +138,13 @@ function LiveAgent({ rail }: { rail?: boolean }) {
               {...props}
             >
               <BreathingDot className="h-2.5 w-2.5" />
-              <span className="absolute right-1 bottom-1 text-micro font-semibold text-[var(--eh-text-tertiary)]">{items.length}</span>
+              <span className="absolute right-1 bottom-1 text-micro font-semibold text-[var(--eh-text-faint)]">{items.length}</span>
             </button>
           </Tooltip>
         ) : (
           <button
             data-testid="live-agent-pill"
-            className="mb-1 flex h-[30px] w-full max-w-full min-w-0 items-center overflow-hidden gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-3 text-left text-caption text-[var(--eh-text-secondary)] hover:bg-[var(--eh-control-fill-hover)] hover:text-[var(--eh-text)]"
+            className="mb-1 flex h-[30px] w-full max-w-full min-w-0 items-center overflow-hidden gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-3 text-left text-caption text-[var(--eh-text-muted)] hover:bg-[var(--eh-control-fill-hover)] hover:text-[var(--eh-text)]"
             {...props}
           >
             <LiveRing items={items} />

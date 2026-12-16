@@ -9,14 +9,14 @@ const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
 const SECTION_LABEL = "text-micro font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]";
 // The rail is the card's inspector: it shares the card's ground and stands apart by its hairline alone.
-const RAIL = "flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--eh-border-default)] bg-[var(--eh-surface)]";
-const CARD = "flex flex-col gap-2.5 rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-default)] bg-[var(--eh-card-bg)] p-3";
+const RAIL = "flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--eh-border)] bg-[var(--eh-bg)]";
+const CARD = "flex flex-col gap-2.5 rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] p-3";
 
 const STEP_LOOK: Partial<Record<FocusStepView["status"], [IconName, string]>> = {
   done: ["check-circle", "text-[var(--eh-success)]"],
   skipped: ["check-circle", "text-[var(--eh-text-faint)]"],
   blocked: ["alert-circle", "text-[var(--eh-warn)]"],
-  doing: ["clock", "text-[var(--eh-accent)]"],
+  doing: ["clock", "text-[var(--eh-text)]"],
 };
 
 function isStepDone(step: FocusStepView): boolean {
@@ -221,7 +221,7 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
       className={cn(RAIL, "w-[300px] gap-3 overflow-y-auto p-3 text-[var(--eh-text)]")}
     >
       <div className="flex items-center gap-1">
-        <Icon name="layers" className="h-4 w-4 text-[var(--eh-accent)]" />
+        <Icon name="layers" className="h-4 w-4 text-[var(--eh-text)]" />
         <span className="ml-0.5 flex-1 text-list font-semibold">Focus</span>
         {!focusOff && (
           <IconButton

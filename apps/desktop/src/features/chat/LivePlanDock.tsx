@@ -11,7 +11,7 @@ function stepStatusIcon(status: LivePlanItem["status"]) {
     case "done":
       return <Icon name="check" className="h-3.5 w-3.5 text-[var(--eh-success)]" aria-hidden="true" />;
     case "in_progress":
-      return <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--eh-accent)]" aria-hidden="true" />;
+      return <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--eh-text)]" aria-hidden="true" />;
     case "failed":
       return <Icon name="x" className="h-3.5 w-3.5 text-[var(--eh-danger)]" aria-hidden="true" />;
     case "skipped":
@@ -68,7 +68,7 @@ export function LivePlanDock({ items }: LivePlanDockProps) {
                 key={item.id}
                 className={cn(
                   "flex items-start gap-2 rounded-[var(--eh-radius-row)] px-2 py-1 text-caption",
-                  item.status === "in_progress" && "bg-[var(--eh-accent-soft)]",
+                  item.status === "in_progress" && "bg-[var(--eh-selected-bg)]",
                 )}
               >
                 <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">{stepStatusIcon(item.status)}</span>

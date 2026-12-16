@@ -43,8 +43,8 @@ function CompletionBox({ done, label, onToggle }: { done: boolean; label: string
         "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform] duration-150 active:scale-90",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
         done
-          ? "border-[var(--eh-focal)] bg-[var(--eh-focal)] text-[var(--eh-on-accent)]"
-          : "border-[var(--eh-border-heavy)] text-transparent hover:border-[var(--eh-focal)] hover:text-[var(--eh-focal)]",
+          ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-cta-fg)]"
+          : "border-[var(--eh-border-heavy)] text-transparent hover:border-[var(--eh-text)] hover:text-[var(--eh-text)]",
       )}
     >
       <Icon name="check" weight="bold" className="h-2.5 w-2.5" aria-hidden="true" />
@@ -102,7 +102,7 @@ export function PersonalTaskRow({
         onClick={onOpen}
         className={cn(
           "min-w-0 flex-1 truncate text-left text-list transition-colors focus-visible:underline focus-visible:outline-none",
-          done ? "text-[var(--eh-text-tertiary)] line-through decoration-[var(--eh-text-faint)]" : "text-[var(--eh-text)]",
+          done ? "text-[var(--eh-text-faint)] line-through decoration-[var(--eh-text-faint)]" : "text-[var(--eh-text)]",
         )}
       >
         {task.title}
@@ -112,7 +112,7 @@ export function PersonalTaskRow({
         {projectName && !hideProject && (
           <span
             data-testid={`personal-task-project-${task.id}`}
-            className="inline-flex max-w-[150px] items-center gap-1.5 text-[var(--eh-text-tertiary)]"
+            className="inline-flex max-w-[150px] items-center gap-1.5 text-[var(--eh-text-faint)]"
           >
             <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: goalDotVar(project?.goal) }} />
             <span className="truncate">{projectName}</span>
@@ -126,7 +126,7 @@ export function PersonalTaskRow({
               "inline-flex h-[20px] items-center gap-1 rounded-full px-2 font-medium tabular-nums",
               tone === "upcoming"
                 ? "bg-[var(--eh-control-fill)] text-[var(--eh-text-muted)]"
-                : "bg-[var(--eh-status-warning-bg)] text-[var(--eh-status-warning-text)]",
+                : "bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]",
             )}
           >
             <Icon name={tone === "upcoming" ? "calendar" : "clock"} className="h-2.5 w-2.5" aria-hidden="true" />
@@ -137,7 +137,7 @@ export function PersonalTaskRow({
           <span
             data-testid={`personal-task-effort-${task.id}`}
             title={effort === "S" ? "Small" : effort === "M" ? "Medium" : "Large"}
-            className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[6px] border border-[var(--eh-border-subtle)] px-1 font-mono text-micro font-semibold text-[var(--eh-text-tertiary)]"
+            className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[6px] border border-[var(--eh-border-subtle)] px-1 font-mono text-micro font-semibold text-[var(--eh-text-faint)]"
           >
             {effort}
           </span>

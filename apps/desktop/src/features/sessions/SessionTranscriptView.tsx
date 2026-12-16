@@ -77,7 +77,7 @@ export function SessionTranscriptView({
         const step = item.step;
         if (item.kind === "said") {
           return (
-            <Card key={step.seq} className="ml-auto max-w-[82%] border-[var(--eh-accent)]/30 bg-[var(--eh-accent-soft)]/35">
+            <Card key={step.seq} className="ml-auto max-w-[82%] border-[var(--eh-text)]/30 bg-[var(--eh-selected-bg)]/35">
               <CardBody className="flex flex-col gap-2 px-4 py-3">
                 <div className="flex items-center justify-between gap-2 text-micro font-medium text-[var(--eh-text-muted)]">
                   <span className="inline-flex items-center gap-1">

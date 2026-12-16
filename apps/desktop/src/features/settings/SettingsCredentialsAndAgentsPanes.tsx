@@ -263,7 +263,7 @@ export function SettingsCredentialsPane() {
                   key={id}
                   type="button"
                   onClick={() => setModel(id)}
-                  className="rounded border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 font-mono hover:border-[var(--eh-accent)]"
+                  className="rounded border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 font-mono hover:border-[var(--eh-text)]"
                 >
                   {id}
                 </button>

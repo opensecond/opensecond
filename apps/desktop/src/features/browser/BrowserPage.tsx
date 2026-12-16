@@ -239,11 +239,11 @@ export function BrowserPage() {
           : "Watching";
 
   return (
-    <div data-testid="browser-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="browser-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {isIdleEmpty ? (
         <div data-testid="browser-idle-state" className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
-            <Icon name="globe" className="h-5 w-5 text-[var(--eh-accent)]" />
+            <Icon name="globe" className="h-5 w-5 text-[var(--eh-text)]" />
           </div>
           <div className="flex max-w-[420px] flex-col gap-1.5">
             <h2 className="text-chat font-semibold text-[var(--eh-text)]">No browser session active</h2>
@@ -465,7 +465,7 @@ export function BrowserPage() {
 
             {info.fileRequest && (
               <div className="flex items-center gap-2">
-                <Icon name="paperclip" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />
+                <Icon name="paperclip" className="h-3.5 w-3.5 text-[var(--eh-text)]" />
                 <span className="text-[var(--eh-text)]">The page wants a file</span>
                 <input
                   ref={fileInputRef}
@@ -500,7 +500,7 @@ export function BrowserPage() {
               <iframe
                 title="Live Remote Browser"
                 src={secureSessionUrl}
-                className="h-full w-full rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-surface)]"
+                className="h-full w-full rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-bg)]"
               />
             ) : frameUrl ? (
               <img
@@ -509,10 +509,10 @@ export function BrowserPage() {
                 className="max-h-full max-w-full rounded-[10px] border border-[var(--eh-border)] object-contain shadow-[var(--eh-shadow-md)]"
               />
             ) : (
-              <div className="flex h-full w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-surface)] shadow-[var(--eh-shadow-md)]">
+              <div className="flex h-full w-full max-w-[960px] flex-col overflow-hidden rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-bg)] shadow-[var(--eh-shadow-md)]">
                 <div className="flex items-center justify-between border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3.5 py-2 text-caption">
                   <div className="flex items-center gap-2 truncate">
-                    <Icon name="globe" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />
+                    <Icon name="globe" className="h-3.5 w-3.5 text-[var(--eh-text)]" />
                     <span className="truncate font-semibold text-[var(--eh-text)]">{info.title}</span>
                     <span className="truncate font-mono text-micro text-[var(--eh-text-faint)]">{info.url}</span>
                   </div>
@@ -550,7 +550,7 @@ export function BrowserPage() {
                 </div>
 
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-                  <Icon name="globe" className="h-8 w-8 text-[var(--eh-accent)]" />
+                  <Icon name="globe" className="h-8 w-8 text-[var(--eh-text)]" />
                   <div className="text-body font-semibold text-[var(--eh-text)]">{info.title}</div>
                   <p className="max-w-[460px] text-caption text-[var(--eh-text-muted)]">
                     {!info.connected && !isPreview

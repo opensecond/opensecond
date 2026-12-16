@@ -150,7 +150,7 @@ function ComposerAttachmentItem({ attachment, onRemove }: { attachment: Composer
             type="button"
             aria-label={`Remove ${attachment.name}`}
             onClick={onRemove}
-            className="absolute -top-1.5 -right-1.5 z-20 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-popover)] text-[var(--eh-text-muted)] shadow-[var(--eh-shadow-sm)] transition-colors duration-150 hover:border-[var(--eh-outline)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]"
+            className="absolute -top-1.5 -right-1.5 z-20 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-popover)] text-[var(--eh-text-muted)] shadow-[var(--eh-shadow-sm)] transition-colors duration-150 hover:border-[var(--eh-border-heavy)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]"
           >
             <Icon name="x" weight="bold" className="h-2.5 w-2.5" aria-hidden="true" />
           </button>
@@ -440,7 +440,7 @@ export function Composer({
   const canStop = isWorking && (!target || Boolean(target.onStop));
 
   const iconButtonClass =
-    "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full text-[var(--eh-text-tertiary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)] disabled:opacity-45";
+    "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full text-[var(--eh-text-faint)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] disabled:opacity-45";
 
   const attachButton = (
     <Tooltip content="Attach files">
@@ -519,12 +519,12 @@ export function Composer({
             data-testid="busy-send-mode-toggle"
             aria-label={busySendMode === "interrupt" ? "Switch busy send mode to queue" : "Switch busy send mode to interrupt"}
             onClick={toggleBusyMode}
-            className="inline-flex h-7 items-center gap-0.5 rounded-full border border-[var(--eh-border-light)] bg-[var(--eh-bg)] p-0.5 transition-colors duration-150 hover:border-[var(--eh-border-default)]"
+            className="inline-flex h-7 items-center gap-0.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-0.5 transition-colors duration-150 hover:border-[var(--eh-border)]"
           >
             <span
               className={cn(
                 "inline-flex h-5.5 w-6 items-center justify-center rounded-full transition-colors duration-150",
-                busySendMode === "queue" ? "bg-[var(--eh-control-fill)] text-[var(--eh-text-primary)]" : "text-[var(--eh-text-tertiary)]",
+                busySendMode === "queue" ? "bg-[var(--eh-control-fill)] text-[var(--eh-text)]" : "text-[var(--eh-text-faint)]",
               )}
             >
               <Icon name="list-end" className="h-3 w-3" aria-hidden="true" />
@@ -532,7 +532,7 @@ export function Composer({
             <span
               className={cn(
                 "inline-flex h-5.5 w-6 items-center justify-center rounded-full transition-colors duration-150",
-                busySendMode === "interrupt" ? "bg-[var(--eh-warn-soft)] text-[var(--eh-warn)]" : "text-[var(--eh-text-tertiary)]",
+                busySendMode === "interrupt" ? "bg-[var(--eh-warn-soft)] text-[var(--eh-warn)]" : "text-[var(--eh-text-faint)]",
               )}
             >
               <Icon name="zap" weight={busySendMode === "interrupt" ? "fill" : "regular"} className="h-3 w-3" aria-hidden="true" />
@@ -580,7 +580,7 @@ export function Composer({
               data-testid="stop-turn-button"
               aria-label="Stop"
               onClick={handleStopTurn}
-              className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-[var(--eh-border-default)] text-[var(--eh-text-secondary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
+              className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-[var(--eh-border)] text-[var(--eh-text-muted)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
             >
               <Icon name="square" weight="fill" className="h-3 w-3" aria-hidden="true" />
             </button>
@@ -597,7 +597,7 @@ export function Composer({
               "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150",
               canSubmit
                 ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)] active:scale-[0.96]"
-                : "cursor-not-allowed bg-[var(--eh-bg-tertiary)] text-[var(--eh-text-tertiary)]",
+                : "cursor-not-allowed bg-[var(--eh-surface-raised)] text-[var(--eh-text-faint)]",
             )}
           >
             {sending ? (
@@ -659,7 +659,7 @@ export function Composer({
         }
       }}
       data-composer-variant={variant}
-      className={cn("shrink-0", stacked ? "relative z-[1] w-full" : "bg-[var(--eh-surface)] px-[16px] pt-[8px] pb-[24px]")}
+      className={cn("shrink-0", stacked ? "relative z-[1] w-full" : "bg-[var(--eh-bg)] px-[16px] pt-[8px] pb-[24px]")}
     >
       <input
         ref={fileInputRef}
@@ -709,7 +709,7 @@ export function Composer({
                 data-testid="composer-clear-all-quotes"
                 aria-label="Clear all quotes"
                 onClick={() => store.getState().clearReplyTargets(roomKey)}
-                className="mt-0.5 shrink-0 rounded-full px-2 py-1 text-micro font-medium text-[var(--eh-text-tertiary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
+                className="mt-0.5 shrink-0 rounded-full px-2 py-1 text-micro font-medium text-[var(--eh-text-faint)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
               >
                 Clear
               </button>
@@ -720,7 +720,7 @@ export function Composer({
         {target && (target.hint || (target.queued ?? 0) > 0) && (
           <div
             data-testid="composer-target-hint"
-            className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-tertiary)]"
+            className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-faint)]"
           >
             {target.hint && (
               <>

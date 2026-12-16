@@ -12,7 +12,7 @@ export function PhasePlaceholderView({ route }: PhasePlaceholderViewProps) {
   const meta = PHASE_ROUTE_META[route.kind];
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-[var(--eh-surface)] p-8">
+    <div className="flex flex-1 flex-col items-center justify-center bg-[var(--eh-bg)] p-8">
       <Card elevated className="w-full max-w-[520px] p-6">
         <div className="mb-3 flex items-center justify-between">
           <Badge tone="info" variant="soft">
@@ -21,7 +21,7 @@ export function PhasePlaceholderView({ route }: PhasePlaceholderViewProps) {
           <span className="font-mono text-micro text-[var(--eh-text-faint)]">{route.kind}</span>
         </div>
         <EmptyState
-          icon={<Icon name="layers" className="h-5 w-5 text-[var(--eh-accent)]" />}
+          icon={<Icon name="layers" className="h-5 w-5 text-[var(--eh-text)]" />}
           title={meta.label}
           description={meta.summary}
           action={

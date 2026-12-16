@@ -1079,7 +1079,7 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     const [waiting, done] = Array.from(container.querySelectorAll("[data-ring-state]"));
     expect(waiting).toHaveAttribute("data-ring-state", "waiting");
     expect(waiting).toHaveAccessibleName("2 of 4 steps");
-    expect(waiting!.querySelectorAll("circle")[1]).toHaveAttribute("stroke", "var(--eh-status-warning)");
+    expect(waiting!.querySelectorAll("circle")[1]).toHaveAttribute("stroke", "var(--eh-warn)");
     expect(done!.querySelector("path")).not.toBeNull();
   });
 

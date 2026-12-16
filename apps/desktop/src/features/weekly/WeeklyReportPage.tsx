@@ -36,7 +36,7 @@ export function WeeklyReportPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <EmptyState
-          icon={<Icon name="compass" className="h-5 w-5 text-[var(--eh-accent)]" />}
+          icon={<Icon name="compass" className="h-5 w-5 text-[var(--eh-text)]" />}
           title="No weekly report yet"
           description="Complete tasks or sync with your hut to build weekly history."
           action={
@@ -60,7 +60,7 @@ export function WeeklyReportPage() {
   const thisWeekCount = report.weeks[report.weeks.length - 1] ?? 0;
 
   return (
-    <div data-testid="weekly-report-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="weekly-report-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -254,7 +254,7 @@ export function WeeklyReportPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Icon name="calendar" className="h-4 w-4 text-[var(--eh-accent)]" />
+                <Icon name="calendar" className="h-4 w-4 text-[var(--eh-text)]" />
                 <span>Next-week plan by project &amp; deadline</span>
               </CardTitle>
             </CardHeader>

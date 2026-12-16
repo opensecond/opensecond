@@ -396,8 +396,8 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(parseDeepLink("opensecond://scheduled")).toEqual({ route: { kind: "scheduled" } });
     expect(parseDeepLink("opensecond://environments")).toEqual({ route: { kind: "environment" } });
     expect(parseDeepLink("opensecond://environment/gmail")).toEqual({ route: { kind: "environment", environmentId: "gmail" } });
-    expect(parseDeepLink("opensecond://connections")).toEqual({ route: { kind: "settings", pane: "connections" } });
-    expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "settings", pane: "connections" } });
+    expect(parseDeepLink("opensecond://connections")).toEqual({ route: { kind: "connections" } });
+    expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "connections" } });
     expect(parseDeepLink("opensecond://settings/activity")).toEqual({ route: { kind: "settings", pane: "activity" } });
     expect(parseDeepLink("opensecond://plugin/whatsapp")).toEqual({
       route: { kind: "settings", pane: "connections", pluginId: "whatsapp" },
@@ -435,7 +435,7 @@ describe("WorkspaceSidebar external agent separation", () => {
         .getAllByRole("button")
         .map((b) => b.textContent?.replace(/\d+$/, "")),
     ).toEqual(["Tools", "Calendar", "Diary", "Notes"]);
-    for (const gone of ["Memory", "Connections", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
+    for (const gone of ["Memory", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
     // Agents is the Space's own section of Agents (ADR 0045), not the Settings page.

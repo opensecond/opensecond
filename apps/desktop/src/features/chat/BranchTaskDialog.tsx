@@ -105,7 +105,7 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
       }}
       title={
         <span className="inline-flex items-center gap-2">
-          <Icon name="git-branch" className="h-4 w-4 text-[var(--eh-accent)]" aria-hidden="true" />
+          <Icon name="git-branch" className="h-4 w-4 text-[var(--eh-text)]" aria-hidden="true" />
           <span>Branch as task</span>
         </span>
       }

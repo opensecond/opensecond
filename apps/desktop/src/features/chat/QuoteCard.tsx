@@ -60,7 +60,7 @@ export function QuoteExcerpt({ text, lines, padded }: { text: string; lines: 2 |
     <div className={cn("flex min-h-0 items-start gap-2", padded && "pr-3")}>
       <span
         aria-hidden="true"
-        className="my-[2px] min-h-[14px] w-[2.5px] shrink-0 self-stretch rounded-full bg-[var(--eh-quote-bar)] transition-colors duration-150 group-hover/quote:bg-[var(--eh-accent)]/75"
+        className="my-[2px] min-h-[14px] w-[2.5px] shrink-0 self-stretch rounded-full bg-[var(--eh-quote-bar)] transition-colors duration-150 group-hover/quote:bg-[var(--eh-text)]/75"
       />
       <p
         className={cn(
@@ -88,7 +88,7 @@ export function QuoteCard({
   wide,
 }: QuoteCardProps) {
   const cardClass = cn(
-    "group/quote relative flex shrink-0 flex-col justify-between gap-2 rounded-[12px] border border-[var(--eh-border)] p-2.5 text-left transition-colors duration-150 hover:border-[var(--eh-outline)]",
+    "group/quote relative flex shrink-0 flex-col justify-between gap-2 rounded-[12px] border border-[var(--eh-border)] p-2.5 text-left transition-colors duration-150 hover:border-[var(--eh-border-heavy)]",
     SURFACE_CLASS[surface],
     wide && "h-auto w-full",
   );
@@ -138,7 +138,7 @@ export function QuoteCard({
           type="button"
           aria-label={removeLabel ?? "Clear reply quote"}
           onClick={onRemove}
-          className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text-muted)] opacity-0 shadow-[var(--eh-shadow-xs)] transition-all duration-150 group-hover/quote:opacity-100 group-focus-within/quote:opacity-100 hover:border-[var(--eh-outline)] hover:text-[var(--eh-text)] focus-visible:opacity-100"
+          className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text-muted)] opacity-0 shadow-[var(--eh-shadow-xs)] transition-all duration-150 group-hover/quote:opacity-100 group-focus-within/quote:opacity-100 hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)] focus-visible:opacity-100"
         >
           <Icon name="x" weight="bold" className="h-2.5 w-2.5" aria-hidden="true" />
         </button>

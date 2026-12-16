@@ -270,7 +270,7 @@ export function ClaudeSubscriptionCard({
   const loginCommand = buildDisplayLoginCommand(binaryPath, configDir, status?.binaryPath);
 
   const renderCommandBox = (command: string, label: string, testIds?: { code?: string; copy?: string }) => (
-    <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-2.5 py-1.5">
+    <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-1.5">
       <code
         data-testid={testIds?.code}
         className="min-w-0 flex-1 overflow-x-auto font-mono text-[11.5px] text-[var(--eh-text)] select-all whitespace-nowrap"
@@ -338,7 +338,7 @@ export function ClaudeSubscriptionCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-accent)]" />
+          <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-text)]" />
           <span className="text-[13.5px] font-semibold text-[var(--eh-text)]">Claude Code CLI Status</span>
           {stateBadge()}
         </div>
@@ -358,7 +358,7 @@ export function ClaudeSubscriptionCard({
 
       {checking && !status && (
         <div className="flex items-center gap-2 py-2 text-[12.5px] text-[var(--eh-text-muted)]">
-          <Icon name="loader" className="h-4 w-4 animate-spin text-[var(--eh-accent)]" />
+          <Icon name="loader" className="h-4 w-4 animate-spin text-[var(--eh-text)]" />
           <span>Detecting Claude Code binary and authentication status…</span>
         </div>
       )}
@@ -485,7 +485,7 @@ export function ClaudeSubscriptionCard({
                   e.preventDefault();
                   bridge.shell.openExternal(CLAUDE_INSTALL_DOCS_URL).catch(() => undefined);
                 }}
-                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--eh-accent)] hover:underline"
+                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--eh-text)] hover:underline"
               >
                 <Icon name="external-link" className="h-3.5 w-3.5" />
                 <span>Official install guide</span>

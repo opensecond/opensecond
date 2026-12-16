@@ -26,10 +26,10 @@ const ACTIVE: CSSProperties = {
   height: 29,
   margin: "0 9px -1px",
   paddingBottom: 3,
-  border: "1px solid var(--eh-border-default)",
+  border: "1px solid var(--eh-border)",
   borderBottom: 0,
   borderRadius: "9px 9px 0 0",
-  background: "var(--eh-surface)",
+  background: "var(--eh-bg)",
   color: "var(--eh-text)",
 };
 const IDLE_TAB: CSSProperties = { height: 26, marginBottom: 2, borderRadius: 7 };
@@ -39,16 +39,16 @@ const FOOT: CSSProperties = {
   width: 10,
   height: 10,
   pointerEvents: "none",
-  background: "var(--eh-desktop-sidebar)",
+  background: "var(--eh-sidebar-bg)",
 };
-const HAIRLINE = "1px solid var(--eh-border-default)";
+const HAIRLINE = "1px solid var(--eh-border)";
 const FOOT_L: CSSProperties = {
   ...FOOT,
   left: -10,
   borderRight: HAIRLINE,
   borderBottom: HAIRLINE,
   borderBottomRightRadius: 10,
-  boxShadow: "4px 4px 0 4px var(--eh-surface)",
+  boxShadow: "4px 4px 0 4px var(--eh-bg)",
 };
 const FOOT_R: CSSProperties = {
   ...FOOT,
@@ -56,7 +56,7 @@ const FOOT_R: CSSProperties = {
   borderLeft: HAIRLINE,
   borderBottom: HAIRLINE,
   borderBottomLeftRadius: 10,
-  boxShadow: "-4px 4px 0 4px var(--eh-surface)",
+  boxShadow: "-4px 4px 0 4px var(--eh-bg)",
 };
 
 const TAB = "group eh-no-drag relative inline-flex shrink-0 items-center gap-1.5 text-caption";
@@ -461,7 +461,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
           title="Unsplit · back to Chat and Focus"
           onClick={actions.unsplit}
           className={MINI}
-          style={{ color: "var(--eh-focal)" }}
+          style={{ color: "var(--eh-text)" }}
         >
           <Icon name="columns" className="h-3 w-3" aria-hidden="true" />
         </button>
@@ -546,7 +546,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
                 data-testid="work-strip-more"
                 onClick={toggle}
                 {...aria}
-                className="eh-no-drag inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-2 text-micro font-semibold tabular-nums text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)]"
+                className="eh-no-drag inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-2 text-micro font-semibold tabular-nums text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
                 style={{ marginBottom: 3 }}
               >
                 <Icon name="chevron-down" className="h-3 w-3" aria-hidden="true" />+{hidden.length}

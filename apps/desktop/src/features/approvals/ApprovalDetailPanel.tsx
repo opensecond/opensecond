@@ -181,7 +181,7 @@ export function ApprovalDetailPanel({
             </div>
           )}
 
-          <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3.5 py-3 text-caption sm:grid-cols-2">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3.5 py-3 text-caption sm:grid-cols-2">
             <div className="flex flex-col gap-0.5">
               <dt className="text-micro font-medium uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Target</dt>
               <dd className="font-mono text-caption font-medium text-[var(--eh-text)] break-all">{approval.target}</dd>
@@ -230,7 +230,7 @@ export function ApprovalDetailPanel({
           </div>
           <pre
             data-testid="approval-verbatim-text"
-            className="m-0 max-h-72 overflow-auto bg-[var(--eh-code-bg)] p-4 whitespace-pre-wrap font-mono text-caption leading-[1.6] text-[var(--eh-text)] select-text"
+            className="m-0 max-h-72 overflow-auto bg-[var(--eh-inset-bg)] p-4 whitespace-pre-wrap font-mono text-caption leading-[1.6] text-[var(--eh-text)] select-text"
           >
             {approval.text}
           </pre>
@@ -253,7 +253,7 @@ export function ApprovalDetailPanel({
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-caption"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+                  <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
                   <span className="truncate font-medium text-[var(--eh-text)]">{file.name}</span>
                   <Badge tone="neutral">{formatBytes(file.size)}</Badge>
                 </div>

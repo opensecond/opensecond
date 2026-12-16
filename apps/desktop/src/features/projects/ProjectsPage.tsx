@@ -171,7 +171,7 @@ export function ProjectsPage() {
   };
 
   return (
-    <div data-testid="projects-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="projects-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -240,7 +240,7 @@ export function ProjectsPage() {
           <Card>
             <CardBody>
               <EmptyState
-                icon={<Icon name="folder-kanban" className="h-5 w-5 text-[var(--eh-accent)]" />}
+                icon={<Icon name="folder-kanban" className="h-5 w-5 text-[var(--eh-text)]" />}
                 title="No matching projects"
                 description="Create a new project or adjust your status filter."
                 action={
@@ -375,7 +375,7 @@ export function ProjectsPage() {
                                 key={area.id}
                                 type="button"
                                 onClick={() => store.getState().navigate({ kind: "project", projectId: project.id })}
-                                className="inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-surface)] px-2 py-1 text-caption text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
+                                className="inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2 py-1 text-caption text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
                               >
                                 <span className="truncate font-medium">{area.name}</span>
                                 <span className="tabular-nums text-micro text-[var(--eh-text-faint)]">{areaOpen}</span>

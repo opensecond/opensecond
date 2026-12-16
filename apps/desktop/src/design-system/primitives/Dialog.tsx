@@ -96,7 +96,7 @@ export function Dialog({
 
   return renderPortal(
     <div style={style} className="eh-no-drag fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-scrim)]" />
+      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-overlay)]" />
       <div
         ref={panelRef}
         role="dialog"

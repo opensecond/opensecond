@@ -263,7 +263,7 @@ export function MessageBubble({
           key={`${ref.label}-${idx}`}
           type="button"
           onClick={() => handleRefClick(ref)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/70 px-2.5 py-1 text-caption font-medium text-[var(--eh-accent)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)]"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/70 px-2.5 py-1 text-caption font-medium text-[var(--eh-text)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)]"
         >
           <Icon name="file-code" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{ref.title ?? ref.label}</span>
@@ -285,10 +285,7 @@ export function MessageBubble({
         >
           <Icon
             name={t.status === "working" ? "loader" : "git-branch"}
-            className={cn(
-              "h-3.5 w-3.5 shrink-0",
-              t.status === "working" ? "animate-spin text-[var(--eh-info)]" : "text-[var(--eh-accent)]",
-            )}
+            className={cn("h-3.5 w-3.5 shrink-0", t.status === "working" ? "animate-spin text-[var(--eh-info)]" : "text-[var(--eh-text)]")}
             aria-hidden="true"
           />
           <span className="font-mono text-micro font-semibold text-[var(--eh-text-muted)]">{t.key}</span>
@@ -343,7 +340,7 @@ export function MessageBubble({
       data-testid={`message-footer-${message.id}`}
       className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100"
     >
-      <span className="mr-1.5 text-micro text-[var(--eh-text-tertiary)] tabular-nums">{message.time}</span>
+      <span className="mr-1.5 text-micro text-[var(--eh-text-faint)] tabular-nums">{message.time}</span>
       <IconButton
         size="sm"
         variant="ghost"
@@ -372,12 +369,12 @@ export function MessageBubble({
           data-testid={`chat-message-${message.id}`}
           className={cn(
             "group flex flex-col items-end gap-1 rounded-[var(--eh-radius-md)] transition-all duration-200",
-            isHighlighted && "bg-[var(--eh-accent-soft)] px-2 ring-2 ring-[var(--eh-accent)]",
+            isHighlighted && "bg-[var(--eh-selected-bg)] px-2 ring-2 ring-[var(--eh-text)]",
           )}
         >
           <div
             data-testid={`user-bubble-${message.id}`}
-            className="flex max-w-[70%] min-w-0 flex-col gap-2 rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2 shadow-[var(--eh-shadow-xs)] text-[var(--eh-on-bubble-mine)]"
+            className="flex max-w-[70%] min-w-0 flex-col gap-2 rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2 shadow-[var(--eh-shadow-xs)] text-[var(--eh-text)]"
           >
             {sharedQuoteBlock}
             {message.text && (
@@ -407,7 +404,7 @@ export function MessageBubble({
     <div data-testid={`assistant-turn-head-${message.id}`} className="flex min-w-0 items-center gap-2">
       <LivingEmberMark size={16} state="idle" />
       <span className="text-caption font-semibold text-[var(--eh-text)]">{authorLabel}</span>
-      {message.time && <span className="text-micro tabular-nums text-[var(--eh-text-tertiary)]">{message.time}</span>}
+      {message.time && <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{message.time}</span>}
     </div>
   );
 
@@ -419,7 +416,7 @@ export function MessageBubble({
         data-testid={`chat-message-${message.id}`}
         className={cn(
           "group flex w-full flex-col items-start gap-1.5 rounded-[var(--eh-radius-md)] transition-all duration-200",
-          isHighlighted && "bg-[var(--eh-accent-soft)] px-2.5 ring-2 ring-[var(--eh-accent)]",
+          isHighlighted && "bg-[var(--eh-selected-bg)] px-2.5 ring-2 ring-[var(--eh-text)]",
         )}
       >
         {message.trace ? (
@@ -442,7 +439,7 @@ export function MessageBubble({
               type="button"
               data-testid={`message-trace-${message.id}`}
               onClick={() => onOpenTrace(message.id)}
-              className="inline-flex items-center gap-2 self-start text-[var(--eh-text-secondary)] transition-colors hover:text-[var(--eh-text-primary)]"
+              className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
             >
               <Icon name="activity" className="h-3.5 w-3.5" />
               Inspect the trace
@@ -455,13 +452,13 @@ export function MessageBubble({
         {statusBadges}
 
         {replyingTo && (
-          <span data-testid="replying-to" className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-tertiary)]">
+          <span data-testid="replying-to" className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-faint)]">
             <Icon name="reply" className="h-3 w-3" aria-hidden="true" />
             {replyingTo}
           </span>
         )}
 
-        <div className="flex w-full min-w-0 flex-col gap-2 text-[var(--eh-text-primary)]">
+        <div className="flex w-full min-w-0 flex-col gap-2 text-[var(--eh-text)]">
           {sharedQuoteBlock}
           <Markdown
             source={message.text}
