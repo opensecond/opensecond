@@ -1,7 +1,7 @@
 import { Icon } from "./Icon.tsx";
 import { useEffect, useId, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
-import { OVERLAY_SURFACE } from "./fieldLook.ts";
+import { DIALOG_SURFACE } from "./fieldLook.ts";
 import { renderPortal } from "./useFloatingPosition.ts";
 
 export interface DialogProps {
@@ -107,7 +107,7 @@ export function Dialog({
         tabIndex={-1}
         className={cn(
           "relative z-10 flex w-full flex-col overflow-hidden focus:outline-none",
-          OVERLAY_SURFACE,
+          DIALOG_SURFACE,
           SIZE_CLASSES[size],
           className,
         )}

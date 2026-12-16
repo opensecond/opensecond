@@ -13,7 +13,7 @@ export function Card({ interactive = false, elevated = false, className, ref, ..
     <div
       ref={ref}
       className={cn(
-        "rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] text-[var(--eh-text)] eh-plane-1",
+        "rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] text-[var(--eh-text)] eh-plane-1",
         elevated ? "bg-[var(--eh-surface-popover)]" : "bg-[var(--eh-card-bg)]",
         interactive && "transition-[border-color,background-color] duration-150 hover:border-[var(--eh-border-heavy)]",
         className,

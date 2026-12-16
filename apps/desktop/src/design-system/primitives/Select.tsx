@@ -2,7 +2,7 @@ import { Icon } from "./Icon.tsx";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
 import { floatingStyle, renderPortal, useFloatingDismiss, useFloatingPosition } from "./useFloatingPosition.ts";
-import { FIELD_EDGE_SELF, FIELD_FRAME, FIELD_LABEL, MENU_ITEM, OVERLAY_SURFACE } from "./fieldLook.ts";
+import { FIELD_EDGE_SELF, FIELD_LABEL, MENU_ITEM, OVERLAY_SURFACE } from "./fieldLook.ts";
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -177,8 +177,7 @@ export function Select<T extends string>({
         }}
         onKeyDown={handleKeyDown}
         className={cn(
-          "flex h-[var(--eh-control-h-md)] w-full items-center justify-between gap-2 px-3 text-left text-body",
-          FIELD_FRAME,
+          "flex h-8 w-full items-center justify-between gap-2 rounded-full border bg-transparent pr-3 pl-3.5 text-left text-list text-[var(--eh-text)] transition-colors",
           FIELD_EDGE_SELF,
           "focus-visible:outline-none",
           "disabled:pointer-events-none disabled:opacity-50",

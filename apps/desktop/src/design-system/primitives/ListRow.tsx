@@ -38,7 +38,7 @@ export function ListRow({
         compact ? "min-h-[28px] py-1" : "min-h-[32px] py-1",
         selected
           ? "eh-nav-active text-[var(--eh-text)]"
-          : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]",
+          : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]",
         "disabled:pointer-events-none disabled:opacity-45",
         className,
       )}
@@ -50,7 +50,7 @@ export function ListRow({
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className={cn("truncate text-list", selected && "font-semibold")}>{title}</span>
+        <span className={cn("truncate text-list", selected && "font-medium")}>{title}</span>
         {subtitle && <span className="truncate text-caption text-[var(--eh-text-faint)]">{subtitle}</span>}
       </span>
       {unread && <span aria-label="Unread" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text)]" />}

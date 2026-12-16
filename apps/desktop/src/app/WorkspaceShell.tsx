@@ -144,20 +144,23 @@ export function WorkspaceShell({
       </SidebarFrame>
 
       {/* The strip's empty ground stays a window drag region; on Windows its end stays clear of the window controls. */}
-      {/* A flush-left active tab squares the card's top-left corner beneath it (see StripTabs). */}
+      {/* Canvas App Shell: flat paper beside the sidebar, one faint hairline between them and under the tab strip. */}
       <div
         className={cn(
-          "flex min-w-0 flex-1 flex-col pr-2 pb-2 [&:has([data-flush-left])>main]:rounded-tl-none",
+          "flex min-w-0 flex-1 flex-col border-l border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]",
           settingsOpen && "invisible",
         )}
       >
-        <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}>
+        <div
+          className="eh-drag-region shrink-0 border-b border-[var(--eh-border-subtle)]"
+          style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}
+        >
           {!settingsOpen && <WorkStrip isMac={isMac} />}
         </div>
         <main
           data-testid="workspace-panel"
           inert={settingsOpen || undefined}
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border)] bg-[var(--eh-bg)] shadow-xs"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
         >
           <WorkspaceHeader
             isMac={isMac}
