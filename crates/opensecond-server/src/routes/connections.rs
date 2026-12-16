@@ -1,6 +1,6 @@
 //! `/api/connections` (ADR 0046): every connection in one list with the week's numbers, one
-//! connection, its change and disconnect, its action ledger, and the live
-//! `connection.changed` / `connection.removed` events. A signed-in device only.
+//! connection with what waits on it, its change and disconnect, its action ledger and its
+//! dependency links, and the live `connection.*` events. A signed-in device only.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -13,8 +13,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use opensecond_api::connections::{
-    CONNECTION_CHANGED_EVENT, CONNECTION_FLOW_EVENT, CONNECTION_REMOVED_EVENT,
-    ConnectionActivityPage, ConnectionActivityQuery, ConnectionEvent, ConnectionFlow,
+    CONNECTION_AUTH_EXPIRED_EVENT, CONNECTION_CHANGED_EVENT, CONNECTION_FLOW_EVENT,
+    CONNECTION_RECOVERED_EVENT, CONNECTION_REMOVED_EVENT, ConnectionActivityPage,
+    ConnectionActivityQuery, ConnectionDependenciesPage, ConnectionEvent, ConnectionFlow,
     ConnectionPatch, ConnectionStart, ConnectionView, ConnectionsPage, ConnectionsQuery,
     McpAddRequest, McpProbe, McpProbeRequest, OAuthCallbackQuery,
 };
@@ -65,7 +66,8 @@ pub(super) async fn list(
     }
 }
 
-/// One connection.
+/// One connection, with what waits on it in detail (`impact`): its open tasks, their steps
+/// that used it or that it blocked, and the routines that read through it.
 #[utoipa::path(
     get,
     path = "/api/connections/{id}",
@@ -73,7 +75,7 @@ pub(super) async fn list(
     security(("bearer" = [])),
     params(("id" = String, Path, description = "The connection's id (`chrome:3`, `github:work`)")),
     responses(
-        (status = 200, description = "The connection", body = ConnectionView),
+        (status = 200, description = "The connection, with its impact", body = ConnectionView),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such connection", body = ErrorBody),
     )
@@ -89,7 +91,7 @@ pub(super) async fn get(
     let Ok(Path(id)) = path else {
         return refusal(StatusCode::NOT_FOUND, "No such connection.");
     };
-    match app.connections().get(&app, &id).await {
+    match app.connections().detail(&app, &id).await {
         Ok(view) => Json(view).into_response(),
         Err(error) => failure(&error),
     }
@@ -167,6 +169,37 @@ pub(super) async fn delete(
     }
 }
 
+/// What waits on a connection: its dependency links, each a task, plan step or routine that
+/// needs one of its capabilities, `declared` by a routine or `observed` by the gate.
+#[utoipa::path(
+    get,
+    path = "/api/connections/{id}/dependencies",
+    tag = "connections",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The connection's id")),
+    responses(
+        (status = 200, description = "Its links, by subject", body = ConnectionDependenciesPage),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such connection", body = ErrorBody),
+    )
+)]
+pub(super) async fn dependencies(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path(id)) = path else {
+        return refusal(StatusCode::NOT_FOUND, "No such connection.");
+    };
+    match app.connections().dependency_links(&id).await {
+        Ok(page) => Json(page).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
 /// A connection's action ledger: every gate decision on it, refusals included, newest first.
 #[utoipa::path(
     get,
@@ -200,8 +233,11 @@ pub(super) async fn activity(
 }
 
 /// The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the
-/// connection as it is now) when a connection's pause, label, Spaces or policies change, and
-/// `connection.removed` when one is disconnected.
+/// connection as it is now) when a connection's pause, label, Spaces or policies change,
+/// `connection.removed` when one is disconnected, `connection.flow` as a sign-in goes,
+/// `connection.auth_expired` when a sign-in expires (its Needs-you item up, the steps waiting
+/// on it blocked) and `connection.recovered` when one that was out works again (the item
+/// withdrawn, the steps it blocked resumed).
 #[utoipa::path(
     get,
     path = "/api/connections/events",
@@ -210,7 +246,7 @@ pub(super) async fn activity(
     responses(
         (
             status = 200,
-            description = "A text/event-stream of connection.changed, connection.removed and connection.flow events",
+            description = "A text/event-stream of connection.changed, connection.removed, connection.flow, connection.auth_expired and connection.recovered events",
             content_type = "text/event-stream",
             body = ConnectionEvent
         ),
@@ -243,7 +279,13 @@ fn changes(
                 tokio::select! {
                     recv = receiver.recv() => match recv {
                         Ok(event) => {
-                            let name = if event.flow.is_some() {
+                            let name = if let Some(lifecycle) = &event.lifecycle {
+                                if lifecycle.event == "recovered" {
+                                    CONNECTION_RECOVERED_EVENT
+                                } else {
+                                    CONNECTION_AUTH_EXPIRED_EVENT
+                                }
+                            } else if event.flow.is_some() {
                                 CONNECTION_FLOW_EVENT
                             } else if event.connection.is_some() {
                                 CONNECTION_CHANGED_EVENT

@@ -1,5 +1,5 @@
 //! Read-only kernel reader implementations (`TaskReader`, `RoomReader`, `TurnReader`,
-//! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`) and
+//! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`, `OutageReader`) and
 //! `PluginStorageBackend` bridging `opensecond_db::PluginStore`.
 
 use futures_util::future::BoxFuture;
@@ -12,12 +12,15 @@ use opensecond_core::memory::learning::{Lesson, TRIAL_DAYS};
 use opensecond_core::memory::recall::{Filter, Found};
 use opensecond_core::message::{Author, HistoryQuery};
 use opensecond_core::task::{ProjectId, TaskId};
-use opensecond_db::{MessageStore, PluginStore, ProjectStore, RoomStore, SqlValue, TaskStore};
+use opensecond_db::{
+    DependencyStore, MessageStore, PluginStore, ProjectStore, RoomStore, SqlValue, TaskStore,
+};
 use opensecond_plugin_sdk::{
     CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot, EpisodeQuery,
-    EpisodeSearch, HealthReader, HealthSyncSnapshot, MemoryReader, MemorySnapshot, PluginError,
-    PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary, SqlParam, SqlRow,
-    TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
+    EpisodeSearch, HealthReader, HealthSyncSnapshot, MemoryReader, MemorySnapshot, OutageReader,
+    PluginError, PluginManifest, PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary,
+    SkippedSource, SqlParam, SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary,
+    TurnMessageSummary, TurnReader,
 };
 use serde_json::Value;
 
@@ -366,6 +369,42 @@ impl CalendarReader for KernelCalendarReader {
                     notes: truthy(event.get("notes")).then(|| text_of(event.get("notes"))),
                     all_day: truthy(event.get("allDay")),
                 })
+                .collect())
+        })
+    }
+}
+
+/// What a plugin's routines skip while a connection is out (ADR 0046): the routine's
+/// dependency links to an outage, behind the plugin's own declared capabilities only.
+#[derive(Clone, Debug)]
+pub(crate) struct KernelOutageReader {
+    store: DependencyStore,
+    capabilities: Vec<String>,
+}
+
+impl KernelOutageReader {
+    pub(crate) fn new(store: DependencyStore, manifest: &PluginManifest) -> Self {
+        Self {
+            store,
+            capabilities: manifest
+                .capabilities
+                .iter()
+                .map(|c| c.as_str().to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl OutageReader for KernelOutageReader {
+    fn skipped(&self, routine: &str) -> BoxFuture<'_, Result<Vec<SkippedSource>, PluginError>> {
+        let routine = routine.to_owned();
+        Box::pin(async move {
+            let out = crate::services::connections::dependencies::skipped(&self.store, &routine)
+                .await
+                .map_err(|e| PluginError::Internal(e.to_string()))?;
+            Ok(out
+                .into_iter()
+                .filter(|s| self.capabilities.contains(&s.capability))
                 .collect())
         })
     }

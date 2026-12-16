@@ -10,8 +10,8 @@ use crate::error::PluginError;
 use crate::events::KernelEventPublisher;
 use crate::manifest::{Capability, PluginManifest};
 use crate::readers::{
-    CalendarReader, DarkStatusReader, HealthReader, MemoryReader, RoomReader, TaskReader,
-    TurnReader,
+    CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OutageReader, RoomReader,
+    TaskReader, TurnReader,
 };
 use crate::storage::PluginStoreHandle;
 
@@ -31,6 +31,7 @@ pub struct PluginContext {
     memory_reader: Option<Arc<dyn MemoryReader>>,
     health_reader: Option<Arc<dyn HealthReader>>,
     dark_status_reader: Option<Arc<dyn DarkStatusReader>>,
+    outage_reader: Option<Arc<dyn OutageReader>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -138,6 +139,18 @@ impl PluginContext {
         }
         self.calendar_reader.as_deref().ok_or_else(|| {
             PluginError::Internal("calendar reader not configured by kernel".to_owned())
+        })
+    }
+
+    /// Returns what the plugin's routines have to skip while a connection is out; it needs no
+    /// capability of its own and only ever says what lies behind the ones declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Internal`] when the kernel didn't supply one.
+    pub fn outage_reader(&self) -> Result<&dyn OutageReader, PluginError> {
+        self.outage_reader.as_deref().ok_or_else(|| {
+            PluginError::Internal("outage reader not configured by kernel".to_owned())
         })
     }
 
@@ -261,6 +274,7 @@ pub struct PluginContextBuilder {
     memory_reader: Option<Arc<dyn MemoryReader>>,
     health_reader: Option<Arc<dyn HealthReader>>,
     dark_status_reader: Option<Arc<dyn DarkStatusReader>>,
+    outage_reader: Option<Arc<dyn OutageReader>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -281,6 +295,7 @@ impl PluginContextBuilder {
             memory_reader: None,
             health_reader: None,
             dark_status_reader: None,
+            outage_reader: None,
             ask_resolver: None,
             plugin_store: None,
             event_publisher: None,
@@ -334,6 +349,13 @@ impl PluginContextBuilder {
         if self.manifest.has_capability(Capability::ReadCalendar) {
             self.calendar_reader = Some(reader);
         }
+        self
+    }
+
+    /// Supplies the outage reader (every plugin may hold one).
+    #[must_use]
+    pub fn with_outage_reader(mut self, reader: Arc<dyn OutageReader>) -> Self {
+        self.outage_reader = Some(reader);
         self
     }
 
@@ -405,6 +427,7 @@ impl PluginContextBuilder {
             memory_reader: self.memory_reader,
             health_reader: self.health_reader,
             dark_status_reader: self.dark_status_reader,
+            outage_reader: self.outage_reader,
             ask_resolver: self.ask_resolver,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,

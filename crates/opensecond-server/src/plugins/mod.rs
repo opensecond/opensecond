@@ -658,6 +658,12 @@ impl PluginRegistry {
             let publisher = self.events.publisher_for(&manifest.id);
             builder = builder.with_event_publisher(publisher);
         }
+        // Every plugin hears what its routines skip while a connection is out, behind its own
+        // declared capabilities only.
+        builder = builder.with_outage_reader(Arc::new(readers::KernelOutageReader::new(
+            self.db.dependencies(),
+            manifest,
+        )));
         builder.build()
     }
 

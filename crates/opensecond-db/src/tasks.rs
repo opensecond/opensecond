@@ -226,6 +226,31 @@ impl TaskStore {
         Self { conn }
     }
 
+    /// Which of `ids` name tasks still open (to do, working or waiting), in id order.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn open_among(&self, ids: &[TaskId]) -> Result<Vec<TaskId>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let open: Vec<&str> = [Status::Todo, Status::Working, Status::Waiting]
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        let rows: Vec<i64> = issue::Entity::find()
+            .select_only()
+            .column(issue::Column::Id)
+            .filter(issue::Column::Id.is_in(ids.iter().map(|id| id.get())))
+            .filter(issue::Column::Status.is_in(open))
+            .order_by_asc(issue::Column::Id)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        Ok(rows.into_iter().map(TaskId::new).collect())
+    }
+
     /// The task `id`, if there is one.
     ///
     /// # Errors

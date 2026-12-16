@@ -190,6 +190,8 @@ struct Inner {
     random: Arc<dyn RandomSource>,
     flows: Mutex<BTreeMap<String, Flow>>,
     events: broadcast::Sender<ConnectionEvent>,
+    /// Wakes the lifecycle watcher when a connection's sign-in state changes.
+    nudge: Arc<tokio::sync::Notify>,
 }
 
 impl AuthBroker {
@@ -210,6 +212,7 @@ impl AuthBroker {
         clock: Arc<dyn Clock>,
         random: Arc<dyn RandomSource>,
         events: broadcast::Sender<ConnectionEvent>,
+        nudge: Arc<tokio::sync::Notify>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -223,6 +226,7 @@ impl AuthBroker {
                 random,
                 flows: Mutex::new(BTreeMap::new()),
                 events,
+                nudge,
             }),
         }
     }
@@ -431,6 +435,7 @@ impl AuthBroker {
             id: flow.connection_id.clone(),
             connection: None,
             flow: Some(flow.clone()),
+            lifecycle: None,
         }));
     }
 
@@ -594,6 +599,9 @@ impl AuthBroker {
         }
         if let Err(error) = self.inner.store.put(&changed, self.now()).await {
             tracing::warn!(%error, connection = %stored.id, "a connection's sign-in state wasn't kept");
+        } else if stored.auth != changed.auth {
+            // Expired or back: the lifecycle follows at once.
+            self.inner.nudge.notify_one();
         }
     }
 

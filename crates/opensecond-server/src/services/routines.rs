@@ -6,6 +6,9 @@
 //! day? }]` (day 0 Sunday to 6 Saturday; none: every day), `quiet` is `{ from, to }`, times of
 //! day on the server's clock in its time zone. Until the owner sets routines, the morning brief
 //! and the evening wrap are the routines ([`opensecond_core::briefs`]).
+//!
+//! A morning brief says what it had to skip while a connection it reads through is out
+//! (ADR 0046): "Skipped calendar check because Google Calendar needs sign-in".
 
 use std::sync::{Arc, OnceLock};
 
@@ -15,7 +18,7 @@ use opensecond_core::briefs::{self, DEFAULT_ROUTINES};
 use opensecond_core::event::NewEvent;
 use opensecond_core::wake::{QuietHours, hour_minute, routine_due, weekday_of};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, EventStore, SettingKey, SettingStore};
+use opensecond_db::{DbError, DependencyStore, EventStore, SettingKey, SettingStore};
 use serde::{Deserialize, Serialize};
 
 use crate::services::rooms::RoomsService;
@@ -51,23 +54,27 @@ pub struct Quiet {
 pub struct RoutineService {
     settings: SettingStore,
     events: EventStore,
+    dependencies: DependencyStore,
     clock: Arc<dyn Clock>,
     zone: TimeZone,
     hooks: Arc<OnceLock<crate::plugins::HookBus>>,
 }
 
 impl RoutineService {
-    /// A service over `settings` and `events`, reading local times in `zone`.
+    /// A service over `settings` and `events`, reading local times in `zone`; a brief reads
+    /// what it skips from `dependencies`.
     #[must_use]
     pub fn new(
         settings: SettingStore,
         events: EventStore,
+        dependencies: DependencyStore,
         clock: Arc<dyn Clock>,
         zone: TimeZone,
     ) -> Self {
         Self {
             settings,
             events,
+            dependencies,
             clock,
             zone,
             hooks: Arc::new(OnceLock::new()),
@@ -185,7 +192,15 @@ impl RoutineService {
                     .checked_sub(SignedDuration::from_hours(24))
                     .unwrap_or(now);
                 let said = rooms.said_since(since, None).await?;
-                briefs::brief_text(&routine.what, &said)
+                let skipped: Vec<String> = crate::services::connections::dependencies::skipped(
+                    &self.dependencies,
+                    crate::services::connections::dependencies::MORNING_BRIEF,
+                )
+                .await?
+                .into_iter()
+                .map(|s| s.line)
+                .collect();
+                briefs::with_skipped(&briefs::brief_text(&routine.what, &said), &skipped)
             } else {
                 routine.what.clone()
             };

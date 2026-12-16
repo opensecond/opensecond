@@ -121,6 +121,20 @@ pub struct Step {
     pub created: Timestamp,
     /// When it last changed.
     pub updated: Timestamp,
+    /// Why the server blocked it (`connection:<id>`), kept only while the step stays exactly as
+    /// the server left it: any change to it clears this ([`block`], [`resume`]).
+    pub blocked_reason: Option<String>,
+    /// Where it was before the server blocked it, so [`resume`] puts it back there.
+    pub pre_block: Option<PreBlock>,
+}
+
+/// Where a step was before the server blocked it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreBlock {
+    /// Its state then (`todo` or `doing`).
+    pub state: StepState,
+    /// Its note then.
+    pub note: Option<String>,
 }
 
 /// A step of a whole new plan ([`set`]), with its sub-steps.
@@ -275,12 +289,19 @@ pub fn move_to(step: &mut Step, to: StepState, now: Timestamp) -> bool {
         return false;
     }
     step.state = to;
+    unmark(step);
     if to == StepState::Doing && step.started.is_none() {
         step.started = Some(now);
     }
     step.finished = to.is_finished().then_some(now);
     step.updated = now;
     true
+}
+
+/// Takes the server's block off `step`: whoever changed it decides from now on.
+fn unmark(step: &mut Step) {
+    step.blocked_reason = None;
+    step.pre_block = None;
 }
 
 /// Sets `slot` to `value` (a field as given: empty clears) at `now`; whether it changed.
@@ -368,6 +389,7 @@ pub fn reconcile_parents(steps: &mut [Step], now: Timestamp) -> bool {
             let finished = latest_finished.unwrap_or(now);
             if parent.state != target {
                 parent.state = target;
+                unmark(parent);
                 parent.finished = Some(finished);
                 parent.updated = now;
                 changed = true;
@@ -385,6 +407,7 @@ pub fn reconcile_parents(steps: &mut [Step], now: Timestamp) -> bool {
                 StepState::Todo
             };
             parent.state = target;
+            unmark(parent);
             parent.finished = None;
             if target == StepState::Doing && parent.started.is_none() {
                 parent.started = Some(doing_started.unwrap_or(now));
@@ -393,6 +416,7 @@ pub fn reconcile_parents(steps: &mut [Step], now: Timestamp) -> bool {
             changed = true;
         } else if parent.state == StepState::Todo && any_doing {
             parent.state = StepState::Doing;
+            unmark(parent);
             if parent.started.is_none() {
                 parent.started = Some(doing_started.unwrap_or(now));
             }
@@ -526,6 +550,7 @@ fn place(
         let mut kept = old.clone();
         if kept.title != title || kept.parent != parent {
             kept.updated = now;
+            unmark(&mut kept);
         }
         kept.title = title;
         kept.parent = parent;
@@ -543,6 +568,8 @@ fn place(
             finished: None,
             created: now,
             updated: now,
+            blocked_reason: None,
+            pre_block: None,
         }
     };
     if let Some(state) = new.state {
@@ -560,6 +587,7 @@ fn place(
         PlanRefusal::LinkTooLong,
     )? {
         step.updated = now;
+        unmark(&mut step);
     }
     let id = step.id;
     steps.push(step);
@@ -654,6 +682,8 @@ fn insert(
             finished: None,
             created: now,
             updated: now,
+            blocked_reason: None,
+            pre_block: None,
         },
     );
     Ok(at)
@@ -710,6 +740,9 @@ pub fn edit(
     if noted || linked {
         step.updated = now;
     }
+    if renamed || noted || linked {
+        unmark(step);
+    }
     let line = if added {
         match step.state {
             StepState::Todo => format!("Added step: {}", step.title),
@@ -736,6 +769,71 @@ pub fn edit(
         last_id: next,
         line,
     })
+}
+
+/// Blocks, at `now`, each step of `ids` that is still to do or being worked on and has no
+/// sub-steps, for `reason` (`connection:<id>`), with `note` saying on what. Where each was
+/// is kept, so [`resume`] can put it back. The ids it blocked, in plan order.
+pub fn block(
+    steps: &mut [Step],
+    ids: &BTreeSet<StepId>,
+    reason: &str,
+    note: &str,
+    now: Timestamp,
+) -> Vec<StepId> {
+    let parents: BTreeSet<StepId> = steps.iter().filter_map(|s| s.parent).collect();
+    let note = one_line(note).chars().take(NOTE_MAX).collect::<String>();
+    let mut blocked = Vec::new();
+    for step in steps.iter_mut() {
+        if !ids.contains(&step.id)
+            || parents.contains(&step.id)
+            || !matches!(step.state, StepState::Todo | StepState::Doing)
+        {
+            continue;
+        }
+        let before = PreBlock {
+            state: step.state,
+            note: step.note.clone(),
+        };
+        move_to(step, StepState::Blocked, now);
+        step.note = (!note.is_empty()).then(|| note.clone());
+        step.blocked_reason = Some(reason.to_owned());
+        step.pre_block = Some(before);
+        blocked.push(step.id);
+    }
+    if !blocked.is_empty() {
+        reconcile_parents(steps, now);
+    }
+    blocked
+}
+
+/// Puts back, at `now`, every step the server blocked for `reason` and that is still exactly
+/// as it left it: blocked, with its `blocked_reason` still `reason`. A step anyone changed
+/// since (its state, title, note or link) lost that reason and stays as they left it. Each
+/// goes back to where it was, with its note then. The ids it resumed, in plan order.
+pub fn resume(steps: &mut [Step], reason: &str, now: Timestamp) -> Vec<StepId> {
+    let mut resumed = Vec::new();
+    for step in steps.iter_mut() {
+        if step.state != StepState::Blocked || step.blocked_reason.as_deref() != Some(reason) {
+            continue;
+        }
+        let before = step.pre_block.clone().unwrap_or(PreBlock {
+            state: StepState::Todo,
+            note: None,
+        });
+        let to = match before.state {
+            StepState::Doing => StepState::Doing,
+            _ => StepState::Todo,
+        };
+        move_to(step, to, now);
+        step.note = before.note;
+        unmark(step);
+        resumed.push(step.id);
+    }
+    if !resumed.is_empty() {
+        reconcile_parents(steps, now);
+    }
+    resumed
 }
 
 /// The history line of a step's move to its state: `Ticked: Build the Mac app`,
@@ -1465,6 +1563,8 @@ mod tests {
             finished: state.is_finished().then(|| at(sec)),
             created: at(0),
             updated: at(sec),
+            blocked_reason: None,
+            pre_block: None,
         }
     }
 
@@ -1527,5 +1627,114 @@ mod tests {
         assert_eq!(waiting_steps[0].state, StepState::Done);
         assert_eq!(waiting_steps[0].finished, Some(at(8)));
         assert_eq!(waiting_steps[2].state, StepState::Doing);
+    }
+
+    fn blocked_plan() -> Vec<Step> {
+        let mut steps = vec![
+            raw_step(1, None, "Read the calendar", StepState::Doing, 1),
+            raw_step(2, None, "Draft the agenda", StepState::Todo, 1),
+            raw_step(3, None, "Book the room", StepState::Done, 1),
+            raw_step(4, None, "Send the invite", StepState::Todo, 1),
+        ];
+        steps[0].note = Some("halfway".to_owned());
+        let ids = [1, 2, 3, 4].into_iter().collect();
+        let blocked = block(
+            &mut steps,
+            &ids,
+            "connection:google-calendar:work",
+            "Waiting on Work Calendar: it needs sign-in",
+            at(10),
+        );
+        assert_eq!(blocked, [1, 2, 4], "a finished step is never blocked");
+        steps
+    }
+
+    #[test]
+    fn a_blocked_step_resumes_to_where_it_was_with_its_note() {
+        let mut steps = blocked_plan();
+        assert_eq!(steps[0].state, StepState::Blocked);
+        assert_eq!(
+            steps[0].note.as_deref(),
+            Some("Waiting on Work Calendar: it needs sign-in")
+        );
+        assert_eq!(
+            steps[0].blocked_reason.as_deref(),
+            Some("connection:google-calendar:work")
+        );
+        assert_eq!(resume(&mut steps, "connection:other", at(20)).len(), 0);
+        let resumed = resume(&mut steps, "connection:google-calendar:work", at(20));
+        assert_eq!(resumed, [1, 2, 4]);
+        assert_eq!(steps[0].state, StepState::Doing);
+        assert_eq!(steps[0].note.as_deref(), Some("halfway"));
+        assert_eq!(steps[1].state, StepState::Todo);
+        assert_eq!(steps[1].note, None);
+        assert_eq!(steps[2].state, StepState::Done);
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.blocked_reason.is_none() && s.pre_block.is_none())
+        );
+    }
+
+    #[test]
+    fn a_step_changed_while_blocked_is_never_resumed() {
+        let mut steps = blocked_plan();
+        // A new note on step 1, a tick on step 2: both now the owner's.
+        let noted = edit(
+            &steps,
+            4,
+            &Edit {
+                step: Some(StepRef::Id(1)),
+                note: Some("I'll do it by hand".to_owned()),
+                ..Edit::default()
+            },
+            at(15),
+        )
+        .unwrap();
+        let ticked = edit(
+            &noted.steps,
+            4,
+            &Edit {
+                step: Some(StepRef::Id(2)),
+                state: Some(StepState::Done),
+                ..Edit::default()
+            },
+            at(16),
+        )
+        .unwrap();
+        steps = ticked.steps;
+        assert_eq!(steps[0].blocked_reason, None);
+        let resumed = resume(&mut steps, "connection:google-calendar:work", at(20));
+        assert_eq!(resumed, [4], "only the untouched step");
+        assert_eq!(steps[0].state, StepState::Blocked);
+        assert_eq!(steps[0].note.as_deref(), Some("I'll do it by hand"));
+        assert_eq!(steps[1].state, StepState::Done);
+        assert_eq!(steps[3].state, StepState::Todo);
+    }
+
+    #[test]
+    fn a_plan_written_again_unchanged_keeps_the_block_and_a_changed_step_loses_it() {
+        let steps = blocked_plan();
+        let again = set(
+            &steps,
+            4,
+            &[
+                new("Read the calendar"),
+                NewStep {
+                    note: Some("other words".to_owned()),
+                    ..new("Draft the agenda")
+                },
+                new("Book the room"),
+                new("Send the invite"),
+            ],
+            at(12),
+        )
+        .unwrap();
+        assert!(again.steps[0].blocked_reason.is_some(), "unchanged: kept");
+        assert_eq!(
+            again.steps[1].blocked_reason, None,
+            "a new note: the owner's"
+        );
+        assert!(again.steps[3].blocked_reason.is_some());
     }
 }

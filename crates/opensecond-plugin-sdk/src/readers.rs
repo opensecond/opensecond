@@ -1,5 +1,6 @@
 //! Capability-gated read-only kernel reader traits (`TaskReader`, `RoomReader`, `TurnReader`,
-//! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`).
+//! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`), and the ungated
+//! `OutageReader`.
 
 use std::fmt;
 use std::time::Duration;
@@ -151,6 +152,29 @@ pub trait CalendarReader: Send + Sync + fmt::Debug {
         from: Timestamp,
         to: Timestamp,
     ) -> BoxFuture<'_, Result<Vec<CalendarEventSummary>, PluginError>>;
+}
+
+/// Something a routine had to skip because a connection behind one of its plugin's declared
+/// capabilities is out (ADR 0046): a brief says so instead of quietly leaving it out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedSource {
+    /// The capability it reads through (`read_calendar`).
+    pub capability: String,
+    /// The connection that is out (`google-calendar:work`).
+    pub connection: String,
+    /// Its name in words.
+    pub label: String,
+    /// Why it is out: `auth_expired`, `paused` or `down`.
+    pub reason: String,
+    /// The line to say (`Skipped calendar check because Google Calendar needs sign-in`).
+    pub line: String,
+}
+
+/// What a plugin's routines have to skip while a connection is out. Every plugin may hold one:
+/// it only ever says what lies behind the capabilities the plugin declared.
+pub trait OutageReader: Send + Sync + fmt::Debug {
+    /// What the routine `routine` (`morning_brief`) has to skip now; empty when nothing is out.
+    fn skipped(&self, routine: &str) -> BoxFuture<'_, Result<Vec<SkippedSource>, PluginError>>;
 }
 
 /// Read-only memory state snapshot exposed to plugins holding `Capability::ReadMemory`.

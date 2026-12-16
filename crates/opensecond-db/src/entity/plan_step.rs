@@ -38,6 +38,12 @@ pub(crate) struct Model {
     pub(crate) created: i64,
     /// When it last changed.
     pub(crate) updated: i64,
+    /// Why the server blocked it (`connection:<id>`), while it stays as the server left it.
+    pub(crate) blocked_reason: Option<String>,
+    /// Its state before the server blocked it.
+    pub(crate) pre_block_state: Option<String>,
+    /// Its note before the server blocked it.
+    pub(crate) pre_block_note: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

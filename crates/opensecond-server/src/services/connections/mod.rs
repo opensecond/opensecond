@@ -15,14 +15,19 @@
 //! - [`auth`]: the auth broker: sign-in flows, tokens, revocation.
 //! - [`apps`]: the apps signed in through OAuth (Gmail, Google Calendar, Outlook, Slack).
 //! - [`mcp`]: the MCP client host.
+//! - [`dependencies`]: what waits on which connection (`dependency_links`).
+//! - [`lifecycle`]: a connection going out and coming back: steps blocked and resumed, its
+//!   Needs-you item raised and withdrawn.
 
 pub mod access;
 pub mod apps;
 pub mod auth;
 pub mod calendar;
 pub mod catalog;
+pub mod dependencies;
 pub mod gate;
 pub mod library;
+pub mod lifecycle;
 pub mod mcp;
 mod migrate;
 pub mod vault;
@@ -44,8 +49,9 @@ use opensecond_core::RandomSource;
 use opensecond_core::space::Space;
 use opensecond_core::{Clock, SpaceId};
 use opensecond_db::{
-    ConnectionStore, ConnectorStore, Database, DbError, LedgerEntry, NewSpace, ScopeStore,
-    SpaceChange, SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
+    ConnectionStore, ConnectorStore, Database, DbError, DependencyStore, LedgerEntry, NewSpace,
+    ScopeStore, SpaceChange, SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
+    TaskStore,
 };
 use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin};
 use serde_json::Value;
@@ -121,10 +127,12 @@ pub enum SpaceError {
     Database(#[from] DbError),
 }
 
-/// What the gate let through: the ledger row to write once the call has run.
+/// What the gate let through: the ledger row to write once the call has run, and the task
+/// it was for, to link to the connection once it ended well.
 #[derive(Debug)]
 pub struct Pass {
     entry: Option<Box<LedgerEntry>>,
+    observed: Option<dependencies::Observed>,
 }
 
 /// The gate's answer to one call.
@@ -219,6 +227,12 @@ struct Inner {
     secrets_dir: std::path::PathBuf,
     settings: opensecond_db::SettingStore,
     migrated: tokio::sync::OnceCell<()>,
+    dependencies: DependencyStore,
+    tasks: TaskStore,
+    /// One lifecycle pass at a time.
+    watching: tokio::sync::Mutex<()>,
+    /// Wakes the watcher when a sign-in state changes.
+    nudge: Arc<tokio::sync::Notify>,
 }
 
 /// What connections reach outside the server, and how: what a test swaps.
@@ -273,6 +287,7 @@ impl ConnectionService {
     #[must_use]
     pub fn new(db: &Database, parts: ConnectionParts) -> Self {
         let (events, _) = broadcast::channel(EVENTS_CAPACITY);
+        let nudge = Arc::new(tokio::sync::Notify::new());
         #[expect(
             clippy::expect_used,
             reason = "a fixed schema the library always takes"
@@ -299,6 +314,7 @@ impl ConnectionService {
             Arc::clone(&parts.clock),
             parts.random,
             events.clone(),
+            Arc::clone(&nudge),
         );
         let policy = if parts.deps.allow_loopback {
             UrlPolicy::allow_loopback()
@@ -324,6 +340,10 @@ impl ConnectionService {
                 secrets_dir: parts.secrets_dir,
                 settings: db.settings(),
                 migrated: tokio::sync::OnceCell::new(),
+                dependencies: db.dependencies(),
+                tasks: db.tasks(),
+                watching: tokio::sync::Mutex::new(()),
+                nudge,
             }),
         }
     }
@@ -524,6 +544,21 @@ impl ConnectionService {
             .ok_or(ConnectionError::NotFound)
     }
 
+    /// The connection `id` with what waits on it in detail (`impact`).
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::NotFound`], or the database's.
+    pub async fn detail(
+        &self,
+        app: &AppState,
+        id: &str,
+    ) -> Result<ConnectionView, ConnectionError> {
+        let mut view = self.get(app, id).await?;
+        view.impact = Some(self.impact(&view).await?);
+        Ok(view)
+    }
+
     /// Changes the connection `id` as `patch` says, each part where it lives, and tells the
     /// live stream.
     ///
@@ -655,8 +690,14 @@ impl ConnectionService {
             id: view.id.clone(),
             connection: Some(view.clone()),
             flow: None,
+            lifecycle: None,
         }));
-        Ok(view)
+        // A pause, a resume, a snooze or a Space binding: what waits on it follows at once.
+        if let Err(error) = Box::pin(self.reconcile(app)).await {
+            tracing::warn!(%error, connection = %id, "connections: the change wasn't followed through");
+            return Ok(view);
+        }
+        self.get(app, id).await
     }
 
     #[expect(
@@ -743,6 +784,7 @@ impl ConnectionService {
                 id: view.id.clone(),
                 connection: Some(view),
                 flow: None,
+                lifecycle: None,
             }));
         }
         Ok(())
@@ -851,10 +893,13 @@ impl ConnectionService {
             .store
             .forget(&current.id, &source.object())
             .await?;
+        self.forget_dependencies(app, &current.id, &current.label)
+            .await;
         drop(self.inner.events.send(ConnectionEvent {
             id: current.id,
             connection: None,
             flow: None,
+            lifecycle: None,
         }));
         Ok(())
     }
@@ -920,6 +965,15 @@ impl ConnectionService {
             .store
             .actions_by_connection(self.now() - WEEK)
             .await?;
+        let dependents = self.dependents().await?;
+        let alerts: BTreeMap<String, opensecond_api::connections::ConnectionAlert> = self
+            .inner
+            .dependencies
+            .outages()
+            .await?
+            .iter()
+            .filter_map(|o| Some((o.connection_id.clone(), lifecycle::alert_of(o)?)))
+            .collect();
         Ok(entries
             .into_iter()
             .map(|entry| {
@@ -973,6 +1027,9 @@ impl ConnectionService {
                     scope: entry.scope.clone(),
                     actions_this_week: actions.get(&id).copied().unwrap_or(0),
                     legacy: entry.legacy,
+                    dependents: dependents.get(&id).copied().unwrap_or_default(),
+                    alert: alerts.get(&id).cloned(),
+                    impact: None,
                     id,
                 }
             })
@@ -1205,6 +1262,12 @@ impl ConnectionService {
             Ok(life) => life,
             Err(error) => return self.refuse(entry, "paused", checked_failed(&error)).await,
         };
+        if life.paused || life.auth_expired {
+            // What waits on it follows (steps blocked, its Needs-you item up), once.
+            if let Err(error) = Box::pin(self.reconcile(app)).await {
+                tracing::warn!(%error, connection = %name, "connections: an outage wasn't followed through");
+            }
+        }
         if life.paused {
             return self
                 .refuse(
@@ -1258,12 +1321,18 @@ impl ConnectionService {
             Err(error) => return self.refuse(entry, "never", checked_failed(&error)).await,
         };
         let now_secs = u64::try_from(now.as_second()).unwrap_or_default();
+        let observed = call.task.map(|task| dependencies::Observed {
+            connection: name.clone(),
+            group: call.group.to_owned(),
+            task,
+        });
         match gate::evaluate(call, &rules, now_secs) {
             Verdict::Allow => Admission::Run(Pass {
                 entry: Some(Box::new(LedgerEntry {
                     decision: "allowed".to_owned(),
                     ..entry
                 })),
+                observed,
             }),
             Verdict::Ask if call.self_asks => {
                 // The tool asks the owner for this exact payload itself, before it acts.
@@ -1272,7 +1341,10 @@ impl ConnectionService {
                     ..entry
                 })
                 .await;
-                Admission::Run(Pass { entry: None })
+                Admission::Run(Pass {
+                    entry: None,
+                    observed,
+                })
             }
             Verdict::Ask => {
                 let label = group.map_or(call.group, |g| g.label);
@@ -1304,6 +1376,11 @@ impl ConnectionService {
 
     /// Step 5 for a call the gate let through: its ledger row, with how it ended.
     pub async fn finish(&self, pass: Pass, error: Option<String>) {
+        if error.is_none()
+            && let Some(observed) = Self::observed_of(&pass)
+        {
+            self.observe(observed).await;
+        }
         if let Some(entry) = pass.entry {
             self.append(LedgerEntry {
                 outcome: Some(if error.is_some() { "error" } else { "ok" }.to_owned()),

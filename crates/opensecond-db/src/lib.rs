@@ -36,6 +36,7 @@ mod connectors;
 mod conversation;
 mod corrections;
 mod dark;
+mod dependencies;
 mod device_keys;
 mod entity;
 mod events;
@@ -108,6 +109,9 @@ pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
 pub use corrections::{CorrectionStore, TrialEnd};
 pub use dark::{DARK_FILE, DarkLine, DarkStore};
+pub use dependencies::{
+    ConnectionOutage, DependencyLink, DependencyStore, LinkOrigin, SubjectKind,
+};
 pub use device_keys::{DeviceKeyStore, KeyChange};
 pub use events::EventStore;
 pub use external_plugins::{
@@ -551,6 +555,13 @@ impl Database {
     #[must_use]
     pub fn connectors(&self) -> ConnectorStore {
         ConnectorStore::new(self.conn.clone())
+    }
+
+    /// What waits on which connection (ADR 0046): `dependency_links`, and the outages the
+    /// server acts on.
+    #[must_use]
+    pub fn dependencies(&self) -> DependencyStore {
+        DependencyStore::new(self.conn.clone())
     }
 
     /// Scopes (ADR 0045): rooms as Scopes, their rosters of Agents, read cursors, stars and

@@ -218,7 +218,12 @@ impl ConnectionService {
                 id: view.id.clone(),
                 connection: Some(view),
                 flow: None,
+                lifecycle: None,
             });
+        }
+        // Signed in (again): what waited on it carries on, its Needs-you item withdrawn.
+        if let Err(error) = Box::pin(self.reconcile(app)).await {
+            tracing::warn!(%error, connection = %id, "connections: a sign-in wasn't followed through");
         }
     }
 
@@ -503,6 +508,7 @@ impl ConnectionService {
             id: id.clone(),
             connection: Some(view.clone()),
             flow: None,
+            lifecycle: None,
         });
         Ok(Added::Ready(Box::new(view)))
     }

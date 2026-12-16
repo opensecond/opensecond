@@ -304,5 +304,6 @@ fn step(step: &Step) -> api::task_plan::PlanStep {
         started: step.started.map(timestamp_to_api),
         finished: step.finished.map(timestamp_to_api),
         updated: timestamp_to_api(step.updated),
+        blocked_reason: step.blocked_reason.clone(),
     }
 }

@@ -233,7 +233,11 @@ pub const CONNECTION: &str = "/api/connections/{id}";
 /// `GET`: one connection's action ledger, newest first
 /// ([`crate::connections::ConnectionActivityPage`]).
 pub const CONNECTION_ACTIVITY: &str = "/api/connections/{id}/activity";
-/// `GET`: server-sent `connection.changed` and `connection.removed` events
+/// `GET`: what waits on one connection: its dependency links
+/// ([`crate::connections::ConnectionDependenciesPage`]).
+pub const CONNECTION_DEPENDENCIES: &str = "/api/connections/{id}/dependencies";
+/// `GET`: server-sent `connection.changed`, `connection.removed`, `connection.flow`,
+/// `connection.auth_expired` and `connection.recovered` events
 /// ([`crate::connections::ConnectionEvent`]).
 pub const CONNECTION_EVENTS: &str = "/api/connections/events";
 /// `POST`: start signing the connection in again ([`crate::connections::ConnectionFlow`]).
@@ -272,6 +276,12 @@ pub fn connection_reauth(id: &str) -> String {
 #[must_use]
 pub fn connection_flow(id: &str) -> String {
     format!("{CONNECTIONS}/flows/{id}")
+}
+
+/// What waits on the connection `id` ([`CONNECTION_DEPENDENCIES`]).
+#[must_use]
+pub fn connection_dependencies(id: &str) -> String {
+    format!("{CONNECTIONS}/{id}/dependencies")
 }
 
 /// The connection `id`'s activity ([`CONNECTION_ACTIVITY`]).

@@ -312,11 +312,11 @@
         "tags": [
           "connections"
         ],
-        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change, and\n`connection.removed` when one is disconnected.",
+        "summary": "The live stream: a `connection.changed` event (its data a `ConnectionEvent` with the\nconnection as it is now) when a connection's pause, label, Spaces or policies change,\n`connection.removed` when one is disconnected, `connection.flow` as a sign-in goes,\n`connection.auth_expired` when a sign-in expires (its Needs-you item up, the steps waiting\non it blocked) and `connection.recovered` when one that was out works again (the item\nwithdrawn, the steps it blocked resumed).",
         "operationId": "events",
         "responses": {
           "200": {
-            "description": "A text/event-stream of connection.changed, connection.removed and connection.flow events",
+            "description": "A text/event-stream of connection.changed, connection.removed, connection.flow, connection.auth_expired and connection.recovered events",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -348,7 +348,7 @@
         "tags": [
           "connections"
         ],
-        "summary": "One connection.",
+        "summary": "One connection, with what waits on it in detail (`impact`): its open tasks, their steps\nthat used it or that it blocked, and the routines that read through it.",
         "operationId": "get",
         "parameters": [
           {
@@ -363,7 +363,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The connection",
+            "description": "The connection, with its impact",
             "content": {
               "application/json": {
                 "schema": {
@@ -588,6 +588,63 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConnectionActivityPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/{id}/dependencies": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "What waits on a connection: its dependency links, each a task, plan step or routine that\nneeds one of its capabilities, `declared` by a routine or `observed` by the gate.",
+        "operationId": "dependencies",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The connection's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its links, by subject",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDependenciesPage"
                 }
               }
             }
@@ -24283,9 +24340,98 @@
           }
         }
       },
+      "ConnectionAlert": {
+        "type": "object",
+        "description": "A connection's Needs-you item (`kind` `connection_auth`): one per connection however often\nit fails, out of sight while the owner's snooze lasts.",
+        "required": [
+          "kind",
+          "connection",
+          "task",
+          "title",
+          "snoozed",
+          "action",
+          "reauth"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`connection_auth`."
+          },
+          "connection": {
+            "type": "string",
+            "description": "The connection."
+          },
+          "task": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The owner's task that carries it under Needs you."
+          },
+          "title": {
+            "type": "string",
+            "description": "What it asks, in words (`Sign in to Work Calendar again`)."
+          },
+          "snoozed": {
+            "type": "boolean",
+            "description": "Snoozed: out of sight until the connection's `snoozedUntil`."
+          },
+          "action": {
+            "type": "string",
+            "description": "What fixes it: `reauth`."
+          },
+          "reauth": {
+            "type": "string",
+            "description": "Where that starts (`POST`)."
+          }
+        }
+      },
+      "ConnectionDependenciesPage": {
+        "type": "object",
+        "description": "`GET /api/connections/{id}/dependencies`.",
+        "required": [
+          "links"
+        ],
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DependencyLinkView"
+            },
+            "description": "Its links, by subject."
+          }
+        }
+      },
+      "ConnectionDependents": {
+        "type": "object",
+        "description": "How many tasks, plan steps and routines wait on a connection (open ones only).",
+        "required": [
+          "tasks",
+          "steps",
+          "routines"
+        ],
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Open tasks that used it or a step of which did.",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Open plan steps that used it.",
+            "minimum": 0
+          },
+          "routines": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Routines that read through it (the morning brief).",
+            "minimum": 0
+          }
+        }
+      },
       "ConnectionEvent": {
         "type": "object",
-        "description": "A `connection.changed` or `connection.removed` event on `GET /api/connections/events`.",
+        "description": "A `connection.changed`, `connection.removed`, `connection.flow`, `connection.auth_expired`\nor `connection.recovered` event on `GET /api/connections/events`.",
         "required": [
           "id"
         ],
@@ -24310,6 +24456,17 @@
               {
                 "$ref": "#/components/schemas/ConnectionFlow",
                 "description": "On a `connection.flow` event: the sign-in flow as it is now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lifecycle": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionLifecycle",
+                "description": "On a `connection.auth_expired` or `connection.recovered` event: what happened."
               },
               {
                 "type": "null"
@@ -24443,6 +24600,38 @@
           }
         }
       },
+      "ConnectionImpact": {
+        "type": "object",
+        "description": "What waits on a connection, in detail.",
+        "required": [
+          "tasks",
+          "steps",
+          "routines"
+        ],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactTask"
+            },
+            "description": "The open tasks."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactStep"
+            },
+            "description": "The open plan steps, blocked ones first."
+          },
+          "routines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImpactRoutine"
+            },
+            "description": "The routines."
+          }
+        }
+      },
       "ConnectionKind": {
         "type": "string",
         "description": "One of: app, mcp, ai, device. A newer server may send another word; clients keep it as it is.",
@@ -24493,6 +24682,47 @@
             "format": "int64",
             "description": "Sent in the owner's name without asking, under a standing OK (7 days).",
             "minimum": 0
+          }
+        }
+      },
+      "ConnectionLifecycle": {
+        "type": "object",
+        "description": "What a `connection.auth_expired` or `connection.recovered` event says happened.",
+        "required": [
+          "event",
+          "reason"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "`auth_expired` or `recovered`."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was out: `auth_expired`, `paused` or `down`."
+          },
+          "blockedSteps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The plan steps it blocked (on `auth_expired`).",
+            "minimum": 0
+          },
+          "resumedSteps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The plan steps it resumed (on `recovered`).",
+            "minimum": 0
+          },
+          "alert": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionAlert",
+                "description": "Its Needs-you item: up on `auth_expired`, withdrawn on `recovered`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -24758,6 +24988,32 @@
           "legacy": {
             "type": "boolean",
             "description": "Its own subsystem keeps it read-only here until it moves onto the connector library:\npause and policy still apply, but its sign-in is changed where it lives."
+          },
+          "dependents": {
+            "$ref": "#/components/schemas/ConnectionDependents",
+            "description": "How many tasks, plan steps and routines wait on it."
+          },
+          "alert": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionAlert",
+                "description": "Its Needs-you item, while its sign-in is expired."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "impact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionImpact",
+                "description": "What waits on it, in detail: only on `GET /api/connections/{id}`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -25520,6 +25776,55 @@
           "comfortable",
           "spacious"
         ]
+      },
+      "DependencyLinkView": {
+        "type": "object",
+        "description": "One dependency link: a task, plan step or routine that needs a connection's capability.",
+        "required": [
+          "subjectKind",
+          "subjectId",
+          "connection",
+          "capability",
+          "origin",
+          "createdAt"
+        ],
+        "properties": {
+          "subjectKind": {
+            "type": "string",
+            "description": "`task`, `plan_step` or `routine`."
+          },
+          "subjectId": {
+            "type": "string",
+            "description": "Its id (`42`, `42:3`, `morning_brief`)."
+          },
+          "connection": {
+            "type": "string",
+            "description": "The connection."
+          },
+          "capability": {
+            "type": "string",
+            "description": "An action group or a plugin capability (`read`, `read_calendar`)."
+          },
+          "origin": {
+            "type": "string",
+            "description": "`declared` by a routine or `observed` by the gate."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it was first recorded."
+          },
+          "lastUsedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When a call last used it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "Device": {
         "type": "object",
@@ -30333,6 +30638,99 @@
           "parked",
           "ready_to_start"
         ]
+      },
+      "ImpactRoutine": {
+        "type": "object",
+        "description": "One routine that reads through a connection.",
+        "required": [
+          "id",
+          "label",
+          "capability",
+          "line"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id (`morning_brief`)."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name in words (`Morning brief`)."
+          },
+          "capability": {
+            "type": "string",
+            "description": "What it reads through the connection (`read_calendar`)."
+          },
+          "line": {
+            "type": "string",
+            "description": "What that means now, in plain words (`Your morning brief will skip your calendar\ncheck until Work Calendar is signed in again`)."
+          }
+        }
+      },
+      "ImpactStep": {
+        "type": "object",
+        "description": "One plan step that waits on a connection.",
+        "required": [
+          "task",
+          "step",
+          "title",
+          "state",
+          "blocked"
+        ],
+        "properties": {
+          "task": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its task's id."
+          },
+          "step": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its id within that task's plan.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title."
+          },
+          "state": {
+            "type": "string",
+            "description": "Its state."
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "The server blocked it until the connection works again."
+          }
+        }
+      },
+      "ImpactTask": {
+        "type": "object",
+        "description": "One open task that waits on a connection.",
+        "required": [
+          "id",
+          "key",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id."
+          },
+          "key": {
+            "type": "string",
+            "description": "Its key, as the apps show it."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title."
+          },
+          "status": {
+            "type": "string",
+            "description": "Its status."
+          }
+        }
       },
       "InboundFile": {
         "type": "object",
@@ -38707,6 +39105,13 @@
           "updated": {
             "$ref": "#/components/schemas/Timestamp",
             "description": "When it last changed."
+          },
+          "blockedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the server blocked it (`connection:<id>`), while nobody changed it since: it resumes\nby itself when that connection works again."
           }
         }
       },
