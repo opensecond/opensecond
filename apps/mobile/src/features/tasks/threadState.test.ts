@@ -4,6 +4,7 @@ import {
   composerPlaceholder,
   conversation,
   elapsedWords,
+  isConversationMoment,
   isLogArtifact,
   isSystemMoment,
   resultCallouts,
@@ -13,6 +14,7 @@ import {
   threadPrimary,
   threadState,
   threadStateLabel,
+  splitHistory,
   splitOutputs,
 } from "./threadState";
 
@@ -117,5 +119,77 @@ describe("the conversation and the outputs, apart from the bookkeeping", () => {
     expect(split.outputs.map((a) => a.id)).toEqual([3]);
     expect(split.media.map((a) => a.id)).toEqual([1]);
     expect(split.logs.map((a) => a.id)).toEqual([2]);
+  });
+});
+
+describe("the conversation apart from Activity & logs", () => {
+  it("goes by the line's own kind first: traces and asks to Activity & logs, checkpoints and messages stay", () => {
+    expect(isSystemMoment({ who: ASSISTANT, text: "Looks good to me", kind: "trace" })).toBe(true);
+    expect(isSystemMoment({ who: ASSISTANT, text: "Which one ships?", kind: "ask" })).toBe(true);
+    // A checkpoint that opens like bookkeeping is still a checkpoint.
+    expect(isSystemMoment({ who: ASSISTANT, text: "Plan done: Round 2 is ready, 4 images", kind: "checkpoint" })).toBe(false);
+    expect(isSystemMoment({ who: "system", text: "Started", kind: "message" })).toBe(false);
+    expect(isConversationMoment({ who: OWNER, text: "Make it warmer", kind: "message" })).toBe(true);
+  });
+
+  it("reads an older line by who wrote it and how it opens", () => {
+    const trace = [
+      "Created from the inbox",
+      "Plan set: 4 steps",
+      "Plan updated",
+      "Ticked step 2",
+      "Step 3 started",
+      "Started",
+      "Stopped by the owner",
+      "Run 12 finished",
+      "Moved to Launch",
+      "Linked to a pull request",
+      "Branched from the main thread",
+      "Parked until Monday",
+      "Archived",
+      "Reopened",
+      "Renamed to Pricing page",
+      "Changed the description",
+      "Turned ultra mode on",
+      "Note on step 2: needs a second look",
+      "Runner session 4 opened",
+      "Replied in runner session 4",
+      "Requested by the owner",
+      "A worker on the laptop finished",
+      "A run on the server stopped",
+      "Re-checked: still needs you",
+      "Rechecked the links",
+      "Now waiting",
+      "Now running on the server.",
+      "All its subtasks are done",
+      "Filed as a finding",
+      "Looked at the build log",
+    ];
+    for (const text of trace) expect(isSystemMoment({ who: ASSISTANT, text }), text).toBe(true);
+    expect(isSystemMoment({ who: "system", text: "Anything at all" })).toBe(true);
+    const said = [
+      "Make the header warmer",
+      "Here are the four shots: the grouped pill in both themes.",
+      "Now that I see it, the dark one reads better.",
+      "Planning to ship this today?",
+      "Stepping back, the list is too long.",
+      "Running late, sorry",
+      "A worker would help here",
+    ];
+    for (const text of said) expect(isSystemMoment({ who: OWNER, text }), text).toBe(false);
+  });
+
+  it("splits a task's history into both, each in the order it came", () => {
+    const history = [
+      { at: "1", who: ASSISTANT, text: "Plan set: 2 steps" },
+      { at: "2", who: OWNER, text: "Make it warmer" },
+      { at: "3", who: ASSISTANT, text: "Round 2: the warm light set", kind: "checkpoint", round: 2 },
+      { at: "4", who: ASSISTANT, text: "Uploaded 4 files", kind: "trace" },
+      { at: "5", who: ASSISTANT, text: "Ship it?", kind: "ask" },
+    ];
+    const { conversation: talk, activity } = splitHistory(history);
+    expect(talk.map((m) => m.at)).toEqual(["2", "3"]);
+    expect(activity.map((m) => m.at)).toEqual(["1", "4", "5"]);
+    expect(conversation(history, null).map((m) => m.at)).toEqual(["2", "3"]);
   });
 });

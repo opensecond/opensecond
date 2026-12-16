@@ -18825,6 +18825,29 @@
                 "type": "null"
               }
             ]
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The result round it came in, from 1: each batch of pictures and videos the work\npublished is the next round. None for one attached before rounds, or outside a batch."
+          },
+          "roundLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short name for its round."
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its place in its round, from 0, in the order the work gave them."
           }
         }
       },
@@ -33242,6 +33265,21 @@
           "text": {
             "type": "string",
             "description": "What happened, or what was said; empty when the server has none (it may send `null`)."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the apps show it: `trace` and `ask` in the activity log, `checkpoint` and\n`message` in the conversation. None from an older server or for an older line."
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The result round the line published."
           }
         }
       },

@@ -579,7 +579,13 @@ impl TaskThreadService {
         };
         self.inner
             .tasks
-            .note(task_id, Who::Person, &note_text, false)
+            .note_as(
+                task_id,
+                Who::Person,
+                &note_text,
+                opensecond_db::LineKind::Message,
+                false,
+            )
             .await?;
         Ok(ThreadSteerReply {
             ok: true,

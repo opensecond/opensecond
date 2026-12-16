@@ -29,7 +29,7 @@ use opensecond_server::services::plan::{FocusChange, GoalChange, LoopChange};
 use opensecond_server::services::scheduled::ScheduleSource;
 use serde_json::{Value, json};
 
-use crate::common::{Call, TestApp};
+use crate::common::{Call, TestApp, text};
 use crate::fake_push::FakePush;
 
 fn new(title: &str) -> NewTask {
@@ -1061,4 +1061,142 @@ pub(crate) async fn the_task_settings_actions_need_a_signed_in_device_even_in_re
     let after = app.state.tasks().issue(mine.id).await.unwrap().unwrap();
     assert_eq!(after.status.as_str(), "todo");
     assert!(after.body.is_none());
+}
+
+#[tokio::test]
+pub(crate) async fn task_notes_publish_result_rounds_and_lines_keep_their_kind() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let dir = app.dir().join("home");
+    std::fs::create_dir_all(dir.join("r1")).unwrap();
+    std::fs::create_dir_all(dir.join("r2")).unwrap();
+    for name in ["r1/01-rows-dark.png", "r1/02-rows-light.png"] {
+        std::fs::write(dir.join(name), b"png").unwrap();
+    }
+    for name in [
+        "r2/01-grouped-dark.png",
+        "r2/02-grouped-light.png",
+        "r2/03-new-dark.png",
+    ] {
+        std::fs::write(dir.join(name), b"png").unwrap();
+    }
+    let path = |name: &str| format!("{}/{name}", dir.display());
+    let t = app
+        .state
+        .tasks()
+        .create(new("Group the working agents"), Who::Assistant)
+        .await
+        .unwrap();
+    let id = t.id.get();
+
+    let noted = app
+        .call_tool(
+            "task_note",
+            json!({
+                "id": id,
+                "text": "Ready for a first look",
+                "kind": "checkpoint",
+                "round_label": "Stacked rows",
+                "files": [path("r1/01-rows-dark.png"), path("r1/02-rows-light.png")],
+                "captions": ["Rows · Dark"],
+            }),
+        )
+        .await;
+    assert!(!noted.is_error.unwrap_or(false), "{}", text(&noted));
+    let noted = app
+        .call_tool(
+            "task_note",
+            json!({ "id": id, "text": "Ran the visual checks" }),
+        )
+        .await;
+    assert!(!noted.is_error.unwrap_or(false), "{}", text(&noted));
+    // The second batch lists one file of the first: it stays where it was.
+    let noted = app
+        .call_tool(
+            "task_note",
+            json!({
+                "id": id,
+                "text": "Grouped into one pill",
+                "kind": "checkpoint",
+                "files": [
+                    path("r2/01-grouped-dark.png"),
+                    path("r1/01-rows-dark.png"),
+                    path("r2/02-grouped-light.png"),
+                    path("r2/03-new-dark.png"),
+                ],
+            }),
+        )
+        .await;
+    assert!(!noted.is_error.unwrap_or(false), "{}", text(&noted));
+    // An ask backed by a file the task has already makes no new round.
+    let asked = app
+        .call_tool(
+            "task_ask",
+            json!({
+                "id": id,
+                "action": "Approve the grouped pill",
+                "question": "Ship round 2?",
+                "options": ["Ship it", "Change it"],
+                "files": [path("r2/01-grouped-dark.png")],
+            }),
+        )
+        .await;
+    assert!(!asked.is_error.unwrap_or(false), "{}", text(&asked));
+    app.state
+        .tasks()
+        .message(t.id, "Looks good, ship it", &[])
+        .await
+        .unwrap();
+
+    let page: TaskPage = app
+        .call(Call::get(&format!("/api/tasks/{id}")).token(&session))
+        .await
+        .read_as();
+    let shown: Vec<(Option<i64>, Option<i32>, &str)> = page
+        .task
+        .artifacts
+        .iter()
+        .map(|a| (a.round, a.position, a.name.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Some(2), Some(0), "01-grouped-dark.png"),
+            (Some(2), Some(1), "02-grouped-light.png"),
+            (Some(2), Some(2), "03-new-dark.png"),
+            (Some(1), Some(0), "01-rows-dark.png"),
+            (Some(1), Some(1), "02-rows-light.png"),
+        ]
+    );
+    let first = &page.task.artifacts[3];
+    assert_eq!(first.round_label.as_deref(), Some("Stacked rows"));
+    assert_eq!(first.caption.as_deref(), Some("Rows · Dark"));
+    assert_eq!(page.task.artifacts[4].caption, None);
+
+    let line = |text: &str| {
+        page.history
+            .iter()
+            .find(|m| m.text == text)
+            .unwrap_or_else(|| panic!("{text} in {:?}", page.history))
+    };
+    assert_eq!(page.history[0].kind.as_deref(), Some("trace"), "Created");
+    assert_eq!(
+        line("Ready for a first look").kind.as_deref(),
+        Some("checkpoint")
+    );
+    assert_eq!(line("Ready for a first look").round, Some(1));
+    assert_eq!(line("Ran the visual checks").kind.as_deref(), Some("trace"));
+    assert_eq!(line("Ran the visual checks").round, None);
+    assert_eq!(line("Grouped into one pill").round, Some(2));
+    assert_eq!(line("Ship round 2?").kind.as_deref(), Some("ask"));
+    assert_eq!(line("Looks good, ship it").kind.as_deref(), Some("message"));
+
+    // On the wire: the new fields only where they have a value.
+    let raw: Value = app
+        .call(Call::get(&format!("/api/tasks/{id}")).token(&session))
+        .await
+        .read_as();
+    assert_eq!(raw["artifacts"][0]["round"], json!(2));
+    assert_eq!(raw["artifacts"][3]["roundLabel"], json!("Stacked rows"));
+    assert!(raw["artifacts"][0].get("roundLabel").is_none());
 }

@@ -19,7 +19,7 @@ use opensecond_core::task::finding::FindingIn;
 use opensecond_core::task::{
     AreaId, GoalId, Landed, Owner, ProjectId, Size, Status, TaskChange, TaskId, Who, date_only, day,
 };
-use opensecond_db::{AreaChange, NewTask};
+use opensecond_db::{AreaChange, LineKind, NewTask};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -908,9 +908,30 @@ pub(crate) struct TaskNoteArgs {
     /// What you did or found, one plain line.
     #[garde(length(min = 1, max = 20_000))]
     text: String,
-    /// Files on this machine or https links it produced.
+    /// Files on this machine or https links it produced. New pictures and videos among them
+    /// are the task's next result round, in this order.
     #[garde(skip)]
     files: Option<Vec<String>>,
+    /// trace (the default): progress, kept in the activity log; checkpoint: a short update
+    /// for the user, shown in the task's conversation.
+    #[garde(skip)]
+    kind: Option<NoteKindArg>,
+    /// A short name for the result round the files make.
+    #[garde(length(max = 120))]
+    round_label: Option<String>,
+    /// A caption for each of the files, in the same order.
+    #[garde(inner(length(max = 300)))]
+    captions: Option<Vec<String>>,
+}
+
+/// Where a note shows.
+#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NoteKindArg {
+    /// Progress, kept in the activity log.
+    Trace,
+    /// A short update for the user, in the task's conversation.
+    Checkpoint,
 }
 
 impl Tool for TaskNote {
@@ -921,17 +942,38 @@ impl Tool for TaskNote {
     }
 
     fn description(&self) -> &'static str {
-        "Add a line to a task's history (what you did, what you found). files: what it produced \
-         (files on this machine or https links); the files and links the line names become its \
-         results too."
+        "Add a line to a task's history (what you did, what you found): kept in its activity \
+         log. kind checkpoint: a short update the user should read (a result ready to look at, \
+         a reply to them), shown in the task's conversation. files: what it produced (files on \
+         this machine or https links), in order; new pictures and videos are the task's next \
+         result round (round_label names it, captions caption each file). The files and links \
+         the line names become its results too."
     }
 
     async fn call(&self, ctx: &ToolContext, a: TaskNoteArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         let id = TaskId::new(a.id);
-        tasks.note(id, Who::Assistant, &a.text, true).await?;
+        let kind = match a.kind {
+            Some(NoteKindArg::Checkpoint) => LineKind::Checkpoint,
+            Some(NoteKindArg::Trace) | None => LineKind::Trace,
+        };
+        let captions = a.captions.unwrap_or_default();
+        let files: Vec<(String, Option<String>)> = a
+            .files
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, file)| (file, captions.get(i).cloned()))
+            .collect();
         let off = tasks
-            .attach(id, a.files.as_deref().unwrap_or_default())
+            .publish(
+                id,
+                Who::Assistant,
+                &a.text,
+                kind,
+                &files,
+                a.round_label.as_deref(),
+            )
             .await?;
         Ok(ToolOutput::text(format!("Noted.{off}")))
     }
@@ -1068,6 +1110,16 @@ impl Tool for TaskAsk {
     async fn call(&self, ctx: &ToolContext, a: TaskAskArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         let id = TaskId::new(a.id);
+        // Every file the ask names is attached in one batch: those the task has already stay
+        // as they are (no second copy, no new round), and new pictures make one round at most.
+        let mut named: Vec<String> = Vec::new();
+        for option in &a.options {
+            if let AskOption::Card(card) = option {
+                named.extend(card.files.iter().flatten().cloned());
+            }
+        }
+        named.extend(a.files.iter().flatten().cloned());
+        let off = tasks.attach(id, &named).await?;
         let mut options = Vec::with_capacity(a.options.len());
         for option in a.options {
             options.push(match option {
@@ -1076,7 +1128,6 @@ impl Tool for TaskAsk {
                     let card = *card;
                     let mut media = Vec::new();
                     for file in card.files.iter().flatten() {
-                        tasks.attach(id, std::slice::from_ref(file)).await?;
                         if let Some(artifact) = tasks.attached_as(id, file).await? {
                             media.push(artifact);
                         }
@@ -1107,9 +1158,6 @@ impl Tool for TaskAsk {
                 }
             });
         }
-        let off = tasks
-            .attach(id, a.files.as_deref().unwrap_or_default())
-            .await?;
         let asked = tasks
             .ask(
                 id,

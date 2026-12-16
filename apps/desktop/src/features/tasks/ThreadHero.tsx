@@ -12,6 +12,8 @@ export function Disclosure(props: {
   label: ReactNode;
   count?: number | string;
   summary?: ReactNode;
+  /** A quiet note at the row's end (what the fold keeps). */
+  aside?: ReactNode;
   defaultOpen?: boolean;
   testId?: string;
   children: ReactNode;
@@ -35,6 +37,7 @@ export function Disclosure(props: {
         </span>
         {props.count ? <span className="shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]">{props.count}</span> : null}
         {props.summary ? <span className="ml-1 min-w-0 truncate text-caption text-[var(--eh-text-faint)]">{props.summary}</span> : null}
+        {props.aside ? <span className="ml-auto min-w-0 truncate pl-2 text-caption text-[var(--eh-text-faint)]">{props.aside}</span> : null}
       </button>
       {open && <div className="pb-3 pl-6">{props.children}</div>}
     </section>

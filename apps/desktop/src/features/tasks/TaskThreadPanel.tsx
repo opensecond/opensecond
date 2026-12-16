@@ -15,6 +15,8 @@ import {
   type LiveSessionState,
 } from "@/features/sessions/sessionStream.ts";
 import { createLiveStore } from "@/state/liveStore.ts";
+import { RoundTag, useArtifactBlob } from "./MediaGallery.tsx";
+import { type ResultRound, roundCount, roundOfMoment } from "./resultRounds.ts";
 import { PREVIEW_MESSAGES_BY_ROOM } from "@/state/previewFixtures.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -28,6 +30,9 @@ export interface TaskThreadPanelProps {
   onReplyTo: (sessionId: string | null) => void;
   localThreadMessages: ChatMsg[];
   history: readonly TaskMoment[];
+  /** The task's result rounds: a line that published one shows it as a pill that opens it in the gallery. */
+  rounds?: readonly ResultRound[];
+  onFocusRound?: (round: number) => void;
   artifacts: readonly TaskArtifact[];
   subtasks: readonly Issue[];
   renderArtifact: (artifact: TaskArtifact) => ReactNode;
@@ -287,6 +292,38 @@ function RunBlock({
   );
 }
 
+/** A result round named in the conversation: its first frames, its number and count, and whether it is the latest. */
+function RoundPill({ round, onFocus }: { round: ResultRound; onFocus: (round: number) => void }) {
+  return (
+    <button
+      type="button"
+      data-testid={`task-round-pill-${round.n}`}
+      aria-label={`Show Round ${round.n} in the gallery: ${roundCount(round)}${round.latest ? ", latest" : ", superseded"}`}
+      onClick={() => onFocus(round.n)}
+      className="mt-1.5 inline-flex h-[30px] max-w-full items-center gap-2 self-start rounded-[9px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] pl-1 pr-1.5 text-caption font-medium text-[var(--eh-text)] hover:border-[var(--eh-outline)]"
+    >
+      <span className="flex pr-0.5" aria-hidden="true">
+        {round.frames.slice(0, 3).map((f) => (
+          <PillFrame key={f.art.id} art={f.art} />
+        ))}
+      </span>
+      <span className="truncate">
+        Round {round.n} · {roundCount(round)}
+      </span>
+      <RoundTag latest={round.latest} />
+    </button>
+  );
+}
+
+function PillFrame({ art }: { art: TaskArtifact }) {
+  const src = useArtifactBlob(art.thumb ?? art.url, art.name);
+  return (
+    <span className="-mr-2 inline-block h-5 w-[30px] overflow-hidden rounded-[4px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)] last:mr-0">
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
+    </span>
+  );
+}
+
 type TimelineItem =
   | { kind: "msg"; at: number; msg: ChatMsg }
   | { kind: "run"; at: number; session: RunnerSession }
@@ -332,6 +369,8 @@ export function TaskThreadPanel({
   onReplyTo,
   localThreadMessages,
   history,
+  rounds = [],
+  onFocusRound,
   artifacts,
   subtasks,
   renderArtifact,
@@ -510,6 +549,10 @@ export function TaskThreadPanel({
         <span className="font-semibold text-[var(--eh-text-secondary)]">Conversation</span>
         {timeline.length > 0 && <span className="text-[var(--eh-text-faint)]">{timeline.length}</span>}
         {threadSse && <Badge tone="success">Live</Badge>}
+        <span data-testid="task-conversation-note" className="ml-auto inline-flex items-center gap-1.5 text-[var(--eh-text-faint)]">
+          <Icon name="message" className="h-3 w-3" aria-hidden="true" />
+          People and checkpoints only
+        </span>
       </div>
 
       {earlier && (
@@ -563,8 +606,10 @@ export function TaskThreadPanel({
                 onOpenExternal={onOpenExternal}
               />
             );
-          case "moment":
-            // A word on the task's own record: the owner's on the right, the assistant's or a worker's as a message.
+          case "moment": {
+            // A word on the task's own record: the owner's on the right, the assistant's or a worker's as a message,
+            // with the result round it published as a pill.
+            const published = onFocusRound && item.moment.who !== "owner" ? roundOfMoment(item.moment, rounds) : null;
             return item.moment.who === "owner" ? (
               <div
                 key={`h-${item.at}-${item.moment.text}`}
@@ -581,11 +626,13 @@ export function TaskThreadPanel({
                   <span className="font-semibold text-[var(--eh-text)]">{emberName}</span>
                   <span className="text-[var(--eh-text-faint)]">{formatRelativeTime(item.moment.at)}</span>
                 </div>
-                <div className="pl-7 text-list text-[var(--eh-text)]">
+                <div className="flex flex-col pl-7 text-list text-[var(--eh-text)]">
                   <Markdown source={item.moment.text} onOpenLink={onOpenExternal} />
+                  {published && onFocusRound && <RoundPill round={published} onFocus={onFocusRound} />}
                 </div>
               </div>
             );
+          }
           case "artifact":
             return <div key={`a-${item.artifact.id}`}>{renderArtifact(item.artifact)}</div>;
           case "subtask":

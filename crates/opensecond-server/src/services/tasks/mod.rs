@@ -25,9 +25,9 @@ use opensecond_core::task::{Owner, ProjectId, Status, Task, TaskChange, TaskId, 
 use opensecond_core::thread::ThreadStatus;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore, LinkStore,
-    MessageStore, NewTask, ProjectStore, ProjectStoreError, RoomStore, RunStore, SettingStore,
-    TaskStore, TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
+    AgentStore, AreaStore, AreaStoreError, ArtifactStore, Database, DbError, EventStore, LineKind,
+    LinkStore, MessageStore, NewArtifact, NewTask, ProjectStore, ProjectStoreError, RoomStore,
+    RunStore, SettingStore, TaskStore, TaskStoreError, TaskViewStore, ThreadStore, UsageStore,
 };
 
 use crate::convert::{message_to_api, room_to_api, timestamp_to_api};
@@ -1634,6 +1634,8 @@ impl TaskService {
                 at: timestamp_to_api(line.at),
                 who: line.who.as_str().to_owned(),
                 text: line.text,
+                kind: line.kind.map(|kind| kind.as_str().to_owned()),
+                round: line.round,
             })
             .collect();
         let mut links = Vec::new();
@@ -1895,8 +1897,8 @@ impl TaskService {
         Ok(updated)
     }
 
-    /// Adds a line to a task's history; the files and links it names become its artifacts
-    /// (`files` false: links only).
+    /// Adds a trace line to a task's history; the files and links it names become its
+    /// artifacts (`files` false: links only).
     ///
     /// # Errors
     ///
@@ -1908,52 +1910,141 @@ impl TaskService {
         text: &str,
         files: bool,
     ) -> Result<(), TaskError> {
+        self.note_as(id, who, text, LineKind::Trace, files).await
+    }
+
+    /// [`Self::note`], of `kind`: `message` for the person's own words on the task.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError`].
+    pub async fn note_as(
+        &self,
+        id: TaskId,
+        who: Who,
+        text: &str,
+        kind: LineKind,
+        files: bool,
+    ) -> Result<(), TaskError> {
         // A key or token in it is masked: the history is shown in the apps and read by the
         // assistant.
         let text = &opensecond_core::guard::key_mask::mask(text, &[], None);
-        if !self.tasks.note(id, who, text, self.now()).await? {
+        if !self
+            .tasks
+            .note_as(id, who, text, kind, None, self.now())
+            .await?
+        {
             return Err(TaskRefusal::NoTask(id).into());
         }
-        self.scan(id, text, files).await
+        self.scan(id, text, files, None).await
     }
 
-    async fn scan(&self, id: TaskId, text: &str, files: bool) -> Result<(), TaskError> {
+    /// A note that publishes results: `files` (each with its caption, in order) are attached
+    /// first, as the task's next result round when they hold new pictures or videos (named
+    /// `round_label`), then the line goes to the history with that round, then what the line
+    /// itself names joins the same round. The answer names the files that couldn't be attached.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError`].
+    pub async fn publish(
+        &self,
+        id: TaskId,
+        who: Who,
+        text: &str,
+        kind: LineKind,
+        files: &[(String, Option<String>)],
+        round_label: Option<&str>,
+    ) -> Result<String, TaskError> {
+        let text = &opensecond_core::guard::key_mask::mask(text, &[], None);
+        self.task(id).await?;
+        let (round, off) = self.attach_round(id, files, None, round_label).await?;
+        if !self
+            .tasks
+            .note_as(id, who, text, kind, round, self.now())
+            .await?
+        {
+            return Err(TaskRefusal::NoTask(id).into());
+        }
+        self.scan(id, text, true, round).await?;
+        Ok(off)
+    }
+
+    async fn scan(
+        &self,
+        id: TaskId,
+        text: &str,
+        files: bool,
+        round: Option<i64>,
+    ) -> Result<(), TaskError> {
+        let mut batch = Vec::new();
         for reference in self.files.named_in(text, files).await {
             if let Some((reference, kind)) = self.files.attachable(&reference).await {
-                self.artifacts
-                    .attach(id, &reference, kind, None, self.now())
-                    .await?;
+                batch.push(NewArtifact {
+                    reference,
+                    kind: kind.to_owned(),
+                    caption: None,
+                });
             }
+        }
+        if !batch.is_empty() {
+            self.artifacts
+                .attach_batch(id, &batch, round, None, self.now())
+                .await?;
         }
         Ok(())
     }
 
-    /// Attaches each of `refs` (a file on this machine or a link) to the task; the answer
-    /// names those that couldn't be.
+    /// Attaches each of `refs` (a file on this machine or a link) to the task, as one batch:
+    /// its new pictures and videos are the task's next result round. The answer names those
+    /// that couldn't be.
     ///
     /// # Errors
     ///
     /// [`TaskError::Db`].
     pub async fn attach(&self, id: TaskId, refs: &[String]) -> Result<String, TaskError> {
+        let files: Vec<(String, Option<String>)> = refs.iter().map(|r| (r.clone(), None)).collect();
+        Ok(self.attach_round(id, &files, None, None).await?.1)
+    }
+
+    /// Attaches `files` (each with its caption) as one batch: the round its new pictures and
+    /// videos made (`round` when given), and the words naming those that couldn't be.
+    async fn attach_round(
+        &self,
+        id: TaskId,
+        files: &[(String, Option<String>)],
+        round: Option<i64>,
+        round_label: Option<&str>,
+    ) -> Result<(Option<i64>, String), TaskError> {
         let mut off = Vec::new();
-        for reference in refs {
+        let mut batch = Vec::new();
+        for (reference, caption) in files {
             match self.files.attachable(reference).await {
-                Some((path, kind)) => {
-                    self.artifacts
-                        .attach(id, &path, kind, None, self.now())
-                        .await?;
-                }
+                Some((path, kind)) => batch.push(NewArtifact {
+                    reference: path,
+                    kind: kind.to_owned(),
+                    caption: caption.clone().filter(|c| !c.trim().is_empty()),
+                }),
                 None => off.push(reference.clone()),
             }
         }
-        Ok(if off.is_empty() {
+        let made = if batch.is_empty() {
+            None
+        } else {
+            self.artifacts
+                .attach_batch(id, &batch, round, round_label, self.now())
+                .await?
+                .round
+        };
+        let off = if off.is_empty() {
             String::new()
         } else {
             format!(
                 " Not attached (missing, private, or not something the app opens): {}.",
                 off.join(", ")
             )
-        })
+        };
+        Ok((made, off))
     }
 
     /// The artifact a file or link became on the task, if it did.

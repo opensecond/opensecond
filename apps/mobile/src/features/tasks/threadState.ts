@@ -101,14 +101,42 @@ const systemPrefixes = [
   "Requested by ",
   "Re-checked",
   "Rechecked",
-  "A worker ",
-  "A run ",
 ];
 
-/** A moment that only records what the system did (state changes, plan bookkeeping, re-checks), not something said. */
-export function isSystemMoment(moment: Pick<TaskMoment, "text">): boolean {
+/**
+ * How the server's bookkeeping lines open, for lines written before each line said where it shows: lifecycle, plan, run
+ * and session notes, state changes, re-checks and finding notes. A line that only mentions one of these words later on
+ * is still something said.
+ */
+const traceOpenings =
+  /^(created\b|plan\b|ticked\b|step\b|started\b|stopped\b|run\b|moved\b|linked\b|branched\b|parked\b|archived\b|reopened\b|renamed\b|changed the description\b|turned ultra mode\b|note on\b|runner session\b|replied in runner session\b|requested by\b|an? (worker|run)\b.*\b(started|finished|stopped|ended)\b|re-?checked\b|now (to do|todo|working|waiting|done|canceled|cancelled|archived|landed|blocked|ready|in review|in progress|running on|answering with|in)\b|all its subtasks are done\b|filed as a finding\b|looked at\b)/i;
+
+/**
+ * A moment that only records what the system did (state changes, plan bookkeeping, re-checks), not something said: it
+ * goes to Activity & logs. The line's own `kind` decides first (`trace` and `ask` there, `checkpoint` and `message` in
+ * the conversation); an older line without one is read by who wrote it and how it opens.
+ */
+export function isSystemMoment(moment: Pick<TaskMoment, "text"> & Partial<Pick<TaskMoment, "who" | "kind">>): boolean {
+  if (moment.kind === "trace" || moment.kind === "ask") return true;
+  if (moment.kind === "checkpoint" || moment.kind === "message") return false;
+  if (moment.who === "system") return true;
   const text = moment.text.trim();
-  return systemWords.has(text) || systemPrefixes.some((p) => text.startsWith(p));
+  return systemWords.has(text) || systemPrefixes.some((p) => text.startsWith(p)) || traceOpenings.test(text);
+}
+
+/** A line for the conversation: what people said and the work's own checkpoints. */
+export function isConversationMoment(moment: Pick<TaskMoment, "text"> & Partial<Pick<TaskMoment, "who" | "kind">>): boolean {
+  return !isSystemMoment(moment);
+}
+
+/** A task's history split for its page: the conversation, and Activity & logs; each in the order it came. */
+export function splitHistory<M extends Pick<TaskMoment, "text"> & Partial<Pick<TaskMoment, "who" | "kind">>>(
+  history: readonly M[],
+): { conversation: M[]; activity: M[] } {
+  const conversation: M[] = [];
+  const activity: M[] = [];
+  for (const m of history) (isSystemMoment(m) ? activity : conversation).push(m);
+  return { conversation, activity };
 }
 
 /** The conversation on a task: what people and the assistant said, newest last, without the one shown as its result. */

@@ -232,6 +232,12 @@ export interface TaskArtifact {
   thumb?: string | null;
   at: Instant;
   x?: XReply | null;
+  /** The result round it came in, from 1 (each batch of pictures and videos is the next one); none before rounds. */
+  round?: number | null;
+  /** A short name for its round. */
+  roundLabel?: string | null;
+  /** Its place in its round, from 0, in the order the work gave them. */
+  position?: number | null;
 }
 
 export interface TaskRollup {
@@ -254,10 +260,17 @@ export interface TaskLink {
   line?: string | null;
 }
 
+/** Where a history line shows: `trace` and `ask` in Activity & logs, `checkpoint` and `message` in the conversation. */
+export type MomentKind = "trace" | "checkpoint" | "message" | "ask";
+
 export interface TaskMoment {
   at: Instant;
   who: string;
   text: string;
+  /** None from an older server, or for a line written before kinds. */
+  kind?: MomentKind | (string & {}) | null;
+  /** The result round the line published. */
+  round?: number | null;
 }
 
 export interface RunInfo {

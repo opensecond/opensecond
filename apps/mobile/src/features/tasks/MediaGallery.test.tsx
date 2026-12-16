@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskArtifact } from "@/api";
-import { MediaGalleryView, MediaViewer } from "./MediaGallery";
+import { MediaGalleryView, MediaViewer, RoundSwitcher } from "./MediaGallery";
+import { groupResultRounds } from "./resultRounds";
 import { mediaKind, splitOutputs } from "./threadState";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -64,7 +65,7 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(elements);
   if (!isValidElement<Record<string, unknown>>(node)) return [];
   const own = [node, ...elements(node.props.children as ReactNode)];
-  return typeof node.type === "function" && (node.type === MediaViewer || node.type.name === "Still")
+  return typeof node.type === "function" && (node.type === MediaViewer || node.type === RoundSwitcher || node.type.name === "Still")
     ? [...own, ...elements((node.type as (p: unknown) => ReactNode)(node.props))]
     : own;
 }
@@ -126,5 +127,84 @@ describe("a task's media gallery", () => {
     expect(v.onIndex).toHaveBeenCalledWith(2);
     (find(tree, "accessibilityLabel", "Close")!.props.onPress as () => void)();
     expect(v.onClose).toHaveBeenCalled();
+  });
+});
+
+describe("a task's media in rounds", () => {
+  const shot = (id: number, name: string, round: number, position: number, caption: string | null = null): TaskArtifact => ({
+    id,
+    kind: "image",
+    name,
+    caption,
+    url: `/api/artifacts/${id}`,
+    at: "",
+    round,
+    position,
+  });
+  const rounds = groupResultRounds([
+    shot(22, "02-grouped-working-light.png", 2, 1),
+    shot(21, "01-grouped-working-dark.png", 2, 0),
+    shot(11, "01-rows-dark.png", 1, 0),
+  ]);
+  const latest = rounds[1]!.frames.map((f) => f.art);
+  const view = (round: number, choosing = false, onRound = vi.fn(), onChoosing = vi.fn()) =>
+    MediaGalleryView({
+      items: rounds[round - 1]!.frames.map((f) => f.art),
+      index: 0,
+      open: false,
+      onIndex: vi.fn(),
+      onOpen: vi.fn(),
+      onClose: vi.fn(),
+      rounds,
+      round,
+      choosing,
+      onChoosing,
+      onRound,
+    });
+
+  it("shows the latest round 01 → N with readable titles and the raw file name small", () => {
+    expect(latest.map((a) => a.id)).toEqual([21, 22]);
+    const out = html(view(2));
+    expect(out).toContain("Round 2 (Latest)");
+    expect(out).toContain('data-testid="thread-media-title">Grouped working · Dark<');
+    expect(out).toContain('data-testid="thread-media-file">01-grouped-working-dark.png<');
+    expect(out).not.toContain("Viewing superseded");
+    expect(out).not.toContain('data-testid="thread-media-round-list"');
+  });
+
+  it("lists the rounds, older ones superseded, and picks one", () => {
+    const onRound = vi.fn();
+    const node = view(2, true, onRound);
+    const out = html(node);
+    expect(out).toContain("Latest · 2 images");
+    expect(out).toContain("Superseded · 1 image");
+    (find(node, "testID", "thread-media-round-1")!.props.onPress as () => void)();
+    expect(onRound).toHaveBeenCalledWith(1);
+  });
+
+  it("says when an older round is shown, with the way back to the latest", () => {
+    const onRound = vi.fn();
+    const node = view(1, false, onRound);
+    expect(html(node)).toContain("Viewing superseded Round 1");
+    (find(node, "testID", "thread-media-back-to-latest")!.props.onPress as () => void)();
+    expect(onRound).toHaveBeenCalledWith(2);
+  });
+
+  it("hides the switcher with a single round", () => {
+    const one = groupResultRounds([shot(1, "a.png", 1, 0)]);
+    const out = html(
+      MediaGalleryView({
+        items: one[0]!.frames.map((f) => f.art),
+        index: 0,
+        open: false,
+        onIndex: vi.fn(),
+        onOpen: vi.fn(),
+        onClose: vi.fn(),
+        rounds: one,
+        round: 1,
+      }),
+    );
+    expect(out).not.toContain('data-testid="thread-media-rounds"');
+    expect(out).not.toContain("Round 1");
   });
 });

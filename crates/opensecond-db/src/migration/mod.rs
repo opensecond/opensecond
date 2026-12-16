@@ -63,6 +63,7 @@ mod m20261211_000001_provider_pools;
 mod m20261215_000001_spaces;
 mod m20261216_000001_prefix_ledger;
 mod m20261217_000001_multi_agent_channels;
+mod m20261218_000001_task_rounds_and_event_kind;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -126,6 +127,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261215_000001_spaces::Migration),
             Box::new(m20261216_000001_prefix_ledger::Migration),
             Box::new(m20261217_000001_multi_agent_channels::Migration),
+            Box::new(m20261218_000001_task_rounds_and_event_kind::Migration),
         ]
     }
 }
@@ -601,7 +603,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -611,7 +613,8 @@ mod tests {
             [
                 "m20261215_000001_spaces",
                 "m20261216_000001_prefix_ledger",
-                "m20261217_000001_multi_agent_channels"
+                "m20261217_000001_multi_agent_channels",
+                "m20261218_000001_task_rounds_and_event_kind"
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -678,8 +681,8 @@ mod tests {
             .unwrap();
         assert_eq!(agent.session_scope, "per_channel");
 
-        // Down drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        // Down (past the migrations after it too) drops exactly what it added, and nothing older.
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -712,5 +715,68 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(again.kind, "bounded");
+    }
+
+    struct BeforeTaskRounds;
+
+    #[async_trait]
+    impl MigratorTrait for BeforeTaskRounds {
+        fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+            Migrator::migrations()
+                .into_iter()
+                .take_while(|migration| {
+                    migration.name() != "m20261218_000001_task_rounds_and_event_kind"
+                })
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_rounds_migration_keeps_old_rows_and_goes_down_and_up() {
+        use sea_orm::EntityTrait as _;
+
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        BeforeTaskRounds::up(&conn, None).await.unwrap();
+        for sql in [
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated) VALUES (1, 'Ship', 'assistant', 'todo', 3, 10, 10)",
+            "INSERT INTO artifacts (id, issue, ref, kind, at) VALUES (1, 1, '/tmp/a.png', 'image', 10)",
+            "INSERT INTO issue_events (id, issue, at, who, text) VALUES (1, 1, 10, 'assistant', 'Created')",
+        ] {
+            conn.execute_unprepared(sql).await.unwrap();
+        }
+
+        Migrator::up(&conn, None).await.unwrap();
+        let artifact = crate::entity::artifact::Entity::find_by_id(1_i64)
+            .one(&conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(artifact.round, None);
+        assert_eq!(artifact.round_label, None);
+        assert_eq!(artifact.position, 0);
+        let line = crate::entity::issue_event::Entity::find_by_id(1_i64)
+            .one(&conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(line.kind, None);
+        assert_eq!(line.round, None);
+
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        for column in ["round", "round_label", "position"] {
+            assert!(
+                !manager.has_column("artifacts", column).await.unwrap(),
+                "{column}"
+            );
+        }
+        for column in ["kind", "round"] {
+            assert!(
+                !manager.has_column("issue_events", column).await.unwrap(),
+                "{column}"
+            );
+        }
+        Migrator::up(&conn, None).await.unwrap();
+        assert!(manager.has_column("artifacts", "position").await.unwrap());
     }
 }

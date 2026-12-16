@@ -118,6 +118,9 @@ pub(crate) fn artifact(a: &StoredArtifact) -> api::tasks::Artifact {
         thumb: (a.kind == "image" || a.kind == "video")
             .then(|| format!("/api/artifacts/{id}/thumb")),
         x,
+        round: a.round,
+        round_label: a.round.and(a.round_label.clone()),
+        position: a.round.map(|_| a.position),
     }
 }
 

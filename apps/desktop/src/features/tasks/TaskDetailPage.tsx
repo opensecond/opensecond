@@ -43,6 +43,7 @@ import { HandoffDialog } from "./HandoffDialog.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
 import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary, ParallelRun } from "./ThreadHero.tsx";
 import { MediaGallery } from "./MediaGallery.tsx";
+import { groupResultRounds } from "./resultRounds.ts";
 import { HtmlPreviewCard, OutputFiles } from "./TaskOutputs.tsx";
 import { isTraceMoment, journeySteps, splitOutputs, threadState } from "./threadState.ts";
 import { TaskThreadPanel } from "./TaskThreadPanel.tsx";
@@ -150,6 +151,10 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const lastLiveUpdatedRef = useRef<string | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const galleryRef = useRef<HTMLDivElement | null>(null);
+  // The result round the gallery shows (none: the latest); a round in the conversation picks it.
+  const [galleryRound, setGalleryRound] = useState<number | null>(null);
+  useEffect(() => setGalleryRound(null), [taskId]);
   const [wide, setWide] = useState(false);
 
   const refreshTaskAndSessions = useCallback(() => {
@@ -427,6 +432,12 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const resultText = latestReply?.text ?? latestMoment?.text ?? task.last ?? null;
   const resultAt = latestReply?.at ?? latestMoment?.at ?? null;
   const outputs = splitOutputs(task.artifacts);
+  const rounds = groupResultRounds(outputs.media);
+  const focusRound = (n: number) => {
+    setGalleryRound(n === rounds[rounds.length - 1]?.n ? null : n);
+    const el = galleryRef.current;
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
   // Outputs first, in every state: the summary shows whenever there are words to show, or the work is over.
   // While a run streams into the thread, its latest reply is already in the conversation below.
   const showSummary = (Boolean(resultText) && !(isLiveRunning && latestReply)) || status.state === "ready" || status.state === "done";
@@ -859,7 +870,16 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
 
       {outputs.preview && <HtmlPreviewCard artifact={outputs.preview} onOpen={() => openArtifact(outputs.preview!)} />}
 
-      <MediaGallery items={outputs.media} logCount={outputs.logs.length} onOpen={openArtifact} />
+      <div ref={galleryRef} className="scroll-mt-4">
+        <MediaGallery
+          items={outputs.media}
+          rounds={rounds}
+          logCount={outputs.logs.length}
+          onOpen={openArtifact}
+          round={galleryRound}
+          onRoundChange={setGalleryRound}
+        />
+      </div>
 
       <OutputFiles
         files={outputs.files}
@@ -997,7 +1017,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         <Disclosure label="Brief" testId="task-brief-fold" defaultOpen={editingBody} key={editingBody ? "editing" : "reading"}>
           {briefBlock}
         </Disclosure>
-        <Disclosure label="Activity & logs" count={activityCount} testId="task-trace">
+        <Disclosure label="Activity & logs" count={activityCount} aside="Kept out of the conversation" testId="task-trace">
           <div className="flex flex-col gap-3">
             <ExecutionTrace moments={traceMoments} />
             {outputs.logs.map((art) => (
@@ -1125,6 +1145,8 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       localThreadMessages={localThreadMsgs}
       onTimelineGrow={() => scrollToEnd(false)}
       history={shownDialogue}
+      rounds={rounds}
+      onFocusRound={focusRound}
       artifacts={[]}
       subtasks={task.subtasks ?? []}
       renderArtifact={renderArtifact}

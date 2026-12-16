@@ -70,6 +70,13 @@ pub struct Moment {
     /// What happened, or what was said; empty when the server has none (it may send `null`).
     #[serde(default, deserialize_with = "crate::serde_util::null_as_default")]
     pub text: String,
+    /// Where the apps show it: `trace` and `ask` in the activity log, `checkpoint` and
+    /// `message` in the conversation. None from an older server or for an older line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The result round the line published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<i64>,
 }
 
 /// One run of work on a task: a turn of a thread, or a worker's session.
