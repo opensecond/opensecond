@@ -142,6 +142,59 @@ pub struct HistoryLine {
     pub who: Who,
     /// What happened.
     pub text: String,
+    /// Where the apps show it; none for a line written before kinds.
+    pub kind: Option<LineKind>,
+    /// The result round it published.
+    pub round: Option<i64>,
+}
+
+/// What a line of a task's history is, so the apps know where to show it: the conversation
+/// (people and checkpoints) or the activity log (everything else).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LineKind {
+    /// Bookkeeping and progress: lifecycle, plan, notes on the work. The activity log.
+    Trace,
+    /// A short update for the person, often with a result round. The conversation.
+    Checkpoint,
+    /// The person's own words on the task. The conversation.
+    Message,
+    /// A decision put to the person (it shows on its own card). The activity log.
+    Ask,
+}
+
+impl LineKind {
+    /// Its wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Trace => "trace",
+            Self::Checkpoint => "checkpoint",
+            Self::Message => "message",
+            Self::Ask => "ask",
+        }
+    }
+
+    /// The kind `word` names; none for an unknown word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "trace" => Some(Self::Trace),
+            "checkpoint" => Some(Self::Checkpoint),
+            "message" => Some(Self::Message),
+            "ask" => Some(Self::Ask),
+            _ => None,
+        }
+    }
+}
+
+fn history_line(row: issue_event::Model) -> Result<HistoryLine, DbError> {
+    Ok(HistoryLine {
+        at: instant(row.at)?,
+        who: Who::parse(&row.who),
+        kind: row.kind.as_deref().and_then(LineKind::parse),
+        round: row.round,
+        text: row.text,
+    })
 }
 
 /// A line of a task's history, with its place in every task's history and its task's title.
@@ -512,11 +565,7 @@ impl TaskStore {
                     id: row.id,
                     task: TaskId::new(row.issue),
                     title: titles.get(&row.issue).cloned().unwrap_or_default(),
-                    line: HistoryLine {
-                        at: instant(row.at)?,
-                        who: Who::parse(&row.who),
-                        text: row.text,
-                    },
+                    line: history_line(row)?,
                 })
             })
             .collect()
@@ -570,13 +619,7 @@ impl TaskStore {
             .all(&self.conn)
             .await?
             .into_iter()
-            .map(|row| {
-                Ok(HistoryLine {
-                    at: instant(row.at)?,
-                    who: Who::parse(&row.who),
-                    text: row.text,
-                })
-            })
+            .map(history_line)
             .collect()
     }
 
@@ -598,6 +641,29 @@ impl TaskStore {
             return Ok(false);
         }
         note(&txn, id, who, text, now).await?;
+        txn.commit().await?;
+        Ok(true)
+    }
+
+    /// [`Self::note`], of `kind` and with the result round it published.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn note_as(
+        &self,
+        id: TaskId,
+        who: Who,
+        text: &str,
+        kind: LineKind,
+        round: Option<i64>,
+        now: Timestamp,
+    ) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        if find(&txn, id).await?.is_none() {
+            return Ok(false);
+        }
+        note_answering(&txn, id, who, text, None, (kind, round), now).await?;
         txn.commit().await?;
         Ok(true)
     }
@@ -694,7 +760,7 @@ impl TaskStore {
             active.parked_until = Set(None);
         }
         active.update(&txn).await?;
-        let ask = note(&txn, id, by, line, now).await?;
+        let ask = note_kind(&txn, id, by, line, LineKind::Ask, now).await?;
         issue::Entity::update_many()
             .col_expr(issue::Column::LastAsk, Expr::value(ask))
             .filter(issue::Column::Id.eq(id.get()))
@@ -724,7 +790,7 @@ impl TaskStore {
             return Ok(false);
         };
         let ask = row.last_ask.map(AskId::new);
-        note_answering(&txn, id, who, text, ask, now).await?;
+        note_answering(&txn, id, who, text, ask, (LineKind::Message, None), now).await?;
         txn.commit().await?;
         Ok(true)
     }
@@ -755,13 +821,7 @@ impl TaskStore {
             .all(&self.conn)
             .await?
             .into_iter()
-            .map(|row| {
-                Ok(HistoryLine {
-                    at: instant(row.at)?,
-                    who: Who::parse(&row.who),
-                    text: row.text,
-                })
-            })
+            .map(history_line)
             .collect()
     }
 
@@ -1047,7 +1107,7 @@ async fn family(conn: &impl ConnectionTrait) -> Result<Family, DbError> {
     )))
 }
 
-/// Adds a line to a task's history (and makes it the task's last line); its id.
+/// Adds a trace line to a task's history (and makes it the task's last line); its id.
 async fn note(
     conn: &impl ConnectionTrait,
     id: TaskId,
@@ -1055,16 +1115,30 @@ async fn note(
     text: &str,
     now: Timestamp,
 ) -> Result<i64, DbError> {
-    note_answering(conn, id, who, text, None, now).await
+    note_answering(conn, id, who, text, None, (LineKind::Trace, None), now).await
 }
 
-/// [`note`], for the person's answer to `answers` (none: not an answer to an ask).
+/// [`note`], of `kind`.
+async fn note_kind(
+    conn: &impl ConnectionTrait,
+    id: TaskId,
+    who: Who,
+    text: &str,
+    kind: LineKind,
+    now: Timestamp,
+) -> Result<i64, DbError> {
+    note_answering(conn, id, who, text, None, (kind, None), now).await
+}
+
+/// [`note`], of a kind and with the result round it published, for the person's answer to
+/// `answers` (none: not an answer to an ask).
 async fn note_answering(
     conn: &impl ConnectionTrait,
     id: TaskId,
     who: Who,
     text: &str,
     answers: Option<AskId>,
+    (kind, round): (LineKind, Option<i64>),
     now: Timestamp,
 ) -> Result<i64, DbError> {
     let line = issue_event::ActiveModel {
@@ -1073,6 +1147,8 @@ async fn note_answering(
         who: Set(who.as_str().to_owned()),
         text: Set(text.to_owned()),
         answers: Set(answers.map(AskId::get)),
+        kind: Set(Some(kind.as_str().to_owned())),
+        round: Set(round),
         ..Default::default()
     }
     .insert(conn)

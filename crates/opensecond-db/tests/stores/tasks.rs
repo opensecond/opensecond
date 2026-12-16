@@ -699,7 +699,10 @@ async fn artifacts_links_and_runs_hang_off_their_task() {
     );
     let of = artifacts.of(&[t.id]).await.unwrap();
     assert_eq!(of[&t.id].len(), 2);
-    assert_eq!(of[&t.id][0].kind, "x_reply", "newest first");
+    assert_eq!(
+        of[&t.id][0].kind, "image",
+        "outside rounds, in the order they came"
+    );
 
     let links = db.links();
     links.link(t.id, "ticket", "cal-12", None).await.unwrap();

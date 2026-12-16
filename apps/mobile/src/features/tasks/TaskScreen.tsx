@@ -50,6 +50,7 @@ import {
   planComplete,
   resultCallouts,
   resultText,
+  splitHistory,
   splitOutputs,
   stepMeta,
   threadState,
@@ -191,6 +192,8 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
   };
   const result = resultText(task, history);
   const said = conversation(history, result);
+  // The bookkeeping lines (their own kind says so, or how they open) are kept out of the conversation, in Activity & logs.
+  const { activity: traceHistory } = splitHistory(history);
   const stop = () =>
     Alert.alert(`Stop work on "${task.title}"?`, "It ends where it is; you can start it again later.", [
       { text: "Cancel", style: "cancel" },
@@ -226,18 +229,21 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
   // Everything the system did on its own: the full feed, the runs, the history and the run logs, folded.
   const trace = (
     <>
+      <Text variant="caption" tone="tertiary" style={{ paddingHorizontal: spacing.xs }}>
+        Kept out of the conversation
+      </Text>
       {logs.length > 0 ? <Results items={logs} title="Logs" /> : null}
       {where && !plans ? (
         <Card>
           <Collapsible text={where.line} lines={4} />
         </Card>
       ) : null}
-      <Activity runs={runs} sessions={sessions} history={history} artifacts={files} subtasks={full?.subtasks ?? []} />
+      <Activity runs={runs} sessions={sessions} history={traceHistory} artifacts={files} subtasks={full?.subtasks ?? []} />
       <View onLayout={(e) => (sessionsAt.current = e.nativeEvent.layout.y)}>
         <TaskRuns task={task} runs={runs} sessions={sessions} />
       </View>
       {decision ? <SinceAsked history={history} asked={decision.asked} question={decision.question} /> : null}
-      {plans ? null : <History history={history} />}
+      {plans ? null : <History history={traceHistory} />}
     </>
   );
   const checklist = shown ? <PlanChecklist plan={shown} running={live === "running"} onAnswer={toAsk} /> : null;
@@ -308,7 +314,12 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
             style={{ gap: spacing.sm }}
             onLayout={(e) => (chatAt.current = { y: e.nativeEvent.layout.y, height: e.nativeEvent.layout.height })}
           >
-            <SectionHeading>{live === "waiting" && decision ? "Or answer in your own words" : "Conversation"}</SectionHeading>
+            <View style={{ gap: 2 }}>
+              <SectionHeading>{live === "waiting" && decision ? "Or answer in your own words" : "Conversation"}</SectionHeading>
+              <Text variant="caption" tone="tertiary" style={{ paddingHorizontal: spacing.xs }}>
+                People and checkpoints only
+              </Text>
+            </View>
             <TaskReply
               task={task}
               threadRoom={threadRoom}

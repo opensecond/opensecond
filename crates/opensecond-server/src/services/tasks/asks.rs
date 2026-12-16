@@ -12,6 +12,7 @@ use opensecond_core::task::ask::{
 use opensecond_core::task::{
     AskId, Owner, Status, TaskChange, TaskId, TaskRefusal, Who, date_only,
 };
+use opensecond_db::LineKind;
 
 use super::{TaskError, TaskService};
 use crate::convert::timestamp_to_api;
@@ -210,7 +211,7 @@ impl TaskService {
             named.push('\n');
             named.push_str(line);
         }
-        self.scan(id, &named, true).await?;
+        self.scan(id, &named, true, None).await?;
         if !input.same {
             self.maybe_rollup(id, api::node::RollupTrigger::Ask, &input.question)
                 .await;
@@ -459,8 +460,14 @@ impl TaskService {
             String::new()
         };
         let pics = attachment_summary(text, files);
-        self.note(id, Who::Person, &format!("{text}{pics}"), false)
-            .await?;
+        self.note_as(
+            id,
+            Who::Person,
+            &format!("{text}{pics}"),
+            LineKind::Message,
+            false,
+        )
+        .await?;
         if self.reply_taken(id, text).await {
             return Ok(to_assistant());
         }
@@ -516,7 +523,7 @@ impl TaskService {
             &task,
             "owner",
             format!(
-                "{} \"{}\": {said}\nThey wrote it on the task's page, so answer them there (task_note with your reply, or task_ask if it needs them again) and carry the task on; don't answer in the chat.",
+                "{} \"{}\": {said}\nThey wrote it on the task's page, so answer them there (task_note with your reply and kind checkpoint, or task_ask if it needs them again) and carry the task on; don't answer in the chat.",
                 task.key(),
                 task.title
             ),
@@ -549,7 +556,8 @@ impl TaskService {
         } else {
             text
         };
-        self.note(id, Who::Person, line, false).await?;
+        self.note_as(id, Who::Person, line, LineKind::Message, false)
+            .await?;
         if self.reply_taken(id, text).await || task.status != Status::Waiting {
             return Ok(());
         }

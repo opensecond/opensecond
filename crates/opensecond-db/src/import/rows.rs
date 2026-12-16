@@ -270,6 +270,7 @@ imported! {
         /// The ask it answers.
         answers: Option<i64>,
     }
+    fresh { kind, round }
 }
 
 imported! {
@@ -292,6 +293,7 @@ imported! {
         /// Its data, as JSON text.
         data: Option<String>,
     }
+    fresh { round, round_label, position }
 }
 
 imported! {

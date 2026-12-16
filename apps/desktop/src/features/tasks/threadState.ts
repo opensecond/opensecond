@@ -53,14 +53,36 @@ export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "sect
 
 /**
  * Plain machine bookkeeping on a task ("Plan set", "Ticked …", "Requested by …", "A worker started on it",
- * "Re-checked: …"), which belongs in Activity & logs, not the conversation.
+ * "Re-checked: …", "Note on …", a runner session's own line), which belongs in Activity & logs, not the conversation.
  */
 const TRACE_TEXT =
-  /^(created\b|plan\b|ticked\b|step\b|started\b|stopped\b|run\b|moved\b|linked\b|branched\b|parked\b|archived\b|reopened\b|task .+ opened|requested by\b|an? (worker|run)\b.*\b(started|finished|stopped|ended)\b|re-?checked\b)/i;
+  /^(created\b|plan\b|ticked\b|step\b|started\b|stopped\b|run\b|moved\b|linked\b|branched\b|parked\b|archived\b|reopened\b|renamed\b|changed the description\b|turned ultra mode\b|note on\b|runner session\b|replied in runner session\b|(started|finished|stopped|failed|done) runner session\b|now (done|working|waiting|to do|todo|canceled|archived|checked|fixed|open)\b|all its subtasks are done\b|filed as a finding\b|looked at\b|stopped driving\b|task .+ opened|requested by\b|an? (worker|run)\b.*\b(started|finished|stopped|ended)\b|re-?checked\b)/i;
 
-export function isTraceMoment(moment: Pick<TaskMoment, "who" | "text">): boolean {
-  if (moment.who === "system") return true;
-  return TRACE_TEXT.test(moment.text.trim());
+/** Engineering detail in an older line: code, a path, a commit, a command or a STATUS line. */
+const TECHNICAL_TEXT =
+  /(`[^`]+`|(^|\s)(\/|~\/)[\w.-]+\/[\w./-]+|\b[0-9a-f]{7,40}\b|\b(cargo|pnpm|npm|npx|vitest|jest|clippy|pubguard|gitleaks|git (commit|push|rebase|worktree))\b|\bSTATUS:|\bPR #?\d+|\bexit (code )?\d+)/;
+
+/** Where a line of a task's history belongs: the conversation (people and checkpoints) or Activity & logs. */
+export function momentPlace(moment: Pick<TaskMoment, "who" | "text" | "kind">): "conversation" | "activity" {
+  switch (moment.kind) {
+    case "trace":
+    case "ask":
+      return "activity";
+    case "checkpoint":
+    case "message":
+      return "conversation";
+    default:
+      break;
+  }
+  // A line from before kinds: the owner's own words stay; bookkeeping and engineering detail go to the log.
+  const text = moment.text.trim();
+  if (moment.who === "system" || TRACE_TEXT.test(text)) return "activity";
+  if (moment.who === "owner") return "conversation";
+  return TECHNICAL_TEXT.test(text) ? "activity" : "conversation";
+}
+
+export function isTraceMoment(moment: Pick<TaskMoment, "who" | "text" | "kind">): boolean {
+  return momentPlace(moment) === "activity";
 }
 
 /** The top-level steps a journey track shows, in order. */

@@ -92,7 +92,7 @@ pub use approvals::{
     UNANSWERED, UNUSED,
 };
 pub use areas::{AreaChange, AreaStore, AreaStoreError};
-pub use artifacts::{ArtifactStore, StoredArtifact, X_REPLY};
+pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
 pub use backup::BackupStore;
 pub use builds::BuildStore;
 pub use calendar::{CalendarStore, DayEvent};
@@ -154,7 +154,7 @@ pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
 pub use spaces::SpaceStore;
 pub use task_views::{StoredView, TaskViewStore, ViewChange};
 pub use tasks::{
-    HistoryLine, NewTask, NewTaskThread, StoredPlan, TaskLine, TaskStore, TaskStoreError,
+    HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine, TaskStore, TaskStoreError,
     TrackedSessionCreated, TrackedSessionTask,
 };
 pub use threads::{Recorded, ThreadStore};

@@ -319,3 +319,164 @@ describe("Task details: the media gallery", () => {
     expect(screen.getByTestId("media-counter")).toHaveTextContent("1 / 3");
   });
 });
+
+describe("Task details: result rounds", () => {
+  const shot = (id: number, name: string, round: number, position: number, minute: number): TaskArtifact => ({
+    id,
+    kind: "image",
+    name,
+    url: `/api/artifacts/${id}`,
+    thumb: `/api/artifacts/${id}/thumb`,
+    at: at(minute),
+    round,
+    position,
+  });
+  const twoRounds: TaskArtifact[] = [
+    // As the server lists them: the latest round first, each in its own order.
+    shot(21, "01-grouped-working-dark.png", 2, 0, 50),
+    shot(22, "02-grouped-working-light.png", 2, 1, 50),
+    shot(23, "03-expanded-steps-dark.png", 2, 2, 50),
+    shot(24, "04-single-assistant-dark.png", 2, 3, 50),
+    shot(25, "05-streaming-plus-working-dark.png", 2, 4, 50),
+    shot(11, "01-multi-agent-thinking-dark.png", 1, 0, 10),
+    shot(12, "02-multi-agent-thinking-light.png", 1, 1, 10),
+    shot(13, "03-roster-active-dark.png", 1, 2, 10),
+    shot(14, "04-single-assistant-dark.png", 1, 3, 10),
+  ];
+
+  function renderRounds(items: TaskArtifact[]) {
+    URL.createObjectURL = vi.fn(() => "blob:media");
+    URL.revokeObjectURL = vi.fn();
+    renderLive(waitingTask(), <MediaGallery items={items} logCount={2} onOpen={vi.fn()} />);
+    return screen.getByTestId("task-media-gallery");
+  }
+
+  it("keeps one round quiet: no switcher and no Compare", () => {
+    const gallery = renderRounds(twoRounds.filter((a) => a.round === 1));
+    expect(within(gallery).queryByTestId("media-round-switcher")).not.toBeInTheDocument();
+    expect(within(gallery).queryByTestId("media-compare-toggle")).not.toBeInTheDocument();
+    expect(screen.getByTestId("media-count")).toHaveTextContent("4 images · 2 logs in Activity");
+    expect(screen.getByTestId("media-active-name")).toHaveTextContent("01 Multi agent thinking · Dark");
+    expect(screen.getByTestId("media-active-file")).toHaveTextContent("01-multi-agent-thinking-dark.png");
+  });
+
+  it("shows the latest round by default, in 01 → N order, and switches to a superseded one and back", async () => {
+    const gallery = renderRounds(twoRounds);
+    expect(gallery).toHaveAttribute("data-round", "2");
+    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 2(Latest)");
+    expect(screen.getByTestId("media-count")).toHaveTextContent("5 images · 2 logs in Activity");
+    const strip = screen.getByTestId("media-filmstrip");
+    expect(Array.from(strip.querySelectorAll("button")).map((b) => b.getAttribute("data-testid"))).toEqual([
+      "media-thumb-21",
+      "media-thumb-22",
+      "media-thumb-23",
+      "media-thumb-24",
+      "media-thumb-25",
+    ]);
+    expect(screen.getByTestId("media-thumb-22")).toHaveTextContent("02Grouped working · Warm Light");
+    expect(screen.queryByTestId("media-superseded")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("media-round-switcher"));
+    const menu = await screen.findByRole("menu", { name: "Result rounds" });
+    expect(menu).toHaveTextContent("Round 2 · 5 images · Latest");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Round 1 · 4 images · Superseded/ }));
+
+    expect(gallery).toHaveAttribute("data-round", "1");
+    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 1(Superseded)");
+    expect(screen.getByTestId("media-superseded")).toHaveTextContent("Viewing superseded Round 1");
+    expect(screen.getByTestId("media-counter")).toHaveTextContent("1 / 4");
+    fireEvent.click(screen.getByTestId("media-back-to-latest"));
+    expect(gallery).toHaveAttribute("data-round", "2");
+    expect(screen.queryByTestId("media-superseded")).not.toBeInTheDocument();
+  });
+
+  it("compares two rounds with a wipe, side by side, and a focus on the change", () => {
+    renderRounds(twoRounds);
+    fireEvent.click(screen.getByTestId("media-compare-toggle"));
+    expect(screen.getByTestId("media-compare-toggle")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("media-count")).toHaveTextContent("Round 1 vs Round 2 · 4 pairs");
+    expect(screen.getByTestId("media-compare-title")).toHaveTextContent("Round 1 → Round 2 · 01 Grouped working · Dark");
+    expect(screen.getByTestId("media-wipe-before")).toHaveTextContent("Before · Round 1");
+    expect(screen.getByTestId("media-wipe-after")).toHaveTextContent("After · Round 2");
+
+    const handle = screen.getByTestId("media-wipe-handle");
+    expect(handle).toHaveAttribute("role", "slider");
+    expect(handle).toHaveAttribute("aria-valuenow", "50");
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle).toHaveAttribute("aria-valuenow", "54");
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(handle).toHaveAttribute("aria-valuenow", "0");
+
+    // Four pairs by place; the fifth frame is new in Round 2.
+    const pairs = screen.getByTestId("media-pairstrip");
+    expect(within(pairs).getAllByRole("button")).toHaveLength(4);
+    expect(within(pairs).getByTestId("media-new-25")).toHaveTextContent("05New in Round 2");
+    fireEvent.click(screen.getByTestId("media-pair-2"));
+    expect(screen.getByTestId("media-compare-title")).toHaveTextContent("03 Expanded steps · Dark");
+
+    fireEvent.click(screen.getByTestId("media-focus-change"));
+    expect(screen.getByTestId("media-focus-change")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("media-wipe")).toHaveAttribute("data-zoom", "true");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Side by side" }));
+    const side = screen.getByTestId("media-side-by-side");
+    expect(side).toHaveTextContent("Round 1");
+    expect(side).toHaveTextContent("Round 2");
+    expect(screen.queryByTestId("media-wipe")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("media-compare-toggle"));
+    expect(screen.queryByTestId("media-compare")).not.toBeInTheDocument();
+  });
+
+  it("routes lines by their kind first, and older lines by what they say", () => {
+    expect(isTraceMoment({ who: "assistant", text: "Ready for a first look", kind: "checkpoint" })).toBe(false);
+    expect(isTraceMoment({ who: "owner", text: "Group them", kind: "message" })).toBe(false);
+    expect(isTraceMoment({ who: "assistant", text: "Each agent has its own row", kind: "trace" })).toBe(true);
+    expect(isTraceMoment({ who: "assistant", text: "Ship round 2?", kind: "ask" })).toBe(true);
+    // Older lines, without a kind.
+    expect(isTraceMoment({ who: "assistant", text: "Note on E-12: rows render per agent" })).toBe(true);
+    expect(isTraceMoment({ who: "assistant", text: 'Runner session "r-9f02": finished' })).toBe(true);
+    expect(isTraceMoment({ who: "assistant", text: "Plan set: 5 steps" })).toBe(true);
+    expect(isTraceMoment({ who: "owner", text: "Renamed: Old → New" })).toBe(true);
+    expect(isTraceMoment({ who: "worker", text: "Ran `pnpm test`: 711 passed" })).toBe(true);
+    expect(isTraceMoment({ who: "worker", text: "Committed aa40e2ed per-agent rows" })).toBe(true);
+    expect(isTraceMoment({ who: "worker", text: "Each active agent now has its own row. Ready for a first look." })).toBe(false);
+    expect(isTraceMoment({ who: "owner", text: "Group the working circles together" })).toBe(false);
+  });
+
+  it("keeps the conversation to people and checkpoints, and a round pill opens its round in the gallery", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:media");
+    URL.revokeObjectURL = vi.fn();
+    const task: TaskPage = {
+      ...waitingTask(),
+      artifacts: twoRounds,
+      history: [
+        { at: at(5), who: "assistant", text: "Created by the assistant", kind: "trace" },
+        { at: at(6), who: "assistant", text: "Plan set: 5 steps", kind: "trace" },
+        { at: at(10), who: "worker", text: "Each active agent now has its own live row.", kind: "checkpoint", round: 1 },
+        { at: at(11), who: "worker", text: "Note on the roster: popover marks the speaker", kind: "trace" },
+        { at: at(30), who: "owner", text: "Group the working circles together.", kind: "message" },
+        { at: at(50), who: "worker", text: "Grouped the agents into one pill.", kind: "checkpoint", round: 2 },
+        { at: at(55), who: "assistant", text: "Ship round 2?", kind: "ask" },
+      ],
+    };
+    renderLive(task);
+    const thread = await screen.findByTestId("task-unified-thread");
+    expect(within(thread).getByTestId("task-conversation-note")).toHaveTextContent("People and checkpoints only");
+    expect(thread).toHaveTextContent("Each active agent now has its own live row.");
+    expect(thread).toHaveTextContent("Group the working circles together.");
+    expect(thread).not.toHaveTextContent("Plan set");
+    expect(thread).not.toHaveTextContent("Note on the roster");
+    expect(thread).not.toHaveTextContent("Ship round 2?");
+    expect(screen.getByTestId("task-trace")).toHaveTextContent("Kept out of the conversation");
+
+    const pill = within(thread).getByTestId("task-round-pill-1");
+    expect(pill).toHaveTextContent("Round 1 · 4 images");
+    expect(within(pill).getByTestId("round-tag-superseded")).toHaveTextContent("Superseded");
+    const gallery = screen.getByTestId("task-media-gallery");
+    expect(gallery).toHaveAttribute("data-round", "2");
+    fireEvent.click(pill);
+    expect(gallery).toHaveAttribute("data-round", "1");
+    expect(screen.getByTestId("media-superseded")).toBeInTheDocument();
+  });
+});

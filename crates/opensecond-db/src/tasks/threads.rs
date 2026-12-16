@@ -9,7 +9,7 @@ use opensecond_core::{MessageId, RoomId};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
 
-use super::{NewTask, TaskStore, TaskStoreError, create, find, note};
+use super::{LineKind, NewTask, TaskStore, TaskStoreError, create, find, note_kind};
 use crate::begin_write;
 use crate::entity::{family_room, link, message, room};
 use crate::rooms::{NewThreadRoom, insert_thread, is_empty_thread, move_thread, thread_of_task};
@@ -231,7 +231,15 @@ async fn ensure_tracked_session_task(
             active.updated = Set(millis(now));
             active.update(txn).await?;
         }
-        note(txn, existing_id, Who::Person, &new.anchor_text, now).await?;
+        note_kind(
+            txn,
+            existing_id,
+            Who::Person,
+            &new.anchor_text,
+            LineKind::Message,
+            now,
+        )
+        .await?;
         let updated = find(txn, existing_id)
             .await?
             .ok_or(TaskRefusal::NoTask(existing_id))?;
@@ -260,7 +268,15 @@ async fn ensure_tracked_session_task(
     active.made_for_session = Set(Some(new.session.clone()));
     active.updated = Set(millis(now));
     active.update(txn).await?;
-    note(txn, created.id, Who::Person, &new.anchor_text, now).await?;
+    note_kind(
+        txn,
+        created.id,
+        Who::Person,
+        &new.anchor_text,
+        LineKind::Message,
+        now,
+    )
+    .await?;
     let updated = find(txn, created.id)
         .await?
         .ok_or(TaskRefusal::NoTask(created.id))?;

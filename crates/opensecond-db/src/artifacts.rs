@@ -6,15 +6,15 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use opensecond_core::task::{ArtifactId, TaskId};
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{NullOrdering, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::DbError;
 use crate::entity::artifact;
 use crate::time::{instant, millis};
+use crate::{DbError, begin_write};
 
 /// Something a task produced, as stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,40 @@ pub struct StoredArtifact {
     pub at: Timestamp,
     /// An X reply's post and replies, as JSON.
     pub data: Option<String>,
+    /// The result round it came in, from 1; none for one attached before rounds, or outside a
+    /// batch with pictures or videos.
+    pub round: Option<i64>,
+    /// A short name for its round.
+    pub round_label: Option<String>,
+    /// Its place in its batch, from 0, in the order the work gave them.
+    pub position: i32,
+}
+
+/// One result of a batch to attach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewArtifact {
+    /// The file's path, or the link.
+    pub reference: String,
+    /// `image`, `video`, `pdf`, `md`, `html`, `doc` or `link`.
+    pub kind: String,
+    /// A line about it.
+    pub caption: Option<String>,
+}
+
+/// What attaching a batch made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttachedBatch {
+    /// The results the batch added, in its order (those the task had already are left out).
+    pub added: Vec<StoredArtifact>,
+    /// The round they came in; none when nothing new was a picture or a video (or nothing was
+    /// new at all).
+    pub round: Option<i64>,
+}
+
+/// Whether results of `kind` are shown in rounds: pictures and videos.
+#[must_use]
+pub fn is_media(kind: &str) -> bool {
+    kind == "image" || kind == "video"
 }
 
 /// Reads and writes artifacts.
@@ -90,6 +124,94 @@ impl ArtifactStore {
             return from_row(active.update(&self.conn).await?);
         }
         Ok(found)
+    }
+
+    /// Attaches a batch of results to the task, in the caller's order: each `reference` the task
+    /// has already is left as it is (no second row, its caption kept unless a new one is given).
+    /// When something new is a picture or a video, the new results form a round: `round` when
+    /// given (they go after what that round holds), else the task's next one (its highest + 1,
+    /// from 1). Each new result gets its place in the batch (`position` 0, 1, 2, ...).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`], also when the task doesn't exist.
+    pub async fn attach_batch(
+        &self,
+        task: TaskId,
+        items: &[NewArtifact],
+        round: Option<i64>,
+        round_label: Option<&str>,
+        now: Timestamp,
+    ) -> Result<AttachedBatch, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let mut fresh: Vec<&NewArtifact> = Vec::new();
+        for item in items {
+            if fresh.iter().any(|f| f.reference == item.reference) {
+                continue;
+            }
+            let had = artifact::Entity::find()
+                .filter(artifact::Column::Issue.eq(task.get()))
+                .filter(artifact::Column::Reference.eq(item.reference.as_str()))
+                .one(&txn)
+                .await?;
+            match had {
+                Some(row) => {
+                    if let Some(caption) = item.caption.as_deref().filter(|c| !c.is_empty())
+                        && row.caption.as_deref() != Some(caption)
+                    {
+                        let mut active = row.into_active_model();
+                        active.caption = Set(Some(caption.to_owned()));
+                        active.update(&txn).await?;
+                    }
+                }
+                None => fresh.push(item),
+            }
+        }
+        let round = if fresh.iter().any(|f| is_media(&f.kind)) {
+            Some(match round {
+                Some(round) => round.max(1),
+                None => next_round(&txn, task).await?,
+            })
+        } else {
+            None
+        };
+        let start = match round {
+            Some(round) => artifact::Entity::find()
+                .filter(artifact::Column::Issue.eq(task.get()))
+                .filter(artifact::Column::Round.eq(round))
+                .select_only()
+                .column_as(artifact::Column::Position.max(), "position")
+                .into_tuple::<Option<i32>>()
+                .one(&txn)
+                .await?
+                .flatten()
+                .map_or(0, |max| max + 1),
+            None => 0,
+        };
+        let label = round_label
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
+        let mut added = Vec::with_capacity(fresh.len());
+        for (place, item) in (start..).zip(fresh) {
+            let row = artifact::ActiveModel {
+                issue: Set(task.get()),
+                reference: Set(item.reference.clone()),
+                kind: Set(item.kind.clone()),
+                caption: Set(item.caption.clone().filter(|c| !c.is_empty())),
+                at: Set(millis(now)),
+                data: Set(None),
+                round: Set(round),
+                round_label: Set(round.and(label.clone())),
+                position: Set(place),
+                ..Default::default()
+            }
+            .insert(&txn)
+            .await?;
+            added.push(from_row(row)?);
+        }
+        txn.commit().await?;
+        Ok(AttachedBatch { added, round })
     }
 
     /// Keeps an X post's suggestions on the task, under the post's address: sent again, they
@@ -179,7 +301,8 @@ impl ArtifactStore {
             .transpose()
     }
 
-    /// The artifacts of each of `tasks`, newest first.
+    /// The artifacts of each of `tasks`: the latest round first, each round in its own order
+    /// (01 to n), and the results attached before rounds last, oldest first.
     ///
     /// # Errors
     ///
@@ -194,8 +317,9 @@ impl ArtifactStore {
         }
         for row in artifact::Entity::find()
             .filter(artifact::Column::Issue.is_in(tasks.iter().map(|t| t.get())))
-            .order_by_desc(artifact::Column::At)
-            .order_by_desc(artifact::Column::Id)
+            .order_by_with_nulls(artifact::Column::Round, Order::Desc, NullOrdering::Last)
+            .order_by_asc(artifact::Column::Position)
+            .order_by_asc(artifact::Column::Id)
             .all(&self.conn)
             .await?
         {
@@ -204,6 +328,19 @@ impl ArtifactStore {
         }
         Ok(by_task)
     }
+}
+
+/// The task's next result round: its highest + 1, from 1.
+async fn next_round(conn: &impl ConnectionTrait, task: TaskId) -> Result<i64, DbError> {
+    let highest = artifact::Entity::find()
+        .filter(artifact::Column::Issue.eq(task.get()))
+        .select_only()
+        .column_as(artifact::Column::Round.max(), "round")
+        .into_tuple::<Option<i64>>()
+        .one(conn)
+        .await?
+        .flatten();
+    Ok(highest.unwrap_or(0) + 1)
 }
 
 /// The kind of an X post's suggestions.
@@ -218,5 +355,8 @@ fn from_row(row: artifact::Model) -> Result<StoredArtifact, DbError> {
         kind: row.kind,
         caption: row.caption,
         data: row.data,
+        round: row.round,
+        round_label: row.round_label,
+        position: row.position,
     })
 }

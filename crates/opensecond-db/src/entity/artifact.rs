@@ -27,6 +27,12 @@ pub(crate) struct Model {
     pub(crate) at: i64,
     /// An X reply's post and replies (JSON).
     pub(crate) data: Option<String>,
+    /// The result round it came in, from 1; none before rounds.
+    pub(crate) round: Option<i64>,
+    /// A short name for its round.
+    pub(crate) round_label: Option<String>,
+    /// Its place in its batch, from 0.
+    pub(crate) position: i32,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

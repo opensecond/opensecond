@@ -24,6 +24,10 @@ pub(crate) struct Model {
     pub(crate) text: String,
     /// On the person's answer to an ask: the history line of the ask it answered.
     pub(crate) answers: Option<i64>,
+    /// `trace`, `checkpoint`, `message` or `ask`; none for a line written before kinds.
+    pub(crate) kind: Option<String>,
+    /// The result round the line published.
+    pub(crate) round: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

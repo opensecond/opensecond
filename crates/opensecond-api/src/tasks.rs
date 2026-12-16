@@ -160,6 +160,20 @@ pub struct Artifact {
     /// An `x_reply`: the post and the replies drafted for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<XReply>,
+    /// The result round it came in, from 1: each batch of pictures and videos the work
+    /// published is the next round. None for one attached before rounds, or outside a batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<i64>,
+    /// A short name for its round.
+    #[serde(
+        default,
+        rename = "roundLabel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub round_label: Option<String>,
+    /// Its place in its round, from 0, in the order the work gave them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i32>,
 }
 
 /// A task, as the state lists them: its own fields and, from the board, its effective deadline
