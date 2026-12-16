@@ -64,6 +64,7 @@ mod m20261215_000001_spaces;
 mod m20261216_000001_prefix_ledger;
 mod m20261217_000001_multi_agent_channels;
 mod m20261218_000001_task_rounds_and_event_kind;
+mod m20261219_000001_connections;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -128,6 +129,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261216_000001_prefix_ledger::Migration),
             Box::new(m20261217_000001_multi_agent_channels::Migration),
             Box::new(m20261218_000001_task_rounds_and_event_kind::Migration),
+            Box::new(m20261219_000001_connections::Migration),
         ]
     }
 }
@@ -603,7 +605,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -614,7 +616,8 @@ mod tests {
                 "m20261215_000001_spaces",
                 "m20261216_000001_prefix_ledger",
                 "m20261217_000001_multi_agent_channels",
-                "m20261218_000001_task_rounds_and_event_kind"
+                "m20261218_000001_task_rounds_and_event_kind",
+                "m20261219_000001_connections"
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -682,7 +685,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -762,7 +765,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -778,5 +781,50 @@ mod tests {
         }
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_column("artifacts", "position").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_connections_migration_keeps_the_ledger_append_only_and_goes_down_and_up() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        for table in [
+            "space_bindings",
+            "connection_policies",
+            "connection_states",
+            "action_ledger",
+        ] {
+            assert!(manager.has_table(table).await.unwrap(), "{table}");
+        }
+        for column in ["slug", "description", "accent", "default_model"] {
+            assert!(
+                manager.has_column("spaces", column).await.unwrap(),
+                "{column}"
+            );
+        }
+        conn.execute_unprepared(
+            "INSERT INTO action_ledger (at_ms, connection_id, kind, action_group, tool, space_id, \
+             agent_id, decision) VALUES (1, 'chrome:1', 'device', 'read', 'browser_open', '1', \
+             'main', 'allowed')",
+        )
+        .await
+        .unwrap();
+        for refused in [
+            "UPDATE action_ledger SET decision = 'never'",
+            "DELETE FROM action_ledger",
+            "INSERT INTO action_ledger (at_ms, connection_id, kind, action_group, tool, space_id, \
+             agent_id, decision) VALUES (1, 'x', 'printer', 'read', 't', '1', 'main', 'allowed')",
+            "INSERT INTO action_ledger (at_ms, connection_id, kind, action_group, tool, space_id, \
+             agent_id, decision) VALUES (1, 'x', 'app', 'read', 't', '1', 'main', 'maybe')",
+        ] {
+            assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
+        }
+
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        assert!(!manager.has_table("action_ledger").await.unwrap());
+        assert!(!manager.has_table("space_bindings").await.unwrap());
+        assert!(!manager.has_column("spaces", "slug").await.unwrap());
+        Migrator::up(&conn, None).await.unwrap();
+        assert!(manager.has_table("action_ledger").await.unwrap());
     }
 }

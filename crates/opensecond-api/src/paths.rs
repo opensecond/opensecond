@@ -218,6 +218,43 @@ pub fn room_picker(id: crate::ids::RoomId) -> String {
     format!("/api/rooms/{id}/picker")
 }
 
+/// `GET`: every Space ([`crate::spaces::SpacesPage`]); `POST`: a new one
+/// ([`crate::spaces::SpaceWrite`] → [`crate::spaces::SpaceView`]). A signed-in device only.
+pub const SPACES: &str = "/api/spaces";
+/// `PATCH`: change a Space ([`crate::spaces::SpacePatch`]); `DELETE`: remove it (never the
+/// Personal Space). A signed-in device only.
+pub const SPACE: &str = "/api/spaces/{id}";
+/// `GET`: every connection and the week's numbers ([`crate::connections::ConnectionsPage`]).
+/// A signed-in device only.
+pub const CONNECTIONS: &str = "/api/connections";
+/// `GET`: one connection ([`crate::connections::ConnectionView`]); `PATCH`: change it
+/// ([`crate::connections::ConnectionPatch`]); `DELETE`: disconnect it (its ledger stays).
+pub const CONNECTION: &str = "/api/connections/{id}";
+/// `GET`: one connection's action ledger, newest first
+/// ([`crate::connections::ConnectionActivityPage`]).
+pub const CONNECTION_ACTIVITY: &str = "/api/connections/{id}/activity";
+/// `GET`: server-sent `connection.changed` and `connection.removed` events
+/// ([`crate::connections::ConnectionEvent`]).
+pub const CONNECTION_EVENTS: &str = "/api/connections/events";
+
+/// The Space `id` ([`SPACE`]).
+#[must_use]
+pub fn space(id: i64) -> String {
+    format!("{SPACES}/{id}")
+}
+
+/// The connection `id` ([`CONNECTION`]).
+#[must_use]
+pub fn connection(id: &str) -> String {
+    format!("{CONNECTIONS}/{id}")
+}
+
+/// The connection `id`'s activity ([`CONNECTION_ACTIVITY`]).
+#[must_use]
+pub fn connection_activity(id: &str) -> String {
+    format!("{CONNECTIONS}/{id}/activity")
+}
+
 /// The pool `id` ([`POOL`]).
 #[must_use]
 pub fn pool(id: &str) -> String {

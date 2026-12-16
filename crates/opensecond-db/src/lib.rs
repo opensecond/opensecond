@@ -31,6 +31,7 @@ mod builds;
 mod calendar;
 mod calls;
 mod chrome;
+mod connections;
 mod conversation;
 mod corrections;
 mod dark;
@@ -98,6 +99,9 @@ pub use builds::BuildStore;
 pub use calendar::{CalendarStore, DayEvent};
 pub use calls::{CallStore, LiveCall};
 pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
+pub use connections::{
+    ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState, StoredPolicy,
+};
 pub use conversation::{ConversationStore, Said};
 pub use corrections::{CorrectionStore, TrialEnd};
 pub use dark::{DARK_FILE, DarkLine, DarkStore};
@@ -151,7 +155,7 @@ pub use settings::{
     MACHINE_ID, SettingKey, SettingStore, agent_session_key, hut_unattended_key, room_target_key,
 };
 pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
-pub use spaces::SpaceStore;
+pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};
 pub use task_views::{StoredView, TaskViewStore, ViewChange};
 pub use tasks::{
     HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine, TaskStore, TaskStoreError,
@@ -523,6 +527,13 @@ impl Database {
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
         SpaceStore::new(self.conn.clone())
+    }
+
+    /// What the server keeps of its connections (ADR 0046): Space bindings, per-group policies,
+    /// lifecycles and the append-only action ledger.
+    #[must_use]
+    pub fn connections(&self) -> ConnectionStore {
+        ConnectionStore::new(self.conn.clone())
     }
 
     /// Scopes (ADR 0045): rooms as Scopes, their rosters of Agents, read cursors, stars and

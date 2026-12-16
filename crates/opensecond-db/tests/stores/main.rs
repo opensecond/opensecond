@@ -8,6 +8,7 @@ mod approvals;
 mod builds;
 mod calls;
 mod common;
+mod connections;
 mod dark;
 mod files;
 mod import;

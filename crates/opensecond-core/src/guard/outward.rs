@@ -1165,6 +1165,8 @@ pub fn evaluate_command(
         scope_id,
         money: None,
         attachments: Vec::new(),
+        resource: None,
+        action_group: None,
     };
     monitor.evaluate(&req, now)
 }

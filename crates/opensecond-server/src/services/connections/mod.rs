@@ -1,0 +1,1258 @@
+//! Connections (ADR 0046): the composite view over the connector bridge, the AI accounts and
+//! pools and the owner's devices; the owner's Spaces; and the one gate every connection-bound
+//! tool call goes through.
+//!
+//! The server keeps no connector table: each connection is read from where it lives
+//! ([`catalog::Source`]) on each request. What it keeps is only what composes them: the Space
+//! bindings (`opensecond-rebac` tuples), each group's policy (`opensecond-capability` scoped
+//! rules), the lifecycle of connections whose own subsystem keeps none, and the append-only
+//! action ledger.
+//!
+//! - [`catalog`]: ids, kinds, groups and their defaults.
+//! - [`access`]: Space isolation.
+//! - [`gate`]: lifecycle → Space → policy → execute → ledger.
+
+pub mod access;
+pub mod catalog;
+pub mod gate;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use jiff::{SignedDuration, Timestamp};
+use opensecond_api::connections::{
+    ConnectionActivity, ConnectionActivityPage, ConnectionEvent, ConnectionGroupView,
+    ConnectionHealthView, ConnectionKind, ConnectionKpis, ConnectionPatch, ConnectionPause,
+    ConnectionStatus, ConnectionView, ConnectionsPage, ConnectionsQuery,
+};
+use opensecond_api::providers::{ProviderAuth, ProviderPatch};
+use opensecond_api::spaces::{SpacePatch, SpaceView, SpaceWrite, SpacesPage};
+use opensecond_connector_core::{ConnectionHealth, HealthStatus};
+use opensecond_core::space::Space;
+use opensecond_core::{Clock, SpaceId};
+use opensecond_db::{
+    ConnectionStore, Database, DbError, LedgerEntry, NewSpace, ScopeStore, SpaceChange,
+    SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
+};
+use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin};
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+use self::access::SpaceAccess;
+use self::catalog::{Kind, Policy, Source};
+use self::gate::{GateCall, Verdict};
+use crate::app::AppState;
+use crate::convert::timestamp_to_api;
+
+/// How many events a slow `/api/connections/events` subscriber may fall behind.
+const EVENTS_CAPACITY: usize = 64;
+/// The ledger window of the view's numbers.
+const WEEK: SignedDuration = SignedDuration::from_hours(24 * 7);
+/// The rows one activity page holds.
+const ACTIVITY_PAGE: u64 = 50;
+
+/// Why a connection request was refused.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ConnectionError {
+    /// There is no such connection.
+    #[error("No such connection.")]
+    NotFound,
+    /// The change is not one this connection takes.
+    #[error("{0}")]
+    Invalid(String),
+    /// A fixed-core group set to `allow`.
+    #[error("{0}")]
+    FixedCore(String),
+    /// A group the connection doesn't have, or a policy this server doesn't know.
+    #[error("{0}")]
+    UnknownGroup(String),
+    /// It can't be disconnected here.
+    #[error("{0}")]
+    Conflict(String),
+    /// The database failed.
+    #[error("database error")]
+    Database(#[from] DbError),
+}
+
+/// Why a Space request was refused.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SpaceError {
+    /// There is no such Space.
+    #[error("No such Space.")]
+    NotFound,
+    /// It can't be deleted (the Personal Space, or rooms still belong to it).
+    #[error("{0}")]
+    Conflict(String),
+    /// The database failed.
+    #[error("database error")]
+    Database(#[from] DbError),
+}
+
+/// What the gate let through: the ledger row to write once the call has run.
+#[derive(Debug)]
+pub struct Pass {
+    entry: Option<Box<LedgerEntry>>,
+}
+
+/// The gate's answer to one call.
+#[derive(Debug)]
+pub enum Admission {
+    /// Run it, then [`ConnectionService::finish`] it.
+    Run(Pass),
+    /// Refused, with the words for the agent.
+    Refused(String),
+}
+
+/// One connection as its source says, before the server's own parts are joined in.
+#[derive(Clone, Debug)]
+struct Entry {
+    source: Source,
+    connector: String,
+    label: String,
+    account: Option<String>,
+    auth: &'static str,
+    health: Option<ConnectionHealthView>,
+    paused: Option<ConnectionPause>,
+    snoozed_until: Option<Timestamp>,
+    scope: Option<Value>,
+    asleep: bool,
+}
+
+impl Entry {
+    fn new(source: Source, connector: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            source,
+            connector: connector.into(),
+            label: label.into(),
+            account: None,
+            auth: "connected",
+            health: None,
+            paused: None,
+            snoozed_until: None,
+            scope: None,
+            asleep: false,
+        }
+    }
+
+    /// Joins in the lifecycle the server keeps for it (for the sources that keep none).
+    fn with_state(mut self, state: Option<&StoredConnectionState>) -> Self {
+        if let Some(state) = state {
+            if let Some(label) = state.label.clone().filter(|l| !l.is_empty()) {
+                self.label = label;
+            }
+            if let Some(at) = state.paused_at {
+                self.paused = Some(ConnectionPause {
+                    at: Some(timestamp_to_api(at)),
+                    by: state.paused_by.clone(),
+                });
+            }
+            self.snoozed_until = state.snoozed_until;
+            self.scope = state
+                .scope
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+        }
+        self
+    }
+}
+
+/// What the gate's first step reads.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lifecycle {
+    paused: bool,
+    auth_expired: bool,
+}
+
+/// The connections and Spaces service.
+#[derive(Clone, Debug)]
+pub struct ConnectionService {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    store: ConnectionStore,
+    spaces: SpaceStore,
+    scopes: ScopeStore,
+    access: SpaceAccess,
+    clock: Arc<dyn Clock>,
+    events: broadcast::Sender<ConnectionEvent>,
+}
+
+impl ConnectionService {
+    /// The service over `db`, telling time by `clock`.
+    ///
+    /// # Panics
+    ///
+    /// Never: the Space schema is fixed, and the library takes it.
+    #[must_use]
+    pub fn new(db: &Database, clock: Arc<dyn Clock>) -> Self {
+        let (events, _) = broadcast::channel(EVENTS_CAPACITY);
+        #[expect(
+            clippy::expect_used,
+            reason = "a fixed schema the library always takes"
+        )]
+        let access = SpaceAccess::new().expect("the Space schema is valid");
+        Self {
+            inner: Arc::new(Inner {
+                store: db.connections(),
+                spaces: db.spaces(),
+                scopes: db.scopes(),
+                access,
+                clock,
+                events,
+            }),
+        }
+    }
+
+    /// The Scopes, for the gate's look-up of a caller's Space.
+    pub(crate) fn scopes(&self) -> &ScopeStore {
+        &self.inner.scopes
+    }
+
+    /// The live `connection.*` events.
+    #[must_use]
+    pub fn subscribe(&self) -> broadcast::Receiver<ConnectionEvent> {
+        self.inner.events.subscribe()
+    }
+
+    fn now(&self) -> Timestamp {
+        self.inner.clock.now()
+    }
+
+    // ── Spaces ──
+
+    /// Every Space, the Personal Space first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn spaces(&self) -> Result<SpacesPage, DbError> {
+        Ok(SpacesPage {
+            spaces: self
+                .inner
+                .spaces
+                .list()
+                .await?
+                .iter()
+                .map(space_view)
+                .collect(),
+        })
+    }
+
+    /// Makes a shared Space.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn create_space(&self, write: &SpaceWrite) -> Result<SpaceView, DbError> {
+        let space = self
+            .inner
+            .spaces
+            .create(
+                &NewSpace {
+                    name: write.name.trim().to_owned(),
+                    slug: nonempty(write.slug.as_deref()),
+                    description: nonempty(write.description.as_deref()),
+                    accent: nonempty(write.accent.as_deref()),
+                    default_model: nonempty(write.default_model.as_deref()),
+                },
+                self.now(),
+            )
+            .await?;
+        Ok(space_view(&space))
+    }
+
+    /// Changes the Space `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`SpaceError`].
+    pub async fn update_space(&self, id: i64, patch: &SpacePatch) -> Result<SpaceView, SpaceError> {
+        let clear = |value: &Option<String>| value.as_deref().map(|v| nonempty(Some(v)));
+        let change = SpaceChange {
+            name: patch
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
+            slug: clear(&patch.slug),
+            description: clear(&patch.description),
+            accent: clear(&patch.accent),
+            default_model: clear(&patch.default_model),
+        };
+        self.inner
+            .spaces
+            .update(SpaceId::new(id), &change)
+            .await?
+            .map(|space| space_view(&space))
+            .ok_or(SpaceError::NotFound)
+    }
+
+    /// Deletes the Space `id` and its bindings; never the Personal Space.
+    ///
+    /// # Errors
+    ///
+    /// [`SpaceError`].
+    pub async fn delete_space(&self, id: i64) -> Result<(), SpaceError> {
+        match self.inner.spaces.delete(SpaceId::new(id)).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(SpaceError::NotFound),
+            Err(SpaceRemoval::Db(error)) => Err(SpaceError::Database(error)),
+            Err(other) => Err(SpaceError::Conflict(capitalized(&other.to_string()))),
+        }
+    }
+
+    // ── The composite view ──
+
+    /// Every connection that matches `query`, and the week's numbers over all of them.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::Database`].
+    pub async fn list(
+        &self,
+        app: &AppState,
+        query: &ConnectionsQuery,
+    ) -> Result<ConnectionsPage, ConnectionError> {
+        let views = self.views(app).await?;
+        let now = self.now();
+        let mut kpis = ConnectionKpis::default();
+        for view in &views {
+            match view.state {
+                ConnectionStatus::Connected => kpis.connected += 1,
+                ConnectionStatus::NeedsYou
+                    if view
+                        .snoozed_until
+                        .as_ref()
+                        .and_then(|t| t.as_str().parse::<Timestamp>().ok())
+                        .is_none_or(|until| until <= now) =>
+                {
+                    kpis.needs_you += 1;
+                }
+                _ => {}
+            }
+        }
+        let counts = self.inner.store.counts_since(now - WEEK).await?;
+        kpis.actions_this_week = counts.actions;
+        kpis.sent_without_ok = counts.sent_without_ok;
+        kpis.sent_under_standing_ok = counts.sent_under_standing_ok;
+        let connections = views
+            .into_iter()
+            .filter(|view| {
+                query
+                    .kind
+                    .as_deref()
+                    .is_none_or(|kind| view.kind.as_str() == kind)
+                    && query.space.is_none_or(|space| view.spaces.contains(&space))
+            })
+            .collect();
+        Ok(ConnectionsPage { connections, kpis })
+    }
+
+    /// The connection `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::NotFound`], or the database's.
+    pub async fn get(&self, app: &AppState, id: &str) -> Result<ConnectionView, ConnectionError> {
+        self.views(app)
+            .await?
+            .into_iter()
+            .find(|view| view.id == id)
+            .ok_or(ConnectionError::NotFound)
+    }
+
+    /// Changes the connection `id` as `patch` says, each part where it lives, and tells the
+    /// live stream.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks every part, then changes each where it lives"
+    )]
+    pub async fn patch(
+        &self,
+        app: &AppState,
+        id: &str,
+        patch: &ConnectionPatch,
+    ) -> Result<ConnectionView, ConnectionError> {
+        let current = self.get(app, id).await?;
+        let source = Source::of(&current.id).ok_or(ConnectionError::NotFound)?;
+        let now = self.now();
+
+        // Check everything first, so a refused part changes nothing.
+        let mut rules = Vec::new();
+        if let Some(groups) = &patch.groups {
+            for (group_id, policy) in groups {
+                let spec = source.group(group_id).ok_or_else(|| {
+                    ConnectionError::UnknownGroup(format!(
+                        "{} has no action group \"{group_id}\".",
+                        current.label
+                    ))
+                })?;
+                let policy = Policy::from_api(policy).ok_or_else(|| {
+                    ConnectionError::UnknownGroup(format!(
+                        "\"{}\" is not a policy: allow, ask or never.",
+                        policy.as_str()
+                    ))
+                })?;
+                let rule = gate::scoped_rule(&source, spec, policy)
+                    .map_err(|why| ConnectionError::FixedCore(capitalized(&why)))?;
+                let rule = serde_json::to_string(&rule)
+                    .map_err(|e| ConnectionError::Invalid(e.to_string()))?;
+                rules.push(StoredPolicy {
+                    connection_id: current.id.clone(),
+                    action_group: spec.id.to_owned(),
+                    policy: policy.as_str().to_owned(),
+                    rule,
+                    updated_at: now,
+                });
+            }
+        }
+        let spaces = self.spaces_to_bind(patch).await?;
+        let snooze = match patch.snoozed_until.as_deref().map(str::trim) {
+            None => None,
+            Some("") => Some(None),
+            Some(text) => Some(Some(text.parse::<Timestamp>().map_err(|_| {
+                ConnectionError::Invalid(format!("snoozedUntil {text:?} is not an instant."))
+            })?)),
+        };
+        let label = patch.label.as_deref().map(|l| nonempty(Some(l)));
+
+        // Then change each part where it lives.
+        for rule in &rules {
+            self.inner.store.set_policy(rule).await?;
+        }
+        if let Some(spaces) = spaces {
+            self.inner
+                .store
+                .set_bindings(&source.object(), &spaces, now)
+                .await?;
+        }
+        match &source {
+            Source::Bridge { connection, .. } => {
+                self.patch_bridge(app, connection, patch, label.clone(), snooze)
+                    .await?;
+            }
+            Source::Provider { device, instance } => {
+                if patch.scope.is_some() || snooze.is_some() {
+                    return Err(ConnectionError::Invalid(
+                        "An AI account has no scope or snooze.".to_owned(),
+                    ));
+                }
+                let change = ProviderPatch {
+                    enabled: patch.paused.map(|paused| !paused),
+                    label: label.clone().flatten(),
+                    ..ProviderPatch::default()
+                };
+                if change != ProviderPatch::default() {
+                    app.providers()
+                        .change(device, instance, &change)
+                        .await
+                        .map_err(|e| ConnectionError::Invalid(e.to_string()))?;
+                }
+            }
+            _ => {
+                let mut state = self
+                    .inner
+                    .store
+                    .state(&current.id)
+                    .await?
+                    .unwrap_or_else(|| StoredConnectionState {
+                        connection_id: current.id.clone(),
+                        ..StoredConnectionState::default()
+                    });
+                if let Some(label) = label {
+                    state.label = label;
+                }
+                match patch.paused {
+                    Some(true) if state.paused_at.is_none() => {
+                        state.paused_at = Some(now);
+                        state.paused_by = Some("owner".to_owned());
+                    }
+                    Some(false) => {
+                        state.paused_at = None;
+                        state.paused_by = None;
+                        state.snoozed_until = None;
+                    }
+                    _ => {}
+                }
+                if let Some(snooze) = snooze {
+                    state.snoozed_until = snooze;
+                }
+                if let Some(scope) = &patch.scope {
+                    state.scope = (!scope.is_null()).then(|| scope.to_string());
+                }
+                self.inner.store.put_state(&state, now).await?;
+            }
+        }
+        let view = self.get(app, id).await?;
+        drop(self.inner.events.send(ConnectionEvent {
+            id: view.id.clone(),
+            connection: Some(view.clone()),
+        }));
+        Ok(view)
+    }
+
+    #[expect(
+        clippy::option_option,
+        reason = "left out (unchanged), cleared and a value are three different changes"
+    )]
+    async fn patch_bridge(
+        &self,
+        app: &AppState,
+        connection: &str,
+        patch: &ConnectionPatch,
+        label: Option<Option<String>>,
+        snooze: Option<Option<Timestamp>>,
+    ) -> Result<(), ConnectionError> {
+        let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) else {
+            return Err(ConnectionError::NotFound);
+        };
+        let now = opensecond_connector_core::Timestamp::from_unix_secs(self.now().as_second());
+        let paused = patch.paused;
+        let scope = patch.scope.clone();
+        let update = move |meta: &mut opensecond_connector_core::ConnectionMeta| {
+            match paused {
+                Some(true) => meta.pause(Some("owner".to_owned()), now),
+                Some(false) => meta.resume(now),
+                None => {}
+            }
+            if let Some(label) = &label {
+                meta.label.clone_from(label);
+                meta.updated_at_utc = now;
+            }
+            if let Some(snooze) = snooze {
+                meta.snooze(
+                    snooze.map(|t| {
+                        opensecond_connector_core::Timestamp::from_unix_secs(t.as_second())
+                    }),
+                    now,
+                );
+            }
+            if let Some(scope) = &scope {
+                meta.set_scope((!scope.is_null()).then(|| scope.clone()), now);
+            }
+        };
+        plugin
+            .update_connection(connection, &update)
+            .await
+            .map_err(|e| ConnectionError::Invalid(e.to_string()))?
+            .ok_or(ConnectionError::NotFound)?;
+        Ok(())
+    }
+
+    /// The Spaces `patch` binds to, checked to exist; none when it doesn't bind.
+    async fn spaces_to_bind(
+        &self,
+        patch: &ConnectionPatch,
+    ) -> Result<Option<Vec<SpaceId>>, ConnectionError> {
+        let all: Vec<SpaceId> = self
+            .inner
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        if patch.all_spaces == Some(true) {
+            return Ok(Some(all));
+        }
+        let Some(wanted) = &patch.spaces else {
+            return Ok(None);
+        };
+        let mut spaces = Vec::new();
+        for id in wanted {
+            let space = SpaceId::new(*id);
+            if !all.contains(&space) {
+                return Err(ConnectionError::Invalid(format!("No Space {id}.")));
+            }
+            if !spaces.contains(&space) {
+                spaces.push(space);
+            }
+        }
+        Ok(Some(spaces))
+    }
+
+    /// Disconnects the connection `id` where it lives and forgets what the server kept of it
+    /// but its ledger.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::NotFound`]; [`ConnectionError::Conflict`] for one that is
+    /// disconnected where it lives (an AI account, the Mac, the legacy messaging accounts).
+    pub async fn delete(&self, app: &AppState, id: &str) -> Result<(), ConnectionError> {
+        let current = self.get(app, id).await?;
+        let source = Source::of(&current.id).ok_or(ConnectionError::NotFound)?;
+        match &source {
+            Source::Bridge { connection, .. } => {
+                let plugin = app
+                    .plugins()
+                    .plugin_as::<JisrPlugin>(JISR_PLUGIN_ID)
+                    .ok_or(ConnectionError::NotFound)?;
+                if !plugin
+                    .remove_connection(connection)
+                    .await
+                    .map_err(|e| ConnectionError::Invalid(e.to_string()))?
+                {
+                    return Err(ConnectionError::NotFound);
+                }
+            }
+            Source::Chrome(profile) => {
+                if !app
+                    .chrome()
+                    .disconnect(*profile)
+                    .await
+                    .map_err(|e| ConnectionError::Invalid(e.to_string()))?
+                {
+                    return Err(ConnectionError::NotFound);
+                }
+            }
+            _ => {
+                return Err(ConnectionError::Conflict(format!(
+                    "{} is disconnected where it is set up, not here.",
+                    current.label
+                )));
+            }
+        }
+        self.inner
+            .store
+            .forget(&current.id, &source.object())
+            .await?;
+        drop(self.inner.events.send(ConnectionEvent {
+            id: current.id,
+            connection: None,
+        }));
+        Ok(())
+    }
+
+    /// The connection `id`'s ledger rows before the row `before`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::NotFound`] for an id that names no connection, or the database's.
+    pub async fn activity(
+        &self,
+        id: &str,
+        before: Option<i64>,
+    ) -> Result<ConnectionActivityPage, ConnectionError> {
+        if Source::of(id).is_none() {
+            return Err(ConnectionError::NotFound);
+        }
+        let rows = self
+            .inner
+            .store
+            .ledger(id, before, ACTIVITY_PAGE)
+            .await?
+            .into_iter()
+            .map(|row| ConnectionActivity {
+                id: row.id,
+                at: timestamp_to_api(row.entry.at),
+                group: row.entry.action_group,
+                tool: row.entry.tool,
+                space: row.entry.space_id,
+                decision: row.entry.decision,
+                task: row.entry.task_id,
+                agent: row.entry.agent_id,
+                standing_ok: row.entry.standing_ok,
+                as_owner: row.entry.as_owner,
+            })
+            .collect();
+        Ok(ConnectionActivityPage { rows })
+    }
+
+    /// Every connection, joined with its Spaces, policies and the week's actions.
+    async fn views(&self, app: &AppState) -> Result<Vec<ConnectionView>, ConnectionError> {
+        let entries = self.entries(app).await?;
+        let all_spaces: BTreeSet<i64> = self
+            .inner
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| s.id.get())
+            .collect();
+        let mut bindings: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for (object, space) in self.inner.store.bindings().await? {
+            bindings.entry(object).or_default().push(space.get());
+        }
+        let mut policies: BTreeMap<(String, String), Policy> = BTreeMap::new();
+        for stored in self.inner.store.policies().await? {
+            // A rule the library refuses reads as the strictest.
+            let policy = gate::stored_policy(&stored.rule).unwrap_or(Policy::Never);
+            policies.insert((stored.connection_id, stored.action_group), policy);
+        }
+        let actions = self
+            .inner
+            .store
+            .actions_by_connection(self.now() - WEEK)
+            .await?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| {
+                let id = entry.source.id();
+                let spaces = bindings
+                    .get(&entry.source.object())
+                    .cloned()
+                    .unwrap_or_else(|| vec![SpaceId::PERSONAL.get()]);
+                let groups: Vec<ConnectionGroupView> = entry
+                    .source
+                    .groups()
+                    .iter()
+                    .map(|spec| {
+                        let policy = policies
+                            .get(&(id.clone(), spec.id.to_owned()))
+                            .copied()
+                            .unwrap_or(spec.default);
+                        ConnectionGroupView {
+                            id: spec.id.to_owned(),
+                            label: spec.label.to_owned(),
+                            policy: policy.to_api(),
+                            default_policy: spec.default.to_api(),
+                            fixed_core: spec.fixed_core,
+                        }
+                    })
+                    .collect();
+                let state = state_of(&entry, &groups);
+                ConnectionView {
+                    kind: kind_api(entry.source.kind()),
+                    connector: entry.connector.clone(),
+                    label: entry.label.clone(),
+                    account: entry.account.clone(),
+                    all_spaces: all_spaces.iter().all(|s| spaces.contains(s)),
+                    spaces,
+                    state,
+                    auth: entry.auth.to_owned(),
+                    paused: entry.paused.clone(),
+                    snoozed_until: entry.snoozed_until.map(timestamp_to_api),
+                    health: entry.health.clone(),
+                    groups,
+                    scope: entry.scope.clone(),
+                    actions_this_week: actions.get(&id).copied().unwrap_or(0),
+                    legacy: entry.source.legacy(),
+                    id,
+                }
+            })
+            .collect())
+    }
+
+    /// Every connection, as each source says.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one block per source, in the view's order"
+    )]
+    async fn entries(&self, app: &AppState) -> Result<Vec<Entry>, ConnectionError> {
+        let states: BTreeMap<String, StoredConnectionState> = self
+            .inner
+            .store
+            .states()
+            .await?
+            .into_iter()
+            .map(|s| (s.connection_id.clone(), s))
+            .collect();
+        let kept = |source: &Source| states.get(&source.id());
+        let mut out = Vec::new();
+
+        // Apps: the connector bridge.
+        if let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) {
+            for connection in plugin.connections().await {
+                let meta = &connection.meta;
+                if meta.connector_id != catalog::BRIDGE_CONNECTOR {
+                    continue;
+                }
+                let source = Source::Bridge {
+                    connector: meta.connector_id.clone(),
+                    connection: meta.tenant.connection_id.clone(),
+                };
+                let mut entry = Entry::new(
+                    source,
+                    meta.connector_id.clone(),
+                    meta.label
+                        .clone()
+                        .unwrap_or_else(|| meta.tenant.connection_id.clone()),
+                );
+                entry.account.clone_from(&meta.account_label);
+                let down = connection
+                    .health
+                    .as_ref()
+                    .is_some_and(|h| h.status == HealthStatus::Down);
+                entry.auth = if down {
+                    "expired"
+                } else if connection.token_configured {
+                    "connected"
+                } else {
+                    "needs_setup"
+                };
+                entry.health = connection.health.as_ref().map(health_view);
+                entry.paused = meta.paused_at_utc.map(|at| ConnectionPause {
+                    at: Some(timestamp_to_api(from_secs(at.unix_secs()))),
+                    by: meta.paused_by.clone(),
+                });
+                entry.snoozed_until = meta.snoozed_until_utc.map(|t| from_secs(t.unix_secs()));
+                entry.scope.clone_from(&meta.scope);
+                out.push(entry);
+            }
+        }
+
+        // AI accounts and pools.
+        for instance in app.providers().page().await.instances {
+            let source = Source::Provider {
+                device: instance.device.clone(),
+                instance: instance.id.clone(),
+            };
+            let mut entry = Entry::new(source, instance.driver.as_str(), instance.label.clone());
+            entry.account.clone_from(&instance.health.auth_detail);
+            entry.auth = match instance.health.auth {
+                ProviderAuth::Authenticated => "connected",
+                ProviderAuth::Unauthenticated => "needs_setup",
+                _ => "unknown",
+            };
+            entry.health = Some(ConnectionHealthView {
+                status: if instance.health.error.is_some() {
+                    "down"
+                } else if instance.health.auth == ProviderAuth::Authenticated {
+                    "ok"
+                } else {
+                    "unknown"
+                }
+                .to_owned(),
+                last_ok_at: instance.health.checked_at.clone(),
+                consecutive_failures: 0,
+                next_retry_at: instance.limited_until.clone(),
+                last_error: instance.health.error.clone(),
+            });
+            if !instance.enabled {
+                entry.paused = Some(ConnectionPause { at: None, by: None });
+            }
+            out.push(entry);
+        }
+        if let Ok(pools) = app.pools().list().await {
+            for pool in pools.pools {
+                let source = Source::Pool(pool.id.clone());
+                let entry = Entry::new(source.clone(), "pool", pool.label.clone())
+                    .with_state(kept(&source));
+                out.push(entry);
+            }
+        }
+
+        // Devices: Chrome profiles and the Mac.
+        for profile in app.chrome().summary().await? {
+            let source = Source::Chrome(profile.id.get());
+            let mut entry = Entry::new(source.clone(), "chrome", profile.label.clone())
+                .with_state(kept(&source));
+            entry.account.clone_from(&profile.email);
+            entry.asleep = !profile.connected;
+            entry.health = Some(ConnectionHealthView {
+                status: if profile.connected { "ok" } else { "unknown" }.to_owned(),
+                last_ok_at: profile.seen.clone(),
+                consecutive_failures: 0,
+                next_retry_at: None,
+                last_error: None,
+            });
+            out.push(entry);
+        }
+        match app.mac().helper().health().await {
+            Err(crate::services::mac::MacError::NotSetUp) => {}
+            answer => {
+                let online = answer.is_ok();
+                let mut entry =
+                    Entry::new(Source::Hands, "hands", "Your Mac").with_state(kept(&Source::Hands));
+                entry.asleep = !online;
+                entry.health = Some(ConnectionHealthView {
+                    status: if online { "ok" } else { "unknown" }.to_owned(),
+                    last_ok_at: None,
+                    consecutive_failures: 0,
+                    next_retry_at: None,
+                    last_error: None,
+                });
+                out.push(entry);
+            }
+        }
+
+        // The legacy messaging accounts, read only here until they move onto the library.
+        let messaging = app.messaging();
+        for workspace in messaging.slack().saved_workspaces().await {
+            let source = Source::Slack(workspace.clone());
+            out.push(Entry::new(source.clone(), "slack", workspace).with_state(kept(&source)));
+        }
+        for account in messaging.gmail().accounts().await {
+            let source = Source::Gmail(account.clone());
+            let mut entry =
+                Entry::new(source.clone(), "gmail", account.clone()).with_state(kept(&source));
+            entry.account = Some(account.clone());
+            if let Some(error) = messaging.gmail().state(&account).await.error {
+                entry.auth = "expired";
+                entry.health = Some(down(error));
+            }
+            out.push(entry);
+        }
+        let whatsapp = messaging.whatsapp().connection().await;
+        if whatsapp.set_up {
+            let source = Source::WhatsAppAssistant;
+            let mut entry = Entry::new(source.clone(), "whatsapp", "The assistant's WhatsApp")
+                .with_state(kept(&source));
+            entry.account.clone_from(&whatsapp.number);
+            if whatsapp.state != "open" {
+                entry.auth = "needs_setup";
+                if let Some(error) = whatsapp.error.filter(|e| !e.is_empty()) {
+                    entry.health = Some(down(error));
+                }
+            }
+            out.push(entry);
+        }
+        let owner = Source::WhatsAppOwner;
+        out.push(Entry::new(owner.clone(), "whatsapp", "Your WhatsApp").with_state(kept(&owner)));
+        if let Ok(page) = app.switches().page().await {
+            for server in page.mcp {
+                let source = Source::Mcp(server.name.clone());
+                let mut entry = Entry::new(source.clone(), "mcp", server.name.clone())
+                    .with_state(kept(&source));
+                match server.state.as_str() {
+                    "connected" => {}
+                    "needs-auth" => entry.auth = "needs_setup",
+                    "failed" => entry.health = Some(down(server.error.clone().unwrap_or_default())),
+                    _ => entry.asleep = true,
+                }
+                if !server.on && entry.paused.is_none() {
+                    entry.paused = Some(ConnectionPause { at: None, by: None });
+                }
+                out.push(entry);
+            }
+        }
+        Ok(out)
+    }
+
+    // ── The gate ──
+
+    /// Steps 1 to 3 of the gate for `call`, writing the ledger row of every refusal and ask;
+    /// a call let through is [`Self::finish`]ed once it has run.
+    #[expect(clippy::too_many_lines, reason = "the gate's steps, in their order")]
+    pub async fn admit(&self, app: &AppState, call: &GateCall) -> Admission {
+        let now = self.now();
+        let group = call.source.group(call.group);
+        let entry = LedgerEntry {
+            at: now,
+            connection_id: call.source.id(),
+            kind: call.source.kind().as_str().to_owned(),
+            action_group: call.group.to_owned(),
+            tool: call.tool.clone(),
+            space_id: call.space.get().to_string(),
+            scope_id: call.scope.map(|r| r.get().to_string()),
+            task_id: call.task.map(opensecond_core::task::TaskId::key),
+            agent_id: call.agent.clone(),
+            as_owner: group.is_some_and(|g| g.as_owner),
+            payload_digest: Some(gate::payload_digest(call)),
+            ..LedgerEntry::default()
+        };
+        let name = call.source.id();
+
+        // 1. Lifecycle.
+        let life = match self.lifecycle(app, &call.source).await {
+            Ok(life) => life,
+            Err(error) => return self.refuse(entry, "paused", checked_failed(&error)).await,
+        };
+        if life.paused {
+            return self
+                .refuse(
+                    entry,
+                    "paused",
+                    format!(
+                        "connection_paused: the owner paused {name}. Nothing goes through it until \
+                         they resume it in Connections; tell them if this task needs it."
+                    ),
+                )
+                .await;
+        }
+        if life.auth_expired {
+            return self
+                .refuse(
+                    entry,
+                    "auth_expired",
+                    format!(
+                        "connection_auth_expired: {name}'s sign-in expired. The owner signs in \
+                         again in Connections."
+                    ),
+                )
+                .await;
+        }
+
+        // 2. Space.
+        match self.usable(&call.source, call.space).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return self
+                    .refuse(
+                        entry,
+                        "space_denied",
+                        format!(
+                            "connection_space_denied: {name} isn't in this room's Space. Only the \
+                             owner can bind it to this Space, in Connections; don't work around it."
+                        ),
+                    )
+                    .await;
+            }
+            Err(error) => {
+                return self
+                    .refuse(entry, "space_denied", checked_failed(&error))
+                    .await;
+            }
+        }
+
+        // 3. Policy.
+        let rules = match self.rules_of(&name).await {
+            Ok(rules) => rules,
+            Err(error) => return self.refuse(entry, "never", checked_failed(&error)).await,
+        };
+        let now_secs = u64::try_from(now.as_second()).unwrap_or_default();
+        match gate::evaluate(call, &rules, now_secs) {
+            Verdict::Allow => Admission::Run(Pass {
+                entry: Some(Box::new(LedgerEntry {
+                    decision: "allowed".to_owned(),
+                    ..entry
+                })),
+            }),
+            Verdict::Ask if call.self_asks => {
+                // The tool asks the owner for this exact payload itself, before it acts.
+                self.append(LedgerEntry {
+                    decision: "asked".to_owned(),
+                    ..entry
+                })
+                .await;
+                Admission::Run(Pass { entry: None })
+            }
+            Verdict::Ask => {
+                let label = group.map_or(call.group, |g| g.label);
+                self.refuse(
+                    entry,
+                    "asked",
+                    format!(
+                        "connection_needs_ok: the owner asks to be asked before \"{label}\" on \
+                         {name}. Ask them (task_ask, or in this chat) and wait: they allow it in \
+                         Connections."
+                    ),
+                )
+                .await
+            }
+            Verdict::Never(why) => {
+                self.refuse(
+                    entry,
+                    "never",
+                    format!(
+                        "connection_never: {} on {name} is never allowed ({why}). No approval can \
+                         change that; don't try another way.",
+                        group.map_or(call.group, |g| g.label)
+                    ),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Step 5 for a call the gate let through: its ledger row, with how it ended.
+    pub async fn finish(&self, pass: Pass, error: Option<String>) {
+        if let Some(entry) = pass.entry {
+            self.append(LedgerEntry {
+                outcome: Some(if error.is_some() { "error" } else { "ok" }.to_owned()),
+                error,
+                ..*entry
+            })
+            .await;
+        }
+    }
+
+    async fn refuse(&self, entry: LedgerEntry, decision: &str, text: String) -> Admission {
+        self.append(LedgerEntry {
+            decision: decision.to_owned(),
+            ..entry
+        })
+        .await;
+        Admission::Refused(text)
+    }
+
+    async fn append(&self, entry: LedgerEntry) {
+        if let Err(error) = self.inner.store.append(&entry).await {
+            tracing::error!(%error, connection = %entry.connection_id, "action ledger: a row was not written");
+        }
+    }
+
+    async fn lifecycle(&self, app: &AppState, source: &Source) -> Result<Lifecycle, DbError> {
+        match source {
+            Source::Bridge { connection, .. } => {
+                let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) else {
+                    return Ok(Lifecycle::default());
+                };
+                let found = plugin
+                    .connections()
+                    .await
+                    .into_iter()
+                    .find(|c| c.meta.tenant.connection_id == *connection);
+                Ok(found.map_or_else(Lifecycle::default, |c| Lifecycle {
+                    paused: c.meta.is_paused(),
+                    auth_expired: c
+                        .health
+                        .as_ref()
+                        .is_some_and(|h| h.status == HealthStatus::Down),
+                }))
+            }
+            Source::Provider { device, instance } => Ok(Lifecycle {
+                paused: app
+                    .providers()
+                    .page()
+                    .await
+                    .instances
+                    .iter()
+                    .any(|i| i.device == *device && i.id == *instance && !i.enabled),
+                auth_expired: false,
+            }),
+            other => Ok(Lifecycle {
+                paused: self
+                    .inner
+                    .store
+                    .state(&other.id())
+                    .await?
+                    .is_some_and(|s| s.paused_at.is_some()),
+                auth_expired: false,
+            }),
+        }
+    }
+
+    /// Step 2: whether `source` is usable from `space` (`opensecond-rebac`).
+    ///
+    /// # Errors
+    ///
+    /// The database's, or the library's; the gate refuses then.
+    pub async fn usable(&self, source: &Source, space: SpaceId) -> Result<bool, String> {
+        let bindings = self
+            .inner
+            .store
+            .bindings()
+            .await
+            .map_err(|e| e.to_string())?;
+        let (tuples, bound) = SpaceAccess::hydrate(&bindings).map_err(|e| e.to_string())?;
+        self.inner
+            .access
+            .usable_from(&tuples, &bound, &source.object(), space)
+            .map_err(|e| e.to_string())
+    }
+
+    async fn rules_of(&self, id: &str) -> Result<Vec<(String, String)>, DbError> {
+        Ok(self
+            .inner
+            .store
+            .policies()
+            .await?
+            .into_iter()
+            .filter(|p| p.connection_id == id)
+            .map(|p| (p.action_group, p.rule))
+            .collect())
+    }
+}
+
+/// A connection's state, computed in one place (ADR 0046 Section 3).
+fn state_of(entry: &Entry, groups: &[ConnectionGroupView]) -> ConnectionStatus {
+    use opensecond_api::connections::GroupPolicy;
+
+    if entry.paused.is_some() {
+        return ConnectionStatus::Paused;
+    }
+    if entry.auth == "expired" || entry.health.as_ref().is_some_and(|h| h.status == "down") {
+        return ConnectionStatus::NeedsYou;
+    }
+    let writes: Vec<&ConnectionGroupView> = groups.iter().filter(|g| g.id != "read").collect();
+    if !writes.is_empty() && writes.iter().all(|g| g.policy == GroupPolicy::Never) {
+        return ConnectionStatus::ReadOnly;
+    }
+    if entry.asleep {
+        return ConnectionStatus::Asleep;
+    }
+    ConnectionStatus::Connected
+}
+
+fn kind_api(kind: Kind) -> ConnectionKind {
+    match kind {
+        Kind::App => ConnectionKind::App,
+        Kind::Mcp => ConnectionKind::Mcp,
+        Kind::Ai => ConnectionKind::Ai,
+        Kind::Device => ConnectionKind::Device,
+    }
+}
+
+fn health_view(health: &ConnectionHealth) -> ConnectionHealthView {
+    ConnectionHealthView {
+        status: match health.status {
+            HealthStatus::Ok => "ok",
+            HealthStatus::Warn => "degraded",
+            HealthStatus::Down => "down",
+            HealthStatus::Off => "unknown",
+        }
+        .to_owned(),
+        last_ok_at: health
+            .last_synced_at_utc
+            .map(|t| timestamp_to_api(from_secs(t.unix_secs()))),
+        consecutive_failures: health.consecutive_failures,
+        next_retry_at: health
+            .next_retry_at_utc
+            .map(|t| timestamp_to_api(from_secs(t.unix_secs()))),
+        last_error: health.last_error.clone(),
+    }
+}
+
+fn down(error: String) -> ConnectionHealthView {
+    ConnectionHealthView {
+        status: "down".to_owned(),
+        last_ok_at: None,
+        consecutive_failures: 0,
+        next_retry_at: None,
+        last_error: Some(error),
+    }
+}
+
+fn from_secs(secs: i64) -> Timestamp {
+    Timestamp::from_second(secs).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+fn space_view(space: &Space) -> SpaceView {
+    SpaceView {
+        id: space.id.get(),
+        name: space.name.clone(),
+        kind: space.kind.as_str().to_owned(),
+        personal: space.is_personal(),
+        slug: space.slug.clone(),
+        description: space.description.clone(),
+        accent: space.accent.clone(),
+        default_model: space.default_model.clone(),
+        home: space.home.map(opensecond_core::RoomId::get),
+        created_at: timestamp_to_api(space.created_at),
+    }
+}
+
+fn nonempty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().collect());
+    out.push_str(chars.as_str());
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+fn checked_failed(error: &impl std::fmt::Display) -> String {
+    format!(
+        "connection_check_failed: the connection couldn't be checked ({error}); nothing was done."
+    )
+}

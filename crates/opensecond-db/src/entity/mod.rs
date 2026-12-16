@@ -3,6 +3,7 @@
 //! The schema itself is made by [`super::migration`]; these mirror it for typed queries.
 //! Services query through these and never write SQL.
 
+pub(crate) mod action_ledger;
 pub(crate) mod agent;
 pub(crate) mod agent_account;
 pub(crate) mod agent_channel;
@@ -26,6 +27,8 @@ pub(crate) mod call_line;
 pub(crate) mod chrome_device;
 pub(crate) mod chrome_task;
 pub(crate) mod configured_agent;
+pub(crate) mod connection_policy;
+pub(crate) mod connection_state;
 pub(crate) mod correction;
 pub(crate) mod dark_message;
 pub(crate) mod device;
@@ -94,6 +97,7 @@ pub(crate) mod session;
 pub(crate) mod setting;
 pub(crate) mod slack_message;
 pub(crate) mod space;
+pub(crate) mod space_binding;
 pub(crate) mod stream;
 pub(crate) mod task_view;
 pub(crate) mod thread;

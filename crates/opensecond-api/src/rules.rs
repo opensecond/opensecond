@@ -303,3 +303,40 @@ pub(crate) fn sha256_hex(hex: &str, _context: &()) -> garde::Result {
         Err(garde::Error::new("64 hex digits"))
     }
 }
+
+/// An optional short name: empty (clears it), or 1 to 40 of `a-z`, `0-9` and `-`, starting with
+/// a letter or a digit.
+pub(crate) fn slug_opt(value: &Option<String>, _context: &()) -> garde::Result {
+    let Some(slug) = value.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let first_ok = slug
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    if slug.len() <= 40
+        && first_ok
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        Ok(())
+    } else {
+        Err(garde::Error::new(
+            "1 to 40 of a-z, 0-9 and -, starting with a letter or a digit",
+        ))
+    }
+}
+
+/// An optional colour: empty (clears it), or `#rrggbb`.
+pub(crate) fn accent_opt(value: &Option<String>, _context: &()) -> garde::Result {
+    let Some(accent) = value.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let hex = accent.strip_prefix('#').unwrap_or_default();
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(garde::Error::new("a colour as #rrggbb"))
+    }
+}

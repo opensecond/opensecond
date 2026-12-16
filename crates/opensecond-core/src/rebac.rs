@@ -2717,6 +2717,8 @@ mod tests {
             scope_id: Some(ScopeId::new("task:7").unwrap()),
             money: None,
             attachments: Vec::new(),
+            resource: None,
+            action_group: None,
         };
         let Decision::Elevate(elev) = monitor.evaluate(&req, T0) else {
             panic!("expected Elevate decision");

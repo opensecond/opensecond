@@ -1383,6 +1383,53 @@ impl ChromeService {
         }))
     }
 
+    /// The paired profile a browser tool saying `said` (`chrome:<profile>`, `chrome`, or
+    /// nothing) acts in for `task`, as [`Self::pick`] would choose it, with no side effect: the
+    /// connection the gate checks (ADR 0046). None: the server's own browser, or no single
+    /// profile (the tool itself then refuses or asks which).
+    pub(crate) async fn connection_profile(&self, said: &str, task: Option<i64>) -> Option<i64> {
+        let said = said.trim();
+        let own = match task {
+            Some(task) => self.store().task_browser(task).await.ok().flatten(),
+            None => None,
+        }
+        .filter(|d| *d != 0);
+        if said.is_empty() {
+            return own;
+        }
+        if said.eq_ignore_ascii_case(OWN_BROWSER) {
+            return None;
+        }
+        if said.eq_ignore_ascii_case("chrome") {
+            if own.is_some() {
+                return own;
+            }
+            let online: Vec<i64> = self
+                .store()
+                .profiles()
+                .await
+                .ok()?
+                .into_iter()
+                .map(|r| r.id)
+                .filter(|id| self.online(*id).is_some())
+                .collect();
+            return (online.len() == 1).then(|| online[0]);
+        }
+        if is_chrome_profile(said) {
+            return self.profile(said).await.ok().flatten().map(|r| r.id);
+        }
+        None
+    }
+
+    /// Unpairs profile `id` for the owner's disconnect (ADR 0046); whether it was paired.
+    ///
+    /// # Errors
+    ///
+    /// [`ChromeError`].
+    pub(crate) async fn disconnect(&self, id: i64) -> Result<bool, ChromeError> {
+        self.unpair(id).await
+    }
+
     async fn unpair(&self, id: i64) -> Result<bool, ChromeError> {
         let Some(row) = self.store().profile(id).await? else {
             return Ok(false);

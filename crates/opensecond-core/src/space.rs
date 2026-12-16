@@ -39,6 +39,14 @@ pub struct Space {
     pub home: Option<RoomId>,
     /// When it was made.
     pub created_at: Timestamp,
+    /// Its short name in links and filters (`work`), when it has one.
+    pub slug: Option<String>,
+    /// What it is for, in the owner's words.
+    pub description: Option<String>,
+    /// Its colour, `#rrggbb`.
+    pub accent: Option<String>,
+    /// The model its rooms start on, when it names one.
+    pub default_model: Option<String>,
 }
 
 impl Space {
@@ -70,6 +78,10 @@ mod tests {
             kind: SpaceKind::Personal,
             home: Some(RoomId::MAIN),
             created_at: Timestamp::UNIX_EPOCH,
+            slug: None,
+            description: None,
+            accent: None,
+            default_model: None,
         };
         assert!(space.is_personal());
         assert!(
