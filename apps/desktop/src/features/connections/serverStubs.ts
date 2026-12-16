@@ -149,3 +149,82 @@ const KNOWN_SERVERS: Record<string, KnownServer> = {
 export function knownServer(key: string | undefined): KnownServer | null {
   return (key && KNOWN_SERVERS[key]) || null;
 }
+
+/** One thing the assistant may do in an app, with its starting choice. */
+export interface Ability {
+  title: string;
+  detail?: string;
+  permission: ToolPermission;
+}
+
+/**
+ * Server: per app, what the assistant can do there (grouped from its tools), where it signs in, and what it found once
+ * connected. Until then, Home Assistant as drawn, and a safe default for every other app.
+ */
+export interface ConnectPlan {
+  abilities: readonly Ability[];
+  signInHost: string;
+  found: string;
+  tryAsking: readonly string[];
+}
+
+const CONNECT_PLANS: Record<string, ConnectPlan> = {
+  homeassistant: {
+    abilities: [
+      { title: "See devices and their state", detail: "Lights, heating, sensors, the door", permission: "allow" },
+      { title: "Turn lights and heating on or off", detail: "For example, heating on before you get home", permission: "allow" },
+      { title: "Lock or unlock the front door", permission: "ask" },
+      { title: "Change automations", permission: "never" },
+    ],
+    signInHost: "homeassistant.local:8123",
+    found: "Your assistant found 12 devices in 5 rooms. It can see them and switch lights and heating. The door always asks you first.",
+    tryAsking: ["Turn the heating on 30 minutes before I get home", "Are any windows open?", "Turn everything off when I leave"],
+  },
+};
+
+export function connectPlan(entry: Pick<DirectoryEntry, "id" | "name">): ConnectPlan {
+  return (
+    CONNECT_PLANS[entry.id] ?? {
+      abilities: [
+        { title: `Search and read ${entry.name}`, permission: "allow" },
+        { title: "Create and change things", permission: "ask" },
+        { title: "Delete things", permission: "never" },
+      ],
+      signInHost: `${entry.id}.com`,
+      found: `Your assistant can now search and read ${entry.name}. Anything that changes data asks you first.`,
+      tryAsking: [`What's new in ${entry.name} this week?`, `Find the last thing I saved in ${entry.name}`],
+    }
+  );
+}
+
+/**
+ * Server: for a connection that needs you, what is waiting on it and its recent health. Preview only, since the
+ * numbers would be made up on a real server.
+ */
+export function attentionDetails(preview: boolean): {
+  waiting: readonly { title: string; detail: string; trail: string }[];
+  abilities: readonly Ability[];
+  status: readonly [string, string][];
+} | null {
+  if (!preview) return null;
+  return {
+    waiting: [
+      { title: "Book the Lisbon trip", detail: "Paused at step 5: add the trip to your calendar", trail: "Paused" },
+      { title: "Morning brief", detail: "Tomorrow's brief will skip this", trail: "Tomorrow 7:30" },
+    ],
+    abilities: [
+      { title: "See what's there", permission: "allow" },
+      { title: "Create or change things", permission: "ask" },
+    ],
+    status: [
+      ["Last worked", "Today 06:40"],
+      ["Tried again", "3 times"],
+      ["Tasks paused", "2"],
+    ],
+  };
+}
+
+/** Server: which space each Chrome profile and computer belongs to. Preview only (it's an isolation promise). */
+export function spaceOf(preview: boolean, label: string | null | undefined): string | null {
+  return preview ? (label ?? "Personal") : null;
+}

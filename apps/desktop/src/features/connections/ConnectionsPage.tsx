@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { EnvironmentsPage, MacStatus, RunnerRow, SetupPage, SwitchPage, WhatsAppState } from "@/api/types.ts";
-import { Button, Icon, ItemRow, LogoTile, cn, useToast } from "@/design-system/index.ts";
+import type { ChromeProfile, EnvironmentsPage, MacStatus, RunnerRow, SetupPage, SwitchPage, WhatsAppState } from "@/api/types.ts";
+import { Button, Icon, ItemRow, LogoTile, OsMark, cn, useToast } from "@/design-system/index.ts";
+import chromeLogo from "@/design-system/logos/chrome.svg";
 import claudeLogo from "@/design-system/logos/claude.svg";
 import cursorLogo from "@/design-system/logos/cursor.svg";
 import openaiLogo from "@/design-system/logos/openai.svg";
@@ -16,7 +17,9 @@ import { loadProviders, useProviders } from "@/features/providers/providersStore
 import { buildConnectionsHubItems } from "@/features/settings/connectionsCatalog.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddMcpServerDialog } from "./AddMcpServerDialog.tsx";
-import { weeklyStats, withStubs } from "./serverStubs.ts";
+import { ConnectFlowDialog } from "./ConnectFlowDialog.tsx";
+import { ConnectionDetail } from "./ConnectionDetail.tsx";
+import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
 import { CATEGORIES, buildDirectory, matchesEntry, yoursOf, type CategoryId, type DirectoryEntry, type Mark } from "./directory.ts";
 
 const EMPTY_SWITCHES: SwitchPage = { at: "", account: null, live: false, mcp: [], skills: [], note: null };
@@ -40,13 +43,17 @@ const PREVIEW_HUB: HubData = {
 };
 const EMPTY_HUB: HubData = { setup: null, envs: null, switches: EMPTY_SWITCHES, runners: [], whatsapp: null, mac: null };
 
+/** Things on your own machines, shown under "Your computer" instead of the Connected grid. */
+const COMPUTER = new Set(["chrome", "mac", "runners"]);
+
 /** The live directory: the hub's built-ins and MCP servers, plus the AI providers, refetched on focus. */
-function useDirectory(): DirectoryEntry[] {
+function useDirectory(): { entries: DirectoryEntry[]; chrome: readonly ChromeProfile[]; loaded: boolean } {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
   const client = useWorkspace((s) => s.getClient());
   const [hub, setHub] = useState<HubData>(isPreview ? PREVIEW_HUB : EMPTY_HUB);
+  const [loaded, setLoaded] = useState(isPreview);
   const providers = useProviders({ client, preview: isPreview });
 
   const load = useCallback(async () => {
@@ -54,6 +61,7 @@ function useDirectory(): DirectoryEntry[] {
     const c = store.getState().getClient();
     if (!c || isPreview) {
       setHub(isPreview ? PREVIEW_HUB : EMPTY_HUB);
+      setLoaded(true);
       return;
     }
     const [setup, envs, switches, runners, whatsapp, mac] = await Promise.allSettled([
@@ -73,6 +81,7 @@ function useDirectory(): DirectoryEntry[] {
       whatsapp: ok(whatsapp),
       mac: ok(mac),
     });
+    setLoaded(true);
   }, [client, isPreview, store]);
 
   useEffect(() => {
@@ -84,7 +93,8 @@ function useDirectory(): DirectoryEntry[] {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  return useMemo(
+  const chrome = useMemo(() => state?.chrome ?? (isPreview ? PREVIEW_CHROME : []), [state?.chrome, isPreview]);
+  const entries = useMemo(
     () =>
       withStubs(
         buildDirectory({
@@ -93,7 +103,7 @@ function useDirectory(): DirectoryEntry[] {
             envPage: hub.envs,
             switches: hub.switches,
             runners: hub.runners,
-            chromeProfiles: state?.chrome ?? (isPreview ? PREVIEW_CHROME : []),
+            chromeProfiles: chrome,
             whatsapp: hub.whatsapp,
             macStatus: hub.mac,
           }),
@@ -102,8 +112,9 @@ function useDirectory(): DirectoryEntry[] {
         }),
         isPreview,
       ),
-    [hub, isPreview, providers.page, state?.chrome],
+    [hub, isPreview, providers.page, chrome],
   );
+  return { entries, chrome, loaded };
 }
 
 function EntryMark({ mark, size }: { mark: Mark; size: "sm" | "xs" | "row" }) {
@@ -238,8 +249,10 @@ export function ConnectionsPage() {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
-  const entries = useDirectory();
+  const { entries, chrome, loaded } = useDirectory();
   const [tab, setTab] = useState<Tab>("yours");
+  const [connecting, setConnecting] = useState<DirectoryEntry | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [pick, setPick] = useState<RailPick>("all");
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -258,18 +271,10 @@ export function ConnectionsPage() {
 
   const open = (entry: DirectoryEntry) => {
     const { action } = entry;
+    if (entry.state === "attention") return setDetailId(entry.id);
     if (action.kind === "ai") store.getState().navigate({ kind: "settings", pane: "account" });
     else if (action.kind === "plugin") store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId });
-    else {
-      // ponytail: the assistant finds and adds the app's MCP server; one-click setup per app needs the server directory.
-      store
-        .getState()
-        .sendPrompt(1, `Connect ${entry.name} for me: find its official MCP server, add it, and ask me before anything that changes data.`)
-        .then(() =>
-          pushToast({ title: `Your assistant is connecting ${entry.name}`, description: "Follow along in Main chat.", tone: "success" }),
-        )
-        .catch(() => undefined);
-    }
+    else setConnecting(entry);
   };
   const inPick = (e: DirectoryEntry) =>
     pick === "all" ? true : pick === "suggested" ? !!e.suggested : pick === "requested" ? !!e.requested : e.category === pick;
@@ -286,6 +291,8 @@ export function ConnectionsPage() {
   const yours = useMemo(() => yoursOf(entries), [entries]);
   const shown = useMemo(() => entries.filter((e) => matchesEntry(e, query)), [entries, query]);
   const needsYou = yours.filter((e) => e.state === "attention");
+  const apps = yours.filter((e) => !COMPUTER.has(e.id));
+  const firstTime = loaded && !query && apps.every((e) => e.category === "ai");
   const counts = useMemo(() => {
     const m = new Map<CategoryId, number>();
     for (const e of entries) m.set(e.category, (m.get(e.category) ?? 0) + 1);
@@ -299,13 +306,19 @@ export function ConnectionsPage() {
         ? `Search ${entries.length} apps, AI agents and MCP servers, or describe what you want done`
         : `Search ${pickLabel.replace("&", "and")}`;
 
+  const detail = entries.find((e) => e.id === detailId && e.state === "attention");
+  if (detail)
+    return <ConnectionDetail entry={detail} onBack={() => setDetailId(null)} onSignIn={() => open({ ...detail, state: "connected" })} />;
+
   return (
     <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
       <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
         <div>
           <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Connections</h1>
           <p className="mt-1 text-list text-[var(--eh-text-faint)]">
-            Everything in your life your assistant can reach, and what it may do there
+            {tab === "yours" && firstTime
+              ? "Nothing connected yet"
+              : "Everything in your life your assistant can reach, and what it may do there"}
           </p>
         </div>
         {tab === "browse" && pick !== "ai" && (
@@ -360,11 +373,20 @@ export function ConnectionsPage() {
       </div>
 
       <div className="flex min-h-0 flex-1 border-t border-[var(--eh-border-subtle)]">
-        {tab === "yours" ? (
+        {tab === "yours" && firstTime ? (
+          <FirstTime
+            entries={entries}
+            onOpen={(id) => {
+              const e = entries.find((x) => x.id === id);
+              if (e) open(e);
+            }}
+            onBrowse={() => setTab("browse")}
+          />
+        ) : tab === "yours" ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-[18px] pb-6">
             <div className="mt-1 mb-1.5 flex gap-7 text-list text-[var(--eh-text-muted)]">
               <span>
-                <b className="mr-1 font-semibold text-[var(--eh-text)]">{yours.filter((e) => e.state === "connected").length}</b>connected
+                <b className="mr-1 font-semibold text-[var(--eh-text)]">{apps.filter((e) => e.state === "connected").length}</b>connected
               </span>
               <span>
                 <b className="mr-1 font-semibold text-[var(--eh-text)]">{needsYou.length}</b>
@@ -391,12 +413,21 @@ export function ConnectionsPage() {
             )}
             <SectionLabel label="Connected" />
             <TileGrid>
-              {yours
+              {apps
                 .filter((e) => matchesEntry(e, query))
                 .map((e) => (
                   <ConnectionTile key={e.id} entry={e} onOpen={() => open(e)} />
                 ))}
             </TileGrid>
+            <YourComputer
+              chrome={chrome}
+              devices={yours.filter((e) => COMPUTER.has(e.id) && e.id !== "chrome" && matchesEntry(e, query))}
+              showChrome={!query || matchesEntry(entries.find((e) => e.id === "chrome") ?? apps[0]!, query)}
+              preview={isPreview}
+              onOpen={open}
+              onOpenChrome={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: "chrome" })}
+              onAdd={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}
+            />
             <SectionLabel
               label="Suggested for you"
               note={
@@ -501,6 +532,7 @@ export function ConnectionsPage() {
       </div>
 
       <AddMcpServerDialog open={addOpen} onOpenChange={setAddOpen} />
+      <ConnectFlowDialog entry={connecting} onClose={() => setConnecting(null)} />
     </div>
   );
 }
@@ -630,5 +662,179 @@ function AiCategory({
         </div>
       </div>
     </div>
+  );
+}
+
+/** D1 · nothing connected yet: the three everyday apps, then Browse. */
+function FirstTime({
+  entries,
+  onOpen,
+  onBrowse,
+}: {
+  entries: readonly DirectoryEntry[];
+  onOpen: (id: string) => void;
+  onBrowse: () => void;
+}) {
+  const pick = (id: string) => entries.find((e) => e.id === id);
+  const orbit = ["gmail", "calendar", "whatsapp", "googledrive"].map(pick).filter((e): e is DirectoryEntry => !!e);
+  const tiles = [
+    { id: "gmail", name: "Email", detail: "Gmail, Outlook or iCloud · find bookings, draft replies" },
+    { id: "calendar", name: "Calendar", detail: "Plan your week and find free time" },
+    { id: "whatsapp", name: "WhatsApp", detail: "Get pinged when something needs you" },
+  ];
+  return (
+    <div data-testid="connections-first-time" className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 pt-10 pb-6">
+      <div className="flex items-center gap-2.5">
+        {orbit.slice(0, 2).map((e) => (
+          <LogoTile key={e.id} src={e.mark.logo} mono={e.mark.mono} size="row" className="rounded-full border border-[var(--eh-border)]" />
+        ))}
+        <span className="grid h-16 w-16 place-items-center rounded-full bg-[var(--eh-text)] text-[var(--eh-bg)]">
+          <OsMark size={30} />
+        </span>
+        {orbit.slice(2).map((e) => (
+          <LogoTile key={e.id} src={e.mark.logo} mono={e.mark.mono} size="row" className="rounded-full border border-[var(--eh-border)]" />
+        ))}
+      </div>
+      <h2 className="mt-[26px] text-center text-screen-title font-semibold tracking-[-0.02em]">Connect the things you use every day</h2>
+      <p className="mt-2.5 max-w-[560px] text-center text-body leading-[1.6] text-[var(--eh-text-muted)]">
+        Your assistant gets more useful with every app it can reach. You choose what it may do in each one, and anything risky always asks
+        you first.
+      </p>
+      <div className="mt-[34px] grid w-full max-w-[960px] grid-cols-3 gap-3">
+        {tiles.map((t) => {
+          const e = pick(t.id);
+          return e ? (
+            <ConnectionTile key={t.id} entry={{ ...e, name: t.name, detail: t.detail, state: "available" }} onOpen={() => onOpen(t.id)} />
+          ) : null;
+        })}
+      </div>
+      <div className="mt-[22px]">
+        <Button variant="primary" size="lg" data-testid="connections-browse-all" onClick={onBrowse}>
+          Browse all connections
+        </Button>
+      </div>
+      <p className="mt-[22px] text-caption text-[var(--eh-text-faint)]">
+        Over {Math.floor(entries.length / 10) * 10} apps, plus anything with an MCP server
+      </p>
+    </div>
+  );
+}
+
+/** J1 · Yours › Your computer: Chrome profiles and Hands, and the other computers that take on work. */
+function YourComputer({
+  chrome,
+  devices,
+  showChrome,
+  preview,
+  onOpen,
+  onOpenChrome,
+  onAdd,
+}: {
+  chrome: readonly ChromeProfile[];
+  devices: readonly DirectoryEntry[];
+  showChrome: boolean;
+  preview: boolean;
+  onOpen: (e: DirectoryEntry) => void;
+  onOpenChrome: () => void;
+  onAdd: () => void;
+}) {
+  const Live = ({ on, label }: { on: boolean; label: string }) => (
+    <span className="flex items-center gap-1.5">
+      <span className={cn("h-[7px] w-[7px] rounded-full", on ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]")} />
+      {label}
+    </span>
+  );
+  const Space = ({ name }: { name: string | null }) =>
+    name ? (
+      <span className="rounded-full border border-[var(--eh-border-heavy)] px-2 py-0.5 text-micro font-semibold text-[var(--eh-text-muted)]">
+        {name}
+      </span>
+    ) : null;
+  const Row = ({
+    icon,
+    title,
+    detail,
+    end,
+    onClick,
+  }: {
+    icon: ReactNode;
+    title: string;
+    detail: string;
+    end: ReactNode;
+    onClick: () => void;
+  }) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left last:border-b-0"
+    >
+      <span className="grid h-7 w-7 shrink-0 place-items-center">{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-body-lg text-[var(--eh-text)]">{title}</span>
+        <span className="truncate text-caption text-[var(--eh-text-faint)]">{detail}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-2.5 text-caption text-[var(--eh-text-faint)]">{end}</span>
+    </button>
+  );
+  return (
+    <>
+      <SectionLabel label="Your computer" note="What your assistant can use on your own machines" />
+      <div
+        data-testid="connections-computer"
+        className="overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]"
+      >
+        {showChrome &&
+          chrome.map((p) => (
+            <Row
+              key={p.id}
+              icon={<img src={chromeLogo} alt="" className="h-[22px] w-[22px]" />}
+              title={`Chrome · ${p.label ?? p.name} profile`}
+              detail={`On ${p.machine} · works in its own OpenSecond tab group`}
+              end={
+                <>
+                  <Space name={spaceOf(preview, p.label)} />
+                  <Live on={p.connected} label={p.connected ? "Online" : "Asleep"} />
+                </>
+              }
+              onClick={onOpenChrome}
+            />
+          ))}
+        {devices.map((e) => (
+          <Row
+            key={e.id}
+            icon={<Icon name={e.mark.icon ?? "laptop"} className="h-[22px] w-[22px]" />}
+            title={e.id === "mac" ? "OpenSecond Hands · your Mac" : e.name}
+            detail={e.detail}
+            end={
+              <>
+                <Space name={e.id === "mac" ? spaceOf(preview, "All spaces") : null} />
+                <Live on={e.state === "connected"} label={e.state === "connected" ? "On" : "Off"} />
+              </>
+            }
+            onClick={() => onOpen(e)}
+          />
+        ))}
+        <div className="flex items-center gap-3 px-4 py-3.5">
+          <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-faint)]">
+            <Icon name="plus" className="h-4 w-4" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-body-lg">Add a browser or computer</span>
+            <span className="text-caption text-[var(--eh-text-faint)]">
+              Install the OpenSecond extension in another Chrome profile, or Hands on another Mac
+            </span>
+          </span>
+          <Button variant="secondary" size="lg" onClick={onAdd}>
+            Add
+          </Button>
+        </div>
+      </div>
+      {preview && (
+        <p className="mt-3.5 text-caption leading-[1.5] text-[var(--eh-text-faint)]">
+          Each Chrome profile belongs to one space, like an account. When your assistant works for a space, it uses that space's profile and
+          its logins, never another one.
+        </p>
+      )}
+    </>
   );
 }

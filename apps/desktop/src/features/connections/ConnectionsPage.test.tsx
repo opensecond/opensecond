@@ -43,9 +43,29 @@ describe("Connections · Yours", () => {
 
   it("filters by search", async () => {
     renderPage();
-    fireEvent.change(await screen.findByTestId("connections-search"), { target: { value: "chrome" } });
-    expect(screen.getByTestId("connection-tile-chrome")).toBeTruthy();
+    fireEvent.change(await screen.findByTestId("connections-search"), { target: { value: "drive" } });
+    expect(screen.getByTestId("connection-tile-googledrive")).toBeTruthy();
     expect(screen.queryByTestId("connection-tile-gmail")).toBeNull();
+  });
+
+  it("lists your own machines under Your computer, not with the apps", async () => {
+    renderPage();
+    const computer = await screen.findByTestId("connections-computer");
+    expect(within(computer).getByText("Chrome · Work profile")).toBeTruthy();
+    expect(within(computer).getByText("OpenSecond Hands · your Mac")).toBeTruthy();
+    expect(screen.queryByTestId("connection-tile-chrome")).toBeNull();
+  });
+
+  it("a connection that needs you opens its own page, and Sign in again opens its setup", async () => {
+    const store = renderPage();
+    const navigate = vi.spyOn(store.getState(), "navigate");
+    fireEvent.click(within(await screen.findByTestId("connections-needs-banner")).getByRole("button", { name: "Fix" }));
+    const detail = screen.getByTestId("connection-detail");
+    expect(within(detail).getByText("Waiting on this")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connection-detail-signin"));
+    expect(navigate).toHaveBeenCalledWith({ kind: "settings", pane: "connections", pluginId: "mcp" });
+    fireEvent.click(screen.getByTestId("connection-detail-back"));
+    expect(screen.getByTestId("connections-page")).toBeTruthy();
   });
 });
 
@@ -103,23 +123,43 @@ describe("Connections · Browse", () => {
     expect(sendPrompt.mock.calls[0]![1]).toContain("secret_link");
   });
 
-  it("an app the server can't set up itself yet asks the assistant to find and add it", async () => {
-    const store = renderPage();
-    const sendPrompt = vi.spyOn(store.getState(), "sendPrompt").mockResolvedValue(true);
+  it("connecting an app: choose what it may do, sign in, then what it can do now (preview)", async () => {
+    renderPage();
     fireEvent.click(await screen.findByTestId("connections-tab-browse"));
-    fireEvent.click(screen.getByTestId("connection-row-airbnb"));
-    await waitFor(() => expect(sendPrompt).toHaveBeenCalledWith(1, expect.stringContaining("Connect Airbnb")));
+    fireEvent.click(screen.getByTestId("connection-row-homeassistant"));
+    expect(within(screen.getByTestId("connect-step-choose")).getByText("Lock or unlock the front door")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    expect(screen.getByText("Sign in on Home Assistant")).toBeTruthy();
+    expect(await screen.findByText("Home Assistant is connected", undefined, { timeout: 4000 })).toBeTruthy();
+  });
+});
+
+describe("on a real server", () => {
+  it("with nothing connected, shows the first-time page", async () => {
+    renderPage("offline");
+    expect(await screen.findByTestId("connections-first-time")).toBeTruthy();
+    expect(screen.getByText("Nothing connected yet")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connections-browse-all"));
+    expect(screen.getByTestId("connection-row-airbnb")).toBeTruthy();
+  });
+
+  it("connecting an app hands the setup to the assistant with your choices, and never claims it's connected", async () => {
+    const store = renderPage("offline");
+    const sendPrompt = vi.spyOn(store.getState(), "sendPrompt").mockResolvedValue(true);
+    fireEvent.click(await screen.findByTestId("connections-browse-all"));
+    fireEvent.click(screen.getByTestId("connection-row-homeassistant"));
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    await screen.findByTestId("connect-step-handed-off");
+    expect(sendPrompt).toHaveBeenCalledWith(1, expect.stringContaining("Lock or unlock the front door: Ask me"));
+    expect(screen.queryByText("Home Assistant is connected")).toBeNull();
   });
 });
 
 describe("numbers the server can't report yet", () => {
-  it("show sample values in preview, and a dash on a real server rather than a made-up fact", async () => {
+  it("show sample values in preview only", async () => {
     renderPage();
     expect((await screen.findByTestId("connections-stat-unapproved")).textContent).toBe("0sent without your OK");
-    cleanup();
-    renderPage("offline");
-    expect((await screen.findByTestId("connections-stat-unapproved")).textContent).toBe("—sent without your OK");
-    expect(screen.queryByText("Read only")).toBeNull();
+    expect(screen.getAllByText("Read only").length).toBeGreaterThan(0);
   });
 });
 

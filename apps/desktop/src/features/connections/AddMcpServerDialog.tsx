@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Dialog, Select, cn, useToast } from "@/design-system/index.ts";
+import { Button, Dialog, cn, useToast } from "@/design-system/index.ts";
 import { findMcpCatalogEntry } from "@/features/settings/pluginsCatalog.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { PermissionRow, permissionLabel } from "./PermissionRow.tsx";
 import { knownServer, type ToolPermission } from "./serverStubs.ts";
 
 type SignIn = "oauth" | "key" | "none";
-
-const PERMISSIONS = [
-  { value: "allow", label: "Allow" },
-  { value: "ask", label: "Ask me" },
-  { value: "never", label: "Never" },
-] as const;
 
 /** What an address names: a remote server by URL, or a command run on this computer. */
 export function readServerAddress(
@@ -84,9 +79,7 @@ export function AddMcpServerDialog({ open, onOpenChange }: { open: boolean; onOp
       });
       const notes = [
         signIn === "oauth" ? `Sign in with OAuth on ${known?.name ?? "the app's site"}; no API key.` : "",
-        ...groups.map(
-          (g) => `${g.title} (${g.tools.join(", ")}): ${PERMISSIONS.find((p) => p.value === (perms[g.title] ?? g.permission))!.label}.`,
-        ),
+        ...groups.map((g) => `${g.title} (${g.tools.join(", ")}): ${permissionLabel(perms[g.title] ?? g.permission)}.`),
       ].filter(Boolean);
       await store.getState().sendPrompt(1, notes.length ? `${prompt}\n\nWhat each tool may do:\n${notes.join("\n")}` : prompt);
       pushToast({ title: "Your assistant is adding it", description: "Follow along in Main chat.", tone: "success" });
@@ -214,21 +207,14 @@ export function AddMcpServerDialog({ open, onOpenChange }: { open: boolean; onOp
           {groups.length ? (
             <div data-testid="add-mcp-tools" className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3.5">
               {groups.map((g, i) => (
-                <div key={g.title} className={cn("flex items-center gap-4 py-3", i > 0 && "border-t border-[var(--eh-border-subtle)]")}>
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-list font-medium text-[var(--eh-text)]">{g.title}</span>
-                    <span className="truncate text-caption text-[var(--eh-text-faint)]">
-                      {g.tools.length > 3 ? `${g.tools.slice(0, 3).join(", ")} + ${g.tools.length - 3} more` : g.tools.join(", ")}
-                    </span>
-                  </span>
-                  <div className="w-[120px] shrink-0">
-                    <Select
-                      options={PERMISSIONS}
-                      value={perms[g.title] ?? g.permission}
-                      onChange={(v) => setPerms((p) => ({ ...p, [g.title]: v }))}
-                    />
-                  </div>
-                </div>
+                <PermissionRow
+                  key={g.title}
+                  first={i === 0}
+                  title={g.title}
+                  detail={g.tools.length > 3 ? `${g.tools.slice(0, 3).join(", ")} + ${g.tools.length - 3} more` : g.tools.join(", ")}
+                  value={perms[g.title] ?? g.permission}
+                  onChange={(v) => setPerms((p) => ({ ...p, [g.title]: v }))}
+                />
               ))}
             </div>
           ) : (
