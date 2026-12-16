@@ -57,6 +57,7 @@ impl TaskReader for KernelTaskReader {
                 updated_at: t.updated,
                 parent: t.parent,
                 project: t.pid,
+                space: t.space,
             }))
         })
     }
@@ -82,6 +83,7 @@ impl TaskReader for KernelTaskReader {
                     updated_at: t.updated,
                     parent: t.parent,
                     project: t.pid,
+                    space: t.space,
                 })
                 .collect())
         })

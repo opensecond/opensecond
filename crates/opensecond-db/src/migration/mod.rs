@@ -66,6 +66,7 @@ mod m20261217_000001_multi_agent_channels;
 mod m20261218_000001_task_rounds_and_event_kind;
 mod m20261219_000001_connections;
 mod m20261220_000001_connectors;
+mod m20261221_000001_task_spaces_and_goal_links;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -132,6 +133,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261218_000001_task_rounds_and_event_kind::Migration),
             Box::new(m20261219_000001_connections::Migration),
             Box::new(m20261220_000001_connectors::Migration),
+            Box::new(m20261221_000001_task_spaces_and_goal_links::Migration),
         ]
     }
 }
@@ -607,7 +609,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -620,7 +622,8 @@ mod tests {
                 "m20261217_000001_multi_agent_channels",
                 "m20261218_000001_task_rounds_and_event_kind",
                 "m20261219_000001_connections",
-                "m20261220_000001_connectors"
+                "m20261220_000001_connectors",
+                "m20261221_000001_task_spaces_and_goal_links"
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -688,7 +691,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -768,7 +771,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -823,7 +826,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -852,10 +855,96 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_table("connection_secrets").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn tasks_get_their_space_from_their_channel_project_or_parent_and_goals_their_links() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        // Back to before tasks had Spaces, with tasks made then.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        assert!(!manager.has_column("issues", "space_id").await.unwrap());
+        assert!(!manager.has_table("goal_links").await.unwrap());
+        for statement in [
+            "INSERT INTO spaces (id, name, kind, created_at) VALUES (2, 'Office', 'shared', 1)",
+            "INSERT INTO projects (id, name, created, updated) VALUES (7, 'Launch', 1, 1)",
+            "INSERT INTO rooms (id, name, created_at, parent, space_id) VALUES (2, 'office', 10, 1, 2)",
+            "INSERT INTO rooms (id, name, created_at, parent, space_id, project_id) \
+             VALUES (3, 'launch', 10, 1, 2, 7)",
+            // Made in the Office Channel.
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated, room) \
+             VALUES (1, 'In a Channel', 'person', 'todo', 3, 10, 10, 2)",
+            // In a project whose room is in the Office Space.
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated, pid) \
+             VALUES (2, 'In a project', 'person', 'todo', 3, 10, 10, 7)",
+            // Two levels under the first.
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated, parent) \
+             VALUES (3, 'Under it', 'person', 'todo', 3, 10, 10, 1)",
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated, parent) \
+             VALUES (4, 'Under that', 'person', 'todo', 3, 10, 10, 3)",
+            // Nothing to go by.
+            "INSERT INTO issues (id, title, owner, status, priority, created, updated) \
+             VALUES (5, 'Loose', 'person', 'todo', 3, 10, 10)",
+        ] {
+            conn.execute_unprepared(statement).await.unwrap();
+        }
+        Migrator::up(&conn, None).await.unwrap();
+        let spaces: Vec<(i64, Option<i64>)> = {
+            use sea_orm::{FromQueryResult, Statement};
+            #[derive(FromQueryResult)]
+            struct Row {
+                id: i64,
+                space_id: Option<i64>,
+            }
+            Row::find_by_statement(Statement::from_string(
+                conn.get_database_backend(),
+                "SELECT id, space_id FROM issues ORDER BY id",
+            ))
+            .all(&conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.id, row.space_id))
+            .collect()
+        };
+        assert_eq!(
+            spaces,
+            [
+                (1, Some(2)),
+                (2, Some(2)),
+                (3, Some(2)),
+                (4, Some(2)),
+                (5, Some(1))
+            ],
+            "Channel, project room, parent (at any depth), else the Personal Space"
+        );
+        conn.execute_unprepared(
+            "INSERT INTO goal_links (goal_id, target_kind, target_id, created_at_ms) \
+             VALUES (1, 'space', '2', 1)",
+        )
+        .await
+        .unwrap();
+        for refused in [
+            "INSERT INTO goal_links (goal_id, target_kind, target_id, created_at_ms) \
+             VALUES (1, 'space', '2', 2)",
+            "INSERT INTO goal_links (goal_id, target_kind, target_id, created_at_ms) \
+             VALUES (1, 'project', '7', 1)",
+        ] {
+            assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
+        }
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        assert!(!manager.has_table("goal_links").await.unwrap());
+        assert!(
+            manager.has_column("issues", "area").await.unwrap(),
+            "legacy columns stay"
+        );
+        Migrator::up(&conn, None).await.unwrap();
+        assert!(manager.has_column("issues", "space_id").await.unwrap());
     }
 }

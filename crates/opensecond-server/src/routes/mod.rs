@@ -41,6 +41,7 @@ mod engine_setup;
 mod events;
 mod family;
 mod gmail;
+mod goals;
 mod health;
 mod health_data;
 mod history;
@@ -129,6 +130,7 @@ const BEARER: &str = "bearer";
         (name = "backup", description = "The server's backup"),
         (name = "threads", description = "The coding-thread app's threads"),
         (name = "tasks", description = "Tasks, what they produced, and what is scheduled"),
+        (name = "goals", description = "The Goals Compass: ranked goals, what serves them, their momentum and drift nudges"),
         (name = "memory", description = "What the assistant remembers: facts, rules and quick notes"),
         (name = "runners", description = "The runners on the person's machines, their sessions and machines"),
         (name = "calls", description = "Recorded calls, their transcripts and live transcript"),
@@ -301,6 +303,15 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(tasks::artifact))
         .routes(routes!(tasks::thumb))
         .routes(routes!(tasks::scheduled))
+        .routes(routes!(goals::compass))
+        .routes(routes!(goals::patch))
+        .routes(routes!(
+            goals::links,
+            goals::link,
+            goals::set_links,
+            goals::unlink
+        ))
+        .routes(routes!(goals::snooze))
         .routes(routes!(task_views::query))
         .routes(routes!(task_views::parse))
         .routes(routes!(task_views::list, task_views::create))

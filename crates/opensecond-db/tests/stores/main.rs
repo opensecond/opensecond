@@ -38,6 +38,7 @@ mod settings;
 mod spaces;
 mod task_plans;
 mod task_rounds;
+mod task_spaces;
 mod task_views;
 mod tasks;
 mod threads;

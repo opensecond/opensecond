@@ -72,6 +72,7 @@ mod fake_workers;
 mod openapi_common;
 
 mod dark;
+mod goals;
 mod message_queue;
 mod nodes_openapi;
 mod openapi;

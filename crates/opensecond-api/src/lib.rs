@@ -65,6 +65,7 @@ pub mod error;
 pub mod execution;
 pub mod facts;
 pub mod family;
+pub mod goals;
 pub mod headers;
 pub mod health;
 pub mod health_data;

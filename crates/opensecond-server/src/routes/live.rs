@@ -11,6 +11,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
+use opensecond_api::goals::GOALS_EVENT;
 use opensecond_api::live::{
     DELTA_EVENT, LIVE_STREAM_V2, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent,
     LiveSnapshot, LiveThink, MESSAGE_EVENT, PING_INTERVAL_SECS, PLAN_EVENT, QUEUE_EVENT, RoomQuery,
@@ -66,6 +67,7 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveVersion {
 /// change; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or
 /// resets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;
 /// a `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;
+/// a `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;
 /// and a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or
 /// the server stops.
 #[utoipa::path(
@@ -150,8 +152,16 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let events = futures_util::stream::select(
+    let live_rooms_tasks_and_goals = futures_util::stream::select(
         live_rooms_and_tasks,
+        broadcast_json_events(
+            app.plan().events().subscribe(),
+            GOALS_EVENT,
+            app.stopping().clone(),
+        ),
+    );
+    let events = futures_util::stream::select(
+        live_rooms_tasks_and_goals,
         broadcast_json_events(
             app.live().subscribe_plugin_events(),
             opensecond_api::plugins::PLUGIN_EVENT,

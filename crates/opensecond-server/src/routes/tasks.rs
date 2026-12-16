@@ -75,8 +75,9 @@ fn task_id(path: Result<Path<String>, PathRejection>) -> Option<TaskId> {
 }
 
 /// Any task, done and canceled ones too: by key (`q=` a key or its number) or words of its
-/// title and description, then the newest; filtered by project (`none`: no project), area,
-/// statuses and owner; `closed=1` only done and canceled ones, `archived=1` only canceled ones.
+/// title and description, then the newest; filtered by Space (`spaceId`), Channel
+/// (`channelId`), statuses and owner, and by the legacy project (`none`: no project) and area;
+/// `closed=1` only done and canceled ones, `archived=1` only canceled ones.
 #[utoipa::path(
     get,
     path = "/api/tasks",
@@ -111,7 +112,11 @@ pub(super) async fn list(
     request_body = NewTaskRequest,
     responses(
         (status = 200, description = "The task made", body = NewTaskReply),
-        (status = 400, description = "No title or no body", body = ErrorBody),
+        (
+            status = 400,
+            description = "No title or no body, or a Space, Channel or parent task that isn't there",
+            body = ErrorBody
+        ),
         (status = 401, description = "Not the program key", body = ErrorBody),
     )
 )]
@@ -126,10 +131,19 @@ pub(super) async fn create(
     let request: NewTaskRequest = match body {
         Ok(JsonBody(value)) => {
             let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+            let id = |key: &str| {
+                value.get(key).and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+                })
+            };
             NewTaskRequest {
                 title: text("title"),
                 body: text("body"),
                 from: text("from"),
+                space_id: id("spaceId"),
+                channel_id: id("channelId").map(opensecond_api::ids::RoomId::new),
+                parent_id: id("parentId").map(opensecond_api::ids::TaskId::new),
             }
         }
         Err(invalid) => return ApiError::from(invalid).into_response(),
@@ -381,7 +395,8 @@ pub(super) async fn detail(
     }
 }
 
-/// The person renames a task: its history says `Renamed: <old> → <new>`.
+/// The person renames a task (its history says `Renamed: <old> → <new>`), or moves it and
+/// every task under it to another Space or Channel.
 #[utoipa::path(
     patch,
     path = "/api/tasks/{id}",
@@ -390,8 +405,13 @@ pub(super) async fn detail(
     params(("id" = i64, Path, description = "The task's number")),
     request_body = RenameTask,
     responses(
-        (status = 200, description = "The task, renamed", body = Issue),
-        (status = 400, description = "No title, a blank one, or one over 200 characters", body = ErrorBody),
+        (status = 200, description = "The task, changed", body = Issue),
+        (
+            status = 400,
+            description = "Nothing to change, a blank title or one over 200 characters, or a \
+                Space or Channel that isn't there",
+            body = ErrorBody
+        ),
         (
             status = 401,
             description = "No signed-in device: a rename acts on the task, so it needs one in \
@@ -418,15 +438,16 @@ pub(super) async fn rename(
     let Some(id) = task_id(path) else {
         return refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK);
     };
-    let Some(title) = body.ok().and_then(|JsonBody(value)| {
-        value
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    }) else {
-        return refusal(StatusCode::BAD_REQUEST, "say the new title: { title }");
+    let Some(change) = body
+        .ok()
+        .and_then(|JsonBody(value)| serde_json::from_value::<RenameTask>(value).ok())
+    else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "say what changes: { title }, { spaceId } or { channelId }",
+        );
     };
-    match app.tasks().rename(id, &title).await {
+    match app.tasks().patch_task(id, &change).await {
         Ok(Some(task)) => Json(task).into_response(),
         Ok(None) => refusal(StatusCode::NOT_FOUND, NO_SUCH_TASK),
         Err(error) => answer(error),

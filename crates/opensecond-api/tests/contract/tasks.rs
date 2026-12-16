@@ -275,8 +275,16 @@ fn a_programs_ask_its_answers_and_its_withdrawal_round_trip() {
 #[test]
 fn a_rename_and_its_answer_keep_their_shape() {
     let request: RenameTask = assert_round_trip("task_rename_request.json");
-    assert_eq!(request.title, "Ship the release notes");
-    assert!(request.title.chars().count() <= TITLE_MAX);
+    assert_eq!(request.title.as_deref(), Some("Ship the release notes"));
+    assert!(request.title.unwrap_or_default().chars().count() <= TITLE_MAX);
+    let moved: RenameTask = serde_json::from_str(r#"{"spaceId":2,"channelId":null}"#).unwrap();
+    assert_eq!(moved.space_id, Some(2));
+    assert_eq!(
+        moved.channel_id,
+        Edit::Clear,
+        "null takes it out of its Channel"
+    );
+    assert!(moved.title.is_none());
     let renamed: Issue = read("task_rename_reply.json");
     assert_eq!(renamed.title, "Ship the release notes");
     assert_eq!(

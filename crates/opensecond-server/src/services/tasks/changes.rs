@@ -62,6 +62,12 @@ pub struct QuickAdd {
     pub deadline: Option<String>,
     /// Enable ultra mode.
     pub ultra: bool,
+    /// Its Space (none: its Channel's, its parent's, else the Personal Space).
+    pub space: Option<i64>,
+    /// The Channel it is made in.
+    pub channel: Option<i64>,
+    /// The task it goes under.
+    pub parent: Option<i64>,
 }
 
 impl Default for QuickAdd {
@@ -75,6 +81,9 @@ impl Default for QuickAdd {
             size: None,
             deadline: None,
             ultra: false,
+            space: None,
+            channel: None,
+            parent: None,
         }
     }
 }
@@ -358,6 +367,7 @@ impl TaskService {
             .map(str::trim)
             .filter(|b| !b.is_empty())
             .map(str::to_owned);
+        let place = self.place(input.space, input.channel).await?;
         let mut made = self
             .create(
                 NewTask {
@@ -368,6 +378,9 @@ impl TaskService {
                     pid: input.project.map(ProjectId::new),
                     due,
                     size: input.size,
+                    space: place.space,
+                    room: place.channel,
+                    parent: input.parent.filter(|p| *p > 0).map(TaskId::new),
                     ..NewTask::default()
                 },
                 Who::Person,
@@ -401,6 +414,10 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError::Refused`] for a bad day or a change the rules refuse.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each field of the app's change, in the order the app sends them"
+    )]
     pub async fn task_set(&self, set: &api::settings::TaskChange) -> Result<(), TaskError> {
         let id = TaskId::new(set.id.get());
         let mut change = TaskChange::default();
@@ -438,6 +455,12 @@ impl TaskService {
         if let Some(owner) = set.owner.as_deref().and_then(Owner::parse) {
             change.owner = Some(owner);
         }
+        self.place_change(
+            &mut change,
+            set.space_id,
+            super::places::ChannelMove::of(patched(&set.channel_id).map(|c| c.map(|c| c.get()))),
+        )
+        .await?;
         let task = self.update(id, change, Who::Person, None).await?;
         if let Some(model) = model {
             let line = if model.is_empty() {
@@ -706,6 +729,20 @@ impl TaskService {
                 "a task needs a title and a body (the brief)",
             ));
         }
+        let place = self
+            .place(
+                request.space_id,
+                request.channel_id.map(api::ids::RoomId::get),
+            )
+            .await?;
+        if let Some(parent) = request.parent_id
+            && self.tasks.get(TaskId::new(parent.get())).await?.is_none()
+        {
+            return Err(TaskError::refused(format!(
+                "no task {} to go under",
+                TaskId::new(parent.get()).key()
+            )));
+        }
         let made = self
             .tasks
             .create(
@@ -714,6 +751,9 @@ impl TaskService {
                     body: Some(body),
                     owner: Some(Owner::Assistant),
                     requested: Some(self.requested()),
+                    space: place.space,
+                    room: place.channel,
+                    parent: request.parent_id.map(|p| TaskId::new(p.get())),
                     ..NewTask::default()
                 },
                 Who::Person,

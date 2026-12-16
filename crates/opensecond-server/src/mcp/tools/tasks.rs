@@ -193,9 +193,15 @@ pub(crate) struct TasksArgs {
     /// An area: its id, or its name with `project_id`.
     #[garde(length(max = 200))]
     area: Option<String>,
-    /// Only this project (0: tasks with no project).
+    /// Only this project (0: tasks with no project). Legacy: Spaces and Channels own tasks now.
     #[garde(skip)]
     project_id: Option<i64>,
+    /// Only this Space's tasks, as trees.
+    #[garde(skip)]
+    space_id: Option<i64>,
+    /// Only this Channel's tasks, as trees.
+    #[garde(skip)]
+    channel_id: Option<i64>,
     /// The flat JSON list (every field), subtasks under their parents, and Today.
     #[garde(skip)]
     full: Option<bool>,
@@ -218,8 +224,9 @@ impl Tool for Tasks {
         "The user's tasks as trees: each project with open work, its areas (project > area > tasks > \
          subtasks, any depth) and its tasks outside them, one line per task with its state rolled up \
          from its leaves (! needs the user, ~ working, ○ not started, ✓ done; done work folded into a \
-         count). project_id: only that project. area: one area in full, with every task and the \
-         findings not landed. id: one task with its full history, subtasks, findings and links. \
+         count). space_id / channel_id: only that Space's or Channel's tasks, as trees (subtasks \
+         at any depth). project_id (legacy): only that project. area: one area in full, with \
+         every task and the findings not landed. id: one task with its full history, subtasks, findings and links. \
          status (needs_you, working, not_started, done) and owner (owner: the user's own, assistant: \
          yours) filter it. full: the flat JSON list with every field and Today; it's big."
     }
@@ -233,6 +240,13 @@ impl Tool for Tasks {
         let pid = args.project_id.map(|p| whole(p).map(ProjectId::new));
         let owner = args.owner.map(Owner::from);
         let mut filter = crate::services::tasks::TaskService::filter(pid, None, &states, owner)?;
+        let space = args.space_id.and_then(whole);
+        let channel = args.channel_id.and_then(whole);
+        if space.is_some() || channel.is_some() {
+            return Ok(ToolOutput::text(
+                tasks.place_outline(space, channel, &filter).await?,
+            ));
+        }
         if let Some(which) = args.area.as_deref().filter(|a| !a.trim().is_empty()) {
             let Some(area) = tasks.find_area(which, pid.flatten()).await? else {
                 return Ok(ToolOutput::text(format!("No area \"{which}\".")));
@@ -295,9 +309,15 @@ pub(crate) struct TaskCreateArgs {
     /// `owner`: the user's to do; `assistant`: work you own (with a brief, a worker picks it up).
     #[garde(skip)]
     owner: OwnerArg,
-    /// The project it belongs to.
+    /// The project it belongs to (legacy: give `space_id` or `channel_id` instead).
     #[garde(skip)]
     project_id: Option<i64>,
+    /// Its Space (left out: its Channel's, its parent's, else the Space of the room you're in).
+    #[garde(skip)]
+    space_id: Option<i64>,
+    /// The Channel (room) it belongs to; it takes that Channel's Space.
+    #[garde(skip)]
+    channel_id: Option<i64>,
     /// Its own deadline, a date (2026-10-15).
     #[garde(skip)]
     deadline: Option<String>,
@@ -375,7 +395,9 @@ impl Tool for TaskCreate {
     }
 
     fn description(&self) -> &'static str {
-        "Create a task. project_id: the project it belongs to. owner: \"owner\" for the user's to \
+        "Create a task. space_id: its Space; channel_id: its Channel (it takes the Channel's \
+         Space); left out, it is in your room's Space (a subtask: its parent's). project_id \
+         (legacy): the project it belongs to. owner: \"owner\" for the user's to \
          do, \"assistant\" for work you own; with a body (the brief: what to do, what done looks \
          like) a worker picks it up and works it in the background. deadline: a date when it has \
          its own; hard: someone else holds the user to it. size: S, M, L, XL of the user's time. \
@@ -386,6 +408,10 @@ impl Tool for TaskCreate {
          decide_by."
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a new task's fields, then what follows it, in order"
+    )]
     async fn call(&self, ctx: &ToolContext, a: TaskCreateArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         if matches!(a.status, Some(StatusArg::Waiting))
@@ -406,6 +432,18 @@ impl Tool for TaskCreate {
         };
         let mut pid = a.project_id.and_then(whole).map(ProjectId::new);
         let area = a.area_id.and_then(whole).map(AreaId::new);
+        let parent = a.parent_id.and_then(whole).map(TaskId::new);
+        let place = tasks
+            .place(a.space_id.and_then(whole), a.channel_id.and_then(whole))
+            .await?;
+        // Made from a room with nothing else to place it: it is in that room's Space.
+        let space = match place.space {
+            Some(space) => Some(space),
+            None if place.channel.is_none() && parent.is_none() && pid.is_none() => {
+                tasks.space_of_room(ctx.room).await?
+            }
+            None => None,
+        };
         let made = tasks
             .create(
                 NewTask {
@@ -418,7 +456,9 @@ impl Tool for TaskCreate {
                     pid: pid.take(),
                     hard: a.hard.unwrap_or(false),
                     size: a.size.map(Size::from),
-                    parent: a.parent_id.and_then(whole).map(TaskId::new),
+                    parent,
+                    space,
+                    room: place.channel,
                     progress: a.progress,
                     total: a.total,
                     unit: a.unit.clone(),
@@ -511,10 +551,17 @@ pub(crate) struct TaskUpdateArgs {
     /// Whose it is.
     #[garde(skip)]
     owner: Option<OwnerArg>,
-    /// Its project (null: none).
+    /// Its project (null: none). Legacy: give `space_id` or `channel_id` instead.
     #[serde(default, deserialize_with = "patch")]
     #[garde(skip)]
     project_id: Option<Option<i64>>,
+    /// Move it and everything under it to this Space.
+    #[garde(skip)]
+    space_id: Option<i64>,
+    /// Its Channel (null: none); a Channel in another Space moves it there too.
+    #[serde(default, deserialize_with = "patch")]
+    #[garde(skip)]
+    channel_id: Option<Option<i64>>,
     /// Its own deadline (null: its project's).
     #[serde(default, deserialize_with = "patch")]
     #[garde(skip)]
@@ -656,6 +703,8 @@ impl TaskUpdateArgs {
             ultra: self.ultra,
             model: self.model.clone().map(|m| m.filter(|m| !m.is_empty())),
             priority: None,
+            space: None,
+            room: None,
         })
     }
 }
@@ -725,7 +774,8 @@ impl Tool for TaskUpdate {
 
     fn description(&self) -> &'static str {
         "Change a task: status (done when it's done), title, body (a brief lets a worker pick your \
-         task up), owner, project_id, deadline (null: the project's), hard, size, today, \
+         task up), owner, space_id (moves it and its subtasks), channel_id, project_id \
+         (legacy), deadline (null: the project's), hard, size, today, \
          parked_until (a date: the user said not now; always give one). link_threads, \
          link_tickets, link_chats: the work that moves it; unlink takes one off. action: it needs \
          the user and this is what they should do (it waits, under Needs you), with decide_by; \
@@ -737,10 +787,17 @@ impl Tool for TaskUpdate {
     async fn call(&self, ctx: &ToolContext, a: TaskUpdateArgs) -> Result<ToolOutput, ToolError> {
         let tasks = ctx.app.tasks();
         let id = TaskId::new(a.id);
-        let change = a.change(tasks.zone())?;
+        let mut change = a.change(tasks.zone())?;
         if tasks.issue(id).await?.is_none() {
             return Err(ToolError::refused(format!("No task {}", id.key())));
         }
+        tasks
+            .place_change(
+                &mut change,
+                a.space_id.and_then(whole),
+                crate::services::tasks::ChannelMove::of(a.channel_id.map(|c| c.and_then(whole))),
+            )
+            .await?;
         let mut off = tasks
             .attach(id, a.files.as_deref().unwrap_or_default())
             .await?;

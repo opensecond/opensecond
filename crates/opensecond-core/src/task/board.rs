@@ -259,10 +259,6 @@ fn count(n: usize) -> u32 {
 /// done ones, and open parents' subtasks; canceled ones are left out). `waits_below` are the
 /// tasks with a subtask waiting on the person: they go first on Today, as waiting ones do.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass of the board's rules, in the order they apply"
-)]
 pub fn board(
     projects: &[Project],
     tasks: &[Task],
@@ -270,6 +266,41 @@ pub fn board(
     now: Timestamp,
     zone: &TimeZone,
     focus_hours: f64,
+) -> Board {
+    board_with(
+        projects,
+        tasks,
+        waits_below,
+        now,
+        zone,
+        focus_hours,
+        &Focus::default(),
+    )
+}
+
+/// What the owner's goals add to the board: each task's best goal rank, from the goals it
+/// serves directly or through its Space, Channel or subtree ([`super::compass::GoalIndex`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Focus {
+    /// The best (lowest) rank of a goal each task serves.
+    pub goal_rank: BTreeMap<TaskId, i32>,
+}
+
+/// [`board`], with each task's score raised by the rank of the best goal it serves
+/// ([`super::compass::rank_weight`]): a task for the top goal comes before work that serves none.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass of the board's rules, in the order they apply"
+)]
+pub fn board_with(
+    projects: &[Project],
+    tasks: &[Task],
+    waits_below: &BTreeSet<TaskId>,
+    now: Timestamp,
+    zone: &TimeZone,
+    focus_hours: f64,
+    focus: &Focus,
 ) -> Board {
     let by_id: BTreeMap<ProjectId, &Project> = projects.iter().map(|p| (p.id, p)).collect();
     let project_of = |t: &Task| t.pid.and_then(|pid| by_id.get(&pid).copied());
@@ -345,7 +376,11 @@ pub fn board(
             Status::Working => 2.0,
             _ => 0.0,
         };
-        weight + deadline + state
+        let goal = focus
+            .goal_rank
+            .get(&t.id)
+            .map_or(0.0, |rank| super::compass::rank_weight(*rank));
+        weight + deadline + state + goal
     };
     let scores: BTreeMap<TaskId, Scored> = list
         .iter()
@@ -487,6 +522,38 @@ mod tests {
         assert!(first.deadline.is_some_and(|d| d.hard));
         assert!(first.score > board.scores[&TaskId::new(2)].score);
         assert!(board.scores[&TaskId::new(4)].deadline.is_none());
+    }
+
+    #[test]
+    fn a_task_for_the_top_goal_comes_onto_today_with_no_project() {
+        let now = at(date(2026, 11, 25));
+        let mut for_goal = task(1);
+        for_goal.owner = Owner::Person;
+        let mut loose = task(2);
+        loose.owner = Owner::Person;
+        let mut lower = task(3);
+        lower.owner = Owner::Person;
+        let focus = Focus {
+            goal_rank: [(TaskId::new(1), 1), (TaskId::new(3), 4)]
+                .into_iter()
+                .collect(),
+        };
+        let board = board_with(
+            &[],
+            &[loose, lower, for_goal],
+            &BTreeSet::new(),
+            now,
+            &TimeZone::UTC,
+            FOCUS_HOURS,
+            &focus,
+        );
+        assert_eq!(
+            board.today,
+            [TaskId::new(1), TaskId::new(3)],
+            "the top goal's task first, then the lower goal's; work for no goal waits"
+        );
+        assert!(board.scores[&TaskId::new(1)].score > board.scores[&TaskId::new(3)].score);
+        assert!(board.scores[&TaskId::new(2)].score.abs() < f64::EPSILON);
     }
 
     #[test]

@@ -316,7 +316,8 @@ impl Action for XPosted {
     }
 }
 
-/// `taskCreate: title` (with `goal`, `project`, `owner`, `body`, `size`, `deadline`, `ultra`):
+/// `taskCreate: title` (with `goal`, `spaceId`, `channelId`, `parentId`, `owner`, `body`, `size`,
+/// `deadline`, `ultra`, and the legacy `project`):
 /// quick add, defaulting `owner` to `"owner"` when omitted and starting immediately when assigned
 /// to the assistant with a brief.
 #[derive(Debug)]
@@ -365,6 +366,9 @@ impl Action for TaskCreate {
                 size,
                 deadline,
                 ultra,
+                space: number(body.get("spaceId")),
+                channel: number(body.get("channelId")),
+                parent: number(body.get("parentId")),
             })
             .await?;
         Ok(())
@@ -409,8 +413,8 @@ impl Action for ProjectSetAction {
     }
 }
 
-/// `taskSet: { id, deadline?, hard?, size?, project?, decideBy?, body?, ultra? }`: the person
-/// sets a task's fields.
+/// `taskSet: { id, deadline?, hard?, size?, spaceId?, channelId?, project?, decideBy?, body?,
+/// ultra? }`: the person sets a task's fields.
 #[derive(Debug)]
 pub(super) struct TaskSetAction;
 
@@ -447,6 +451,10 @@ impl Action for TaskSetAction {
                     .map_or_else(String::new, |m| m.chars().take(160).collect())
             }),
             owner: set.get("owner").and_then(Value::as_str).map(str::to_owned),
+            space_id: number(set.get("spaceId")),
+            channel_id: patch(
+                given(set, "channelId").map(|v| number(v).map(opensecond_api::ids::RoomId::new)),
+            ),
         };
         Ok(ctx.app.tasks().task_set(&task).await?)
     }

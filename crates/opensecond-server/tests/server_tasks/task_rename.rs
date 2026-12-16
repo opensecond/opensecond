@@ -88,7 +88,10 @@ pub(crate) async fn a_rename_needs_a_title_a_task_and_a_device() {
     );
     assert_eq!(
         refused("1", json!({})).await,
-        said(400, "say the new title: { title }")
+        said(
+            400,
+            "say what changes: { title }, { spaceId } or { channelId }"
+        )
     );
     assert_eq!(
         refused("999", json!({ "title": "New" })).await,

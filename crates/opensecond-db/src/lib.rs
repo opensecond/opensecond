@@ -42,6 +42,7 @@ mod events;
 mod external_plugins;
 mod family;
 mod files;
+mod goal_links;
 mod health_data;
 pub mod import;
 mod lab;
@@ -115,6 +116,7 @@ pub use external_plugins::{
 };
 pub use family::{FamilyStore, HOME_ROOM};
 pub use files::FileStore;
+pub use goal_links::GoalLinkStore;
 pub use health_data::HealthStore;
 pub use lab::{
     BeliefsReceiptRow, CompactTurnRow, FocusEventRow, LabLabel, LabStore, MAX_LAB_LABELS,
@@ -529,6 +531,12 @@ impl Database {
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
         SpaceStore::new(self.conn.clone())
+    }
+
+    /// Goal links (`goal_links`): the Spaces, Channels and task subtrees serving each goal.
+    #[must_use]
+    pub fn goal_links(&self) -> GoalLinkStore {
+        GoalLinkStore::new(self.conn.clone())
     }
 
     /// What the server keeps of its connections (ADR 0046): Space bindings, per-group policies,

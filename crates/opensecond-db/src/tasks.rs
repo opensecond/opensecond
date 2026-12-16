@@ -7,20 +7,20 @@ use std::pin::Pin;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use opensecond_core::RoomId;
 use opensecond_core::task::rollup::{Family, Light};
 use opensecond_core::task::search::TaskSearch;
 use opensecond_core::task::{
     AreaId, AskId, GoalId, Landed, MAX_DEPTH, Owner, PARKED_BY_ARCHIVE, Patch, ProjectId, Size,
     Status, Task, TaskChange, TaskId, TaskRefusal, Who, settle_change,
 };
+use opensecond_core::{RoomId, SpaceId};
 use sea_orm::sea_query::{Expr, ExprTrait, Func, LikeExpr, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
     EntityTrait, IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{area, issue, issue_event};
+use crate::entity::{area, issue, issue_event, room, space};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -131,6 +131,9 @@ pub struct NewTask {
     /// Task thread room to create atomically in the same transaction as this task (used when
     /// branching from a message or creating a subtask under a threaded task).
     pub thread: Option<NewTaskThread>,
+    /// Its Space. None: its Channel's (`room`), else its parent's, else its project's room's,
+    /// else the Personal Space.
+    pub space: Option<SpaceId>,
 }
 
 /// A line of a task's history.
@@ -393,6 +396,12 @@ impl TaskStore {
         }
         if let Some(area) = s.area {
             query = query.filter(issue::Column::Area.eq(area));
+        }
+        if let Some(space) = s.space {
+            query = query.filter(issue::Column::SpaceId.eq(space.get()));
+        }
+        if let Some(room) = s.room {
+            query = query.filter(issue::Column::Room.eq(room.get()));
         }
         if !s.statuses.is_empty() {
             query =
@@ -897,6 +906,44 @@ impl TaskStore {
         )
     }
 
+    /// Every task (subtasks too, findings never) done from `from` to just before `to`, oldest
+    /// first: the steps the goals' momentum counts.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn done_between(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Task>, DbError> {
+        rows(
+            issue::Entity::find()
+                .filter(issue::Column::Status.eq(Status::Done.as_str()))
+                .filter(issue::Column::Kind.is_null())
+                .filter(issue::Column::DoneAt.gte(millis(from)))
+                .filter(issue::Column::DoneAt.lt(millis(to)))
+                .order_by_asc(issue::Column::DoneAt)
+                .all(&self.conn)
+                .await?,
+        )
+    }
+
+    /// Gives every task without a Space one: its Channel's, else its project's room's, else its
+    /// parent's, else the Personal Space; how many it filled in.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn fill_spaces(&self) -> Result<u64, DbError> {
+        fill_task_spaces(&self.conn).await
+    }
+
+    /// The Space of the Channel (room) `room`, when there is such a room.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_of_room(&self, room: RoomId) -> Result<Option<SpaceId>, DbError> {
+        room_space(&self.conn, room).await
+    }
+
     /// When the first task was made.
     ///
     /// # Errors
@@ -1034,6 +1081,8 @@ fn from_row(row: issue::Model) -> Result<Task, DbError> {
         requested: row.requested,
         requested_by: row.requested_by,
         verified_requester: row.verified_requester,
+        space: row.space_id.map(SpaceId::new),
+        room: row.room.map(RoomId::new),
     })
 }
 
@@ -1178,6 +1227,97 @@ async fn area_pid(conn: &impl ConnectionTrait, id: AreaId) -> Result<Option<Proj
         .map(|row| ProjectId::new(row.pid)))
 }
 
+/// Gives every task without a Space one, as the migration that added Spaces to tasks did: its
+/// Channel's, else its project's room's, else its parent's, else the Personal Space. For rows
+/// written without one (an imported archive). How many it filled in.
+pub(crate) async fn fill_task_spaces(conn: &impl ConnectionTrait) -> Result<u64, DbError> {
+    const FROM_ROOM: &str = "UPDATE issues SET space_id = \
+         (SELECT r.space_id FROM rooms r WHERE r.id = issues.room) \
+         WHERE space_id IS NULL AND room IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM rooms r WHERE r.id = issues.room)";
+    const FROM_PROJECT: &str = "UPDATE issues SET space_id = \
+         (SELECT r.space_id FROM rooms r WHERE r.project_id = issues.pid ORDER BY r.id LIMIT 1) \
+         WHERE space_id IS NULL AND pid IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM rooms r WHERE r.project_id = issues.pid)";
+    const FROM_PARENT: &str = "UPDATE issues SET space_id = \
+         (SELECT p.space_id FROM issues p WHERE p.id = issues.parent) \
+         WHERE space_id IS NULL AND parent IS NOT NULL AND EXISTS \
+         (SELECT 1 FROM issues p WHERE p.id = issues.parent AND p.space_id IS NOT NULL)";
+    const PERSONAL: &str = "UPDATE issues SET space_id = COALESCE( \
+         (SELECT MIN(id) FROM spaces WHERE kind = 'personal'), 1) WHERE space_id IS NULL";
+    let mut filled = conn.execute_unprepared(FROM_ROOM).await?.rows_affected();
+    filled += conn.execute_unprepared(FROM_PROJECT).await?.rows_affected();
+    for _ in 0..MAX_DEPTH * 4 {
+        let more = conn.execute_unprepared(FROM_PARENT).await?.rows_affected();
+        if more == 0 {
+            break;
+        }
+        filled += more;
+    }
+    filled += conn.execute_unprepared(PERSONAL).await?.rows_affected();
+    Ok(filled)
+}
+
+/// The Space of the room `id`, when there is such a room.
+async fn room_space(conn: &impl ConnectionTrait, id: RoomId) -> Result<Option<SpaceId>, DbError> {
+    Ok(room::Entity::find_by_id(id.get())
+        .one(conn)
+        .await?
+        .map(|row| SpaceId::new(row.space_id)))
+}
+
+/// Whether the Space `id` exists.
+async fn space_exists(conn: &impl ConnectionTrait, id: SpaceId) -> Result<bool, DbError> {
+    Ok(space::Entity::find_by_id(id.get())
+        .one(conn)
+        .await?
+        .is_some())
+}
+
+/// The Space of the first room of the project `pid`, when it has one.
+async fn project_space(
+    conn: &impl ConnectionTrait,
+    pid: ProjectId,
+) -> Result<Option<SpaceId>, DbError> {
+    Ok(room::Entity::find()
+        .filter(room::Column::ProjectId.eq(pid.get()))
+        .order_by_asc(room::Column::Id)
+        .one(conn)
+        .await?
+        .map(|row| SpaceId::new(row.space_id)))
+}
+
+/// The Space a new task belongs to: the one given (which must exist), else its Channel's,
+/// else its parent's, else its project's room's, else the Personal Space.
+async fn new_space(
+    conn: &impl ConnectionTrait,
+    given: Option<SpaceId>,
+    channel: Option<RoomId>,
+    parent: Option<&Task>,
+    pid: Option<ProjectId>,
+) -> Result<SpaceId, TaskStoreError> {
+    if let Some(space) = given.filter(|s| s.get() != 0) {
+        if !space_exists(conn, space).await? {
+            return Err(TaskRefusal::NoSpace(space).into());
+        }
+        return Ok(space);
+    }
+    if let Some(room) = channel
+        && let Some(space) = room_space(conn, room).await?
+    {
+        return Ok(space);
+    }
+    if let Some(space) = parent.and_then(|p| p.space) {
+        return Ok(space);
+    }
+    if let Some(pid) = pid
+        && let Some(space) = project_space(conn, pid).await?
+    {
+        return Ok(space);
+    }
+    Ok(SpaceId::PERSONAL)
+}
+
 /// The parent a task may go under: any task but a finding, as long as the tree stays a tree
 /// and no deeper than [`MAX_DEPTH`] (a finding hangs off its scan, at any depth).
 async fn parent_of(
@@ -1238,6 +1378,7 @@ async fn create(
         return Err(TaskRefusal::NoFix(fix).into());
     }
     let parent = parent_of(txn, new.parent, None, new.finding).await?;
+    let channel = new.room;
     if let Some(p) = &parent {
         new.owner = Some(if new.finding {
             Owner::Assistant
@@ -1269,6 +1410,7 @@ async fn create(
         }
         new.pid = Some(pid);
     }
+    let space = new_space(txn, new.space, channel, parent.as_ref(), new.pid).await?;
     let landed = new.finding.then(|| new.landed.unwrap_or(Landed::Unchecked));
     let status = landed.map_or(Status::Todo, Landed::status);
     let row = issue::ActiveModel {
@@ -1316,6 +1458,7 @@ async fn create(
             None
         }),
         room: Set(new.room.map(RoomId::get)),
+        space_id: Set(Some(space.get())),
         requested_by: Set(new.requested_by),
         verified_requester: Set(new.verified_requester),
         ..Default::default()
@@ -1381,6 +1524,25 @@ fn update<'a, C: ConnectionTrait>(
         {
             return Err(TaskRefusal::NoArea(area).into());
         }
+        if let Some(space) = change.space
+            && !space_exists(txn, space).await?
+        {
+            return Err(TaskRefusal::NoSpace(space).into());
+        }
+        let channel_space = match change.room {
+            Some(Some(room)) => room_space(txn, room).await?,
+            _ => None,
+        };
+        let moved_to = change
+            .space
+            .or(channel_space)
+            .or_else(|| new_parent.as_ref().and_then(|p| p.space));
+        let leaves_channel = match (change.space, change.room, before.room) {
+            (Some(space), None, Some(room)) => {
+                room_space(txn, room).await?.is_some_and(|at| at != space)
+            }
+            _ => false,
+        };
         let change = settle_change(&before, change)?;
         let row = issue::Entity::find_by_id(id.get())
             .one(txn)
@@ -1452,6 +1614,10 @@ fn update<'a, C: ConnectionTrait>(
             change.fixed_by.map(|f| f.map(TaskId::get)),
             &mut active.fixed_by,
         );
+        put(change.room.map(|r| r.map(RoomId::get)), &mut active.room);
+        if leaves_channel {
+            active.room = Set(None);
+        }
         let moved = change.status.filter(|status| *status != before.status);
         if let Some(status) = moved {
             active.done_at = Set((status == Status::Done).then(|| millis(now)));
@@ -1514,6 +1680,30 @@ fn update<'a, C: ConnectionTrait>(
             note(txn, id, by, &format!("Now {}{fixed}", landed.words()), now).await?;
         }
         let subtree: Vec<i64> = std::iter::once(id).chain(below).map(TaskId::get).collect();
+        if let Some(space) = moved_to
+            && Some(space) != before.space
+        {
+            issue::Entity::update_many()
+                .col_expr(issue::Column::SpaceId, Expr::value(space.get()))
+                .filter(issue::Column::Id.is_in(subtree.clone()))
+                .exec(txn)
+                .await?;
+            // What moved leaves the Channels of the Space it left.
+            let here: Vec<i64> = room::Entity::find()
+                .select_only()
+                .column(room::Column::Id)
+                .filter(room::Column::SpaceId.eq(space.get()))
+                .into_tuple()
+                .all(txn)
+                .await?;
+            issue::Entity::update_many()
+                .col_expr(issue::Column::Room, Expr::value(Option::<i64>::None))
+                .filter(issue::Column::Id.is_in(subtree.clone()))
+                .filter(issue::Column::Room.is_not_null())
+                .filter(issue::Column::Room.is_not_in(here))
+                .exec(txn)
+                .await?;
+        }
         let area_given = change.area.is_some();
         if new_parent.is_some()
             || (area_given && before.parent.is_none())
