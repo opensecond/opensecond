@@ -25,5 +25,9 @@ export const FIELD_ERROR_TEXT = "text-caption text-[var(--eh-danger-text)]";
 export const OVERLAY_SURFACE =
   "eh-overlay-surface rounded-[var(--eh-radius-card)] border border-[var(--eh-border-heavy)] bg-[var(--eh-surface-popover)] text-[var(--eh-text)] eh-plane-3";
 
+/** The canvas modal: card ground, line-2 hairline, r20 and a deep drop shadow. */
+export const DIALOG_SURFACE =
+  "eh-overlay-surface rounded-[20px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] text-[var(--eh-text)] shadow-[0_30px_80px_rgba(0,0,0,0.5)]";
+
 /** A menu or option row: r9, flat hover tint. */
 export const MENU_ITEM = "rounded-[var(--eh-radius-field)] px-2.5 py-1.5 text-list transition-colors";

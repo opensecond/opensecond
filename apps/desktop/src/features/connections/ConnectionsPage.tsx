@@ -781,7 +781,7 @@ function YourComputer({
       <SectionLabel label="Your computer" note="What your assistant can use on your own machines" />
       <div
         data-testid="connections-computer"
-        className="overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]"
+        className="overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)]"
       >
         {showChrome &&
           chrome.map((p) => (

@@ -42,7 +42,7 @@ export function Surface({ elevation = "base", bordered = true, radius = "md", pa
       className={cn(
         "text-[var(--eh-text)]",
         ELEVATION_CLASSES[elevation],
-        bordered && "border border-[var(--eh-border)]",
+        bordered && "border border-[var(--eh-border-subtle)]",
         RADIUS_CLASSES[radius],
         PADDING_CLASSES[padding],
         className,

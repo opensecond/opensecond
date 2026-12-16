@@ -729,19 +729,9 @@
 }
 
 /* The active nav row: the soft focal fill, a 2px focal bar on its left edge, and its icon in the accent. */
+/* Canvas App Sidebar: the open row is a card-2 fill with ink text, no bar. */
 .eh-nav-active {
-  background-color: var(--eh-selected-bg);
-}
-
-.eh-nav-active::before {
-  content: "";
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  border-radius: 9999px;
-  background-color: var(--eh-text);
+  background-color: var(--eh-surface-raised);
 }
 
 .eh-nav-active .eh-nav-icon svg {
