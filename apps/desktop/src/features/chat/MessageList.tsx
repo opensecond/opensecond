@@ -12,13 +12,8 @@ import { EventBatch } from "./EventBatch.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
-import type { LiveAgentLabel } from "./agent/liveAgents.ts";
-
-/** A live turn and the Agent whose it is. */
-export interface AttributedLive {
-  live: Live;
-  agent: LiveAgentLabel | null;
-}
+import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
+import { WorkingGroupRow } from "./WorkingGroupRow.tsx";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
 import { readDomMessageSelection, type DomMessageSelection } from "./quoteSelection.ts";
@@ -235,6 +230,7 @@ export function MessageList({
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
   const liveTextLength = shownLive.reduce((n, t) => n + t.live.text.length, 0);
+  const liveSplit = splitLiveTurns(shownLive);
   const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${liveTextLength}:${failedSends.length}:${totalVirtualHeight}`;
   useEffect(() => {
     if (!pinnedRef.current) return undefined;
@@ -536,10 +532,13 @@ export function MessageList({
             </div>
           ))}
 
-          {/* Live turns: each Agent's phase word, steps and streaming reply, stacked (the room's own first). */}
+          {/*
+           * Live turns: each Agent already streaming a reply keeps its own readable row; every Agent still thinking or
+           * working shares one compact grouped row beneath them.
+           */}
           {shownLive.length > 0 && (
             <div data-testid="live-turns" className="mt-2 flex flex-col gap-5">
-              {shownLive.map(({ live, agent }) => (
+              {liveSplit.streaming.map(({ live, agent }) => (
                 <LiveTurnView
                   key={`${agent?.id ?? "own"}:${live.turn ?? 0}`}
                   live={live}
@@ -548,6 +547,7 @@ export function MessageList({
                   onOpenLink={openLiveLink}
                 />
               ))}
+              {liveSplit.working.length > 0 && <WorkingGroupRow turns={liveSplit.working} />}
             </div>
           )}
         </div>

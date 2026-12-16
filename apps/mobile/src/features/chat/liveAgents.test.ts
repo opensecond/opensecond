@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow } from "@/api";
-import { agentInitial, liveAgentLabel, liveRowText, workingAgentsAnywhere, workingRosterIds } from "./liveAgents";
+import { agentInitial, liveAgentLabel, liveRowText, workingAgentsAnywhere, workingFirst, workingRosterIds } from "./liveAgents";
 
 const agents = [{ id: "analyst", name: "Analyst" }] as unknown as AgentRow[];
 
@@ -29,8 +29,21 @@ describe("live agent labels", () => {
 
   it("says the Agent, then what it does", () => {
     expect(liveRowText("Research Analyst", "Reading files")).toBe("Research Analyst · Reading files");
-    expect(agentInitial(" release ops")).toBe("R");
-    expect(agentInitial("")).toBe("?");
+  });
+
+  it("gives a name of several words two initials and a single word one", () => {
+    expect(agentInitial("Research Analyst")).toBe("RA");
+    expect(agentInitial(" release ops")).toBe("RO");
+    expect(agentInitial("Lead research analyst")).toBe("LR");
+    expect(agentInitial("release-ops")).toBe("RO");
+    expect(agentInitial("Researcher")).toBe("R");
+    expect(agentInitial("")).toBe("A");
+  });
+
+  it("leads a roster with the Agents working now", () => {
+    const roster = [{ agent: "main" }, { agent: "analyst" }, { agent: "ops" }, { agent: "scribe" }];
+    expect(workingFirst(roster, new Set(["ops", "analyst"])).map((a) => a.agent)).toEqual(["analyst", "ops", "main", "scribe"]);
+    expect(workingFirst(roster, new Set()).map((a) => a.agent)).toEqual(["main", "analyst", "ops", "scribe"]);
   });
 
   it("maps working keys to roster ids and collects who works anywhere", () => {

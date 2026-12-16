@@ -46,6 +46,11 @@ export function workingRosterIds(active: Iterable<string>, ownAgent: string | nu
   return new Set([...active].map((key) => (key === OWN_LIVE_KEY ? own : key)));
 }
 
+/** A roster with the Agents working now first, each group in its own order: the faces a stack leads with. */
+export function workingFirst<T extends { agent: string }>(roster: readonly T[], working: ReadonlySet<string>): T[] {
+  return [...roster.filter((a) => working.has(a.agent)), ...roster.filter((a) => !working.has(a.agent))];
+}
+
 /** Every Agent taking a turn anywhere, from the rooms list (`RoomRow.working`). */
 export function workingAgentsAnywhere(rooms: readonly { working?: readonly string[] | null }[] | null | undefined): Set<string> {
   const out = new Set<string>();
@@ -53,8 +58,16 @@ export function workingAgentsAnywhere(rooms: readonly { working?: readonly strin
   return out;
 }
 
-/** The initial an Agent's emblem shows. */
+/**
+ * The initials an Agent's emblem shows: the first two words' first letters for a name of several words
+ * (`Research Analyst` → `RA`), one letter for a single word (`Researcher` → `R`), `A` for no name.
+ */
 export function agentInitial(name: string): string {
-  const first = [...name.trim()][0];
-  return first ? first.toUpperCase() : "?";
+  const words = name
+    .trim()
+    .split(/[\s_-]+/)
+    .filter(Boolean);
+  const letters = words.slice(0, 2).map((w) => [...w][0] ?? "");
+  const out = letters.join("").toUpperCase();
+  return out || "A";
 }

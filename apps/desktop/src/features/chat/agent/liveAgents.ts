@@ -31,3 +31,20 @@ export function liveAgentOf(live: Pick<Live, "agentId" | "agentName">, state: Na
     id;
   return { id, name };
 }
+
+/**
+ * An Agent's initials for its emblem: the first letters of its first two words for a multi-word name (`Research
+ * Analyst` → `RA`), else its first letter (`Researcher` → `R`).
+ */
+export function agentInitials(name: string): string {
+  const words = name
+    .trim()
+    .split(/[\s_-]+/u)
+    .filter(Boolean);
+  const out = words
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0] ?? "")
+    .join("")
+    .toUpperCase();
+  return out || "A";
+}

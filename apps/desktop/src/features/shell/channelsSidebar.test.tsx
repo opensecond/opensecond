@@ -89,6 +89,50 @@ describe("Slack-style Channels sidebar", () => {
   });
 });
 
+describe("Channel header roster pill", () => {
+  it("stacks crisp cutout faces with no ring each, and marks work once with a quiet dot", () => {
+    const store = renderWithStore(<WorkspaceHeader isMac={false} />);
+    act(() => store.getState().selectRoom(3));
+    act(() =>
+      store.setState((s) => ({
+        state: s.state && {
+          ...s.state,
+          rooms: s.state.rooms?.map((r) =>
+            r.id === 3
+              ? {
+                  ...r,
+                  agents: [
+                    { agent: "main", mode: "active" as const, lanePolicy: "per_channel" as const, role: "member" as const },
+                    {
+                      agent: "analyst",
+                      name: "Research Analyst",
+                      mode: "active" as const,
+                      lanePolicy: "per_channel" as const,
+                      role: "member" as const,
+                    },
+                  ],
+                  working: ["main", "analyst"],
+                }
+              : r,
+          ),
+        },
+      })),
+    );
+    const pill = screen.getByTestId("room-roster-pill");
+    expect(pill).toHaveAttribute("data-working", "true");
+    expect(within(pill).getByTestId("room-roster-pill-working")).toBeInTheDocument();
+    expect(pill.querySelector('[data-slot="agent-ring"]')).toBeNull();
+    expect(within(pill).getByTestId("agent-emblem-main")).toHaveAttribute("data-cutout", "true");
+    expect(within(pill).getByTestId("agent-emblem-analyst").textContent).toBe("RA");
+
+    // In the open roster each Agent has its own row, so its ring breathes there.
+    fireEvent.click(pill);
+    const row = screen.getByTestId("roster-agent-analyst");
+    expect(row).toHaveAttribute("data-working", "true");
+    expect(row.querySelector('[data-slot="agent-ring"]')).not.toBeNull();
+  });
+});
+
 describe("@mention in the composer", () => {
   it("offers the Channel's Agents first and inserts the one picked", () => {
     const store = renderWithStore(<Composer roomId={2} roomName="Desktop Shell" isWorking={false} voiceSupported={false} />);

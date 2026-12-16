@@ -162,7 +162,16 @@ export function Working({
   );
 }
 
-function GroupRow({ group, stepById, reduced }: { group: LiveActivityGroup; stepById: ReadonlyMap<string, LiveStep>; reduced: boolean }) {
+/** One grouped piece of work in a drawer: its mark, its summary, and its steps behind a tap when it holds several. */
+export function GroupRow({
+  group,
+  stepById,
+  reduced,
+}: {
+  group: LiveActivityGroup;
+  stepById: ReadonlyMap<string, LiveStep>;
+  reduced: boolean;
+}) {
   const { spacing, colors } = useTheme();
   const [open, setOpen] = useState(false);
   const pulse = useSharedValue(1);

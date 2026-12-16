@@ -14,7 +14,16 @@ import {
 import { Alert, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useBottomTabBarHeight } from "react-native-bottom-tabs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { useReducedMotion } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import {
   taskKey,
   type AgentRow,
@@ -80,8 +89,9 @@ import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
 import { assistantName, isBounded, rosterName } from "./channels";
-import { ActivityRing } from "./AgentMarks";
-import { liveAgentLabel, workingRosterIds } from "./liveAgents";
+import { StackedFace } from "./AgentMarks";
+import { liveAgentLabel, workingFirst, workingRosterIds } from "./liveAgents";
+import { stackedFaces } from "./workingTurns";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
@@ -303,9 +313,14 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   );
   const ownLiveAgent = useMemo(() => liveAgentLabel(live, agentNames), [live, agentNames]);
   const laneAgent = useCallback((lane: Live) => liveAgentLabel(lane, agentNames), [agentNames]);
+  // The pill's faces: up to three of the Channel's Agents, those working now first.
+  const rosterFaces = useMemo(
+    () => stackedFaces(workingFirst(roster, workingHere)).shown.map((a) => ({ id: a.agent, name: rosterName(a, data?.agents, assistant) })),
+    [roster, workingHere, data?.agents, assistant],
+  );
   const rosterPill = useMemo(
-    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster, working: workingHere.size }),
-    [emberLiteActive, roster.length, openRoster, workingHere.size],
+    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster, working: workingHere.size, faces: rosterFaces }),
+    [emberLiteActive, roster.length, openRoster, workingHere.size, rosterFaces],
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
@@ -815,7 +830,7 @@ function useChatHeader(
   onBackToParent?: () => void,
   onOpenThreadTask?: () => void,
   islandRing?: ReactElement | null,
-  roster?: { count: number; onPress: () => void; working?: number } | null,
+  roster?: { count: number; onPress: () => void; working?: number; faces?: readonly { id: string; name: string }[] } | null,
 ) {
   const { colors, radius, spacing } = useTheme();
   const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
@@ -920,7 +935,16 @@ function useChatHeader(
           },
         ]}
       >
-        <Icon name="people-outline" size={15} color={colors.text} />
+        {roster.faces && roster.faces.length > 0 ? (
+          // Their faces overlap in clean cutouts, with no ring of their own: one quiet dot says when any of them works.
+          <View testID="room-agents-faces" style={styles.faces}>
+            {roster.faces.map((f, i) => (
+              <StackedFace key={f.id} id={f.id} name={f.name} size={18} first={i === 0} />
+            ))}
+          </View>
+        ) : (
+          <Icon name="people-outline" size={15} color={colors.text} />
+        )}
         <Text variant="caption" weight="600" style={styles.tabular}>
           {roster.count}
         </Text>
@@ -1085,15 +1109,31 @@ function useChatHeader(
   ]);
 }
 
-/** A small dot in the text colour with a breathing ring while an Agent in the Channel works (still when motion is reduced). */
+/** One small dot in the text colour, softly breathing while an Agent in the Channel works (steady when motion is reduced). */
 function WorkingDot() {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
+  const breath = useSharedValue(1);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(breath);
+      breath.value = 1;
+      return;
+    }
+    breath.value = withRepeat(
+      withSequence(
+        withTiming(0.35, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+      ),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(breath);
+  }, [reduced, breath]);
+  const style = useAnimatedStyle(() => ({ opacity: breath.value }));
   return (
     <View testID="room-agents-working" style={styles.workingDot}>
-      <View style={[styles.workingCore, { backgroundColor: colors.text }]}>
-        <ActivityRing size={5} reduced={reduced} />
-      </View>
+      <Animated.View style={[styles.workingCore, { backgroundColor: colors.text }, style]} />
     </View>
   );
 }
@@ -1117,7 +1157,8 @@ const styles = StyleSheet.create({
   },
   tabular: { fontVariant: ["tabular-nums"] },
   workingDot: { width: 8, height: 8, marginLeft: 2, alignItems: "center", justifyContent: "center" },
-  workingCore: { width: 5, height: 5, borderRadius: 2.5 },
+  workingCore: { width: 6, height: 6, borderRadius: 3 },
+  faces: { flexDirection: "row", alignItems: "center", marginVertical: -3 },
   roomsBtn: {
     flexDirection: "row",
     alignItems: "center",

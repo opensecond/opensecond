@@ -18,6 +18,9 @@ import { helperHueColor, type HelperGlyph } from "./agentSurfaces";
 import { MAIN_AGENT_ID, agentInitial, liveRowText } from "./liveAgents";
 
 const GRID = [0, 1, 2];
+/** The ground-coloured cutout around each stacked face, and how far each face tucks under the one before. */
+const CUTOUT = 2;
+const STACK_OVERLAP = 6;
 
 function LiveDot({ delay, working, reduced }: { delay: number; working: boolean; reduced: boolean }) {
   const { colors } = useTheme();
@@ -142,11 +145,103 @@ export function AgentEmblem({ id, name, size = 18, active = false }: { id: strin
             },
           ]}
         >
-          <Text tone="secondary" weight="600" style={{ fontSize: Math.max(9, Math.round(size * 0.5)), lineHeight: size }}>
+          <Text tone="secondary" weight="600" style={initialsStyle(agentInitial(name), size)}>
             {agentInitial(name)}
           </Text>
         </View>
       )}
+    </View>
+  );
+}
+
+/** Initials sized to sit crisply inside a disc: two letters a touch smaller and tighter than one. */
+export function initialsStyle(initials: string, size: number): { fontSize: number; lineHeight: number; letterSpacing: number } {
+  const pair = [...initials].length > 1;
+  return {
+    fontSize: pair ? Math.max(8, Math.round(size * 0.4)) : Math.max(9, Math.round(size * 0.5)),
+    lineHeight: size,
+    letterSpacing: pair ? -0.3 : 0,
+  };
+}
+
+/**
+ * An Agent's face in an overlapping stack: its emblem inside a 2pt cutout in the ground's colour, so neighbours part
+ * cleanly. Deliberately no breathing ring: rings would cross inside the overlap.
+ */
+export function StackedFace({ id, name, size = 24, first = false }: { id: string; name: string; size?: number; first?: boolean }) {
+  const { colors } = useTheme();
+  const outer = size + CUTOUT * 2;
+  return (
+    <View
+      testID={`stacked-face-${id}`}
+      style={[
+        styles.face,
+        { width: outer, height: outer, borderRadius: outer / 2, borderColor: colors.background, marginLeft: first ? 0 : -STACK_OVERLAP },
+      ]}
+    >
+      <AgentEmblem id={id} name={name} size={size} />
+    </View>
+  );
+}
+
+/** The quiet `+N` disc that ends a stack of more faces than it shows. */
+export function OverflowFace({ count, size = 24 }: { count: number; size?: number }) {
+  const { colors } = useTheme();
+  const outer = size + CUTOUT * 2;
+  const label = `+${count}`;
+  return (
+    <View
+      testID="stacked-face-overflow"
+      style={[
+        styles.face,
+        { width: outer, height: outer, borderRadius: outer / 2, borderColor: colors.background, marginLeft: -STACK_OVERLAP },
+      ]}
+    >
+      <View style={[styles.emblem, { width: size, height: size, borderRadius: size / 2, backgroundColor: colors.controlFill }]}>
+        <Text tone="secondary" weight="600" style={initialsStyle(label, size)}>
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function TypingDot({ index, reduced }: { index: number; reduced: boolean }) {
+  const { colors } = useTheme();
+  const wave = useSharedValue(0);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(wave);
+      wave.value = 0.5;
+      return;
+    }
+    // A 1.2s wave: each dot lifts and brightens in turn, 150ms behind the one before.
+    wave.value = withDelay(
+      index * 150,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 300, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: 300, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: 600 }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    return () => cancelAnimation(wave);
+  }, [index, reduced, wave]);
+  const style = useAnimatedStyle(() => ({ opacity: 0.35 + wave.value * 0.55, transform: [{ translateY: -wave.value * 2 }] }));
+  return <Animated.View style={[styles.typingDot, { backgroundColor: colors.textSecondary }, style]} />;
+}
+
+/** Three monochrome typing dots in a staggered float; still when motion is reduced. */
+export function TypingDots() {
+  const reduced = useReducedMotion();
+  return (
+    <View testID="typing-dots" style={styles.typing} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {GRID.map((i) => (
+        <TypingDot key={i} index={i} reduced={reduced} />
+      ))}
     </View>
   );
 }
@@ -253,5 +348,8 @@ const styles = StyleSheet.create({
   disc: { width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   emblem: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   ring: { position: "absolute", borderWidth: 1.25 },
+  face: { borderWidth: CUTOUT, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  typing: { flexDirection: "row", alignItems: "center", gap: 3, height: 10 },
+  typingDot: { width: 5, height: 5, borderRadius: 2.5 },
   name: { flexShrink: 0, maxWidth: "60%" },
 });

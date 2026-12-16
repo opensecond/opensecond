@@ -600,6 +600,56 @@
   animation: eh-agent-breathe 2.4s ease-in-out infinite;
 }
 
+/* Agents working: three quiet typing dots in a wave, and one status dot that breathes. Both hold still under reduced motion. */
+@keyframes eh-typing-wave {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 0.95;
+    transform: translateY(-2px);
+  }
+}
+
+.eh-typing-dot {
+  animation: eh-typing-wave 1.2s ease-in-out infinite;
+}
+
+.eh-typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.eh-typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes eh-working-dot {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.eh-working-dot {
+  animation: eh-working-dot 2.4s ease-in-out infinite;
+}
+
+:root[data-reduced-motion="true"] .eh-typing-dot,
+:root[data-reduced-motion="true"] .eh-working-dot,
+:root[data-reduced-motion="true"] .eh-agent-ring {
+  animation: none;
+}
+
+:root[data-reduced-motion="true"] .eh-typing-dot {
+  opacity: 0.6;
+}
+
 @keyframes eh-rise-in {
   from {
     opacity: 0;

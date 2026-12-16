@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Live, LiveActivityGroup } from "@/api/types.ts";
+import type { Live } from "@/api/types.ts";
 import { LIVE_STEP_KIND } from "@/api/wire.ts";
 import { Markdown, cn, useTheme, Icon } from "@/design-system/index.ts";
 import { CHAT_PROSE, helperIdentity, helperStatusWord, phaseWord } from "./agent/agentSurfaces.ts";
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
+import { LiveGroupIcon } from "./agent/LiveGroupIcon.tsx";
 import type { LiveAgentLabel } from "./agent/liveAgents.ts";
 import { HelperChip, PhaseWord } from "./agent/ThreadMarks.tsx";
 import { TextPacer } from "./pacer.ts";
@@ -14,24 +15,6 @@ export interface LiveTurnViewProps {
   agent?: LiveAgentLabel | null;
   onOpenLink: (href: string) => void;
   resolveTaskTitle?: (taskId: number) => string | undefined;
-}
-
-function groupIcon(kind: LiveActivityGroup["kind"]) {
-  switch (kind) {
-    case "read":
-    case "edit":
-      return <Icon name="file-text" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-    case "search":
-      return <Icon name="search" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-    case "run":
-      return <Icon name="terminal" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-    case "web":
-      return <Icon name="globe" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-    case "subagent":
-      return <Icon name="bot" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-    default:
-      return <Icon name="wrench" className="h-3.5 w-3.5 text-[var(--eh-text-tertiary)]" aria-hidden="true" />;
-  }
 }
 
 /** The working turn: one phase word, helper chips, an optional step trail, and the frame-paced reply stream. */
@@ -124,7 +107,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
           {groups.length > 0
             ? groups.map((g) => (
                 <div key={g.id} className="flex min-w-0 items-center gap-2">
-                  {groupIcon(g.kind)}
+                  <LiveGroupIcon kind={g.kind} />
                   <span className="truncate">{g.summary}</span>
                   {g.count > 1 && <span className="shrink-0 text-caption tabular-nums">{g.count}</span>}
                 </div>
