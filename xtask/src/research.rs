@@ -94,9 +94,7 @@ fn start(args: &NewArgs) -> anyhow::Result<()> {
         "started {}",
         folder.strip_prefix(&root).unwrap_or(&folder).display()
     ));
-    say(
-        "it's a draft: delete `draft: true` when it's ready, then open a pull request",
-    );
+    say("it's a draft: delete `draft: true` when it's ready, then open a pull request");
 
     if !args.no_open {
         open(&index);
