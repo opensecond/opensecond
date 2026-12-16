@@ -352,7 +352,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     store.getState().dispose();
   });
 
-  it("removes Central Hut wizard jargon and keeps pairing by code one quiet toggle inside Connect to an existing Home", () => {
+  it("removes Central Hut wizard jargon and keeps pairing by code as the second way into an existing server", () => {
     renderInApp(
       <OnboardingFlow
         onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
@@ -364,9 +364,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
 
     expect(screen.queryByText(/Central Hut/i)).toBeNull();
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
-    expect(screen.queryByTestId("onboarding-pair-panel")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-pair-toggle"));
-    expect(screen.getByTestId("onboarding-pair-panel")).toHaveTextContent("Settings › Devices");
+    expect(screen.getByTestId("onboarding-step-connect")).toHaveTextContent("Settings › Devices");
     expect(screen.getByLabelText("Server address")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-back"));
     expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();

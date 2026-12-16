@@ -55,7 +55,7 @@ const PROVIDER_LABELS: Record<AccountSignInProvider, string> = {
   email: "Email",
 };
 
-function AppleMark() {
+export function AppleMark() {
   return (
     <svg viewBox="0 0 16 14" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
@@ -66,7 +66,7 @@ function AppleMark() {
   );
 }
 
-function GoogleMark() {
+export function GoogleMark() {
   return (
     <svg viewBox="0 0 18 18" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
@@ -89,7 +89,7 @@ function GoogleMark() {
   );
 }
 
-function GitHubMark() {
+export function GitHubMark() {
   return (
     <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
