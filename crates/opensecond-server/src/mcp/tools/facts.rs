@@ -6,7 +6,7 @@ use opensecond_core::memory::facts::{CATEGORIES, origin};
 use serde::Deserialize;
 
 use super::{NoArgs, Tool, ToolContext, ToolError, ToolOutput};
-use crate::services::facts::{FactError, ProjectChange, SetFact, SetPerson, fact_to_api};
+use crate::services::facts::{FactError, FactWriteDisposition, ProjectChange, SetFact, SetPerson};
 
 /// A fact refused (its text for the agent) or failed.
 fn fact_error(error: FactError) -> ToolError {
@@ -75,7 +75,10 @@ impl Tool for Facts {
             .facts(args.category.as_deref())
             .await
             .map_err(fact_error)?;
-        let facts: Vec<_> = facts.into_iter().map(fact_to_api).collect();
+        let facts: Vec<_> = facts
+            .into_iter()
+            .map(|fact| ctx.app.facts().enrich_fact(fact))
+            .collect();
         ToolOutput::json(&facts)
     }
 }
@@ -131,10 +134,10 @@ impl Tool for FactSetTool {
         // The server decides how far the fact can be trusted, from what started the turn.
         let started = ctx.app.talk().started(ctx.room);
         let by_event = ctx.worker.is_none() && started.is_some_and(|start| !start.by_owner);
-        let id = ctx
+        let outcome = ctx
             .app
             .facts()
-            .set_fact(SetFact {
+            .set_fact_with_outcome(SetFact {
                 id: args.id,
                 category: args.category,
                 title: args.title,
@@ -154,10 +157,36 @@ impl Tool for FactSetTool {
             })
             .await
             .map_err(fact_error)?;
+        let id = outcome.id;
         Ok(ToolOutput::text(if by_event {
+            match outcome.incumbent_id {
+                Some(incumbent) => format!(
+                    "Kept as {id}, waiting for the user to confirm it: it came from a turn they \
+                     didn't start, so it isn't in what you know of them until they do. \
+                     Higher-authority fact {incumbent} was preserved untouched."
+                ),
+                None => format!(
+                    "Kept as {id}, waiting for the user to confirm it: it came from a turn they \
+                     didn't start, so it isn't in what you know of them until they do."
+                ),
+            }
+        } else if !matches!(outcome.disposition, FactWriteDisposition::Apply)
+            || outcome.rejected_by_entrenchment
+        {
+            match outcome.incumbent_id {
+                Some(incumbent) => format!(
+                    "Kept as {id}, waiting for the user to confirm it: higher-authority fact \
+                     {incumbent} was preserved untouched."
+                ),
+                None => format!(
+                    "Kept as {id}, waiting for the user to confirm it because a higher-authority \
+                     fact holds this subject."
+                ),
+            }
+        } else if !outcome.superseded_fact_ids.is_empty() {
             format!(
-                "Kept as {id}, waiting for the user to confirm it: it came from a turn they \
-                 didn't start, so it isn't in what you know of them until they do."
+                "Kept as {id}. Superseded: {}.",
+                outcome.superseded_fact_ids.join(", ")
             )
         } else {
             format!("Kept as {id}.")

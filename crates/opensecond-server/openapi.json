@@ -18451,6 +18451,224 @@
         ]
       }
     },
+    "/api/plugins/memory/grounding": {
+      "get": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Inspect grounding provenance receipts (`opensecond-ground`) with optional fact or status filters.",
+        "operationId": "get_grounding",
+        "parameters": [
+          {
+            "name": "factId",
+            "in": "query",
+            "description": "Optional fact id (`category/slug`) filter.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Optional grounding status filter (`grounded`, `low_trust`, `ungrounded`, `held`, `superseded`, `contested`, `filtered_speculation`, `deferred`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of receipts to return (`1..=200`, defaults to `50`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted grounding provenance receipts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryGroundingResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter or unknown grounding status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/revisions": {
+      "get": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Inspect belief-revision / supersession audit receipts and currently open conflicts (`opensecond-revision`).",
+        "operationId": "get_revisions",
+        "parameters": [
+          {
+            "name": "factId",
+            "in": "query",
+            "description": "Optional fact id (`category/slug`) filter.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "Optional revision outcome filter (`expanded`, `reinforced`, `superseded`, `contested`, `rejected_by_entrenchment`, `held`, `retracted`, `expired`, `conflict_resolved`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of receipts to return (`1..=200`, defaults to `50`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revision receipts and open conflicts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRevisionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter or unknown revision outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/conflicts/resolve": {
+      "post": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Adjudicate an open memory belief conflict in favor of one contending claim.",
+        "operationId": "post_resolve_conflict",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryConflictResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Conflict resolved and revision receipt recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRevisionReceiptView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid conflict resolution payload or non-contending claim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target conflict identifier not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/health/summary": {
       "get": {
         "tags": [
@@ -30450,6 +30668,52 @@
               "null"
             ],
             "description": "The person's say on the profile: `pin` (always in it) or `hide` (never)."
+          },
+          "confidence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Confidence or confirmation marker (`owner_confirmed`, `high`, `medium`, `low`)."
+          },
+          "valid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Validity interval (`2026-11-25..`, `..2026-12-01`, `2026-11-25..2026-12-01`)."
+          },
+          "supersededBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FactId",
+                "description": "Identifier of the newer or higher-authority fact that superseded this one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Epistemic authority tier (`owner`, `owner_confirmed`, `assistant`, `external`)."
+          },
+          "groundingStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Grounding state (`grounded`, `low_trust`, `ungrounded`, `superseded`, `contested`)."
+          },
+          "groundingReceiptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest grounding receipt identifier linking to `/api/plugins/memory/grounding`."
           }
         }
       },
@@ -38515,6 +38779,68 @@
           }
         }
       },
+      "MemoryCognitionSummaryView": {
+        "type": "object",
+        "description": "Summary counters for `opensecond-ground` and `opensecond-revision` inside `MemoryPlugin`.",
+        "required": [
+          "activeClaims",
+          "supersededClaims",
+          "heldClaims",
+          "contestedClaims",
+          "openConflicts",
+          "lowTrustFacts",
+          "groundingReceipts",
+          "revisionReceipts",
+          "rejectedByEntrenchment"
+        ],
+        "properties": {
+          "activeClaims": {
+            "type": "integer",
+            "description": "Active claims currently believed in `RevisionEngine`.",
+            "minimum": 0
+          },
+          "supersededClaims": {
+            "type": "integer",
+            "description": "Claims superseded by newer or higher-authority claims.",
+            "minimum": 0
+          },
+          "heldClaims": {
+            "type": "integer",
+            "description": "Claims held (untrusted or assistant claims not promoted into belief state).",
+            "minimum": 0
+          },
+          "contestedClaims": {
+            "type": "integer",
+            "description": "Claims currently in an unresolved conflict.",
+            "minimum": 0
+          },
+          "openConflicts": {
+            "type": "integer",
+            "description": "Unresolved contradictions awaiting adjudication.",
+            "minimum": 0
+          },
+          "lowTrustFacts": {
+            "type": "integer",
+            "description": "Facts with low-trust or ungrounded provenance.",
+            "minimum": 0
+          },
+          "groundingReceipts": {
+            "type": "integer",
+            "description": "Durable grounding receipts recorded.",
+            "minimum": 0
+          },
+          "revisionReceipts": {
+            "type": "integer",
+            "description": "Durable revision receipts recorded.",
+            "minimum": 0
+          },
+          "rejectedByEntrenchment": {
+            "type": "integer",
+            "description": "Total rejections enforced by authority entrenchment.",
+            "minimum": 0
+          }
+        }
+      },
       "MemoryConfigUpdateRequest": {
         "type": "object",
         "description": "Partial update request for `POST /api/plugins/memory/config`.",
@@ -38601,6 +38927,107 @@
             "format": "int32",
             "description": "Maximum token ceiling (`64..=1200`) reserved for memory turn-context frames.",
             "minimum": 0
+          }
+        }
+      },
+      "MemoryConflictContenderView": {
+        "type": "object",
+        "description": "Contending claim participating in an open belief conflict.",
+        "required": [
+          "claimId",
+          "value",
+          "authority",
+          "confidence",
+          "sources"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "description": "Claim identifier in `RevisionEngine`."
+          },
+          "factId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked context-folder fact id, if applicable."
+          },
+          "value": {
+            "type": "string",
+            "description": "Contending value asserted for the slot."
+          },
+          "authority": {
+            "type": "string",
+            "description": "Epistemic authority rank (`inferred`, `reported`, `observed`, `authoritative`, `axiomatic`)."
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Claim confidence in `[0.0, 1.0]`."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Supporting source citations."
+          }
+        }
+      },
+      "MemoryConflictResolveRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/plugins/memory/conflicts/resolve`.",
+        "required": [
+          "conflictId",
+          "winningClaimId"
+        ],
+        "properties": {
+          "conflictId": {
+            "type": "string",
+            "description": "Open conflict identifier to adjudicate."
+          },
+          "winningClaimId": {
+            "type": "string",
+            "description": "Contending claim identifier selected as the winner."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional human/operator adjudication note."
+          }
+        }
+      },
+      "MemoryConflictView": {
+        "type": "object",
+        "description": "Unresolved contradiction tracked by `RevisionEngine`.",
+        "required": [
+          "conflictId",
+          "slotKey",
+          "openedAt",
+          "contenders"
+        ],
+        "properties": {
+          "conflictId": {
+            "type": "string",
+            "description": "Conflict identifier."
+          },
+          "slotKey": {
+            "type": "string",
+            "description": "Canonical contested slot address."
+          },
+          "openedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Timestamp in Unix seconds when the conflict opened."
+          },
+          "contenders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryConflictContenderView"
+            },
+            "description": "Contending claims participating in the conflict."
           }
         }
       },
@@ -38780,6 +39207,117 @@
           "tombstones": {
             "type": "integer",
             "description": "Recorded ADR 0034 forget tombstones.",
+            "minimum": 0
+          },
+          "superseded": {
+            "type": "integer",
+            "description": "Facts superseded by a newer or higher-authority fact.",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryGroundingReceiptView": {
+        "type": "object",
+        "description": "Durable grounding provenance receipt returned by `GET /api/plugins/memory/grounding`.",
+        "required": [
+          "receiptId",
+          "claimId",
+          "entityId",
+          "slotKey",
+          "speaker",
+          "sourceRef",
+          "authority",
+          "polarity",
+          "groundingStatus",
+          "confidence",
+          "value",
+          "at"
+        ],
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "description": "Unique grounding receipt identifier."
+          },
+          "factId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked context-folder fact id (`category/slug`), when grounded from a fact write."
+          },
+          "claimId": {
+            "type": "string",
+            "description": "Grounded claim identifier."
+          },
+          "entityId": {
+            "type": "string",
+            "description": "Canonical entity identifier assigned by `opensecond-ground`."
+          },
+          "slotKey": {
+            "type": "string",
+            "description": "Canonical `(scope, entity, attribute)` slot address."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Speaker or origin label (`owner`, `owner_confirmed`, `assistant`, `external`, `person`, `other`)."
+          },
+          "sourceRef": {
+            "type": "string",
+            "description": "Exact provenance citation (message, turn, chat line, or fact ref)."
+          },
+          "authority": {
+            "type": "string",
+            "description": "Authority tier (`owner`, `owner_confirmed`, `assistant`, `external`)."
+          },
+          "polarity": {
+            "type": "string",
+            "description": "Claim polarity (`assert`, `retract`, `speculate`)."
+          },
+          "groundingStatus": {
+            "type": "string",
+            "description": "Grounding outcome (`grounded`, `low_trust`, `ungrounded`, `held`, `superseded`, `contested`, `filtered_speculation`, `deferred`)."
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Calibrated confidence score in `[0.0, 1.0]`."
+          },
+          "value": {
+            "type": "string",
+            "description": "Grounded claim value."
+          },
+          "decisionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Entity-resolution decision identifier from `opensecond-ground`, if present."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Timestamp in Unix seconds."
+          }
+        }
+      },
+      "MemoryGroundingResponse": {
+        "type": "object",
+        "description": "Response returned by `GET /api/plugins/memory/grounding`.",
+        "required": [
+          "receipts",
+          "total"
+        ],
+        "properties": {
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryGroundingReceiptView"
+            },
+            "description": "Grounding provenance receipts, newest first."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total matching or stored grounding receipts count.",
             "minimum": 0
           }
         }
@@ -39176,6 +39714,126 @@
           }
         }
       },
+      "MemoryRevisionReceiptView": {
+        "type": "object",
+        "description": "Durable truth-maintenance revision receipt returned by `GET /api/plugins/memory/revisions`.",
+        "required": [
+          "receiptId",
+          "claimId",
+          "slotKey",
+          "outcome",
+          "authority",
+          "speaker",
+          "sourceRef",
+          "supersededIds",
+          "reason",
+          "at"
+        ],
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "description": "Unique revision receipt identifier."
+          },
+          "factId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked context-folder fact id (`category/slug`), when applicable."
+          },
+          "claimId": {
+            "type": "string",
+            "description": "Revised or incoming claim identifier."
+          },
+          "slotKey": {
+            "type": "string",
+            "description": "Canonical `(scope, entity, attribute)` slot address."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Revision outcome (`expanded`, `reinforced`, `superseded`, `contested`, `rejected_by_entrenchment`, `held`, `retracted`, `expired`, `conflict_resolved`)."
+          },
+          "authority": {
+            "type": "string",
+            "description": "Epistemic authority rank (`owner`, `owner_confirmed`, `assistant`, `external`)."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Speaker or origin label."
+          },
+          "sourceRef": {
+            "type": "string",
+            "description": "Exact provenance citation supporting the revision."
+          },
+          "supersededBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Winning or superseding claim/fact id when superseded or rejected."
+          },
+          "supersededIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Prior claim or fact ids superseded by this operation."
+          },
+          "incumbentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preserved higher-authority incumbent id when rejected by entrenchment."
+          },
+          "conflictId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Open or resolved conflict identifier, when applicable."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Human-readable audit rationale."
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Timestamp in Unix seconds."
+          }
+        }
+      },
+      "MemoryRevisionsResponse": {
+        "type": "object",
+        "description": "Response returned by `GET /api/plugins/memory/revisions`.",
+        "required": [
+          "receipts",
+          "openConflicts",
+          "total"
+        ],
+        "properties": {
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRevisionReceiptView"
+            },
+            "description": "Durable revision audit receipts, newest first."
+          },
+          "openConflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryConflictView"
+            },
+            "description": "Currently open conflicts requiring adjudication."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total stored revision receipts count.",
+            "minimum": 0
+          }
+        }
+      },
       "MemorySummaryResponse": {
         "type": "object",
         "description": "Workspace-wide response returned by `GET /api/plugins/memory/summary`.",
@@ -39266,6 +39924,10 @@
             "format": "int64",
             "description": "Total past-conversation snippets recalled into turns in this process.",
             "minimum": 0
+          },
+          "cognition": {
+            "$ref": "#/components/schemas/MemoryCognitionSummaryView",
+            "description": "Grounding and truth-maintenance revision telemetry."
           },
           "activeCues": {
             "type": "array",

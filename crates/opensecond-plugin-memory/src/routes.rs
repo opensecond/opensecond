@@ -8,9 +8,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::dto::{
-    MemoryConfigUpdateRequest, MemoryConfigView, MemoryCueActionRequest, MemoryObservationsQuery,
+    MemoryConfigUpdateRequest, MemoryConfigView, MemoryConflictResolveRequest,
+    MemoryCueActionRequest, MemoryGroundingQuery, MemoryGroundingResponse, MemoryObservationsQuery,
     MemoryObservationsResponse, MemoryProfileQuery, MemoryProfileResponse,
-    MemoryRecallSearchRequest, MemoryRecallSearchResponse, MemorySummaryResponse,
+    MemoryRecallSearchRequest, MemoryRecallSearchResponse, MemoryRevisionReceiptView,
+    MemoryRevisionsQuery, MemoryRevisionsResponse, MemorySummaryResponse,
 };
 use crate::service::{MemoryOpError, MemoryService};
 
@@ -24,6 +26,9 @@ pub(crate) fn router(service: MemoryService) -> OpenApiRouter<()> {
         .routes(routes!(post_config))
         .routes(routes!(post_cues))
         .routes(routes!(get_observations))
+        .routes(routes!(get_grounding))
+        .routes(routes!(get_revisions))
+        .routes(routes!(post_resolve_conflict))
         .with_state(service)
 }
 
@@ -184,6 +189,82 @@ async fn get_observations(
     validate_dto(&query)?;
     service
         .list_observations(query)
+        .await
+        .map(Json)
+        .map_err(map_op_err)
+}
+
+/// Inspect grounding provenance receipts (`opensecond-ground`) with optional fact or status filters.
+#[utoipa::path(
+    get,
+    path = "/grounding",
+    tag = "memory-plugin",
+    security(("bearer" = [])),
+    params(MemoryGroundingQuery),
+    responses(
+        (status = 200, description = "Persisted grounding provenance receipts", body = MemoryGroundingResponse),
+        (status = 400, description = "Invalid query parameter or unknown grounding status", body = ErrorBody),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+    )
+)]
+async fn get_grounding(
+    State(service): State<MemoryService>,
+    Query(query): Query<MemoryGroundingQuery>,
+) -> RouteResult<MemoryGroundingResponse> {
+    validate_dto(&query)?;
+    service
+        .list_grounding(query)
+        .await
+        .map(Json)
+        .map_err(map_op_err)
+}
+
+/// Inspect belief-revision / supersession audit receipts and currently open conflicts (`opensecond-revision`).
+#[utoipa::path(
+    get,
+    path = "/revisions",
+    tag = "memory-plugin",
+    security(("bearer" = [])),
+    params(MemoryRevisionsQuery),
+    responses(
+        (status = 200, description = "Revision receipts and open conflicts", body = MemoryRevisionsResponse),
+        (status = 400, description = "Invalid query parameter or unknown revision outcome", body = ErrorBody),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+    )
+)]
+async fn get_revisions(
+    State(service): State<MemoryService>,
+    Query(query): Query<MemoryRevisionsQuery>,
+) -> RouteResult<MemoryRevisionsResponse> {
+    validate_dto(&query)?;
+    service
+        .list_revisions(query)
+        .await
+        .map(Json)
+        .map_err(map_op_err)
+}
+
+/// Adjudicate an open memory belief conflict in favor of one contending claim.
+#[utoipa::path(
+    post,
+    path = "/conflicts/resolve",
+    tag = "memory-plugin",
+    security(("bearer" = [])),
+    request_body = MemoryConflictResolveRequest,
+    responses(
+        (status = 200, description = "Conflict resolved and revision receipt recorded", body = MemoryRevisionReceiptView),
+        (status = 400, description = "Invalid conflict resolution payload or non-contending claim", body = ErrorBody),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+        (status = 404, description = "Target conflict identifier not found", body = ErrorBody),
+    )
+)]
+async fn post_resolve_conflict(
+    State(service): State<MemoryService>,
+    Json(body): Json<MemoryConflictResolveRequest>,
+) -> RouteResult<MemoryRevisionReceiptView> {
+    validate_dto(&body)?;
+    service
+        .resolve_conflict(body)
         .await
         .map(Json)
         .map_err(map_op_err)

@@ -21,7 +21,7 @@ use crate::app::AppState;
 use crate::convert::timestamp_to_api;
 use crate::error::ApiError;
 use crate::extract::{JsonBody, SignedIn, Viewer};
-use crate::services::facts::{FactError, fact_to_api};
+use crate::services::facts::FactError;
 use crate::services::notes::NoteError;
 
 /// Every fact, most recently changed first, with the standing rules and the rules on trial.
@@ -48,7 +48,10 @@ pub(super) async fn facts(
     let lessons = learning.lessons().await.map_err(db_fault)?;
     let trials = learning.trials().await.map_err(db_fault)?;
     Ok(Json(FactsPage {
-        facts: facts.into_iter().map(fact_to_api).collect(),
+        facts: facts
+            .into_iter()
+            .map(|fact| app.facts().enrich_fact(fact))
+            .collect(),
         lessons: lessons.into_iter().map(lesson_to_api).collect(),
         trials: trials.into_iter().map(trial_to_api).collect(),
     }))
@@ -102,7 +105,7 @@ pub(super) async fn forget_preview(
         }
     };
     Ok(Json(ForgetPreview {
-        fact: fact_to_api(fact),
+        fact: app.facts().enrich_fact(fact),
         pieces: pieces
             .into_iter()
             .map(|doc| RecordPiece {

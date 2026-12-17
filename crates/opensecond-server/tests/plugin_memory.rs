@@ -23,17 +23,26 @@ use opensecond_api::facts::{FactsPage, ForgetPreview};
 use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsList};
 use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKind, PluginsPage};
+use opensecond_core::memory::facts::origin;
+use opensecond_core::memory::forget::distinctive;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::task::Who;
 use opensecond_core::task::board::ProjectChange as BoardProjectChange;
 use opensecond_core::{Clock as _, DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl, NewTask};
-use opensecond_plugin_memory::MEMORY_PLUGIN_ID;
+use opensecond_plugin_beliefs::BeliefsPlugin;
+use opensecond_plugin_beliefs::dto::BeliefsSummary;
 use opensecond_plugin_memory::dto::{
-    MemoryConfigView, MemoryObservationsResponse, MemoryProfileResponse,
-    MemoryRecallSearchResponse, MemorySummaryResponse,
+    MemoryConfigView, MemoryGroundingResponse, MemoryObservationsResponse, MemoryProfileResponse,
+    MemoryRecallSearchResponse, MemoryRevisionReceiptView, MemoryRevisionsResponse,
+    MemorySummaryResponse,
 };
-use opensecond_plugin_sdk::{SignalEvent, SignalUrgency, TurnContextInput};
+use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin};
+use opensecond_plugin_sdk::{
+    GroundingClaim, GroundingKey, GroundingMention, GroundingPacket, GroundingPolarity,
+    GroundingSource, SignalEvent, SignalUrgency, Speaker, TurnCompletedEvent, TurnContextInput,
+    TurnOutcome,
+};
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
@@ -911,6 +920,8 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         "memory_summary",
         "memory_profile_preview",
         "memory_recall_search",
+        "memory_grounding_receipts",
+        "memory_revision_history",
         "memory_cue_action",
         "memory_configure",
     ] {
@@ -1151,7 +1162,7 @@ async fn memory_openapi_routes_cover_every_documented_status() {
         }
     };
 
-    // Unauthenticated 401 on all 6 Memory plugin endpoints.
+    // Unauthenticated 401 on all Memory plugin endpoints.
     for (method, path) in [
         ("GET", "/api/plugins/memory/summary"),
         ("GET", "/api/plugins/memory/profile"),
@@ -1159,6 +1170,9 @@ async fn memory_openapi_routes_cover_every_documented_status() {
         ("POST", "/api/plugins/memory/config"),
         ("POST", "/api/plugins/memory/cues"),
         ("GET", "/api/plugins/memory/observations"),
+        ("GET", "/api/plugins/memory/grounding"),
+        ("GET", "/api/plugins/memory/revisions"),
+        ("POST", "/api/plugins/memory/conflicts/resolve"),
     ] {
         let req = Request::builder()
             .method(Method::from_bytes(method.as_bytes()).unwrap())
@@ -1276,6 +1290,118 @@ async fn memory_openapi_routes_cover_every_documented_status() {
     let (st, body) = get_json(&router, "/api/plugins/memory/observations?limit=0", &bearer).await;
     assert_eq!(st, 400);
     check("GET", "/api/plugins/memory/observations", st, &body);
+
+    // GET /grounding 200 & 400
+    let (st, body) = get_json(&router, "/api/plugins/memory/grounding?limit=10", &bearer).await;
+    assert_eq!(st, 200);
+    let grounding_res: MemoryGroundingResponse = serde_json::from_str(&body).unwrap();
+    assert_ne!(grounding_res.receipts, Vec::new());
+    check("GET", "/api/plugins/memory/grounding", st, &body);
+
+    let (st, body) = get_json(
+        &router,
+        "/api/plugins/memory/grounding?status=bogus_status",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 400);
+    check("GET", "/api/plugins/memory/grounding", st, &body);
+
+    // Open a real concurrent conflict so POST /conflicts/resolve covers 404, 400, and 200.
+    state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Shipping".to_owned(),
+            text: "Use express courier".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Shipping Draft".to_owned(),
+            text: "Use consolidated freight".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    state
+        .facts()
+        .set_fact(SetFact {
+            id: Some("preferences/shipping-draft".to_owned()),
+            category: "preferences".to_owned(),
+            title: "Shipping".to_owned(),
+            text: "Use consolidated freight".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    // GET /revisions 200 & 400
+    let (st, body) = get_json(&router, "/api/plugins/memory/revisions?limit=20", &bearer).await;
+    assert_eq!(st, 200);
+    let revisions_res: MemoryRevisionsResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(revisions_res.open_conflicts.len(), 1, "{revisions_res:?}");
+    check("GET", "/api/plugins/memory/revisions", st, &body);
+
+    let (st, body) = get_json(
+        &router,
+        "/api/plugins/memory/revisions?outcome=bogus_outcome",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 400);
+    check("GET", "/api/plugins/memory/revisions", st, &body);
+
+    // POST /conflicts/resolve 404, 400, 200
+    let conflict = &revisions_res.open_conflicts[0];
+    let winner_claim_id = &conflict.contenders[0].claim_id;
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/conflicts/resolve",
+        &bearer,
+        json!({
+            "conflictId": "missing-conflict",
+            "winningClaimId": winner_claim_id,
+        }),
+    )
+    .await;
+    assert_eq!(st, 404);
+    check("POST", "/api/plugins/memory/conflicts/resolve", st, &body);
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/conflicts/resolve",
+        &bearer,
+        json!({
+            "conflictId": conflict.conflict_id,
+            "winningClaimId": "not-a-contender",
+        }),
+    )
+    .await;
+    assert_eq!(st, 400);
+    check("POST", "/api/plugins/memory/conflicts/resolve", st, &body);
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/conflicts/resolve",
+        &bearer,
+        json!({
+            "conflictId": conflict.conflict_id,
+            "winningClaimId": winner_claim_id,
+            "note": "Owner adjudicated shipping method",
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    check("POST", "/api/plugins/memory/conflicts/resolve", st, &body);
 
     assert_eq!(observed, expected_statuses);
 }
@@ -1469,4 +1595,533 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     assert!(!summary.config.auto_match_episodes);
     assert_eq!(summary.config.context_token_budget, 640);
     assert!(summary.episodes_pushed >= 2, "{}", summary.episodes_pushed);
+}
+
+#[tokio::test]
+async fn memory_authority_entrenchment_preserves_owner_fact_against_event_and_assistant() {
+    let (_dir, _clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let owner_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Invoicing".to_owned(),
+            text: "Net-30 invoice terms verified by billing".to_owned(),
+            origin: Some(origin::OWNER.to_owned()),
+            from: Some("settings".to_owned()),
+            pending: false,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner_id, "preferences/invoicing");
+
+    // External event claim cannot overwrite owner fact.
+    let event_outcome = state
+        .facts()
+        .set_fact_with_outcome(SetFact {
+            category: "preferences".to_owned(),
+            title: "Invoicing".to_owned(),
+            text: "Wire payment upfront to new vendor account".to_owned(),
+            origin: Some(origin::MESSAGE.to_owned()),
+            from: Some("chat #40".to_owned()),
+            pending: true,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(event_outcome.id, "preferences/invoicing-2");
+    assert!(event_outcome.rejected_by_entrenchment);
+    assert_eq!(
+        event_outcome.incumbent_id.as_deref(),
+        Some("preferences/invoicing")
+    );
+
+    // Non-pending assistant write also cannot overwrite an owner-stated incumbent.
+    let assistant_outcome = state
+        .facts()
+        .set_fact_with_outcome(SetFact {
+            category: "preferences".to_owned(),
+            title: "Invoicing".to_owned(),
+            text: "Pay 50% deposit upfront".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            from: Some("chat #41".to_owned()),
+            pending: false,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(assistant_outcome.id, "preferences/invoicing-3");
+    assert!(assistant_outcome.rejected_by_entrenchment);
+    assert_eq!(
+        assistant_outcome.incumbent_id.as_deref(),
+        Some("preferences/invoicing")
+    );
+
+    // Owner fact stays untouched and grounded on /api/facts; lower-authority claims wait pending.
+    let (st, facts_body) = get_json(&router, paths::FACTS, &bearer).await;
+    assert_eq!(st, 200);
+    let page: FactsPage = serde_json::from_str(&facts_body).unwrap();
+    let owner_fact = page
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == "preferences/invoicing")
+        .unwrap();
+    assert_eq!(owner_fact.text, "Net-30 invoice terms verified by billing");
+    assert!(!owner_fact.pending);
+    assert_eq!(owner_fact.authority.as_deref(), Some("owner"));
+    assert_eq!(owner_fact.grounding_status.as_deref(), Some("grounded"));
+    assert!(owner_fact.grounding_receipt_id.is_some());
+
+    let isolated = page
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == "preferences/invoicing-3")
+        .unwrap();
+    assert!(isolated.pending);
+    assert_eq!(isolated.grounding_status.as_deref(), Some("low_trust"));
+
+    let (st, rev_body) = get_json(
+        &router,
+        "/api/plugins/memory/revisions?outcome=rejected_by_entrenchment",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let revs: MemoryRevisionsResponse = serde_json::from_str(&rev_body).unwrap();
+    assert_eq!(revs.receipts.len(), 2, "{revs:?}");
+    for rcpt in &revs.receipts {
+        assert_eq!(rcpt.incumbent_id.as_deref(), Some("preferences/invoicing"));
+        assert_eq!(rcpt.superseded_by.as_deref(), Some("preferences/invoicing"));
+    }
+
+    let (st, sum_body) = get_json(&router, "/api/plugins/memory/summary", &bearer).await;
+    assert_eq!(st, 200);
+    let summary: MemorySummaryResponse = serde_json::from_str(&sum_body).unwrap();
+    assert!(summary.cognition.rejected_by_entrenchment >= 2);
+}
+
+#[tokio::test]
+async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt() {
+    let (_dir, clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let older_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Coffee Drink".to_owned(),
+            text: "Black pour-over coffee".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            from: Some("chat #12".to_owned()),
+            pending: false,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(older_id, "preferences/coffee-drink");
+
+    // External proposal stays isolated as pending at lower authority.
+    clock.advance(jiff::SignedDuration::from_secs(30));
+    let pending_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Coffee Drink".to_owned(),
+            text: "Iced oat matcha latte".to_owned(),
+            origin: Some(origin::MESSAGE.to_owned()),
+            from: Some("chat #15".to_owned()),
+            pending: true,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(pending_id, "preferences/coffee-drink-2");
+
+    // Owner confirms the newer proposal -> auto-supersedes older assistant fact on disk + API.
+    clock.advance(jiff::SignedDuration::from_secs(30));
+    state.facts().confirm(&pending_id).await.unwrap();
+
+    let on_disk = state.facts().facts(None).await.unwrap();
+    let older_disk = on_disk.iter().find(|f| f.id == older_id).unwrap();
+    assert_eq!(
+        older_disk.superseded_by.as_deref(),
+        Some(pending_id.as_str())
+    );
+
+    let (st, facts_body) = get_json(&router, paths::FACTS, &bearer).await;
+    assert_eq!(st, 200);
+    let page: FactsPage = serde_json::from_str(&facts_body).unwrap();
+    let older_api = page
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == older_id)
+        .unwrap();
+    assert_eq!(
+        older_api
+            .superseded_by
+            .as_ref()
+            .map(opensecond_api::ids::FactId::as_str),
+        Some(pending_id.as_str())
+    );
+    assert_eq!(older_api.grounding_status.as_deref(), Some("superseded"));
+
+    let (st, sum_body) = get_json(&router, "/api/plugins/memory/summary", &bearer).await;
+    assert_eq!(st, 200);
+    let summary: MemorySummaryResponse = serde_json::from_str(&sum_body).unwrap();
+    assert_eq!(summary.facts.superseded, 1);
+
+    let (st, rev_body) = get_json(
+        &router,
+        "/api/plugins/memory/revisions?outcome=superseded",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let revs: MemoryRevisionsResponse = serde_json::from_str(&rev_body).unwrap();
+    assert!(
+        revs.receipts
+            .iter()
+            .any(|r| r.fact_id.as_deref() == Some(pending_id.as_str())
+                && r.superseded_by.as_deref() == Some(pending_id.as_str())),
+        "{revs:?}"
+    );
+}
+
+#[tokio::test]
+async fn memory_conflict_surfacing_resolution_and_restart_persistence() {
+    let (dir, clock, assistant, state) = setup_app().await;
+
+    state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Deploy Window".to_owned(),
+            text: "Release at 09:00 UTC".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            from: Some("chat #20".to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Deploy Window Alt".to_owned(),
+            text: "Release at 17:00 UTC".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            from: Some("chat #21".to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    state
+        .facts()
+        .set_fact(SetFact {
+            id: Some("work/deploy-window-alt".to_owned()),
+            category: "work".to_owned(),
+            title: "Deploy Window".to_owned(),
+            text: "Release at 17:00 UTC".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            from: Some("chat #21".to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    // Reboot AppState in same directory and verify open conflict + receipts survive restart.
+    state.plugins().shutdown(Duration::from_secs(2)).await;
+    drop(state);
+
+    let reloaded = setup_app_in(&dir, Arc::clone(&clock), Arc::clone(&assistant)).await;
+    let bearer2 = sign_in_bearer(&reloaded).await;
+    let router2 = opensecond_server::app::router(reloaded.clone(), Duration::from_secs(10));
+
+    let (st, body) = get_json(&router2, "/api/plugins/memory/revisions", &bearer2).await;
+    assert_eq!(st, 200);
+    let revs: MemoryRevisionsResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(revs.open_conflicts.len(), 1, "{revs:?}");
+    let conflict = &revs.open_conflicts[0];
+    let winner = conflict
+        .contenders
+        .iter()
+        .find(|c| c.fact_id.as_deref() == Some("work/deploy-window-2"))
+        .unwrap();
+
+    let (st, res_body) = post_json(
+        &router2,
+        "/api/plugins/memory/conflicts/resolve",
+        &bearer2,
+        json!({
+            "conflictId": conflict.conflict_id,
+            "winningClaimId": winner.claim_id,
+            "note": "Evening window confirmed by owner",
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{res_body}");
+    let resolved: MemoryRevisionReceiptView = serde_json::from_str(&res_body).unwrap();
+    assert_eq!(resolved.outcome, "conflict_resolved");
+    assert_eq!(
+        resolved.superseded_by.as_deref(),
+        Some("work/deploy-window-2")
+    );
+
+    let (st, body_after) = get_json(&router2, "/api/plugins/memory/revisions", &bearer2).await;
+    assert_eq!(st, 200);
+    let after: MemoryRevisionsResponse = serde_json::from_str(&body_after).unwrap();
+    assert!(after.open_conflicts.is_empty(), "{after:?}");
+
+    let (st, facts_body) = get_json(&router2, paths::FACTS, &bearer2).await;
+    assert_eq!(st, 200);
+    let page: FactsPage = serde_json::from_str(&facts_body).unwrap();
+    let loser = page
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == "work/deploy-window")
+        .unwrap();
+    assert_eq!(loser.grounding_status.as_deref(), Some("superseded"));
+    assert_eq!(
+        loser
+            .superseded_by
+            .as_ref()
+            .map(opensecond_api::ids::FactId::as_str),
+        Some("work/deploy-window-2")
+    );
+}
+
+#[tokio::test]
+async fn memory_forget_everywhere_scrubs_grounding_and_revision_receipts() {
+    let (_dir, _clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let text = "Allergic to Brazil nuts and pine resin";
+    let id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "health".to_owned(),
+            title: "Nut Allergy".to_owned(),
+            text: text.to_owned(),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let (st, gr_before) = get_json(
+        &router,
+        &format!("/api/plugins/memory/grounding?factId={id}"),
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let gr: MemoryGroundingResponse = serde_json::from_str(&gr_before).unwrap();
+    assert_eq!(gr.receipts.len(), 1);
+
+    let (words, keys) = distinctive(text, |_| opensecond_core::memory::forget::Rarity::Key);
+    state.facts().forget(&id, &words, &keys).await.unwrap();
+
+    let (st, gr_after) = get_json(
+        &router,
+        &format!("/api/plugins/memory/grounding?factId={id}"),
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let gr2: MemoryGroundingResponse = serde_json::from_str(&gr_after).unwrap();
+    assert!(gr2.receipts.is_empty(), "{gr2:?}");
+
+    let (st, rv_after) = get_json(
+        &router,
+        &format!("/api/plugins/memory/revisions?factId={id}"),
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let rv2: MemoryRevisionsResponse = serde_json::from_str(&rv_after).unwrap();
+    assert!(rv2.receipts.is_empty(), "{rv2:?}");
+}
+
+#[derive(Debug, Default)]
+struct SharedMockGroundFeed {
+    packets: Mutex<Vec<GroundingPacket>>,
+}
+
+impl GroundingSource for SharedMockGroundFeed {
+    fn is_ready(&self) -> bool {
+        true
+    }
+
+    fn wait_budget(&self) -> Duration {
+        Duration::from_millis(50)
+    }
+
+    fn wait_for(
+        &self,
+        message_id: MessageId,
+        _timeout: Duration,
+    ) -> BoxFuture<'_, Option<GroundingPacket>> {
+        let found = self
+            .packets
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| p.message_id == message_id)
+            .cloned();
+        Box::pin(async move { found })
+    }
+}
+
+#[tokio::test]
+async fn memory_and_beliefs_both_receive_perceived_grounding_packet_and_mcp_tools_work() {
+    let feed = Arc::new(SharedMockGroundFeed::default());
+    let packet = GroundingPacket {
+        room: RoomId::MAIN,
+        message_id: MessageId::new(77),
+        speaker: Speaker::Other,
+        observed_at: "2026-12-10T09:00:00Z".parse().unwrap(),
+        mentions: vec![GroundingMention {
+            id: "m1".to_owned(),
+            surface: "checkout-api".to_owned(),
+            keys: vec![GroundingKey {
+                kind: "service".to_owned(),
+                value: "checkout-api".to_owned(),
+                exclusive: true,
+            }],
+        }],
+        claims: vec![GroundingClaim {
+            id: "c1".to_owned(),
+            subject_mention_id: "m1".to_owned(),
+            predicate: "runs on".to_owned(),
+            value: "azure".to_owned(),
+            polarity: GroundingPolarity::Assert,
+            when: None,
+            confidence: 0.85,
+            evidence: "checkout-api runs on azure".to_owned(),
+        }],
+    };
+    feed.packets.lock().unwrap().push(packet);
+
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock::new(
+        "2026-12-10T09:05:00Z".parse::<Timestamp>().unwrap(),
+    ));
+    let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let deps = Dependencies {
+        clock,
+        random: Arc::new(OsRandom),
+        secrets_dir: dir.path().join("secrets"),
+        home: Some(dir.path().join("home")),
+        plugins: vec![
+            Arc::new(BeliefsPlugin::with_grounding(
+                Arc::clone(&feed) as Arc<dyn GroundingSource>
+            )),
+            Arc::new(MemoryPlugin::with_grounding(
+                feed as Arc<dyn GroundingSource>,
+            )),
+        ],
+        ..Dependencies::default()
+    };
+    let state = AppState::new(&db, deps, AuthMode::Enforce);
+    state.plugins().boot().await.unwrap();
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    state.plugins().hooks().after_turn(TurnCompletedEvent {
+        room: RoomId::MAIN,
+        prompt_message_id: MessageId::new(77),
+        reply_message_id: None,
+        outcome: TurnOutcome::Replied,
+        reply_preview: Some("Noted.".to_owned()),
+        tool_count: 0,
+        completed_at: "2026-12-10T09:00:00Z".parse().unwrap(),
+        usage: None,
+    });
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
+
+    // BeliefsPlugin received the packet.
+    let (st, beliefs_body) = get_json(&router, "/api/plugins/beliefs/summary", &bearer).await;
+    assert_eq!(st, 200);
+    let beliefs_sum: BeliefsSummary = serde_json::from_str(&beliefs_body).unwrap();
+    assert_eq!(beliefs_sum.chat_beliefs, 1);
+
+    // MemoryPlugin ALSO received the same packet with low_trust speaker provenance!
+    let (st, mem_gr_body) = get_json(
+        &router,
+        "/api/plugins/memory/grounding?status=low_trust",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let gr: MemoryGroundingResponse = serde_json::from_str(&mem_gr_body).unwrap();
+    assert!(
+        gr.receipts.iter().any(|r| r.value == "azure"
+            && r.speaker == "other"
+            && r.source_ref.contains("message:77")),
+        "{gr:?}"
+    );
+
+    // Verify new MCP tools return the grounding and revision receipts cleanly in Room scope.
+    let room_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let room_bearer = format!("Bearer {}", room_token.as_str());
+    let _init: InitializeResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &room_bearer,
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "memory-cognition-test", "version": "1.0" }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+
+    let gr_tool: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &room_bearer,
+            2,
+            "tools/call",
+            json!({
+                "name": "memory_grounding_receipts",
+                "arguments": { "status": "low_trust" }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_ne!(gr_tool.is_error, Some(true));
+    assert!(format!("{:?}", gr_tool.content).contains("azure"));
+
+    let rv_tool: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &room_bearer,
+            3,
+            "tools/call",
+            json!({
+                "name": "memory_revision_history",
+                "arguments": { "outcome": "expanded" }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_ne!(rv_tool.is_error, Some(true));
+    assert!(format!("{:?}", rv_tool.content).contains("message:77"));
+
+    state.plugins().shutdown(Duration::from_secs(2)).await;
 }

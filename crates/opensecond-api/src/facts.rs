@@ -83,6 +83,24 @@ pub struct Fact {
     /// The person's say on the profile: `pin` (always in it) or `hide` (never).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Confidence or confirmation marker (`owner_confirmed`, `high`, `medium`, `low`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<String>,
+    /// Validity interval (`2026-11-25..`, `..2026-12-01`, `2026-11-25..2026-12-01`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid: Option<String>,
+    /// Identifier of the newer or higher-authority fact that superseded this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<FactId>,
+    /// Epistemic authority tier (`owner`, `owner_confirmed`, `assistant`, `external`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority: Option<String>,
+    /// Grounding state (`grounded`, `low_trust`, `ungrounded`, `superseded`, `contested`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grounding_status: Option<String>,
+    /// Latest grounding receipt identifier linking to `/api/plugins/memory/grounding`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grounding_receipt_id: Option<String>,
 }
 
 impl Fact {

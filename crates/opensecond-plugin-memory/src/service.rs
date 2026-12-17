@@ -2,7 +2,7 @@
 //! `MemoryReader` / `TurnReader`, in-memory hot cache for fast `before_turn_context`, and
 //! `KernelEventPublisher`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -14,20 +14,27 @@ use opensecond_core::memory::learning::sounds_like_correction;
 use opensecond_core::memory::profile::eligible;
 use opensecond_core::memory::recall::{Filter, read_bound, source as recall_source};
 use opensecond_plugin_sdk::{
-    ContextFrame, EpisodeQuery, MemorySnapshot, PluginContext, PluginError, PluginHealth,
-    RecallIndexStats, SignalEvent, SignalUrgency, TaskLifecycleEvent, TaskLifecycleKind,
-    TurnCompletedEvent, TurnContextInput, TurnOutcome,
+    ContextFrame, EpisodeQuery, GroundingSource, MemorySnapshot, PluginContext, PluginError,
+    PluginHealth, RecallIndexStats, SignalEvent, SignalUrgency, TaskLifecycleEvent,
+    TaskLifecycleKind, TurnCompletedEvent, TurnContextInput, TurnOutcome,
 };
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::MEMORY_PLUGIN_ID;
+use crate::cognition::{
+    CognitionResolveError, FactCognitionOutcome, FactGroundingInfo, MemoryCognition,
+    VALID_GROUNDING_STATUSES, VALID_REVISION_OUTCOMES,
+};
 use crate::dto::{
-    MemoryConfigUpdateRequest, MemoryConfigView, MemoryCueActionRequest, MemoryCueView,
+    MemoryConfigUpdateRequest, MemoryConfigView, MemoryConflictResolveRequest,
+    MemoryCueActionRequest, MemoryCueView, MemoryGroundingQuery, MemoryGroundingResponse,
     MemoryObservationView, MemoryObservationsQuery, MemoryObservationsResponse,
     MemoryProfilePreviewView, MemoryProfileQuery, MemoryProfileResponse, MemoryRecallSearchRequest,
-    MemoryRecallSearchResponse, MemoryRecallStatsView, MemorySummaryResponse,
+    MemoryRecallSearchResponse, MemoryRecallStatsView, MemoryRevisionReceiptView,
+    MemoryRevisionsQuery, MemoryRevisionsResponse, MemorySummaryResponse,
 };
-use crate::facts::summarize_facts;
+use crate::facts::{fact_to_api_with_grounding, summarize_facts};
 use crate::learning::summarize_learning;
 use crate::profile::{
     EPISODE_SOURCES, FactIndex, MAX_PUSHED_EPISODES, PushedEpisode, TurnMemory, build_profile,
@@ -68,6 +75,7 @@ struct MemoryHotCache {
     config: MemoryConfigView,
     cues: Vec<MemoryCueView>,
     facts: FactIndex,
+    fact_grounding: BTreeMap<String, FactGroundingInfo>,
     tombstones: Vec<Tombstone>,
 }
 
@@ -84,6 +92,7 @@ impl Default for MemoryHotCache {
             },
             cues: Vec::new(),
             facts: FactIndex::default(),
+            fact_grounding: BTreeMap::new(),
             tombstones: Vec::new(),
         }
     }
@@ -104,6 +113,8 @@ struct MemoryStats {
 struct MemoryServiceInner {
     ctx: OnceLock<PluginContext>,
     persistence: OnceLock<MemoryPersistence>,
+    grounding: Option<Arc<dyn GroundingSource>>,
+    cognition: Mutex<MemoryCognition>,
     hot_cache: RwLock<MemoryHotCache>,
     stats: MemoryStats,
 }
@@ -122,10 +133,20 @@ impl Default for MemoryService {
 
 impl MemoryService {
     pub(crate) fn new() -> Self {
+        Self::build(None)
+    }
+
+    pub(crate) fn with_grounding(grounding: Arc<dyn GroundingSource>) -> Self {
+        Self::build(Some(grounding))
+    }
+
+    fn build(grounding: Option<Arc<dyn GroundingSource>>) -> Self {
         Self {
             inner: Arc::new(MemoryServiceInner {
                 ctx: OnceLock::new(),
                 persistence: OnceLock::new(),
+                grounding,
+                cognition: Mutex::new(MemoryCognition::default()),
                 hot_cache: RwLock::new(MemoryHotCache::default()),
                 stats: MemoryStats::default(),
             }),
@@ -148,6 +169,44 @@ impl MemoryService {
         let today = today_for_ctx(ctx);
         let index = FactIndex::build(collect_eligible_facts(&facts, &today), &today);
 
+        let now_secs = ctx.clock().now().as_second();
+        let mut loaded_cog = match persistence.load_cognition_state().await? {
+            Some(snapshot) => MemoryCognition::from_snapshot(snapshot),
+            None => MemoryCognition::default(),
+        };
+
+        let mut seeded_facts: Vec<Fact> = facts
+            .iter()
+            .filter(|f| f.superseded_by.is_none() && !loaded_cog.has_fact(&f.id))
+            .cloned()
+            .collect();
+        seeded_facts.sort_by(|a, b| a.updated.cmp(&b.updated).then_with(|| a.id.cmp(&b.id)));
+        let mut seeded_any = false;
+        for fact in &seeded_facts {
+            match loaded_cog.record_fact_write(fact, false, now_secs) {
+                Ok(outcome) => {
+                    seeded_any = true;
+                    persistence
+                        .insert_grounding_receipt(&outcome.grounding_receipt)
+                        .await?;
+                    persistence
+                        .insert_revision_receipt(&outcome.revision_receipt)
+                        .await?;
+                }
+                Err(err) => {
+                    tracing::warn!(%err, fact_id = %fact.id, "failed seeding pre-existing fact into cognition");
+                }
+            }
+        }
+        if seeded_any {
+            persistence
+                .save_cognition_state(&loaded_cog.snapshot(), now_secs)
+                .await?;
+        }
+
+        let fact_grounding = loaded_cog.fact_grounding_map();
+        *self.inner.cognition.lock().await = loaded_cog;
+
         {
             let mut guard = self
                 .inner
@@ -157,6 +216,7 @@ impl MemoryService {
             guard.config = config;
             guard.cues = cues;
             guard.facts = index;
+            guard.fact_grounding = fact_grounding;
             guard.tombstones = tombstones;
         }
 
@@ -275,69 +335,244 @@ impl MemoryService {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         guard.facts.remove(fact_id);
+        guard.fact_grounding.remove(fact_id);
     }
 
-    pub(crate) async fn on_fact_forgotten(&self, fact_id: &str, tombstone: &Tombstone) {
+    pub(crate) fn grounding_for_fact(&self, fact_id: &str) -> Option<FactGroundingInfo> {
+        self.inner
+            .hot_cache
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fact_grounding
+            .get(fact_id)
+            .cloned()
+    }
+
+    pub(crate) fn enrich_fact(&self, fact: Fact) -> opensecond_api::facts::Fact {
+        let info = self.grounding_for_fact(&fact.id);
+        fact_to_api_with_grounding(fact, info.as_ref())
+    }
+
+    pub(crate) async fn on_fact_written(
+        &self,
+        fact: &Fact,
+        same_fact_update: bool,
+    ) -> Option<FactCognitionOutcome> {
+        self.notify_fact_upserted(fact.clone());
+        let now_secs = self.now_secs();
+
+        let (outcome, fact_grounding, snapshot) = {
+            let mut cog = self.inner.cognition.lock().await;
+            let outcome = match cog.record_fact_write(fact, same_fact_update, now_secs) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    tracing::warn!(%err, fact_id = %fact.id, "failed recording fact cognition");
+                    return None;
+                }
+            };
+            (outcome, cog.fact_grounding_map(), cog.snapshot())
+        };
+
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_grounding = fact_grounding;
+            for superseded_id in &outcome.superseded_fact_ids {
+                guard.facts.remove(superseded_id);
+            }
+        }
+
+        if let Some(store) = self.inner.persistence.get() {
+            if let Err(err) = store
+                .insert_grounding_receipt(&outcome.grounding_receipt)
+                .await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting grounding receipt");
+            }
+            if let Err(err) = store
+                .insert_revision_receipt(&outcome.revision_receipt)
+                .await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting revision receipt");
+            }
+            if let Err(err) = store.save_cognition_state(&snapshot, now_secs).await {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting memory cognition snapshot");
+            }
+        }
+
+        if !outcome.superseded_fact_ids.is_empty()
+            || outcome.rejected_by_entrenchment
+            || outcome.conflict_id.is_some()
+        {
+            self.emit_event(
+                "fact_revision",
+                json!({
+                    "factId": fact.id,
+                    "outcome": outcome.revision_receipt.outcome,
+                    "supersededFactIds": outcome.superseded_fact_ids,
+                    "rejectedByEntrenchment": outcome.rejected_by_entrenchment,
+                    "incumbentId": outcome.incumbent_id,
+                    "conflictId": outcome.conflict_id,
+                }),
+            );
+        }
+
+        Some(outcome)
+    }
+
+    pub(crate) async fn on_fact_confirmed(&self, fact: &Fact) -> Option<FactCognitionOutcome> {
+        self.on_fact_written(fact, true).await
+    }
+
+    pub(crate) async fn on_fact_dropped(&self, fact_id: &str, reason: &str) {
         self.notify_fact_removed(fact_id);
+        let now_secs = self.now_secs();
+        let (receipt, fact_grounding, snapshot) = {
+            let mut cog = self.inner.cognition.lock().await;
+            let receipt = match cog.record_fact_retracted(fact_id, reason, now_secs) {
+                Ok(receipt) => receipt,
+                Err(err) => {
+                    tracing::warn!(%err, fact_id, "failed retracting fact in cognition");
+                    return;
+                }
+            };
+            (receipt, cog.fact_grounding_map(), cog.snapshot())
+        };
+
         self.inner
             .hot_cache
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .tombstones
-            .push(tombstone.clone());
+            .fact_grounding = fact_grounding;
+
         if let Some(store) = self.inner.persistence.get() {
-            let mut purged_cues = Vec::new();
-            match store.delete_cues_matching_forget(fact_id, tombstone).await {
-                Ok(removed) => {
-                    if !removed.is_empty() {
-                        let mut guard = self
-                            .inner
-                            .hot_cache
-                            .write()
-                            .unwrap_or_else(PoisonError::into_inner);
-                        guard.cues.retain(|cue| !removed.contains(&cue.cue_id));
-                        purged_cues = removed;
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(%err, fact_id, "failed purging memory cues on forget");
+            if let Some(ref rev_receipt) = receipt
+                && let Err(err) = store.insert_revision_receipt(rev_receipt).await
+            {
+                tracing::warn!(%err, fact_id, "failed persisting retraction revision receipt");
+            }
+            if let Err(err) = store.save_cognition_state(&snapshot, now_secs).await {
+                tracing::warn!(%err, fact_id, "failed saving cognition snapshot on fact drop");
+            }
+        }
+    }
+
+    pub(crate) async fn on_fact_forgotten(&self, fact_id: &str, tombstone: &Tombstone) {
+        self.notify_fact_removed(fact_id);
+        let now_secs = self.now_secs();
+        let (fact_grounding, snapshot) = {
+            let mut cog = self.inner.cognition.lock().await;
+            if let Err(err) =
+                cog.record_fact_retracted(fact_id, "fact forgotten everywhere", now_secs)
+            {
+                tracing::warn!(%err, fact_id, "failed retracting forgotten fact in cognition");
+            }
+            (cog.fact_grounding_map(), cog.snapshot())
+        };
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_grounding = fact_grounding;
+            guard.tombstones.push(tombstone.clone());
+        }
+        if let Some(store) = self.inner.persistence.get() {
+            self.purge_forgotten_store(store, fact_id, tombstone, &snapshot, now_secs)
+                .await;
+        }
+    }
+
+    async fn purge_forgotten_store(
+        &self,
+        store: &MemoryPersistence,
+        fact_id: &str,
+        tombstone: &Tombstone,
+        snapshot: &crate::cognition::CognitionSnapshot,
+        now_secs: i64,
+    ) {
+        if let Err(err) = store.save_cognition_state(snapshot, now_secs).await {
+            tracing::warn!(%err, fact_id, "failed saving cognition snapshot on forget");
+        }
+        let purged_grounding = match store
+            .delete_grounding_receipts_matching_forget(fact_id, tombstone)
+            .await
+        {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(%err, fact_id, "failed purging grounding receipts on forget");
+                0
+            }
+        };
+        let purged_revisions = match store
+            .delete_revision_receipts_matching_forget(fact_id, tombstone)
+            .await
+        {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(%err, fact_id, "failed purging revision receipts on forget");
+                0
+            }
+        };
+        let mut purged_cues = Vec::new();
+        match store.delete_cues_matching_forget(fact_id, tombstone).await {
+            Ok(removed) => {
+                if !removed.is_empty() {
+                    let mut guard = self
+                        .inner
+                        .hot_cache
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    guard.cues.retain(|cue| !removed.contains(&cue.cue_id));
+                    purged_cues = removed;
                 }
             }
-            let purged_observations = match store
-                .delete_observations_matching_forget(tombstone)
-                .await
-            {
-                Ok(count) => count,
-                Err(err) => {
-                    tracing::warn!(%err, fact_id, "failed purging memory observations on forget");
-                    0
-                }
-            };
-            let purged_snapshots = match store
-                .delete_profile_snapshots_matching_forget(tombstone)
-                .await
-            {
-                Ok(count) => count,
-                Err(err) => {
-                    tracing::warn!(
-                        %err,
-                        fact_id,
-                        "failed purging memory profile snapshots on forget"
-                    );
-                    0
-                }
-            };
-            if !purged_cues.is_empty() || purged_observations > 0 || purged_snapshots > 0 {
-                self.emit_event(
-                    "cues_purged",
-                    json!({
-                        "factId": fact_id,
-                        "removedCueIds": purged_cues,
-                        "removedObservations": purged_observations,
-                        "removedSnapshots": purged_snapshots,
-                    }),
+            Err(err) => {
+                tracing::warn!(%err, fact_id, "failed purging memory cues on forget");
+            }
+        }
+        let purged_observations = match store.delete_observations_matching_forget(tombstone).await {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(%err, fact_id, "failed purging memory observations on forget");
+                0
+            }
+        };
+        let purged_snapshots = match store
+            .delete_profile_snapshots_matching_forget(tombstone)
+            .await
+        {
+            Ok(count) => count,
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    fact_id,
+                    "failed purging memory profile snapshots on forget"
                 );
+                0
             }
+        };
+        if !purged_cues.is_empty()
+            || purged_observations > 0
+            || purged_snapshots > 0
+            || purged_grounding > 0
+            || purged_revisions > 0
+        {
+            self.emit_event(
+                "cues_purged",
+                json!({
+                    "factId": fact_id,
+                    "removedCueIds": purged_cues,
+                    "removedObservations": purged_observations,
+                    "removedSnapshots": purged_snapshots,
+                    "removedGroundingReceipts": purged_grounding,
+                    "removedRevisionReceipts": purged_revisions,
+                }),
+            );
         }
     }
 
@@ -382,6 +617,7 @@ impl MemoryService {
         let memory = TurnMemory {
             cues: &guard.cues,
             facts: &guard.facts,
+            fact_grounding: &guard.fact_grounding,
             project_name: project_name.as_deref(),
             episodes: &episodes,
         };
@@ -508,7 +744,27 @@ impl MemoryService {
         }
 
         self.refresh_hot_facts().await;
+        self.record_after_turn_observation(store, ctx, event)
+            .await?;
 
+        if !matches!(event.outcome, TurnOutcome::Stopped | TurnOutcome::Failed)
+            && let Some(source) = self.inner.grounding.as_ref()
+            && source.is_ready()
+            && let Some(packet) = source
+                .wait_for(event.prompt_message_id, source.wait_budget())
+                .await
+        {
+            self.ingest_chat_packet(store, &packet).await?;
+        }
+        Ok(())
+    }
+
+    async fn record_after_turn_observation(
+        &self,
+        store: &MemoryPersistence,
+        ctx: &PluginContext,
+        event: &TurnCompletedEvent,
+    ) -> Result<(), PluginError> {
         let recent_turns = ctx
             .turn_reader()?
             .recent_messages(event.room, 4)
@@ -577,6 +833,37 @@ impl MemoryService {
                     }),
                 )
                 .await?;
+        }
+        Ok(())
+    }
+
+    async fn ingest_chat_packet(
+        &self,
+        store: &MemoryPersistence,
+        packet: &opensecond_plugin_sdk::GroundingPacket,
+    ) -> Result<(), PluginError> {
+        let now_secs = packet.observed_at.as_second();
+        let (chat_outcome, fact_grounding, snapshot) = {
+            let mut cog = self.inner.cognition.lock().await;
+            let out = cog
+                .ingest_chat_packet(packet)
+                .map_err(PluginError::HookFailed)?;
+            (out, cog.fact_grounding_map(), cog.snapshot())
+        };
+        if !chat_outcome.grounding_receipts.is_empty() || !chat_outcome.revision_receipts.is_empty()
+        {
+            self.inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .fact_grounding = fact_grounding;
+            for rcpt in &chat_outcome.grounding_receipts {
+                store.insert_grounding_receipt(rcpt).await?;
+            }
+            for rcpt in &chat_outcome.revision_receipts {
+                store.insert_revision_receipt(rcpt).await?;
+            }
+            store.save_cognition_state(&snapshot, now_secs).await?;
         }
         Ok(())
     }
@@ -690,6 +977,13 @@ impl MemoryService {
             .list_observations(None, RECENT_OBSERVATIONS_LIMIT)
             .await?;
         let observations_count = store.count_observations().await?;
+        let grounding_count = store.count_grounding_receipts().await?;
+        let revision_count = store.count_revision_receipts().await?;
+        let rejected_count = store.count_rejected_by_entrenchment().await?;
+        let cognition_summary = {
+            let cog = self.inner.cognition.lock().await;
+            cog.summary(grounding_count, revision_count, rejected_count)
+        };
 
         {
             let mut guard = self
@@ -745,6 +1039,7 @@ impl MemoryService {
                 .load(Ordering::Relaxed),
             searches_observed: self.inner.stats.searches_observed.load(Ordering::Relaxed),
             episodes_pushed: self.inner.stats.episodes_pushed.load(Ordering::Relaxed),
+            cognition: cognition_summary,
             active_cues,
             recent_observations,
         })
@@ -976,6 +1271,90 @@ impl MemoryService {
             .list_observations(query.kind.as_deref(), limit)
             .await?;
         Ok(MemoryObservationsResponse { observations })
+    }
+
+    pub(crate) async fn list_grounding(
+        &self,
+        query: MemoryGroundingQuery,
+    ) -> Result<MemoryGroundingResponse, MemoryOpError> {
+        if let Some(ref status) = query.status
+            && !VALID_GROUNDING_STATUSES.contains(&status.as_str())
+        {
+            return Err(MemoryOpError::BadRequest(format!(
+                "unsupported grounding status '{status}'; expected one of: {}",
+                VALID_GROUNDING_STATUSES.join(", ")
+            )));
+        }
+        let store = self.require_persistence()?;
+        let limit = query.limit.unwrap_or(50);
+        let receipts = store
+            .list_grounding_receipts(query.fact_id.as_deref(), query.status.as_deref(), limit)
+            .await?;
+        let total = store.count_grounding_receipts().await?;
+        Ok(MemoryGroundingResponse { receipts, total })
+    }
+
+    pub(crate) async fn list_revisions(
+        &self,
+        query: MemoryRevisionsQuery,
+    ) -> Result<MemoryRevisionsResponse, MemoryOpError> {
+        if let Some(ref outcome) = query.outcome
+            && !VALID_REVISION_OUTCOMES.contains(&outcome.as_str())
+        {
+            return Err(MemoryOpError::BadRequest(format!(
+                "unsupported revision outcome '{outcome}'; expected one of: {}",
+                VALID_REVISION_OUTCOMES.join(", ")
+            )));
+        }
+        let store = self.require_persistence()?;
+        let limit = query.limit.unwrap_or(50);
+        let receipts = store
+            .list_revision_receipts(query.fact_id.as_deref(), query.outcome.as_deref(), limit)
+            .await?;
+        let total = store.count_revision_receipts().await?;
+        let open_conflicts = {
+            let cog = self.inner.cognition.lock().await;
+            cog.open_conflicts()
+        };
+        Ok(MemoryRevisionsResponse {
+            receipts,
+            open_conflicts,
+            total,
+        })
+    }
+
+    pub(crate) async fn resolve_conflict(
+        &self,
+        req: MemoryConflictResolveRequest,
+    ) -> Result<MemoryRevisionReceiptView, MemoryOpError> {
+        let store = self.require_persistence()?;
+        let now_secs = self.now_secs();
+        let ((receipt, _winning_fact_id, losing_fact_ids), fact_grounding, snapshot) = {
+            let mut cog = self.inner.cognition.lock().await;
+            let resolved = cog
+                .resolve_conflict(&req.conflict_id, &req.winning_claim_id, req.note, now_secs)
+                .map_err(|err| match err {
+                    CognitionResolveError::NotFound(msg) => MemoryOpError::NotFound(msg),
+                    CognitionResolveError::Invalid(msg) => MemoryOpError::BadRequest(msg),
+                })?;
+            (resolved, cog.fact_grounding_map(), cog.snapshot())
+        };
+
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_grounding = fact_grounding;
+            for loser_id in &losing_fact_ids {
+                guard.facts.remove(loser_id);
+            }
+        }
+
+        store.insert_revision_receipt(&receipt).await?;
+        store.save_cognition_state(&snapshot, now_secs).await?;
+        Ok(receipt)
     }
 }
 

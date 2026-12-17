@@ -11,8 +11,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::dto::{
-    MemoryConfigUpdateRequest, MemoryCueActionRequest, MemoryProfileQuery,
-    MemoryRecallSearchRequest,
+    MemoryConfigUpdateRequest, MemoryCueActionRequest, MemoryGroundingQuery, MemoryProfileQuery,
+    MemoryRecallSearchRequest, MemoryRevisionsQuery,
 };
 use crate::service::{MemoryOpError, MemoryService};
 
@@ -28,6 +28,14 @@ pub(crate) fn register(
         MemoryProfilePreviewTool(service.clone()),
     )?;
     registry.register(MEMORY_TOOL_SCOPES, MemoryRecallSearchTool(service.clone()))?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryGroundingReceiptsTool(service.clone()),
+    )?;
+    registry.register(
+        MEMORY_TOOL_SCOPES,
+        MemoryRevisionHistoryTool(service.clone()),
+    )?;
     registry.register(&[ToolScope::Room], MemoryCueActionTool(service.clone()))?;
     registry.register(&[ToolScope::Room], MemoryConfigureTool(service.clone()))?;
     Ok(())
@@ -300,6 +308,106 @@ impl PluginTool for MemoryConfigureTool {
                 .await
                 .map_err(map_tool_err)?;
             PluginToolOutput::json(&config)
+        })
+    }
+}
+
+/// Arguments for `memory_grounding_receipts`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+struct MemoryGroundingReceiptsArgs {
+    /// Optional fact identifier filter (`category/slug`).
+    #[garde(length(min = 1, max = 200))]
+    fact_id: Option<String>,
+    /// Optional grounding status filter (`grounded`, `low_trust`, `ungrounded`, `held`, `superseded`, `contested`).
+    #[garde(length(min = 1, max = 64))]
+    status: Option<String>,
+    /// Maximum receipts to return (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    limit: Option<usize>,
+}
+
+#[derive(Debug)]
+struct MemoryGroundingReceiptsTool(MemoryService);
+
+impl PluginTool for MemoryGroundingReceiptsTool {
+    type Args = MemoryGroundingReceiptsArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_grounding_receipts"
+    }
+
+    fn description(&self) -> &'static str {
+        "Inspect grounding provenance receipts (speaker, sourceRef, authority, groundingStatus, \
+         confidence, slotKey) filtered optionally by factId or status."
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let response = self
+                .0
+                .list_grounding(MemoryGroundingQuery {
+                    fact_id: args.fact_id,
+                    status: args.status,
+                    limit: args.limit,
+                })
+                .await
+                .map_err(map_tool_err)?;
+            PluginToolOutput::json(&response)
+        })
+    }
+}
+
+/// Arguments for `memory_revision_history`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+struct MemoryRevisionHistoryArgs {
+    /// Optional fact identifier filter (`category/slug`).
+    #[garde(length(min = 1, max = 200))]
+    fact_id: Option<String>,
+    /// Optional outcome filter (`expanded`, `superseded`, `contested`, `rejected_by_entrenchment`, ...).
+    #[garde(length(min = 1, max = 64))]
+    outcome: Option<String>,
+    /// Maximum receipts to return (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    limit: Option<usize>,
+}
+
+#[derive(Debug)]
+struct MemoryRevisionHistoryTool(MemoryService);
+
+impl PluginTool for MemoryRevisionHistoryTool {
+    type Args = MemoryRevisionHistoryArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_revision_history"
+    }
+
+    fn description(&self) -> &'static str {
+        "Inspect truth-maintenance revision receipts (authority entrenchment rejections, \
+         superseded_by links, and currently open belief conflicts)."
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let response = self
+                .0
+                .list_revisions(MemoryRevisionsQuery {
+                    fact_id: args.fact_id,
+                    outcome: args.outcome,
+                    limit: args.limit,
+                })
+                .await
+                .map_err(map_tool_err)?;
+            PluginToolOutput::json(&response)
         })
     }
 }
