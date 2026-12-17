@@ -73,6 +73,10 @@ pub(crate) enum Command {
     /// Sealed workspace transfer and primary-role promotion (`code`, `join`, `status`).
     #[command(subcommand)]
     Promote(PromoteCommand),
+    /// Self-hosted server provisioning (`providers`, `command`, `cloud-init`, `create`, `status`,
+    /// `destroy`).
+    #[command(subcommand)]
+    Provision(ProvisionCommand),
     /// The huts: the computers your ember works on.
     #[command(subcommand)]
     Huts(HutsCommand),
@@ -572,6 +576,200 @@ pub(crate) struct PromoteStatusArgs {
     pub(crate) follow: bool,
 }
 
+/// Self-hosting cloud/API provider choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ProvisionCloudProviderArg {
+    /// Hetzner Cloud (`HCLOUD_TOKEN`).
+    Hetzner,
+    /// `DigitalOcean` (`DO_API_TOKEN`).
+    #[value(name = "digitalocean", alias = "digital_ocean")]
+    DigitalOcean,
+}
+
+/// Self-hosting target choice for template rendering (`cloud-init`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ProvisionProviderArg {
+    /// Hetzner Cloud.
+    Hetzner,
+    /// `DigitalOcean`.
+    #[value(name = "digitalocean", alias = "digital_ocean")]
+    DigitalOcean,
+    /// Generic Linux host.
+    #[value(name = "generic-linux", alias = "generic_linux")]
+    GenericLinux,
+}
+
+/// `opensecond provision …`.
+#[derive(Debug, Subcommand)]
+pub(crate) enum ProvisionCommand {
+    /// List supported self-hosting providers, allow-listed regions, and sizes.
+    Providers,
+    /// Print the one-line `curl ... | sudo sh` command for an existing Linux/macOS host.
+    Command(ProvisionCommandArgs),
+    /// Render deterministic hardened cloud-init YAML without calling any cloud provider API.
+    CloudInit(ProvisionCloudInitArgs),
+    /// Provision a hardened OpenSecond cloud server on Hetzner or `DigitalOcean`.
+    Create(ProvisionCreateArgs),
+    /// Show provisioning run status (or list runs when `ID` is omitted).
+    Status(ProvisionStatusArgs),
+    /// Cancel an active provisioning run or destroy its cloud server.
+    Destroy(ProvisionDestroyArgs),
+}
+
+/// `opensecond provision command`.
+#[derive(Debug, Args)]
+pub(crate) struct ProvisionCommandArgs {
+    /// Mint a single-use Wave 3A transfer code on the server and embed `--join-primary`.
+    #[arg(long = "join-primary")]
+    pub(crate) join_primary: bool,
+    /// Explicit `--join-primary` transfer code (`oswt_...`).
+    #[arg(long = "join-primary-code", value_name = "CODE")]
+    pub(crate) join_primary_code: Option<String>,
+    /// Lifetime of a newly minted `--join-primary` code in seconds (`60..=3600`).
+    #[arg(long = "join-ttl", value_name = "SECONDS")]
+    pub(crate) join_ttl: Option<u64>,
+    /// Include `machine.key` continuity envelope when minting a `--join-primary` code.
+    #[arg(long = "include-machine-key")]
+    pub(crate) include_machine_key: bool,
+    /// OpenSecond release version (`0.1.0-alpha.19`); omitted uses latest.
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) version: Option<String>,
+    /// Custom HTTPS installer URL mirror.
+    #[arg(long = "installer-url", value_name = "URL")]
+    pub(crate) installer_url: Option<String>,
+}
+
+/// `opensecond provision cloud-init`.
+#[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap boolean CLI flags map cleanly to provisioning options"
+)]
+pub(crate) struct ProvisionCloudInitArgs {
+    /// Target provider (`hetzner`, `digitalocean`, or `generic-linux`).
+    #[arg(long, value_enum, default_value_t = ProvisionProviderArg::Hetzner)]
+    pub(crate) provider: ProvisionProviderArg,
+    /// Region slug (for example `ash`, `nyc3`).
+    #[arg(long, value_name = "REGION")]
+    pub(crate) region: Option<String>,
+    /// Size slug (for example `cpx21`, `s-2vcpu-4gb`).
+    #[arg(long, value_name = "SIZE")]
+    pub(crate) size: Option<String>,
+    /// RFC 1123 hostname (domain names enable automatic Caddy TLS).
+    #[arg(long, value_name = "HOSTNAME")]
+    pub(crate) hostname: String,
+    /// OpenSSH public key line authorized for root (repeatable).
+    #[arg(long = "ssh-key", value_name = "PUBLIC_KEY")]
+    pub(crate) ssh_keys: Vec<String>,
+    /// File containing OpenSSH public key lines (repeatable).
+    #[arg(long = "ssh-key-file", value_name = "PATH")]
+    pub(crate) ssh_key_files: Vec<PathBuf>,
+    /// Mint a single-use Wave 3A transfer code on the server and embed it into cloud-init.
+    #[arg(long = "join-primary")]
+    pub(crate) join_primary: bool,
+    /// Explicit `--join-primary` transfer code (`oswt_...`).
+    #[arg(long = "join-primary-code", value_name = "CODE")]
+    pub(crate) join_primary_code: Option<String>,
+    /// Lifetime of a newly minted `--join-primary` code in seconds (`60..=3600`).
+    #[arg(long = "join-ttl", value_name = "SECONDS")]
+    pub(crate) join_ttl: Option<u64>,
+    /// Include `machine.key` continuity envelope when minting a `--join-primary` code.
+    #[arg(long = "include-machine-key")]
+    pub(crate) include_machine_key: bool,
+    /// Put `/var/lib/opensecond` on a LUKS2-encrypted data volume.
+    #[arg(long = "encrypted-data-volume")]
+    pub(crate) encrypted_data_volume: bool,
+    /// Enable provider automatic backups.
+    #[arg(long)]
+    pub(crate) backups: bool,
+    /// OpenSecond release version (`0.1.0-alpha.19`); omitted uses latest.
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) version: Option<String>,
+}
+
+/// `opensecond provision create`.
+#[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap boolean CLI flags map cleanly to provisioning options"
+)]
+pub(crate) struct ProvisionCreateArgs {
+    /// Cloud provider (`hetzner` or `digitalocean`).
+    #[arg(long, value_enum)]
+    pub(crate) provider: ProvisionCloudProviderArg,
+    /// Allow-listed region slug (`ash`, `nyc3`, ...).
+    #[arg(long, value_name = "REGION")]
+    pub(crate) region: String,
+    /// Allow-listed server size slug (`cpx21`, `s-2vcpu-4gb`, ...).
+    #[arg(long, value_name = "SIZE")]
+    pub(crate) size: String,
+    /// Lowercase RFC 1123 hostname (domain names enable automatic Caddy TLS).
+    #[arg(long, value_name = "HOSTNAME")]
+    pub(crate) hostname: String,
+    /// OpenSSH public key line authorized for root (repeatable).
+    #[arg(long = "ssh-key", value_name = "PUBLIC_KEY")]
+    pub(crate) ssh_keys: Vec<String>,
+    /// File containing OpenSSH public key lines (repeatable).
+    #[arg(long = "ssh-key-file", value_name = "PATH")]
+    pub(crate) ssh_key_files: Vec<PathBuf>,
+    /// Mint a single-use Wave 3A transfer code on the server so the new host joins as primary.
+    #[arg(long = "join-primary")]
+    pub(crate) join_primary: bool,
+    /// Explicit `--join-primary` transfer code (`oswt_...`).
+    #[arg(long = "join-primary-code", value_name = "CODE")]
+    pub(crate) join_primary_code: Option<String>,
+    /// Lifetime of a newly minted `--join-primary` code in seconds (`60..=3600`).
+    #[arg(long = "join-ttl", value_name = "SECONDS")]
+    pub(crate) join_ttl: Option<u64>,
+    /// Include `machine.key` continuity envelope when minting a `--join-primary` code.
+    #[arg(long = "include-machine-key")]
+    pub(crate) include_machine_key: bool,
+    /// Put `/var/lib/opensecond` on a LUKS2-encrypted data volume.
+    #[arg(long = "encrypted-data-volume")]
+    pub(crate) encrypted_data_volume: bool,
+    /// Enable provider automatic backups.
+    #[arg(long)]
+    pub(crate) backups: bool,
+    /// OpenSecond release version (`0.1.0-alpha.19`); omitted uses latest.
+    #[arg(long, value_name = "VERSION")]
+    pub(crate) version: Option<String>,
+    /// Keep the cloud server running if provisioning fails (disabled by default: auto-rollback).
+    #[arg(long = "keep-on-failure")]
+    pub(crate) keep_on_failure: bool,
+    /// Read the provider API token (`DO_API_TOKEN` / `HCLOUD_TOKEN`) from standard input.
+    #[arg(long = "token-stdin")]
+    pub(crate) token_stdin: bool,
+    /// Return immediately after starting the run instead of streaming SSE progress.
+    #[arg(long = "no-follow")]
+    pub(crate) no_follow: bool,
+}
+
+/// `opensecond provision status`.
+#[derive(Debug, Args)]
+pub(crate) struct ProvisionStatusArgs {
+    /// Provisioning run id (`prov_...`); omitted lists all recorded runs.
+    pub(crate) id: Option<String>,
+    /// Stream live SSE progress events until the run reaches a terminal stage.
+    #[arg(short, long)]
+    pub(crate) follow: bool,
+}
+
+/// `opensecond provision destroy`.
+#[derive(Debug, Args)]
+pub(crate) struct ProvisionDestroyArgs {
+    /// Provisioning run id (`prov_...`).
+    pub(crate) id: String,
+    /// Cloud provider (`hetzner` or `digitalocean`), optional when inferred from the run record.
+    #[arg(long, value_enum)]
+    pub(crate) provider: Option<ProvisionCloudProviderArg>,
+    /// Read the provider API token (`DO_API_TOKEN` / `HCLOUD_TOKEN`) from standard input.
+    #[arg(long = "token-stdin")]
+    pub(crate) token_stdin: bool,
+    /// Also delete the non-secret run record after destroying the server.
+    #[arg(long)]
+    pub(crate) delete: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory as _;
@@ -738,5 +936,67 @@ mod tests {
             Some("https://primary.example.com#oswt_1234567890")
         );
         assert!(join_args.from.is_none());
+    }
+
+    #[test]
+    fn provision_commands_parse_cleanly() {
+        let providers = Cli::try_parse_from(["opensecond", "provision", "providers"]).unwrap();
+        assert!(matches!(
+            providers.command,
+            Command::Provision(ProvisionCommand::Providers)
+        ));
+
+        let cmd = Cli::try_parse_from([
+            "opensecond",
+            "provision",
+            "command",
+            "--join-primary",
+            "--join-ttl",
+            "600",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cmd.command,
+            Command::Provision(ProvisionCommand::Command(_))
+        ));
+
+        let create = Cli::try_parse_from([
+            "opensecond",
+            "provision",
+            "create",
+            "--provider",
+            "digitalocean",
+            "--region",
+            "nyc3",
+            "--size",
+            "s-2vcpu-4gb",
+            "--hostname",
+            "opensecond.example.com",
+            "--ssh-key",
+            "ssh-ed25519 AAAA ops@example.com",
+            "--join-primary",
+        ])
+        .unwrap();
+        let Command::Provision(ProvisionCommand::Create(args)) = create.command else {
+            panic!("provision create");
+        };
+        assert_eq!(args.provider, ProvisionCloudProviderArg::DigitalOcean);
+        assert!(args.join_primary);
+
+        let destroy = Cli::try_parse_from([
+            "opensecond",
+            "provision",
+            "destroy",
+            "prov_123",
+            "--delete",
+            "--token-stdin",
+        ])
+        .unwrap();
+        let Command::Provision(ProvisionCommand::Destroy(args)) = destroy.command else {
+            panic!("provision destroy");
+        };
+        assert_eq!(args.id, "prov_123");
+        assert!(args.delete);
+        assert!(args.token_stdin);
     }
 }

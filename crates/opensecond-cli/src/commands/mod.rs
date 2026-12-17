@@ -9,6 +9,7 @@ pub(crate) mod login;
 pub(crate) mod migrate;
 pub(crate) mod model;
 pub(crate) mod promote;
+pub(crate) mod provision;
 pub(crate) mod rooms;
 pub(crate) mod status;
 pub(crate) mod tasks;
@@ -41,6 +42,9 @@ pub(crate) fn run(
         Command::Uninstall(args) => uninstall::run(args, out),
         Command::Migrate(args) => migrate::run(connector, global, args, out),
         Command::Promote(command) => promote::run(&*connector.signed_in(global)?, command, out),
+        Command::Provision(command) => {
+            provision::run(&*connector.signed_in(global)?, command, out, terminal)
+        }
         Command::Huts(command) => huts::run(&*connector.signed_in(global)?, command, out),
         Command::Rooms => rooms::run(&*connector.signed_in(global)?, out),
         Command::Model(args) => model::run(&*connector.signed_in(global)?, args, out),

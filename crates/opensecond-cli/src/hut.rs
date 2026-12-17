@@ -13,6 +13,11 @@ use opensecond_api::ids::TaskId;
 use opensecond_api::live::LiveEvent;
 use opensecond_api::machines::MachinesPage;
 use opensecond_api::providers::picker::{PickerChange, PickerPage, ProviderPreferences};
+use opensecond_api::provisioning::{
+    CreateProvisionRunRequest, DeleteProvisionRunResponse, DestroyProvisionRunRequest,
+    DestroyProvisionRunResponse, ProvisionProgressEvent, ProvisionProvidersResponse,
+    ProvisionRunSnapshot, ProvisionRunsPage, RenderProvisionRequest, RenderProvisionResponse,
+};
 use opensecond_api::runner::pairing::{RunnerCode, RunnersPage};
 use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
@@ -101,6 +106,40 @@ pub(crate) trait Hut: Send + Sync {
         id: &str,
         on_event: &mut dyn FnMut(WorkspaceMigrationEvent),
     ) -> Result<Option<WorkspaceMigrationEvent>, Error>;
+    /// Lists curated open-core provisioning providers, allow-listed regions, and sizes.
+    fn provisioning_providers(&self) -> Result<ProvisionProvidersResponse, Error>;
+    /// Renders deterministic cloud-init YAML and/or generic Linux install command.
+    fn render_provisioning(
+        &self,
+        request: &RenderProvisionRequest,
+    ) -> Result<RenderProvisionResponse, Error>;
+    /// Starts an asynchronous rollback-first cloud provisioning run.
+    fn start_provisioning_run(
+        &self,
+        request: &CreateProvisionRunRequest,
+    ) -> Result<ProvisionRunSnapshot, Error>;
+    /// Lists non-secret provisioning runs ordered newest-first.
+    fn provisioning_runs(&self) -> Result<ProvisionRunsPage, Error>;
+    /// Reads one provisioning run snapshot by `id`.
+    fn provisioning_run(&self, id: &str) -> Result<ProvisionRunSnapshot, Error>;
+    /// Follows SSE progress events for provisioning run `id`.
+    fn follow_provisioning_run(
+        &self,
+        id: &str,
+        on_event: &mut dyn FnMut(ProvisionProgressEvent),
+    ) -> Result<Option<ProvisionProgressEvent>, Error>;
+    /// Cancels an active run or destroys its created cloud server.
+    fn destroy_provisioning_run(
+        &self,
+        id: &str,
+        request: &DestroyProvisionRunRequest,
+    ) -> Result<DestroyProvisionRunResponse, Error>;
+    /// Removes a provisioning run record, optionally destroying its server first.
+    fn delete_provisioning_run(
+        &self,
+        id: &str,
+        api_token: Option<&str>,
+    ) -> Result<DeleteProvisionRunResponse, Error>;
 }
 
 impl Hut for Client {
@@ -240,5 +279,55 @@ impl Hut for Client {
         on_event: &mut dyn FnMut(WorkspaceMigrationEvent),
     ) -> Result<Option<WorkspaceMigrationEvent>, Error> {
         Client::follow_workspace_migration(self, id, on_event)
+    }
+
+    fn provisioning_providers(&self) -> Result<ProvisionProvidersResponse, Error> {
+        Client::provisioning_providers(self)
+    }
+
+    fn render_provisioning(
+        &self,
+        request: &RenderProvisionRequest,
+    ) -> Result<RenderProvisionResponse, Error> {
+        Client::render_provisioning(self, request)
+    }
+
+    fn start_provisioning_run(
+        &self,
+        request: &CreateProvisionRunRequest,
+    ) -> Result<ProvisionRunSnapshot, Error> {
+        Client::start_provisioning_run(self, request)
+    }
+
+    fn provisioning_runs(&self) -> Result<ProvisionRunsPage, Error> {
+        Client::provisioning_runs(self)
+    }
+
+    fn provisioning_run(&self, id: &str) -> Result<ProvisionRunSnapshot, Error> {
+        Client::provisioning_run(self, id)
+    }
+
+    fn follow_provisioning_run(
+        &self,
+        id: &str,
+        on_event: &mut dyn FnMut(ProvisionProgressEvent),
+    ) -> Result<Option<ProvisionProgressEvent>, Error> {
+        Client::follow_provisioning_run(self, id, on_event)
+    }
+
+    fn destroy_provisioning_run(
+        &self,
+        id: &str,
+        request: &DestroyProvisionRunRequest,
+    ) -> Result<DestroyProvisionRunResponse, Error> {
+        Client::destroy_provisioning_run(self, id, request)
+    }
+
+    fn delete_provisioning_run(
+        &self,
+        id: &str,
+        api_token: Option<&str>,
+    ) -> Result<DeleteProvisionRunResponse, Error> {
+        Client::delete_provisioning_run(self, id, api_token)
     }
 }

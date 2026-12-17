@@ -782,6 +782,29 @@ pub const ONBOARDING_STEP_OPEN: &str = "/api/onboarding/steps/{step_id}/open";
 /// `POST`: dismiss the First Steps onboarding checklist
 /// ([`crate::onboarding::OnboardingStateResponse`]).
 pub const ONBOARDING_DISMISS: &str = "/api/onboarding/dismiss";
+/// `GET`: curated open-core cloud providers, allow-listed regions/sizes, and host defaults
+/// ([`crate::provisioning::ProvisionProvidersResponse`]). A signed-in device only.
+pub const PROVISIONING_PROVIDERS: &str = "/api/provisioning/providers";
+/// `POST`: render deterministic cloud-init YAML and/or generic Linux install command
+/// ([`crate::provisioning::RenderProvisionRequest`] →
+/// [`crate::provisioning::RenderProvisionResponse`]). A signed-in device only.
+pub const PROVISIONING_RENDER: &str = "/api/provisioning/render";
+/// `GET`: list provisioning runs ([`crate::provisioning::ProvisionRunsPage`]);
+/// `POST`: start an asynchronous provisioning run
+/// ([`crate::provisioning::CreateProvisionRunRequest`] →
+/// [`crate::provisioning::ProvisionRunSnapshot`]). A signed-in device only.
+pub const PROVISIONING_RUNS: &str = "/api/provisioning/runs";
+/// `GET`: read one provisioning run ([`crate::provisioning::ProvisionRunSnapshot`]);
+/// `DELETE`: remove a provisioning run record, optionally destroying a live server first
+/// ([`crate::provisioning::DeleteProvisionRunResponse`]). A signed-in device only.
+pub const PROVISIONING_RUN: &str = "/api/provisioning/runs/{id}";
+/// `GET`: stream SSE progress events for a provisioning run
+/// ([`crate::provisioning::ProvisionProgressEvent`]). A signed-in device only.
+pub const PROVISIONING_RUN_EVENTS: &str = "/api/provisioning/runs/{id}/events";
+/// `POST`: cancel an active provisioning run or destroy its provisioned cloud server
+/// ([`crate::provisioning::DestroyProvisionRunRequest`] →
+/// [`crate::provisioning::DestroyProvisionRunResponse`]). A signed-in device only.
+pub const PROVISIONING_RUN_DESTROY: &str = "/api/provisioning/runs/{id}/destroy";
 
 /// [`AGENT`] for agent `id`.
 #[must_use]
@@ -872,4 +895,22 @@ pub fn onboarding_step(id: &str) -> String {
 #[must_use]
 pub fn onboarding_step_open(id: &str) -> String {
     format!("{ONBOARDING}/steps/{id}/open")
+}
+
+/// [`PROVISIONING_RUN`] for run `id`.
+#[must_use]
+pub fn provisioning_run(id: &str) -> String {
+    format!("{PROVISIONING_RUNS}/{id}")
+}
+
+/// [`PROVISIONING_RUN_EVENTS`] for run `id`.
+#[must_use]
+pub fn provisioning_run_events(id: &str) -> String {
+    format!("{PROVISIONING_RUNS}/{id}/events")
+}
+
+/// [`PROVISIONING_RUN_DESTROY`] for run `id`.
+#[must_use]
+pub fn provisioning_run_destroy(id: &str) -> String {
+    format!("{PROVISIONING_RUNS}/{id}/destroy")
 }

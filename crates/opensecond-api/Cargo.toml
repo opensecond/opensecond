@@ -27,6 +27,7 @@ utoipa = { workspace = true, optional = true, features = ["macros"] }
 # Counting a name in the characters a person sees (an emoji is one).
 unicode-segmentation = { workspace = true }
 opensecond-identity = { workspace = true, features = ["serde"] }
+zeroize = { workspace = true }
 
 [lints]
 workspace = true

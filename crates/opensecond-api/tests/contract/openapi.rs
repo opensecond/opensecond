@@ -32,6 +32,12 @@ use opensecond_api::providers::picker::{
     PickerChange, PickerPage, PickerPool, ProviderPreferences,
 };
 use opensecond_api::providers::{ProviderInstance, ProviderPatch, ProviderWrite};
+use opensecond_api::provisioning::{
+    CreateProvisionRunRequest, DeleteProvisionRunResponse, DestroyProvisionRunRequest,
+    DestroyProvisionRunResponse, MintedJoinTransfer, ProvisionProgressEvent,
+    ProvisionProvidersResponse, ProvisionRunSnapshot, ProvisionRunsPage, RenderProvisionRequest,
+    RenderProvisionResponse,
+};
 use opensecond_api::releases::ReleaseFeed;
 use opensecond_api::room_context::{RoomContextEvent, RoomContextUsage};
 use opensecond_api::room_notifications::{
@@ -148,6 +154,7 @@ fn document() -> Value {
     components = with::<OnboardingOpenStepResponse>(components);
     components = with::<OnboardingStepActionRequest>(components);
     components = with::<OnboardingChangedEvent>(components);
+    components = add_provisioning_schemas(components);
     let json = OpenApiBuilder::new()
         .components(Some(components.build()))
         .build()
@@ -178,6 +185,27 @@ fn add_pool_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
     components = with::<ProviderInstance>(components);
     components = with::<ProviderPatch>(components);
     with::<ProviderWrite>(components)
+}
+
+fn add_provisioning_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
+    fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
+        let mut used = Vec::new();
+        T::schemas(&mut used);
+        components
+            .schema(T::name(), T::schema())
+            .schemas_from_iter(used)
+    }
+    components = with::<ProvisionProvidersResponse>(components);
+    components = with::<RenderProvisionRequest>(components);
+    components = with::<RenderProvisionResponse>(components);
+    components = with::<MintedJoinTransfer>(components);
+    components = with::<CreateProvisionRunRequest>(components);
+    components = with::<ProvisionProgressEvent>(components);
+    components = with::<ProvisionRunSnapshot>(components);
+    components = with::<ProvisionRunsPage>(components);
+    components = with::<DestroyProvisionRunRequest>(components);
+    components = with::<DestroyProvisionRunResponse>(components);
+    with::<DeleteProvisionRunResponse>(components)
 }
 
 fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<String, Value> {
@@ -513,6 +541,79 @@ fn onboarding_and_message_block_schemas_use_the_wire_names() {
         assert!(
             document["components"]["schemas"].get(schema_name).is_some(),
             "{schema_name}"
+        );
+    }
+}
+
+#[test]
+fn provisioning_schemas_use_the_wire_names() {
+    let document = document();
+    for key in [
+        "providers",
+        "openTcpPorts",
+        "maxUserDataBytes",
+        "supportedSshKeyTypes",
+    ] {
+        assert!(
+            properties(&document, "ProvisionProvidersResponse").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "provider",
+        "apiToken",
+        "region",
+        "size",
+        "hostname",
+        "sshPublicKeys",
+        "joinPrimary",
+        "joinPrimaryCode",
+        "joinPrimaryTtlSeconds",
+        "includeMachineKey",
+        "enableEncryptedDataVolume",
+        "enableBackups",
+        "opensecondVersion",
+        "autoDeleteOnFailure",
+    ] {
+        assert!(
+            properties(&document, "CreateProvisionRunRequest").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "runId",
+        "sequence",
+        "stage",
+        "elapsedMs",
+        "serverId",
+        "ipv4",
+        "event",
+        "timestamp",
+    ] {
+        assert!(
+            properties(&document, "ProvisionProgressEvent").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "id",
+        "spec",
+        "stage",
+        "serverId",
+        "ipv4",
+        "destroyed",
+        "startedAt",
+        "updatedAt",
+        "finishedAt",
+        "destroyedAt",
+        "error",
+        "rollback",
+        "joinTransfer",
+        "events",
+    ] {
+        assert!(
+            properties(&document, "ProvisionRunSnapshot").contains_key(key),
+            "{key}"
         );
     }
 }

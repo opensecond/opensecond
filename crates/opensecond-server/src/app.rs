@@ -182,6 +182,7 @@ pub(crate) struct Inner {
     mac: MacService,
     backups: BackupService,
     workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
+    provisioning: crate::services::provisioning::ProvisioningService,
     builds: BuildService,
     activity: ActivityLog,
     plan: PlanService,
@@ -389,6 +390,8 @@ pub struct Dependencies {
     pub directory_url: Option<String>,
     /// Open-core hosting mode and optional distribution-supplied hosted provider configuration.
     pub hosting: crate::config::HostingConfig,
+    /// Open-core self-hosted server provisioning configuration and test overrides.
+    pub provisioning: crate::services::provisioning::ProvisioningConfig,
 }
 
 /// How the server runs the assistant's workers: the CLI (none: no workers, and the
@@ -495,6 +498,7 @@ impl Default for Dependencies {
             relay_domain: None,
             directory_url: None,
             hosting: crate::config::HostingConfig::default(),
+            provisioning: crate::services::provisioning::ProvisioningConfig::default(),
         }
     }
 }
@@ -565,6 +569,7 @@ impl AppState {
             relay_domain,
             directory_url,
             hosting,
+            provisioning: provisioning_config,
         } = dependencies;
         let state_public_url = public_url.clone();
         let has_relay = relay_domain.is_some();
@@ -1168,6 +1173,17 @@ impl AppState {
                 directory_url,
             },
         );
+        let provisioning = crate::services::provisioning::ProvisioningService::new(
+            crate::services::provisioning::ProvisioningDeps {
+                settings: db.settings(),
+                workspace_transfer: workspace_transfer.clone(),
+                live: live.clone(),
+                clock: Arc::clone(&clock),
+                random: Arc::clone(&random),
+                stopping: stopping.clone(),
+                config: provisioning_config,
+            },
+        );
         let connections = crate::services::connections::ConnectionService::new(
             db,
             crate::services::connections::ConnectionParts {
@@ -1378,6 +1394,7 @@ impl AppState {
             mac: MacService::new(mac),
             backups,
             workspace_transfer,
+            provisioning,
             builds,
             activity,
             plan,
@@ -1865,6 +1882,12 @@ impl AppState {
         &self,
     ) -> &crate::services::workspace_transfer::WorkspaceTransferService {
         &self.inner.workspace_transfer
+    }
+
+    /// Self-hosted server provisioning (`DigitalOcean`, Hetzner, generic Linux).
+    #[must_use]
+    pub fn provisioning(&self) -> &crate::services::provisioning::ProvisioningService {
+        &self.inner.provisioning
     }
 
     /// The newest builds of the app.
@@ -2424,6 +2447,7 @@ fn with_middleware(routes: Router<AppState>, state: AppState, request_timeout: D
         .layer(SetSensitiveRequestHeadersLayer::new([
             header::AUTHORIZATION,
             header::COOKIE,
+            HeaderName::from_static(opensecond_api::provisioning::PROVIDER_API_TOKEN_HEADER),
         ]))
         .layer(axum::middleware::map_request(drop_unusable_request_id))
         .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))

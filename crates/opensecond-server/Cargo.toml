@@ -33,6 +33,7 @@ opensecond-connector-slack = { workspace = true }
 opensecond-durable = { workspace = true }
 opensecond-fleet = { workspace = true }
 opensecond-rebac = { workspace = true }
+opensecond-provisioner = { workspace = true }
 opensecond-vault = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 form_urlencoded = { workspace = true }
