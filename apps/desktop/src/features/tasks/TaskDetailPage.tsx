@@ -1025,6 +1025,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 <span className="inline-flex items-center gap-2 text-caption font-semibold text-[var(--eh-text)]">
                   <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-text)]" />
                   Needs you
+                  {roundsAsk && !task.decideBy ? ` · ${clockWhen(latestRound!.at).replace(/^today /, "")}` : ""}
                   {task.decideBy ? ` · ${task.decideBy === todayIsoDay() ? "today" : `by ${shortDay(task.decideBy)}`}` : ""}
                 </span>
                 <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
@@ -1126,7 +1127,11 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 </div>
                 <div className="flex justify-between text-caption text-[var(--eh-text-faint)]">
                   <span>Or reply in the conversation</span>
-                  {task.decision?.asked && <span>Asked {formatRelativeTime(task.decision.asked)}</span>}
+                  {task.decision?.asked ? (
+                    <span>Asked {formatRelativeTime(task.decision.asked)}</span>
+                  ) : roundsAsk ? (
+                    <span>Asked {formatRelativeTime(latestRound!.at)}</span>
+                  ) : null}
                 </div>
               </section>
             ))}
@@ -1164,7 +1169,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 )}
               </div>
               {status.state === "done" && (
-                <span className="text-caption text-[var(--eh-text-faint)]">Finished {clockWhen(finishedAt)}</span>
+                <span className="text-caption text-[var(--eh-text-faint)]">Finished {formatRelativeTime(finishedAt)}</span>
               )}
             </section>
           )}
@@ -1256,7 +1261,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             ))}
           </div>
         </Disclosure>
-        <Disclosure label="Details" testId="task-details-fold" defaultOpen={status.state === "done"}>
+        <Disclosure label="Details" testId="task-details-fold" defaultOpen={status.state === "done" || roundsAsk}>
           <div className="flex flex-col gap-3.5">
             <dl className="flex flex-col text-caption">
               {(

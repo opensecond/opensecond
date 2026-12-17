@@ -600,6 +600,33 @@ export function buildPreviewState(roomId = 1, demoMode: string | null = null): O
         action: "Pick a direction: keep Round 5, or ask for changes.",
         updated: new Date(Date.now() - 2 * 60_000).toISOString(),
         artifacts: PREVIEW_ROUND_ARTIFACTS,
+        plan: { done: 2, total: 3 },
+        history: [
+          {
+            at: new Date(Date.now() - 26 * 3_600_000).toISOString(),
+            who: "owner",
+            kind: "message",
+            text: "Hard to deal with. Keep it simple.",
+          },
+          {
+            at: new Date(Date.now() - 3_600_000).toISOString(),
+            who: "assistant",
+            kind: "checkpoint",
+            round: 5,
+            text: "Round 5 is a plain search box, with people as faces on top and an answer above the results. Four screens, click any to see it full size.",
+          },
+        ],
+        // The page reads a sample plan off the issue (resolvePreviewTaskPage); Issue itself has no plan.
+        ...{
+          fullPlan: {
+            summary: { done: 2, total: 3, current: { id: 3, title: "You pick one", state: "blocked" } },
+            steps: [
+              { id: 1, title: "Read the current search and the feedback", state: "done" },
+              { id: 2, title: "Design rounds until it feels right", state: "done" },
+              { id: 3, title: "You pick one", state: "blocked" },
+            ],
+          },
+        },
       },
       ...previewPersonalTasks(),
       ...previewAgentThreads(new Date(), idle),
