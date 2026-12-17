@@ -275,48 +275,43 @@ describe("Task details: the media gallery", () => {
     expect(split.files.map((a) => a.id)).toEqual([4]);
   });
 
-  it("features one item on the stage, plays a video inline, and switches from the filmstrip", async () => {
+  it("lays every item out in a grid, marks videos, and opens one full size where a video plays inline", () => {
     const onOpen = renderGallery();
-    const gallery = screen.getByTestId("task-media-gallery");
-    expect(gallery).toHaveTextContent("2 images · 1 video");
-    expect(screen.getByTestId("media-counter")).toHaveTextContent("1 / 3");
-    expect(await within(screen.getByTestId("media-stage")).findByTestId("media-image")).toHaveAttribute("alt", "Avatar");
+    expect(screen.getByTestId("media-count")).toHaveTextContent("2 images · 1 video");
+    const grid = screen.getByTestId("media-grid");
+    expect(within(grid).getAllByRole("button")).toHaveLength(3);
     expect(within(screen.getByTestId("media-thumb-2")).getByTestId("media-play-badge")).toBeInTheDocument();
     expect(within(screen.getByTestId("media-thumb-1")).queryByTestId("media-play-badge")).not.toBeInTheDocument();
-    expect(screen.getByTestId("media-thumb-1")).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByTestId("media-thumb-2"));
-    expect(screen.getByTestId("media-counter")).toHaveTextContent("2 / 3");
-    expect(screen.getByTestId("media-active-name")).toHaveTextContent("Walkthrough");
-    const video = within(screen.getByTestId("media-stage")).getByTestId("media-video");
+    const box = screen.getByTestId("media-lightbox");
+    expect(screen.getByTestId("media-counter")).toHaveTextContent("2 of 3");
+    const video = within(box).getByTestId("media-video");
     expect(video).toHaveAttribute("controls");
     expect(video).toHaveAttribute("playsinline");
     expect(video).toHaveAttribute("preload", "metadata");
-    expect(screen.getByTestId("media-thumb-2")).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(within(gallery).getByRole("button", { name: "Open" }));
-    expect(onOpen).toHaveBeenCalledWith(media[1]);
+    fireEvent.click(within(box).getByRole("button", { name: "Download" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
   });
 
-  it("opens a fullscreen lightbox that steps with the arrow keys and closes with Esc", () => {
+  it("opens a fullscreen viewer that steps with the arrow keys, the arrows and the strip, and closes with Esc", () => {
     renderGallery();
-    fireEvent.click(within(screen.getByTestId("task-media-gallery")).getByRole("button", { name: "Expand" }));
+    fireEvent.click(screen.getByTestId("media-thumb-1"));
     const box = screen.getByTestId("media-lightbox");
     expect(box).toHaveAttribute("aria-modal", "true");
     expect(box).toHaveClass("eh-no-drag");
-    expect(box).toHaveTextContent("1 / 3");
+    expect(box).toHaveTextContent("1 of 3");
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("2 / 3");
-    expect(within(screen.getByTestId("media-lightbox")).getByTestId("media-video")).toBeInTheDocument();
+    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("2 of 3");
     fireEvent.keyDown(window, { key: "ArrowLeft" });
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("3 / 3");
+    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("3 of 3");
     fireEvent.click(within(screen.getByTestId("media-lightbox")).getByRole("button", { name: "Next" }));
-    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("1 / 3");
+    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("1 of 3");
+    fireEvent.click(within(screen.getByTestId("media-lightbox")).getByRole("button", { name: /^Show .*Walkthrough/ }));
+    expect(screen.getByTestId("media-lightbox")).toHaveTextContent("2 of 3");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("media-lightbox")).not.toBeInTheDocument();
-    // The stage follows where the lightbox was left.
-    expect(screen.getByTestId("media-counter")).toHaveTextContent("1 / 3");
   });
 });
 
@@ -356,35 +351,35 @@ describe("Task details: result rounds", () => {
     expect(within(gallery).queryByTestId("media-round-switcher")).not.toBeInTheDocument();
     expect(within(gallery).queryByTestId("media-compare-toggle")).not.toBeInTheDocument();
     expect(screen.getByTestId("media-count")).toHaveTextContent("4 images · 2 logs in Activity");
-    expect(screen.getByTestId("media-active-name")).toHaveTextContent("01 Multi agent thinking · Dark");
-    expect(screen.getByTestId("media-active-file")).toHaveTextContent("01-multi-agent-thinking-dark.png");
+    expect(screen.getByTestId("media-thumb-11")).toHaveTextContent("01 Multi agent thinking · Dark");
   });
 
   it("shows the latest round by default, in 01 → N order, and switches to a superseded one and back", async () => {
     const gallery = renderRounds(twoRounds);
     expect(gallery).toHaveAttribute("data-round", "2");
-    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 2(Latest)");
+    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 2Latest");
+    expect(screen.getByTestId("media-compare-toggle")).toHaveTextContent("Compare with Round 1");
     expect(screen.getByTestId("media-count")).toHaveTextContent("5 images · 2 logs in Activity");
-    const strip = screen.getByTestId("media-filmstrip");
-    expect(Array.from(strip.querySelectorAll("button")).map((b) => b.getAttribute("data-testid"))).toEqual([
+    const grid = screen.getByTestId("media-grid");
+    expect(Array.from(grid.querySelectorAll("button")).map((b) => b.getAttribute("data-testid"))).toEqual([
       "media-thumb-21",
       "media-thumb-22",
       "media-thumb-23",
       "media-thumb-24",
       "media-thumb-25",
     ]);
-    expect(screen.getByTestId("media-thumb-22")).toHaveTextContent("02Grouped working · Warm Light");
+    expect(screen.getByTestId("media-thumb-22")).toHaveTextContent("02 Grouped working · Warm Light");
     expect(screen.queryByTestId("media-superseded")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("media-round-switcher"));
     const menu = await screen.findByRole("menu", { name: "Result rounds" });
-    expect(menu).toHaveTextContent("Round 2 · 5 images · Latest");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /Round 1 · 4 images · Superseded/ }));
+    expect(within(menu).getByRole("menuitemradio", { name: /Round 2.*5 screens.*Latest/ })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /Round 1.*4 screens.*Superseded/ }));
 
     expect(gallery).toHaveAttribute("data-round", "1");
-    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 1(Superseded)");
+    expect(screen.getByTestId("media-round-switcher")).toHaveTextContent("Round 1Superseded");
     expect(screen.getByTestId("media-superseded")).toHaveTextContent("Viewing superseded Round 1");
-    expect(screen.getByTestId("media-counter")).toHaveTextContent("1 / 4");
+    expect(screen.getByTestId("media-grid").querySelectorAll("button")).toHaveLength(4);
     fireEvent.click(screen.getByTestId("media-back-to-latest"));
     expect(gallery).toHaveAttribute("data-round", "2");
     expect(screen.queryByTestId("media-superseded")).not.toBeInTheDocument();

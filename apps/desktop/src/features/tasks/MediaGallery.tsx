@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { TaskArtifact } from "@/api/types.ts";
-import { Button, DropdownMenu, Icon, IconButton, SegmentedControl, cn } from "@/design-system/index.ts";
+import { Button, Icon, SegmentedControl, cn } from "@/design-system/index.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
-import { usePhase3Client } from "@/features/phase3Data.ts";
+import { formatRelativeTime, usePhase3Client } from "@/features/phase3Data.ts";
 import {
   type FramePair,
   type ResultFrame,
@@ -77,13 +77,17 @@ function MediaView({ item, className }: { item: TaskArtifact; className: string 
 /** Every picture and video fullscreen: ← and → step through them, Esc closes. */
 function Lightbox({
   items,
+  round,
   index,
   onIndex,
+  onOpen,
   onClose,
 }: {
-  items: readonly TaskArtifact[];
+  items: readonly (TaskArtifact & { caption?: string })[];
+  round: number;
   index: number;
   onIndex: (i: number) => void;
+  onOpen: (item: TaskArtifact) => void;
   onClose: () => void;
 }) {
   const item = items[index]!;
@@ -100,6 +104,8 @@ function Lightbox({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+  const pill =
+    "inline-flex h-8 items-center gap-2 rounded-[8px] border border-white/20 px-3 text-caption font-medium text-white transition-colors hover:border-white/40";
   return createPortal(
     <div
       role="dialog"
@@ -108,43 +114,80 @@ function Lightbox({
       data-testid="media-lightbox"
       className="eh-no-drag fixed inset-0 z-50 flex flex-col bg-black/90 text-white"
     >
-      <div className="flex shrink-0 items-center gap-3 px-5 py-3">
-        <span className="min-w-0 flex-1 truncate text-list font-medium">{item.caption || item.name}</span>
-        <span className="text-caption tabular-nums opacity-70">
-          {index + 1} / {items.length}
+      <div className="flex shrink-0 items-center gap-2 px-6 py-3.5">
+        <span className="min-w-0 truncate text-caption font-semibold">{item.caption || item.name}</span>
+        <span data-testid="media-counter" className="ml-2 shrink-0 text-caption text-white/60 tabular-nums">
+          Round {round} · {index + 1} of {items.length}
         </span>
-        <IconButton size="sm" variant="ghost" aria-label="Close" icon={<Icon name="x" className="h-4 w-4" />} onClick={onClose} />
+        <span className="flex-1" />
+        <button type="button" className={pill} onClick={() => onOpen(item)}>
+          Download
+        </button>
+        <button type="button" aria-label="Close" className={pill} onClick={onClose}>
+          Close
+          <kbd className="rounded-[4px] border border-white/25 px-1 font-sans text-micro text-white/70">esc</kbd>
+        </button>
       </div>
-      <div className="relative flex min-h-0 flex-1 items-center justify-center px-16 pb-8">
-        <MediaView key={item.id} item={item} className="max-h-full max-w-full object-contain" />
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-24 pb-4">
+        <MediaView key={item.id} item={item} className="max-h-full max-w-full rounded-[8px] object-contain" />
         {items.length > 1 && (
           <>
-            <IconButton
-              size="sm"
-              variant="ghost"
+            <button
+              type="button"
               aria-label="Previous"
-              icon={<Icon name="chevron-left" className="h-5 w-5" />}
               onClick={() => step(-1)}
-              className="absolute left-4"
-            />
-            <IconButton
-              size="sm"
-              variant="ghost"
+              className="absolute left-6 grid h-10 w-10 place-items-center rounded-full border border-white/25 hover:border-white/50"
+            >
+              <Icon name="chevron-left" className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               aria-label="Next"
-              icon={<Icon name="chevron-right" className="h-5 w-5" />}
               onClick={() => step(1)}
-              className="absolute right-4"
-            />
+              className="absolute right-6 grid h-10 w-10 place-items-center rounded-full border border-white/25 hover:border-white/50"
+            >
+              <Icon name="chevron-right" className="h-4 w-4" aria-hidden="true" />
+            </button>
           </>
         )}
       </div>
+      {items.length > 1 && (
+        <div role="group" aria-label="Frames" className="flex shrink-0 justify-center gap-2.5 px-6 pb-5">
+          {items.map((it, i) => (
+            <LightboxThumb key={it.id} item={it} active={i === index} onSelect={() => onIndex(i)} />
+          ))}
+        </div>
+      )}
     </div>,
     document.body,
   );
 }
 
-/** A filmstrip thumbnail: the picture (or a video's poster) with a play badge on videos, and its number and title below. */
-function Thumb({ frame, active, onSelect }: { frame: ResultFrame; active: boolean; onSelect: () => void }) {
+function LightboxThumb({ item, active, onSelect }: { item: TaskArtifact & { caption?: string }; active: boolean; onSelect: () => void }) {
+  const src = useArtifactBlob(item.thumb ?? item.url, item.name);
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={`Show ${item.caption ?? item.name}`}
+      onClick={onSelect}
+      className="flex w-[110px] flex-col items-center gap-1.5"
+    >
+      <span
+        className={cn(
+          "h-[68px] w-[110px] overflow-hidden rounded-[6px] border-2",
+          active ? "border-white" : "border-white/15 hover:border-white/35",
+        )}
+      >
+        {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
+      </span>
+      <span className={cn("truncate text-micro", active ? "text-white" : "text-white/60")}>{item.caption ?? item.name}</span>
+    </button>
+  );
+}
+
+/** One frame of the shown round in the grid: the picture with its number and title under it; a click opens it full size. */
+function GridTile({ frame, first, onOpen }: { frame: ResultFrame; first: boolean; onOpen: () => void }) {
   const item = frame.art;
   const video = mediaKind(item) === "video";
   const src = useArtifactBlob(video ? (item.thumb ?? null) : (item.thumb ?? item.url), item.name);
@@ -152,34 +195,115 @@ function Thumb({ frame, active, onSelect }: { frame: ResultFrame; active: boolea
     <button
       type="button"
       data-testid={`media-thumb-${item.id}`}
-      aria-label={`Show ${frame.no} ${frame.title}`}
-      aria-pressed={active}
-      onClick={onSelect}
-      className="group/thumb flex w-[112px] shrink-0 flex-col gap-1 text-left"
+      aria-label={`Open ${frame.no} ${frame.title} full size`}
+      onClick={onOpen}
+      className="group/tile flex min-w-0 flex-col gap-2 text-left"
     >
-      <span
-        className={cn(
-          "relative flex h-[70px] w-[112px] items-center justify-center overflow-hidden rounded-[var(--eh-radius-md)] border bg-[var(--eh-inset-bg)]",
-          active
-            ? "border-[var(--eh-text)] ring-[1.5px] ring-[var(--eh-text)]"
-            : "border-[var(--eh-border)] group-hover/thumb:border-[var(--eh-border-heavy)]",
-        )}
-      >
+      <span className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)] group-hover/tile:border-[var(--eh-border-heavy)]">
         {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
-        {video ? (
+        {video && (
           <span
             data-testid="media-play-badge"
-            className="absolute inset-0 m-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white"
+            className="absolute inset-0 m-auto inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white"
           >
             <Icon name="play" className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
-        ) : null}
+        )}
+        {first && (
+          <span
+            aria-hidden="true"
+            className="absolute top-2.5 right-2.5 grid h-8 w-8 place-items-center rounded-[8px] bg-[var(--eh-bg)] text-[var(--eh-text)]"
+          >
+            <Icon name="maximize" className="h-3.5 w-3.5" />
+          </span>
+        )}
       </span>
-      <span className={cn("truncate text-micro leading-tight", active ? "text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]")}>
-        <b className="mr-1 font-semibold tabular-nums text-[var(--eh-text-faint)]">{frame.no}</b>
-        {frame.title}
+      <span className="truncate text-caption text-[var(--eh-text-muted)]">
+        {frame.no} {frame.title}
       </span>
     </button>
+  );
+}
+
+/** The round switcher: a quiet pill, and a list of every round with its first frame, size, date and state. */
+function RoundPicker({ rounds, shown, onPick }: { rounds: readonly ResultRound[]; shown: ResultRound; onPick: (n: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        data-testid="media-round-switcher"
+        aria-label={`Round ${shown.n}, ${roundState(shown)}. Switch round`}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen(!open)}
+        className="inline-flex h-[30px] items-center gap-1.5 rounded-[8px] border border-[var(--eh-border)] px-2.5 text-caption font-medium whitespace-nowrap text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
+      >
+        Round {shown.n}
+        <span className="font-normal text-[var(--eh-text-faint)]">{roundState(shown)}</span>
+        <Icon name="chevron-down" className="h-3 w-3 text-[var(--eh-text-muted)]" aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Result rounds"
+          className="absolute top-[calc(100%+6px)] left-0 z-20 w-[380px] rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-surface-popover)] p-1.5 shadow-[var(--eh-shadow-md)]"
+        >
+          <div className="px-2.5 pt-1.5 pb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
+            Result rounds
+          </div>
+          {[...rounds].reverse().map((r) => (
+            <button
+              key={r.n}
+              type="button"
+              role="menuitemradio"
+              aria-checked={r.n === shown.n}
+              onClick={() => {
+                onPick(r.n);
+                setOpen(false);
+              }}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-[8px] px-2.5 py-1.5 text-left hover:bg-[var(--eh-hover)]",
+                r.n === shown.n && "bg-[var(--eh-hover)]",
+              )}
+            >
+              <Icon name="check" className={cn("h-3.5 w-3.5 shrink-0", r.n !== shown.n && "opacity-0")} aria-hidden="true" />
+              <RoundThumb round={r} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-caption font-medium text-[var(--eh-text)]">{roundName(r)}</span>
+                <span className="block truncate text-micro text-[var(--eh-text-faint)]">
+                  {r.frames.length} {r.frames.length === 1 ? "screen" : "screens"} · {formatRelativeTime(r.at)}
+                </span>
+              </span>
+              <span className="shrink-0 text-micro text-[var(--eh-text-faint)]">{roundState(r)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RoundThumb({ round }: { round: ResultRound }) {
+  const art = round.frames[0]?.art;
+  const src = useArtifactBlob(art ? (art.thumb ?? art.url) : null, art?.name ?? "");
+  return (
+    <span className="h-7 w-[46px] shrink-0 overflow-hidden rounded-[4px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)]">
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
+    </span>
   );
 }
 
@@ -503,8 +627,6 @@ export function MediaGallery({
   };
   const frames = shown.frames;
   const at = Math.min(index, frames.length - 1);
-  const frame = frames[at]!;
-  const item = frame.art;
   const many = rounds.length > 1;
   const versus = compare ? compareRounds(rounds, shown.n) : null;
   const paired = versus ? pairRounds(versus.before, versus.after) : null;
@@ -522,59 +644,25 @@ export function MediaGallery({
   };
   return (
     <section data-testid="task-media-gallery" data-round={shown.n} className="flex flex-col gap-2.5">
-      <div className="flex min-h-7 items-center gap-2 text-caption">
-        <span className="font-semibold text-[var(--eh-text-muted)]">Media</span>
-        {many && (
-          <DropdownMenu
-            aria-label="Result rounds"
-            items={[
-              { kind: "label", id: "rounds", label: "Result rounds" },
-              ...[...rounds].reverse().map((r) => ({
-                id: `round-${r.n}`,
-                label: `${roundName(r)} · ${roundCount(r)} · ${roundState(r)}`,
-                icon: (
-                  <Icon
-                    name={r.n === shown.n ? "check" : "circle"}
-                    className={cn("h-3.5 w-3.5", r.n !== shown.n && "opacity-0")}
-                    aria-hidden="true"
-                  />
-                ),
-                onSelect: () => pick(r.n),
-              })),
-            ]}
-            trigger={(t) => (
-              <button
-                type="button"
-                data-testid="media-round-switcher"
-                aria-label={`Round ${shown.n}, ${roundState(shown)}. Switch round`}
-                aria-expanded={t["aria-expanded"]}
-                aria-haspopup={t["aria-haspopup"]}
-                onClick={t.toggle}
-                className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-bg)] pl-2.5 pr-2 font-semibold text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
-              >
-                <Icon name="layers" className="h-3 w-3 text-[var(--eh-text-muted)]" aria-hidden="true" />
-                Round {shown.n}
-                <span className="font-medium text-[var(--eh-text-faint)]">({roundState(shown)})</span>
-                <Icon name="chevron-down" className="h-3 w-3 text-[var(--eh-text-muted)]" aria-hidden="true" />
-              </button>
-            )}
-          />
-        )}
-        {many && (
-          <Button
-            size="sm"
-            variant={compare ? "secondary" : "ghost"}
-            aria-pressed={compare}
-            data-testid="media-compare-toggle"
-            iconLeft={<Icon name="columns" className="h-3.5 w-3.5" aria-hidden="true" />}
-            onClick={startCompare}
-          >
-            Compare
-          </Button>
-        )}
-        <span data-testid="media-count" className="ml-auto whitespace-nowrap text-[var(--eh-text-faint)]">
+      <div className="relative flex min-h-[30px] items-center gap-2.5 text-list">
+        <span className="text-[var(--eh-text-muted)]">Media</span>
+        {many && <RoundPicker rounds={rounds} shown={shown} onPick={pick} />}
+        <span data-testid="media-count" className="sr-only">
           {count}
         </span>
+        {many && (
+          <button
+            type="button"
+            aria-pressed={compare}
+            data-testid="media-compare-toggle"
+            onClick={startCompare}
+            className="ml-auto text-caption whitespace-nowrap text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] aria-pressed:text-[var(--eh-text)]"
+          >
+            {compare
+              ? "Done comparing"
+              : `Compare with Round ${compareRounds(rounds, shown.n)!.before.n === shown.n ? compareRounds(rounds, shown.n)!.after.n : compareRounds(rounds, shown.n)!.before.n}`}
+          </button>
+        )}
       </div>
       {versus && pair ? (
         <>
@@ -637,83 +725,42 @@ export function MediaGallery({
         </>
       ) : (
         <>
-          <div className="overflow-hidden rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]">
-            <div className="flex items-center gap-2.5 px-3.5 py-2">
-              <Icon
-                name={mediaKind(item) === "video" ? "play" : "image-plus"}
-                className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]"
-                aria-hidden="true"
-              />
-              <div className="min-w-0 flex-1">
-                <div data-testid="media-active-name" className="truncate text-list font-semibold text-[var(--eh-text)]">
-                  {frame.no} {frame.title}
-                </div>
-                <div data-testid="media-active-file" className="truncate font-mono text-micro text-[var(--eh-text-faint)]">
-                  {frame.file}
-                </div>
-              </div>
-              <span data-testid="media-counter" className="shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]">
-                {at + 1} / {frames.length}
+          {!shown.latest && (
+            <div
+              data-testid="media-superseded"
+              role="status"
+              className="flex items-center gap-2 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-1.5 text-caption text-[var(--eh-text-muted)]"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                Viewing superseded Round {shown.n}. Round {latest.n} replaced it.
               </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                iconLeft={<Icon name="external-link" className="h-3.5 w-3.5" aria-hidden="true" />}
-                onClick={() => onOpen(item)}
-              >
-                Open
+              <Button size="sm" variant="secondary" data-testid="media-back-to-latest" onClick={() => pick(null)}>
+                Back to latest
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                iconLeft={<Icon name="maximize" className="h-3.5 w-3.5" aria-hidden="true" />}
-                onClick={() => setExpanded(true)}
-              >
-                Expand
-              </Button>
-            </div>
-            <div
-              data-testid="media-stage"
-              className="flex items-center justify-center border-t border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)]"
-              style={{ height: 340 }}
-            >
-              <MediaView key={item.id} item={item} className="h-full w-full object-contain" />
-            </div>
-            {!shown.latest && (
-              <div
-                data-testid="media-superseded"
-                role="status"
-                className="flex items-center gap-2 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-1.5 text-caption text-[var(--eh-text-muted)]"
-              >
-                <Icon name="history" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">
-                  Viewing superseded Round {shown.n}. Round {latest.n} replaced it.
-                </span>
-                <Button size="sm" variant="secondary" data-testid="media-back-to-latest" onClick={() => pick(null)}>
-                  Back to latest
-                </Button>
-              </div>
-            )}
-          </div>
-          {frames.length > 1 && (
-            <div
-              data-testid="media-filmstrip"
-              role="group"
-              aria-label={`Round ${shown.n} frames`}
-              className="flex gap-2 overflow-x-auto pb-1"
-            >
-              {frames.map((f, i) => (
-                <Thumb key={f.art.id} frame={f} active={i === at} onSelect={() => setIndex(i)} />
-              ))}
             </div>
           )}
+          <div data-testid="media-grid" role="group" aria-label={`Round ${shown.n} frames`} className="grid grid-cols-2 gap-x-3.5 gap-y-3">
+            {frames.map((f, i) => (
+              <GridTile
+                key={f.art.id}
+                frame={f}
+                first={i === 0}
+                onOpen={() => {
+                  setIndex(i);
+                  setExpanded(true);
+                }}
+              />
+            ))}
+          </div>
         </>
       )}
       {expanded && (
         <Lightbox
           items={frames.map((f) => ({ ...f.art, caption: `${f.no} ${f.title}` }))}
+          round={shown.n}
           index={at}
           onIndex={setIndex}
+          onOpen={onOpen}
           onClose={() => setExpanded(false)}
         />
       )}

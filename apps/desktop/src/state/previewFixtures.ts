@@ -27,7 +27,7 @@ import {
   PREVIEW_TODOS,
   PREVIEW_USAGE,
 } from "@/features/phase4PreviewData.ts";
-import { previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
+import { PREVIEW_ROUND_ARTIFACTS, previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
 
 export const PREVIEW_REPORT_HTML = `<!doctype html>
 <html lang="en">
@@ -587,6 +587,7 @@ export function buildPreviewState(roomId = 1, demoMode: string | null = null): O
         today: true,
         action: "Confirm BusySendMode pill placement",
         updated: "2026-12-03T06:30:00Z",
+        artifacts: PREVIEW_ROUND_ARTIFACTS,
       },
       ...previewPersonalTasks(),
       ...previewAgentThreads(new Date(), idle),
