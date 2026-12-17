@@ -459,6 +459,7 @@ impl Client {
             install: Some(self.install()),
             name: self.device_name.clone(),
             model: self.device_model.clone(),
+            platform: None,
             public_key: None,
             key_signature: None,
         };

@@ -121,6 +121,7 @@ impl<D: Dial> Sealed<D> {
             install: device.install.clone(),
             name: device.name.clone(),
             model: device.model.clone(),
+            platform: None,
         };
         let (status, bytes) = self.post(PAIR_FINISH, &finish, timeouts)?;
         let reply: AuthReply = match serde_json::from_slice(&bytes) {

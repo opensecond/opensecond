@@ -119,8 +119,10 @@ pub(super) async fn pair(
         Some(&request.name),
         Some(&request.model),
         request.install.as_ref().map(InstallId::as_str),
-    );
+    )
+    .with_platform(request.platform.as_deref());
     let session = app.pairing().redeem(&request.code, &device).await?;
+    app.notify_onboarding_changed().await;
     Ok(Json(AuthReply {
         machine: app.machine().map(Machine::identity),
         ..accepted(&session)

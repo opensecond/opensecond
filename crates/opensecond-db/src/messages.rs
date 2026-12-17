@@ -379,6 +379,18 @@ impl MessageStore {
         count_unread(&self.conn, room, seen_through).await
     }
 
+    /// Total number of messages stored in `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_in_room(&self, room: RoomId) -> Result<u64, DbError> {
+        Ok(message::Entity::find()
+            .filter(message::Column::RoomId.eq(room.get()))
+            .count(&self.conn)
+            .await?)
+    }
+
     /// Whether `room` has messages older than `message`, for a "show earlier" control.
     ///
     /// # Errors

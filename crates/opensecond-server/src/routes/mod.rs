@@ -102,6 +102,7 @@ const BEARER: &str = "bearer";
     ),
     modifiers(&BearerScheme),
     components(schemas(
+        opensecond_api::onboarding::OnboardingChangedEvent,
         opensecond_api::plugins::PluginLiveEvent,
         opensecond_api::room_context::RoomContextEvent,
         opensecond_api::rooms::RoomsEvent,
@@ -149,6 +150,7 @@ const BEARER: &str = "bearer";
         (name = "agents", description = "Configured agents, their channels, tools, accounts and policies, approvers and trusted requesters"),
         (name = "approvals", description = "Approval requests: what an agent's outward step waits on, decided once by its approver"),
         (name = "plugins", description = "Microkernel plugins, health, routes, and declarative UI slots"),
+        (name = "onboarding", description = "Onboarding First Steps checklist, guided chat turns, and setup cards"),
         (name = "briefings", description = "Briefings plugin: meeting prep, nightly memory review, and workspace digests"),
         (name = "focus", description = "Focus plugin: discourse focus stack, Sticky-CRP turn routing, and dual task-plan DAG"),
         (name = "memory-plugin", description = "Memory plugin: retrieval orchestration, profile synthesis, pinned cues, and learning observations"),
@@ -510,19 +512,24 @@ async fn plugin_route_auth(
 
 fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     let mut router = api();
-    for (id, sub) in state.plugins().mounted_routes() {
-        let guarded = sub
+    for mounted in state.plugins().mounted_routes() {
+        let guarded = mounted
+            .router
             .route_layer(axum::middleware::from_fn_with_state(
-                (state.clone(), id.clone()),
+                (state.clone(), mounted.plugin_id),
                 plugin_route_auth,
             ))
             .with_state::<AppState>(());
-        router = router.nest(&format!("/api/plugins/{id}"), guarded);
+        router = if let Some(prefix) = mounted.nest_prefix {
+            router.nest(&prefix, guarded)
+        } else {
+            router.merge(guarded)
+        };
     }
     router
 }
 
-/// Every route for `state`, including mounted `/api/plugins/<id>/*` sub-routers.
+/// Every route for `state`, including mounted plugin sub-routers.
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
     let (router, _) = api_for(state).split_for_parts();
     router.fallback(not_found)
@@ -535,11 +542,13 @@ pub fn openapi() -> Document {
     for plugin in crate::plugins::builtin_plugins() {
         let sub = plugin.register_routes(opensecond_plugin_sdk::PluginRouter::new());
         if !sub.is_empty() {
-            let id = plugin.manifest().id.clone();
-            router = router.nest(
-                &format!("/api/plugins/{id}"),
-                sub.into_inner().with_state::<AppState>(()),
-            );
+            let sub_router = sub.into_inner().with_state::<AppState>(());
+            if plugin.route_prefix().is_some() {
+                router = router.merge(sub_router);
+            } else {
+                let id = plugin.manifest().id.clone();
+                router = router.nest(&format!("/api/plugins/{id}"), sub_router);
+            }
         }
     }
     router.split_for_parts().1

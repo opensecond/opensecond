@@ -768,6 +768,20 @@ pub const EXTERNAL_PLUGIN_PROBE: &str = "/api/plugins/external/{id}/probe";
 /// `POST`: capability-checked scoped HTTP proxy to an enabled, approved external plugin
 /// ([`crate::plugins::ExternalPluginProxyRequest`] → [`crate::plugins::ExternalPluginProxyResponse`]).
 pub const EXTERNAL_PLUGIN_PROXY: &str = "/api/plugins/external/{id}/proxy";
+/// `GET`: live 9-step First Steps onboarding state ([`crate::onboarding::OnboardingStateResponse`]).
+pub const ONBOARDING: &str = "/api/onboarding";
+/// `POST`: idempotently seed `# Main` with the initial onboarding greeting when empty
+/// ([`crate::onboarding::OnboardingSeedResponse`]).
+pub const ONBOARDING_SEED: &str = "/api/onboarding/seed";
+/// `POST`: apply `ack`, `skip`, or `reset` to a First Step
+/// ([`crate::onboarding::OnboardingStepActionRequest`] → [`crate::onboarding::OnboardingStateResponse`]).
+pub const ONBOARDING_STEP: &str = "/api/onboarding/steps/{step_id}";
+/// `POST`: open a First Step in `# Main` with a deterministic card or guided prompt
+/// ([`crate::onboarding::OnboardingOpenStepResponse`]).
+pub const ONBOARDING_STEP_OPEN: &str = "/api/onboarding/steps/{step_id}/open";
+/// `POST`: dismiss the First Steps onboarding checklist
+/// ([`crate::onboarding::OnboardingStateResponse`]).
+pub const ONBOARDING_DISMISS: &str = "/api/onboarding/dismiss";
 
 /// [`AGENT`] for agent `id`.
 #[must_use]
@@ -846,4 +860,16 @@ pub fn workspace_migration(id: &str) -> String {
 #[must_use]
 pub fn workspace_migration_events(id: &str) -> String {
     format!("{WORKSPACE_MIGRATIONS}/{id}/events")
+}
+
+/// [`ONBOARDING_STEP`] for step `id`.
+#[must_use]
+pub fn onboarding_step(id: &str) -> String {
+    format!("{ONBOARDING}/steps/{id}")
+}
+
+/// [`ONBOARDING_STEP_OPEN`] for step `id`.
+#[must_use]
+pub fn onboarding_step_open(id: &str) -> String {
+    format!("{ONBOARDING}/steps/{id}/open")
 }

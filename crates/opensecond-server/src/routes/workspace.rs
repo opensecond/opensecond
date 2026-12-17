@@ -147,6 +147,7 @@ pub(super) async fn restore(
         .workspace_transfer()
         .restore_from_stream(*key, restore_machine_key, body)
         .await?;
+    app.notify_onboarding_changed().await;
     tracing::info!(
         device = device_id.get(),
         machine_key_restored = response.machine_key_restored,
@@ -176,6 +177,7 @@ pub(super) async fn handover(
 ) -> Result<Json<WorkspaceHandoverResponse>, ApiError> {
     let Valid(request) = request.map_err(ApiError::Invalid)?;
     let response = app.workspace_transfer().handle_handover(request).await?;
+    app.notify_onboarding_changed().await;
     Ok(Json(response))
 }
 

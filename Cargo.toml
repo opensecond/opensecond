@@ -30,6 +30,7 @@ opensecond-plugin-dark = { path = "crates/opensecond-plugin-dark" }
 opensecond-plugin-focus = { path = "crates/opensecond-plugin-focus" }
 opensecond-plugin-health = { path = "crates/opensecond-plugin-health" }
 opensecond-plugin-memory = { path = "crates/opensecond-plugin-memory" }
+opensecond-plugin-onboarding = { path = "crates/opensecond-plugin-onboarding" }
 opensecond-plugin-perceive = { path = "crates/opensecond-plugin-perceive" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
 opensecond-plugin-wake = { path = "crates/opensecond-plugin-wake" }

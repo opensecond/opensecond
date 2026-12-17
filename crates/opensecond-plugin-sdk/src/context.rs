@@ -10,8 +10,8 @@ use crate::error::PluginError;
 use crate::events::KernelEventPublisher;
 use crate::manifest::{Capability, PluginManifest};
 use crate::readers::{
-    CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OutageReader, RoomReader,
-    TaskReader, TurnReader,
+    CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OnboardingHost, OutageReader,
+    RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
 };
 use crate::storage::PluginStoreHandle;
 
@@ -32,6 +32,8 @@ pub struct PluginContext {
     health_reader: Option<Arc<dyn HealthReader>>,
     dark_status_reader: Option<Arc<dyn DarkStatusReader>>,
     outage_reader: Option<Arc<dyn OutageReader>>,
+    workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
+    onboarding_host: Option<Arc<dyn OnboardingHost>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -151,6 +153,52 @@ impl PluginContext {
     pub fn outage_reader(&self) -> Result<&dyn OutageReader, PluginError> {
         self.outage_reader.as_deref().ok_or_else(|| {
             PluginError::Internal("outage reader not configured by kernel".to_owned())
+        })
+    }
+
+    /// Returns the workspace readiness snapshot reader.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Internal`] when the kernel did not configure one.
+    pub fn workspace_readiness_reader(&self) -> Result<&dyn WorkspaceReadinessReader, PluginError> {
+        self.workspace_readiness_reader.as_deref().ok_or_else(|| {
+            PluginError::Internal("workspace readiness reader not configured by kernel".to_owned())
+        })
+    }
+
+    /// Shared handle to the workspace readiness reader.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Internal`] when the kernel did not configure one.
+    pub fn workspace_readiness_reader_arc(
+        &self,
+    ) -> Result<Arc<dyn WorkspaceReadinessReader>, PluginError> {
+        self.workspace_readiness_reader.clone().ok_or_else(|| {
+            PluginError::Internal("workspace readiness reader not configured by kernel".to_owned())
+        })
+    }
+
+    /// Returns the onboarding host bridge.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Internal`] when the kernel did not configure one.
+    pub fn onboarding_host(&self) -> Result<&dyn OnboardingHost, PluginError> {
+        self.onboarding_host.as_deref().ok_or_else(|| {
+            PluginError::Internal("onboarding host not configured by kernel".to_owned())
+        })
+    }
+
+    /// Shared handle to the onboarding host bridge.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Internal`] when the kernel did not configure one.
+    pub fn onboarding_host_arc(&self) -> Result<Arc<dyn OnboardingHost>, PluginError> {
+        self.onboarding_host.clone().ok_or_else(|| {
+            PluginError::Internal("onboarding host not configured by kernel".to_owned())
         })
     }
 
@@ -275,6 +323,8 @@ pub struct PluginContextBuilder {
     health_reader: Option<Arc<dyn HealthReader>>,
     dark_status_reader: Option<Arc<dyn DarkStatusReader>>,
     outage_reader: Option<Arc<dyn OutageReader>>,
+    workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
+    onboarding_host: Option<Arc<dyn OnboardingHost>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -296,6 +346,8 @@ impl PluginContextBuilder {
             health_reader: None,
             dark_status_reader: None,
             outage_reader: None,
+            workspace_readiness_reader: None,
+            onboarding_host: None,
             ask_resolver: None,
             plugin_store: None,
             event_publisher: None,
@@ -356,6 +408,23 @@ impl PluginContextBuilder {
     #[must_use]
     pub fn with_outage_reader(mut self, reader: Arc<dyn OutageReader>) -> Self {
         self.outage_reader = Some(reader);
+        self
+    }
+
+    /// Supplies the read-only workspace readiness snapshot reader.
+    #[must_use]
+    pub fn with_workspace_readiness_reader(
+        mut self,
+        reader: Arc<dyn WorkspaceReadinessReader>,
+    ) -> Self {
+        self.workspace_readiness_reader = Some(reader);
+        self
+    }
+
+    /// Supplies the onboarding host helper for minting pairing links and guided turns.
+    #[must_use]
+    pub fn with_onboarding_host(mut self, host: Arc<dyn OnboardingHost>) -> Self {
+        self.onboarding_host = Some(host);
         self
     }
 
@@ -428,6 +497,8 @@ impl PluginContextBuilder {
             health_reader: self.health_reader,
             dark_status_reader: self.dark_status_reader,
             outage_reader: self.outage_reader,
+            workspace_readiness_reader: self.workspace_readiness_reader,
+            onboarding_host: self.onboarding_host,
             ask_resolver: self.ask_resolver,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,

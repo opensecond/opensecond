@@ -8,8 +8,8 @@ use opensecond_api::chat::ChatPage;
 use opensecond_core::message::HistoryQuery;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    DbError, MessageProposalStore, MessageRefStore, MessageTraceStore, SnapshotStore,
-    SuggestedReplyStore,
+    DbError, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageTraceStore,
+    SnapshotStore, SuggestedReplyStore,
 };
 
 use crate::services::chat::chat_lines;
@@ -24,6 +24,7 @@ pub struct HistoryService {
     traces: Option<MessageTraceStore>,
     proposals: Option<MessageProposalStore>,
     suggested_replies: Option<SuggestedReplyStore>,
+    blocks: Option<MessageBlockStore>,
     task_threads: Arc<OnceLock<TaskThreadService>>,
 }
 
@@ -38,6 +39,7 @@ impl HistoryService {
             traces: None,
             proposals: None,
             suggested_replies: None,
+            blocks: None,
             task_threads: Arc::default(),
         }
     }
@@ -65,6 +67,13 @@ impl HistoryService {
     #[must_use]
     pub fn with_suggested_replies(mut self, replies: SuggestedReplyStore) -> Self {
         self.suggested_replies = Some(replies);
+        self
+    }
+
+    /// The same service, putting structured `MessageBlock` cards on their lines.
+    #[must_use]
+    pub fn with_blocks(mut self, blocks: MessageBlockStore) -> Self {
+        self.blocks = Some(blocks);
         self
     }
 
@@ -103,6 +112,9 @@ impl HistoryService {
         }
         if let Some(replies) = &self.suggested_replies {
             crate::services::suggested_replies::fill(replies, &mut chat).await?;
+        }
+        if let Some(blocks) = &self.blocks {
+            crate::services::message_blocks::fill(blocks, &mut chat).await?;
         }
         if let Some(tt) = self.task_threads.get() {
             tt.fill_anchors(&mut chat, &[]).await?;

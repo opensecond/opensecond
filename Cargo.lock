@@ -3820,6 +3820,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-onboarding"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "http-body-util",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-perceive"
 version = "0.1.0"
 dependencies = [
@@ -4078,6 +4099,7 @@ dependencies = [
  "opensecond-plugin-focus",
  "opensecond-plugin-health",
  "opensecond-plugin-memory",
+ "opensecond-plugin-onboarding",
  "opensecond-plugin-perceive",
  "opensecond-plugin-sdk",
  "opensecond-plugin-wake",

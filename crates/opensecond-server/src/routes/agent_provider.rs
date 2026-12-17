@@ -81,7 +81,9 @@ pub(super) async fn save(
 ) -> Result<Json<AgentProvider>, ApiError> {
     SignedIn::acting(device)?;
     let Valid(body) = body?;
-    Ok(Json(app.agent_provider().save(&body).await?))
+    let reply = app.agent_provider().save(&body).await?;
+    app.notify_onboarding_changed().await;
+    Ok(Json(reply))
 }
 
 /// Removes the saved provider and its key: the agent's next sessions run on the agent CLI's own
@@ -101,7 +103,9 @@ pub(super) async fn remove(
     device: Result<SignedIn, ApiError>,
 ) -> Result<Json<AgentProvider>, ApiError> {
     SignedIn::acting(device)?;
-    Ok(Json(app.agent_provider().remove().await?))
+    let reply = app.agent_provider().remove().await?;
+    app.notify_onboarding_changed().await;
+    Ok(Json(reply))
 }
 
 /// Checks a provider as `PUT` does and lists its models, saving nothing: for choosing a model,

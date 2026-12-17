@@ -139,7 +139,7 @@ pub struct AppState {
 }
 
 #[derive(Debug)]
-struct Inner {
+pub(crate) struct Inner {
     auth: AuthService,
     pairing: PairingService,
     state: StateService,
@@ -242,6 +242,9 @@ struct Inner {
     ember_lite: crate::services::ember_lite::EmberLite,
     builtin_ai: crate::services::builtin_ai::BuiltinAi,
     lab: crate::services::lab::LabService,
+    hosting: crate::config::HostingConfig,
+    public_url: String,
+    has_relay: bool,
 }
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
@@ -384,6 +387,8 @@ pub struct Dependencies {
     pub relay_domain: Option<opensecond_identity::RelayDomain>,
     /// Optional relay account directory HTTP/HTTPS base URL for primary cutover.
     pub directory_url: Option<String>,
+    /// Open-core hosting mode and optional distribution-supplied hosted provider configuration.
+    pub hosting: crate::config::HostingConfig,
 }
 
 /// How the server runs the assistant's workers: the CLI (none: no workers, and the
@@ -489,6 +494,7 @@ impl Default for Dependencies {
             machine_key_path: None,
             relay_domain: None,
             directory_url: None,
+            hosting: crate::config::HostingConfig::default(),
         }
     }
 }
@@ -558,7 +564,10 @@ impl AppState {
             machine_key_path,
             relay_domain,
             directory_url,
+            hosting,
         } = dependencies;
+        let state_public_url = public_url.clone();
+        let has_relay = relay_domain.is_some();
         let workspace_secrets_dir = secrets_dir.clone();
         let workspace_public_url = public_url.clone();
         let builtin_ai = builtin_ai.unwrap_or_else(|| {
@@ -678,7 +687,8 @@ impl AppState {
             .with_refs(db.message_refs())
             .with_traces(db.message_traces())
             .with_proposals(db.message_proposals())
-            .with_suggested_replies(db.suggested_replies());
+            .with_suggested_replies(db.suggested_replies())
+            .with_blocks(db.message_blocks());
         let live = LiveHub::default();
         let plugins = PluginRegistry::new(
             db.clone(),
@@ -686,6 +696,12 @@ impl AppState {
             Arc::clone(&clock),
             registered_plugins,
         );
+        let readiness_reader = Arc::new(crate::plugins::KernelWorkspaceReadinessReader::new(
+            db.clone(),
+        ));
+        let onboarding_host = Arc::new(crate::plugins::KernelOnboardingHost::new(db.clone()));
+        plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
+        plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
         let room_context = crate::services::room_context::RoomContextService::new(
             db.room_context(),
             db.settings(),
@@ -818,6 +834,7 @@ impl AppState {
             traces: db.message_traces(),
             proposals: db.message_proposals(),
             suggested_replies: db.suggested_replies(),
+            blocks: db.message_blocks(),
             settings: db.settings(),
             notes: notes.clone(),
             events: db.events(),
@@ -1113,6 +1130,7 @@ impl AppState {
                 traces: db.message_traces(),
                 proposals: db.message_proposals(),
                 suggested_replies: db.suggested_replies(),
+                blocks: db.message_blocks(),
                 context: context.clone(),
                 runners: runner_service.clone(),
                 accounts: accounts.clone(),
@@ -1316,112 +1334,160 @@ impl AppState {
             Some(plugin) => ReportLog::with_tracker(Arc::clone(&clock), plugin.report_tracker()),
             None => ReportLog::new(Arc::clone(&clock)),
         };
-        Self {
-            inner: Arc::new(Inner {
-                auth,
-                pairing,
-                state,
-                talk,
-                task_threads,
-                proposals,
-                nodes: node_service,
-                agent_turns,
-                threads,
-                live,
-                presence,
-                report_log,
-                display,
-                theme,
-                waitlist: crate::services::waitlist::WaitlistService::new(
-                    db.settings(),
-                    Arc::clone(&clock),
-                ),
-                ember_name,
-                agent_permissions,
-                ember_models,
-                room_targets,
-                pools,
-                connections: connections.clone(),
-                agent_account_ids,
-                room_notifications,
-                room_context,
-                agent_tokens,
-                hut_tokens,
-                history,
-                messages: db.messages(),
-                message_traces: db.message_traces(),
-                pinned_messages: db.pinned_messages(),
-                uploads,
-                lag: LoopMonitor::new(),
-                push,
-                secret_links,
-                clock,
-                auth_mode,
-                stopping,
-                mac: MacService::new(mac),
-                backups,
-                workspace_transfer,
-                builds,
-                activity,
-                plan,
-                tasks,
-                scheduled,
-                program_key,
-                rooms,
-                routines,
-                meeting_prep,
-                wake,
-                facts,
-                notes,
-                learning,
-                recall,
-                nightly,
-                context,
-                engine_setup: crate::services::engine_setup::EngineSetupService::new(
-                    Arc::new(runner_service.clone()),
-                    builtin_ai.clone(),
-                ),
-                runners: runner_service,
-                runner_pairing,
-                runner_links,
-                huts,
-                machines,
-                accounts,
-                transfer,
-                runner_mcp,
-                local_url,
-                runner_token,
-                task_plans,
-                worker_sessions,
-                assistant_tasks,
-                jobs,
-                switches,
-                environments,
-                personal,
-                messaging,
-                guard,
-                workers,
-                worker_tokens,
-                browser,
-                hands,
-                dark,
-                family,
-                machine,
-                pairing_routes,
-                direct_scheme,
-                setup,
-                agent_provider,
-                providers,
-                picker,
-                agents,
-                approvals,
-                agent_conversations,
-                sealed,
-                plugins,
-                ember_lite,
-                builtin_ai,
-                lab: crate::services::lab::LabService::new(db.lab()),
-            }),
+        let inner = Arc::new(Inner {
+            auth,
+            pairing,
+            state,
+            talk,
+            task_threads,
+            proposals,
+            nodes: node_service,
+            agent_turns,
+            threads,
+            live,
+            presence,
+            report_log,
+            display,
+            theme,
+            waitlist: crate::services::waitlist::WaitlistService::new(
+                db.settings(),
+                Arc::clone(&clock),
+            ),
+            ember_name,
+            agent_permissions,
+            ember_models,
+            room_targets,
+            pools,
+            connections: connections.clone(),
+            agent_account_ids,
+            room_notifications,
+            room_context,
+            agent_tokens,
+            hut_tokens,
+            history,
+            messages: db.messages(),
+            message_traces: db.message_traces(),
+            pinned_messages: db.pinned_messages(),
+            uploads,
+            lag: LoopMonitor::new(),
+            push,
+            secret_links,
+            clock,
+            auth_mode,
+            stopping,
+            mac: MacService::new(mac),
+            backups,
+            workspace_transfer,
+            builds,
+            activity,
+            plan,
+            tasks,
+            scheduled,
+            program_key,
+            rooms,
+            routines,
+            meeting_prep,
+            wake,
+            facts,
+            notes,
+            learning,
+            recall,
+            nightly,
+            context,
+            engine_setup: crate::services::engine_setup::EngineSetupService::new(
+                Arc::new(runner_service.clone()),
+                builtin_ai.clone(),
+            ),
+            runners: runner_service,
+            runner_pairing,
+            runner_links,
+            huts,
+            machines,
+            accounts,
+            transfer,
+            runner_mcp,
+            local_url,
+            runner_token,
+            task_plans,
+            worker_sessions,
+            assistant_tasks,
+            jobs,
+            switches,
+            environments,
+            personal,
+            messaging,
+            guard,
+            workers,
+            worker_tokens,
+            browser,
+            hands,
+            dark,
+            family,
+            machine,
+            pairing_routes,
+            direct_scheme,
+            setup,
+            agent_provider,
+            providers,
+            picker,
+            agents,
+            approvals,
+            agent_conversations,
+            sealed,
+            plugins,
+            ember_lite,
+            builtin_ai,
+            lab: crate::services::lab::LabService::new(db.lab()),
+            hosting,
+            public_url: state_public_url,
+            has_relay,
+        });
+        readiness_reader.bind(Arc::downgrade(&inner));
+        onboarding_host.bind(Arc::downgrade(&inner));
+        Self { inner }
+    }
+
+    pub(crate) fn from_inner(inner: Arc<Inner>) -> Self {
+        Self { inner }
+    }
+
+    /// Configured hosting settings for onboarding `hosting_choices`.
+    #[must_use]
+    pub fn hosting(&self) -> &crate::config::HostingConfig {
+        &self.inner.hosting
+    }
+
+    /// Base public URL configured on this server.
+    #[must_use]
+    pub fn public_url(&self) -> &str {
+        &self.inner.public_url
+    }
+
+    /// Whether this server is configured with a relay uplink domain.
+    #[must_use]
+    pub fn has_relay(&self) -> bool {
+        self.inner.has_relay
+    }
+
+    /// Configured agent CLI account identifiers.
+    #[must_use]
+    pub fn agent_account_ids(&self) -> &[String] {
+        &self.inner.agent_account_ids
+    }
+
+    /// Re-evaluates onboarding readiness and broadcasts `onboarding_changed` when a step or
+    /// stage transitioned. Safe no-op when the onboarding plugin is disabled or unbooted.
+    pub async fn notify_onboarding_changed(&self) {
+        let Some(plugin) = self
+            .plugins()
+            .plugin_as::<opensecond_plugin_onboarding::OnboardingPlugin>(
+                opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID,
+            )
+        else {
+            return;
+        };
+        if let Err(error) = plugin.notify_readiness_changed().await {
+            tracing::debug!(%error, "onboarding readiness notification skipped");
         }
     }
 

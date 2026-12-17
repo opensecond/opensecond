@@ -64,7 +64,10 @@ pub(super) async fn create(
         Err(error) => return error.into_response(),
     };
     match app.connections().create_space(&write).await {
-        Ok(space) => (StatusCode::CREATED, Json(space)).into_response(),
+        Ok(space) => {
+            app.notify_onboarding_changed().await;
+            (StatusCode::CREATED, Json(space)).into_response()
+        }
         Err(error) => failure(&SpaceError::Database(error)),
     }
 }
@@ -133,7 +136,10 @@ pub(super) async fn delete(
         return refusal(StatusCode::NOT_FOUND, "No such Space.");
     };
     match app.connections().delete_space(id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            app.notify_onboarding_changed().await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(error) => failure(&error),
     }
 }

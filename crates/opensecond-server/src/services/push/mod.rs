@@ -365,6 +365,16 @@ impl PushService {
         report
     }
 
+    /// Whether at least one active device in `active_device_ids` has an `APNs` or `FCM`
+    /// registration stored.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when querying registered push devices fails.
+    pub async fn has_active_device(&self, active_device_ids: &[DeviceId]) -> Result<bool, DbError> {
+        self.store.has_active_device(active_device_ids).await
+    }
+
     /// Sends `alert` to every registered phone of each ready service, and forgets the tokens
     /// a service says are gone. Never fails: what doesn't go out is logged.
     pub async fn push(&self, alert: &Alert) -> PushReport {

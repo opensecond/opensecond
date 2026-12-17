@@ -26,9 +26,9 @@ use opensecond_core::Clock;
 use opensecond_db::{Database, PluginMigrationInput, SettingKey};
 use opensecond_plugin_sdk::{
     AskResolver, CalendarReader, Capability, DarkStatusReader, HealthReader, HookRegistrar,
-    MemoryReader, OpenSecondPlugin, PluginContext, PluginError, PluginHealth, PluginHealthStatus,
-    PluginManifest, PluginRouter, PluginSlotKind, PluginStoreHandle, PluginToolRegistrar,
-    is_valid_plugin_id, table_prefix,
+    MemoryReader, OnboardingHost, OpenSecondPlugin, PluginContext, PluginError, PluginHealth,
+    PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind, PluginStoreHandle,
+    PluginToolRegistrar, WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -46,7 +46,8 @@ pub use hook_bus::{
 };
 pub use readers::{
     DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelHealthReader,
-    KernelMemoryReader, KernelRoomReader, KernelTaskReader, KernelTurnReader,
+    KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
+    KernelWorkspaceReadinessReader,
 };
 pub use tool_registry::ToolRegistry;
 
@@ -101,6 +102,7 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_connectors::JisrPlugin::new()),
         Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
+        Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
     ]
 }
 
@@ -118,7 +120,27 @@ struct RegisteredPlugin {
     route_prefix: Option<String>,
 }
 
-type MountedRoutes = Vec<(String, OpenApiRouter<()>)>;
+/// HTTP sub-router contributed by an enabled plugin.
+#[derive(Clone)]
+pub struct MountedRoute {
+    /// Owning plugin identifier.
+    pub plugin_id: String,
+    /// Optional prefix to nest under (or `None` to merge full-path routes directly).
+    pub nest_prefix: Option<String>,
+    /// Collected `utoipa-axum` router.
+    pub router: OpenApiRouter<()>,
+}
+
+impl std::fmt::Debug for MountedRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MountedRoute")
+            .field("plugin_id", &self.plugin_id)
+            .field("nest_prefix", &self.nest_prefix)
+            .finish_non_exhaustive()
+    }
+}
+
+type MountedRoutes = Vec<MountedRoute>;
 
 /// Central microkernel host managing built-in and adapted plugins.
 #[derive(Clone)]
@@ -130,6 +152,8 @@ pub struct PluginRegistry {
     memory_reader: Arc<OnceLock<Arc<dyn MemoryReader>>>,
     health_reader: Arc<OnceLock<Arc<dyn HealthReader>>>,
     dark_status_reader: Arc<OnceLock<Arc<dyn DarkStatusReader>>>,
+    workspace_readiness_reader: Arc<OnceLock<Arc<dyn WorkspaceReadinessReader>>>,
+    onboarding_host: Arc<OnceLock<Arc<dyn OnboardingHost>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
@@ -205,6 +229,8 @@ impl PluginRegistry {
             memory_reader: Arc::new(OnceLock::new()),
             health_reader: Arc::new(OnceLock::new()),
             dark_status_reader: Arc::new(OnceLock::new()),
+            workspace_readiness_reader: Arc::new(OnceLock::new()),
+            onboarding_host: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
             registered: Arc::default(),
@@ -242,6 +268,16 @@ impl PluginRegistry {
     /// [`Capability::ReadDarkStatus`].
     pub fn use_dark_status_reader(&self, reader: Arc<dyn DarkStatusReader>) {
         drop(self.dark_status_reader.set(reader));
+    }
+
+    /// Binds the consolidated read-only [`WorkspaceReadinessReader`] for onboarding plugins.
+    pub fn use_workspace_readiness_reader(&self, reader: Arc<dyn WorkspaceReadinessReader>) {
+        drop(self.workspace_readiness_reader.set(reader));
+    }
+
+    /// Binds the narrow [`OnboardingHost`] bridge for guided turns and pairing codes.
+    pub fn use_onboarding_host(&self, host: Arc<dyn OnboardingHost>) {
+        drop(self.onboarding_host.set(host));
     }
 
     /// Binds the [`AskResolver`] for plugins declaring [`Capability::ResolveAsks`].
@@ -289,6 +325,7 @@ impl PluginRegistry {
 
         let mut booted_entries = Vec::with_capacity(self.plugins.len());
         let mut mounted_routes = Vec::new();
+        let mut seen_route_prefixes = HashSet::new();
 
         for plugin in self.plugins.iter() {
             let manifest = plugin.manifest().clone();
@@ -305,7 +342,15 @@ impl PluginRegistry {
             }
 
             let id = manifest.id.to_string();
-            let entry = match self.boot_one(plugin, manifest, &mut mounted_routes).await {
+            let entry = match self
+                .boot_one(
+                    plugin,
+                    manifest,
+                    &mut mounted_routes,
+                    &mut seen_route_prefixes,
+                )
+                .await
+            {
                 Ok(entry) => entry,
                 Err(err) => {
                     self.health.mark_boot_failed(&id, err.to_string());
@@ -344,7 +389,8 @@ impl PluginRegistry {
         &self,
         plugin: &Arc<dyn OpenSecondPlugin>,
         manifest: PluginManifest,
-        mounted_routes: &mut Vec<(String, OpenApiRouter<()>)>,
+        mounted_routes: &mut Vec<MountedRoute>,
+        seen_route_prefixes: &mut HashSet<String>,
     ) -> Result<RegisteredPlugin, PluginError> {
         let id = manifest.id.to_string();
         let migrations = plugin.migrations();
@@ -399,8 +445,33 @@ impl PluginRegistry {
                     capability: Capability::RegisterRoutes,
                 });
             }
-            mounted_routes.push((id.clone(), router.into_inner()));
-            Some(format!("/api/plugins/{id}"))
+            if let Some(custom_prefix) = plugin.route_prefix() {
+                if !custom_prefix.starts_with("/api/") || custom_prefix.ends_with('/') {
+                    return Err(PluginError::Internal(format!(
+                        "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
+                    )));
+                }
+                if !seen_route_prefixes.insert(custom_prefix.to_owned()) {
+                    return Err(PluginError::Internal(format!(
+                        "plugin '{id}' declared duplicate route_prefix '{custom_prefix}'"
+                    )));
+                }
+                mounted_routes.push(MountedRoute {
+                    plugin_id: id,
+                    nest_prefix: None,
+                    router: router.into_inner(),
+                });
+                Some(custom_prefix.to_owned())
+            } else {
+                let default_prefix = format!("/api/plugins/{id}");
+                seen_route_prefixes.insert(default_prefix.clone());
+                mounted_routes.push(MountedRoute {
+                    plugin_id: id,
+                    nest_prefix: Some(default_prefix.clone()),
+                    router: router.into_inner(),
+                });
+                Some(default_prefix)
+            }
         };
 
         Ok(RegisteredPlugin {
@@ -664,12 +735,24 @@ impl PluginRegistry {
             self.db.dependencies(),
             manifest,
         )));
+        let readiness = self
+            .workspace_readiness_reader
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(readers::EmptyWorkspaceReadinessReader));
+        builder = builder.with_workspace_readiness_reader(readiness);
+        let onboarding_host = self
+            .onboarding_host
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(readers::EmptyOnboardingHost));
+        builder = builder.with_onboarding_host(onboarding_host);
         builder.build()
     }
 
-    /// Mounted HTTP sub-routers keyed by plugin id for composition under `/api/plugins/<id>`.
+    /// Mounted HTTP sub-routers for composition under `/api/plugins/<id>` or custom prefixes.
     #[must_use]
-    pub fn mounted_routes(&self) -> Vec<(String, OpenApiRouter<()>)> {
+    pub fn mounted_routes(&self) -> Vec<MountedRoute> {
         self.mounted_routes
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -25,6 +25,8 @@ pub enum CodeMaker {
     /// The account directory, for a computer of the machine's own account that joined it as
     /// a Device: the code is used at once, and never leaves the server.
     Account,
+    /// The Onboarding First Steps guide (`POST /api/onboarding/steps/phone_app/open`).
+    Onboarding,
 }
 
 impl fmt::Display for CodeMaker {
@@ -33,6 +35,7 @@ impl fmt::Display for CodeMaker {
             Self::Device(device) => write!(f, "device {device}"),
             Self::CommandLine => f.write_str("the command line"),
             Self::Account => f.write_str("the account directory"),
+            Self::Onboarding => f.write_str("onboarding"),
         }
     }
 }

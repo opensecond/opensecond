@@ -53,7 +53,10 @@ pub(super) async fn register(
         Err(invalid) => return ApiError::from(invalid).into_response(),
     };
     match app.push().register(&registration, device).await {
-        Ok(()) => Json(OkReply::OK).into_response(),
+        Ok(()) => {
+            app.notify_onboarding_changed().await;
+            Json(OkReply::OK).into_response()
+        }
         Err(PushError::Token(refusal)) => (
             StatusCode::BAD_REQUEST,
             Json(ErrorBody::new(refusal.to_string())),

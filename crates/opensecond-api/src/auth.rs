@@ -118,6 +118,14 @@ pub struct PairRequest {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub key_signature: Option<Signature>,
+    /// Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_util::empty_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 24)))]
+    pub platform: Option<String>,
 }
 
 // Its `Debug` leaves the code out: a one-time code is a password until it is used. (A plain
@@ -129,6 +137,7 @@ impl fmt::Debug for PairRequest {
             .field("install", &self.install)
             .field("name", &self.name)
             .field("model", &self.model)
+            .field("platform", &self.platform)
             .field("public_key", &self.public_key)
             .field("key_signature", &self.key_signature)
             .finish()
@@ -397,6 +406,7 @@ mod tests {
             install: Some(InstallId::new("install-1")),
             name: "Example".into(),
             model: "linux".into(),
+            platform: None,
             public_key: None,
             key_signature: None,
         };

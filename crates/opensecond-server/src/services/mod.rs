@@ -53,6 +53,7 @@ pub mod live_steps;
 pub mod mac;
 pub mod machines;
 pub mod meeting_prep;
+pub mod message_blocks;
 pub mod messaging;
 pub mod nightly;
 pub mod nodes;

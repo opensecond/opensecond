@@ -190,6 +190,249 @@ pub struct ChatMessage {
     /// Sent only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggested_replies: Vec<SuggestedReply>,
+    /// Structured interactive cards attached to this message. Sent only when there are some.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<MessageBlock>,
+}
+
+/// Extensible structured card attached to a [`ChatMessage`].
+///
+/// Unknown `kind` values deserialize into [`Self::Unknown`] so older clients ignore newer cards
+/// without dropping the message, and unknown blocks round-trip losslessly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MessageBlock {
+    /// Live 9-step First Steps checklist.
+    FirstSteps(crate::onboarding::FirstStepsBlock),
+    /// Live connector catalog overview and quick-connect cards.
+    ConnectApps(crate::onboarding::ConnectAppsBlock),
+    /// Overview of specialized agents and examples.
+    AgentsIntro(crate::onboarding::AgentsIntroBlock),
+    /// Overview of personal memory layers, facts, and rules.
+    MemoryIntro(crate::onboarding::MemoryIntroBlock),
+    /// Open-core hosting mode choices (`local`, `self_hosted`, optional `hosted`).
+    HostingChoices(crate::onboarding::HostingChoicesBlock),
+    /// Fresh mobile pairing code and link payload for QR rendering.
+    PhonePairQr(crate::onboarding::PhonePairQrBlock),
+    /// One-time guide explaining how task threads, plans, and asks work.
+    HowTasksWork(crate::onboarding::HowTasksWorkBlock),
+    /// Forward-compatible fallback for block kinds unknown to this client version.
+    Unknown {
+        /// Wire kind discriminator.
+        kind: String,
+        /// Uninterpreted JSON payload.
+        payload: serde_json::Value,
+    },
+}
+
+impl MessageBlock {
+    /// Wire kind discriminator (`"first_steps"`, `"connect_apps"`, ...).
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        match self {
+            Self::FirstSteps(_) => "first_steps",
+            Self::ConnectApps(_) => "connect_apps",
+            Self::AgentsIntro(_) => "agents_intro",
+            Self::MemoryIntro(_) => "memory_intro",
+            Self::HostingChoices(_) => "hosting_choices",
+            Self::PhonePairQr(_) => "phone_pair_qr",
+            Self::HowTasksWork(_) => "how_tasks_work",
+            Self::Unknown { kind, .. } => kind.as_str(),
+        }
+    }
+
+    /// Serializes only the block's `payload` value as JSON text for database persistence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`serde_json::Error`] if the payload cannot be serialized.
+    pub fn payload_json(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::FirstSteps(payload) => serde_json::to_string(payload),
+            Self::ConnectApps(payload) => serde_json::to_string(payload),
+            Self::AgentsIntro(payload) => serde_json::to_string(payload),
+            Self::MemoryIntro(payload) => serde_json::to_string(payload),
+            Self::HostingChoices(payload) => serde_json::to_string(payload),
+            Self::PhonePairQr(payload) => serde_json::to_string(payload),
+            Self::HowTasksWork(payload) => serde_json::to_string(payload),
+            Self::Unknown { payload, .. } => serde_json::to_string(payload),
+        }
+    }
+
+    /// Reconstructs a [`MessageBlock`] from a stored `(kind, payload_json)` pair.
+    ///
+    /// Unknown `kind` strings return [`Self::Unknown`] rather than failing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`serde_json::Error`] if `payload_json` is invalid JSON or does not match the
+    /// expected schema of a known `kind`.
+    pub fn from_stored(kind: &str, payload_json: &str) -> Result<Self, serde_json::Error> {
+        let value: serde_json::Value = serde_json::from_str(payload_json)?;
+        Self::from_kind_and_value(kind.to_owned(), value)
+    }
+
+    /// Reconstructs a [`MessageBlock`] from a `(kind, payload)` pair.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`serde_json::Error`] if `payload` does not match a known `kind`'s schema.
+    pub fn from_kind_and_value(
+        kind: String,
+        payload: serde_json::Value,
+    ) -> Result<Self, serde_json::Error> {
+        match kind.as_str() {
+            "first_steps" => Ok(Self::FirstSteps(serde_json::from_value(payload)?)),
+            "connect_apps" => Ok(Self::ConnectApps(serde_json::from_value(payload)?)),
+            "agents_intro" => Ok(Self::AgentsIntro(serde_json::from_value(payload)?)),
+            "memory_intro" => Ok(Self::MemoryIntro(serde_json::from_value(payload)?)),
+            "hosting_choices" => Ok(Self::HostingChoices(serde_json::from_value(payload)?)),
+            "phone_pair_qr" => Ok(Self::PhonePairQr(serde_json::from_value(payload)?)),
+            "how_tasks_work" => Ok(Self::HowTasksWork(serde_json::from_value(payload)?)),
+            _ => Ok(Self::Unknown { kind, payload }),
+        }
+    }
+}
+
+impl Serialize for MessageBlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Envelope<'a, T: Serialize + ?Sized> {
+            kind: &'a str,
+            payload: &'a T,
+        }
+
+        match self {
+            Self::FirstSteps(payload) => Envelope {
+                kind: "first_steps",
+                payload,
+            }
+            .serialize(serializer),
+            Self::ConnectApps(payload) => Envelope {
+                kind: "connect_apps",
+                payload,
+            }
+            .serialize(serializer),
+            Self::AgentsIntro(payload) => Envelope {
+                kind: "agents_intro",
+                payload,
+            }
+            .serialize(serializer),
+            Self::MemoryIntro(payload) => Envelope {
+                kind: "memory_intro",
+                payload,
+            }
+            .serialize(serializer),
+            Self::HostingChoices(payload) => Envelope {
+                kind: "hosting_choices",
+                payload,
+            }
+            .serialize(serializer),
+            Self::PhonePairQr(payload) => Envelope {
+                kind: "phone_pair_qr",
+                payload,
+            }
+            .serialize(serializer),
+            Self::HowTasksWork(payload) => Envelope {
+                kind: "how_tasks_work",
+                payload,
+            }
+            .serialize(serializer),
+            Self::Unknown { kind, payload } => Envelope { kind, payload }.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MessageBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct RawEnvelope {
+            kind: String,
+            #[serde(default)]
+            payload: serde_json::Value,
+        }
+
+        let raw = RawEnvelope::deserialize(deserializer)?;
+        Self::from_kind_and_value(raw.kind, raw.payload).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::PartialSchema for MessageBlock {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::Ref;
+        use utoipa::openapi::schema::{AnyOfBuilder, ObjectBuilder, Schema, Type};
+
+        let typed_variant = |kind_name: &str, payload_schema: &str| {
+            ObjectBuilder::new()
+                .schema_type(Type::Object)
+                .property(
+                    "kind",
+                    ObjectBuilder::new()
+                        .schema_type(Type::String)
+                        .enum_values(Some([kind_name])),
+                )
+                .required("kind")
+                .property("payload", Ref::from_schema_name(payload_schema))
+                .required("payload")
+                .build()
+        };
+
+        let unknown_variant = ObjectBuilder::new()
+            .schema_type(Type::Object)
+            .property("kind", ObjectBuilder::new().schema_type(Type::String))
+            .required("kind")
+            .property(
+                "payload",
+                <serde_json::Value as utoipa::PartialSchema>::schema(),
+            )
+            .required("payload")
+            .build();
+
+        utoipa::openapi::RefOr::T(Schema::AnyOf(
+            AnyOfBuilder::new()
+                .item(typed_variant("first_steps", "FirstStepsBlock"))
+                .item(typed_variant("connect_apps", "ConnectAppsBlock"))
+                .item(typed_variant("agents_intro", "AgentsIntroBlock"))
+                .item(typed_variant("memory_intro", "MemoryIntroBlock"))
+                .item(typed_variant("hosting_choices", "HostingChoicesBlock"))
+                .item(typed_variant("phone_pair_qr", "PhonePairQrBlock"))
+                .item(typed_variant("how_tasks_work", "HowTasksWorkBlock"))
+                .item(unknown_variant)
+                .description(Some(
+                    "Typed interactive card attached to a chat message (plus unknown fallback)",
+                ))
+                .build(),
+        ))
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::ToSchema for MessageBlock {
+    fn schemas(
+        schemas: &mut Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) {
+        fn push<T: utoipa::ToSchema>(
+            schemas: &mut Vec<(
+                String,
+                utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+            )>,
+        ) {
+            schemas.push((T::name().into_owned(), T::schema()));
+            T::schemas(schemas);
+        }
+
+        push::<crate::onboarding::FirstStepsBlock>(schemas);
+        push::<crate::onboarding::ConnectAppsBlock>(schemas);
+        push::<crate::onboarding::AgentsIntroBlock>(schemas);
+        push::<crate::onboarding::MemoryIntroBlock>(schemas);
+        push::<crate::onboarding::HostingChoicesBlock>(schemas);
+        push::<crate::onboarding::PhonePairQrBlock>(schemas);
+        push::<crate::onboarding::HowTasksWorkBlock>(schemas);
+    }
 }
 
 /// A one-tap answer the assistant offers under its reply: a short chip that sends a message.
@@ -377,6 +620,7 @@ mod tests {
             pinned: false,
             proposals: Vec::new(),
             suggested_replies: Vec::new(),
+            blocks: Vec::new(),
         }
     }
 

@@ -88,6 +88,14 @@ pub struct PairFinish {
     #[serde(default, deserialize_with = "crate::serde_util::null_as_default")]
     #[cfg_attr(feature = "validate", garde(length(utf16, max = 40)))]
     pub model: String,
+    /// Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_util::empty_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 24)))]
+    pub platform: Option<String>,
 }
 
 /// `POST /api/auth/pair/sealed/account`: the account token of the computer that joins, and the
@@ -126,6 +134,14 @@ pub struct AccountJoin {
     #[serde(default, deserialize_with = "crate::serde_util::null_as_default")]
     #[cfg_attr(feature = "validate", garde(length(utf16, max = 40)))]
     pub model: String,
+    /// Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_util::empty_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 24)))]
+    pub platform: Option<String>,
     /// The device's runner, to pair in the same step: it dials out only, through the device's
     /// sealed sessions. Absent for a client, which the account alone vouches for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +156,7 @@ impl std::fmt::Debug for AccountJoin {
             .field("install", &self.install)
             .field("name", &self.name)
             .field("model", &self.model)
+            .field("platform", &self.platform)
             .field("runner", &self.runner)
             .finish_non_exhaustive()
     }

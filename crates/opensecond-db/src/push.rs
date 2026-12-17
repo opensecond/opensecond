@@ -150,4 +150,31 @@ impl PushStore {
             .await?;
         Ok(())
     }
+
+    /// Whether any active device in `active_device_ids` has a registered `APNs` or `FCM` push
+    /// token.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn has_active_device(&self, active_device_ids: &[DeviceId]) -> Result<bool, DbError> {
+        if active_device_ids.is_empty() {
+            return Ok(false);
+        }
+        let ids: Vec<i64> = active_device_ids.iter().map(|id| id.get()).collect();
+        let apns = push_device::Entity::find()
+            .filter(push_device::Column::DeviceId.is_in(ids.clone()))
+            .one(&self.conn)
+            .await?
+            .is_some();
+        if apns {
+            return Ok(true);
+        }
+        let fcm = fcm_device::Entity::find()
+            .filter(fcm_device::Column::DeviceId.is_in(ids))
+            .one(&self.conn)
+            .await?
+            .is_some();
+        Ok(fcm)
+    }
 }

@@ -160,7 +160,9 @@ pub(super) async fn create(
     body: Result<Valid<NewAgent>, Invalid>,
 ) -> Result<Json<AgentPage>, Failure> {
     let body = signed_in_with(device, body)?;
-    Ok(Json(app.agents().create(&body).await?))
+    let page = app.agents().create(&body).await?;
+    app.notify_onboarding_changed().await;
+    Ok(Json(page))
 }
 
 /// An agent with its channels, tools, accounts and policies.
@@ -234,7 +236,9 @@ pub(super) async fn delete(
     Path(id): Path<String>,
 ) -> Result<Json<AgentsPage>, Failure> {
     SignedIn::acting(device)?;
-    Ok(Json(app.agents().delete(&id).await?))
+    let page = app.agents().delete(&id).await?;
+    app.notify_onboarding_changed().await;
+    Ok(Json(page))
 }
 
 /// Replaces an agent's channels, in one transaction.

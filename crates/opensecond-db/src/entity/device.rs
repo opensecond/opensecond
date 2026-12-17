@@ -14,6 +14,8 @@ pub(crate) struct Model {
     pub(crate) name: String,
     /// Its hardware model ("Pixel 8"), as the app reports it; may be empty.
     pub(crate) hardware: String,
+    /// Normalized client platform tag (`ios`, `android`, `macos`, ...), if reported.
+    pub(crate) platform: Option<String>,
     /// The app's own id for this install, kept across sign-ins: one row per install.
     #[sea_orm(unique)]
     pub(crate) install: Option<String>,

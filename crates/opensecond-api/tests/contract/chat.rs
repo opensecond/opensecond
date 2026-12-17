@@ -134,3 +134,141 @@ fn chat_message_quotes_round_trip_and_omit_when_empty() {
     assert_eq!(encoded["quotes"].as_array().unwrap().len(), 2);
     assert_eq!(from_value::<ChatMessage>(encoded), msg_multi);
 }
+
+fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
+    use opensecond_api::chat::MessageBlock;
+    use opensecond_api::ids::TaskId;
+    use opensecond_api::onboarding::{
+        AgentsIntroBlock, ConnectAppsBlock, FirstStepsBlock, HostingChoiceOption,
+        HostingChoicesBlock, HostingMode, HowTasksWorkBlock, MemoryIntroBlock,
+        OnboardingAgentExample, OnboardingConnectorCard, OnboardingMemoryLayer, OnboardingStage,
+        OnboardingStepId, OnboardingStepState, OnboardingStepStatus, OnboardingTaskPillar,
+        PhonePairQrBlock,
+    };
+    use opensecond_api::time::Timestamp;
+    use serde_json::json;
+
+    vec![
+        MessageBlock::FirstSteps(FirstStepsBlock {
+            stage: OnboardingStage::New,
+            done_count: 1,
+            total_count: 9,
+            required_done_count: 1,
+            required_total_count: 7,
+            next_step_id: Some(OnboardingStepId::ConnectApps),
+            dismissed: false,
+            completed: false,
+            steps: vec![OnboardingStepState {
+                id: OnboardingStepId::ConnectAi,
+                title: "Connect AI".to_owned(),
+                summary: "Choose a provider".to_owned(),
+                optional: false,
+                status: OnboardingStepStatus::Done,
+                live_done: true,
+                detail: "Ready".to_owned(),
+                can_ack: false,
+            }],
+        }),
+        MessageBlock::ConnectApps(ConnectAppsBlock {
+            connected_count: 1,
+            catalog_total_count: 18,
+            featured: vec![OnboardingConnectorCard {
+                id: "gmail".to_owned(),
+                title: "Gmail".to_owned(),
+                description: "Read and search mail".to_owned(),
+                connected: true,
+                connection_ids: vec!["gmail:work".to_owned()],
+            }],
+            browse_route: "/connections".to_owned(),
+        }),
+        MessageBlock::AgentsIntro(AgentsIntroBlock {
+            custom_agents_count: 0,
+            acknowledged: false,
+            highlights: vec!["Scoped tools".to_owned()],
+            examples: vec![OnboardingAgentExample {
+                name: "Inbox".to_owned(),
+                role: "Triage".to_owned(),
+                summary: "Sort incoming mail".to_owned(),
+            }],
+        }),
+        MessageBlock::MemoryIntro(MemoryIntroBlock {
+            facts_count: 2,
+            rules_count: 1,
+            acknowledged: false,
+            layers: vec![OnboardingMemoryLayer {
+                title: "Facts".to_owned(),
+                summary: "Markdown cards".to_owned(),
+            }],
+        }),
+        MessageBlock::HostingChoices(HostingChoicesBlock {
+            current_mode: HostingMode::Local,
+            workspace_role: "primary".to_owned(),
+            paired_devices_count: 1,
+            paired_machines_count: 0,
+            remote_reachable: false,
+            options: vec![HostingChoiceOption {
+                mode: HostingMode::Local,
+                title: "Local".to_owned(),
+                summary: "Runs on this computer".to_owned(),
+                current: true,
+                available: true,
+                url: None,
+            }],
+        }),
+        MessageBlock::PhonePairQr(PhonePairQrBlock {
+            mobile_paired: false,
+            code: Some("ABCD-EFGH".to_owned()),
+            link: Some("https://opensecond.ai/pair#id=1&code=ABCD-EFGH".to_owned()),
+            expires_at: Some(Timestamp::new("2026-12-17T10:10:00.000Z")),
+            note: None,
+        }),
+        MessageBlock::HowTasksWork(HowTasksWorkBlock {
+            task_id: Some(TaskId::new(1)),
+            task_title: Some("First task".to_owned()),
+            pillars: vec![OnboardingTaskPillar {
+                title: "Threads".to_owned(),
+                summary: "Each task has its own thread".to_owned(),
+            }],
+        }),
+        MessageBlock::Unknown {
+            kind: "future_card".to_owned(),
+            payload: json!({ "version": 2, "items": [1, 2] }),
+        },
+    ]
+}
+
+#[test]
+fn chat_message_blocks_round_trip_all_variants_and_unknown_fallback() {
+    use opensecond_api::chat::{ChatMessage, MessageBlock};
+    use serde_json::json;
+
+    let msg_empty: ChatMessage = from_value(json!({
+        "id": 30,
+        "mine": false,
+        "text": "hello",
+        "time": "now",
+        "at": "2026-12-17T10:00:00.000Z"
+    }));
+    assert_eq!(msg_empty.blocks, Vec::<MessageBlock>::new());
+    assert!(
+        serde_json::to_value(&msg_empty)
+            .unwrap()
+            .get("blocks")
+            .is_none()
+    );
+
+    let blocks = sample_message_blocks();
+    for block in &blocks {
+        let payload_json = block.payload_json().unwrap();
+        let restored = MessageBlock::from_stored(block.kind(), &payload_json).unwrap();
+        assert_eq!(&restored, block);
+    }
+
+    let msg_with_blocks = ChatMessage {
+        blocks,
+        ..msg_empty
+    };
+    let encoded = serde_json::to_value(&msg_with_blocks).unwrap();
+    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 8);
+    assert_eq!(from_value::<ChatMessage>(encoded), msg_with_blocks);
+}

@@ -1,13 +1,16 @@
 //! Capability-gated read-only kernel reader traits (`TaskReader`, `RoomReader`, `TurnReader`,
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`), and the ungated
-//! `OutageReader`.
+//! `OutageReader`, `WorkspaceReadinessReader`, and `OnboardingHost`.
 
 use std::fmt;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use opensecond_api::chat::{ChatMessage, MessageBlock, SuggestedReply};
 use opensecond_api::health_today::HealthToday;
+use opensecond_api::onboarding::HostingMode;
+use opensecond_api::time::Timestamp as ApiTimestamp;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::learning::{Correction, Lesson, Trial};
@@ -378,4 +381,171 @@ pub trait DarkStatusReader: Send + Sync + fmt::Debug {
     fn status(&self) -> BoxFuture<'_, Result<DarkStatusSnapshot, PluginError>> {
         Box::pin(async { Ok(DarkStatusSnapshot::default()) })
     }
+}
+
+/// Optional hosted provider configuration supplied by distribution/server configuration.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostedProviderConfig {
+    /// Display title of the hosted provider.
+    pub name: String,
+    /// Short operational description shown in `hosting_choices`.
+    pub summary: String,
+    /// Optional provider onboarding or signup URL.
+    pub url: Option<String>,
+}
+
+/// Workspace hosting mode, role settings, and device counts for onboarding readiness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostingReadiness {
+    /// Current hosting mode (`local`, `self_hosted`, or `hosted`).
+    pub current_mode: HostingMode,
+    /// Active Wave 3A workspace handover role (`primary` or `runner`).
+    pub workspace_role: String,
+    /// Number of paired owner devices.
+    pub paired_devices_count: u32,
+    /// Number of paired or configured runner machines.
+    pub paired_machines_count: u32,
+    /// Whether a non-loopback public URL or relay uplink is configured.
+    pub remote_reachable: bool,
+    /// Optional distribution-configured hosted provider (`None` on stock open-core builds).
+    pub hosted_provider: Option<HostedProviderConfig>,
+}
+
+impl Default for HostingReadiness {
+    fn default() -> Self {
+        Self {
+            current_mode: HostingMode::Local,
+            workspace_role: "primary".to_owned(),
+            paired_devices_count: 0,
+            paired_machines_count: 0,
+            remote_reachable: false,
+            hosted_provider: None,
+        }
+    }
+}
+
+/// Live AI provider/account readiness summary matching `SetupService` state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiReadiness {
+    /// Whether an AI provider, account, or subscription is configured and usable.
+    pub ready: bool,
+    /// Active AI provider identifier, if any.
+    pub provider: Option<String>,
+    /// Active model name, if selected.
+    pub model: Option<String>,
+    /// Concise human-readable status detail.
+    pub detail: String,
+}
+
+/// Featured external connector readiness snapshot for the `connect_apps` block.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FeaturedConnectorReadiness {
+    /// Catalog identifier (`gmail`, `google-calendar`, `slack`, `notion`).
+    pub id: String,
+    /// Display name.
+    pub title: String,
+    /// Short summary.
+    pub description: String,
+    /// Whether at least one usable connection exists.
+    pub connected: bool,
+    /// Matching active connection identifiers.
+    pub connection_ids: Vec<String>,
+}
+
+/// Single consolidated read-only snapshot of live workspace readiness across server subsystems.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceReadinessSnapshot {
+    /// AI provider/account readiness.
+    pub ai: AiReadiness,
+    /// Number of connected non-AI apps and `MCP` servers.
+    pub non_ai_connections_count: u32,
+    /// Live state for featured connectors (`gmail`, `google-calendar`, `slack`, `notion`).
+    pub featured_connectors: Vec<FeaturedConnectorReadiness>,
+    /// Total entries reported by `/api/connections/catalog`.
+    pub catalog_total_count: u32,
+    /// Total workspace tasks count.
+    pub tasks_count: u32,
+    /// Number of user-created custom agents (excluding built-in `main`).
+    pub custom_agents_count: u32,
+    /// Number of owner-saved memory facts.
+    pub user_facts_count: u32,
+    /// Number of owner-saved memory rules/lessons.
+    pub user_rules_count: u32,
+    /// Whether a paired mobile device (`iOS`/`Android`) or active push registration exists.
+    pub mobile_paired: bool,
+    /// Live hosting and paired devices/machines readiness.
+    pub hosting: HostingReadiness,
+    /// Total Spaces count (including default Personal Space).
+    pub spaces_count: u32,
+    /// Ranked goals count.
+    pub goals_count: u32,
+    /// Existing message count in `# Main`.
+    pub main_room_message_count: u64,
+}
+
+/// Single read-only kernel reader exposing live workspace readiness for onboarding.
+pub trait WorkspaceReadinessReader: Send + Sync + fmt::Debug {
+    /// Reads the current workspace readiness snapshot from server services and stores.
+    fn snapshot(&self) -> BoxFuture<'_, Result<WorkspaceReadinessSnapshot, PluginError>> {
+        Box::pin(async { Ok(WorkspaceReadinessSnapshot::default()) })
+    }
+}
+
+/// Fresh pairing code and `QR` deep link minted by the kernel for `phone_pair_qr`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MintedPairingLink {
+    /// Single-use pairing code (`ABCD-EFGH`).
+    pub code: String,
+    /// Deep link suitable for `QR` encoding when machine identity is available.
+    pub link: Option<String>,
+    /// UTC expiration timestamp.
+    pub expires_at: ApiTimestamp,
+    /// Optional informational note (e.g., when no public link could be built).
+    pub note: Option<String>,
+}
+
+/// Request to append a deterministic guided turn into a room without starting an `LLM` run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuidedTurnRequest {
+    /// Target room identifier.
+    pub room: RoomId,
+    /// Optional user bubble posted immediately before the assistant reply.
+    pub user_text: Option<String>,
+    /// Assistant reply body text.
+    pub assistant_text: String,
+    /// Structured [`MessageBlock`] items persisted with the assistant message.
+    pub blocks: Vec<MessageBlock>,
+    /// One-tap follow-up [`SuggestedReply`] chips persisted with the assistant message.
+    pub suggested_replies: Vec<SuggestedReply>,
+}
+
+/// Messages persisted and emitted on `LiveHub` by [`OnboardingHost::append_guided_turn`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuidedTurnResult {
+    /// Persisted user turn message, when [`GuidedTurnRequest::user_text`] was supplied.
+    pub user_message: Option<ChatMessage>,
+    /// Persisted assistant reply carrying attached blocks and suggested replies.
+    pub assistant_message: ChatMessage,
+}
+
+/// Narrow kernel host helper injected for onboarding guided chat turns and pairing codes.
+pub trait OnboardingHost: Send + Sync + fmt::Debug {
+    /// Mints a fresh single-use device pairing code and optional deep link.
+    fn mint_pairing_link(&self) -> BoxFuture<'_, Result<MintedPairingLink, PluginError>>;
+
+    /// Persists a deterministic guided turn (`user` bubble + `assistant` reply with `blocks` /
+    /// `suggested_replies`) and broadcasts it over `LiveHub`.
+    fn append_guided_turn(
+        &self,
+        req: GuidedTurnRequest,
+    ) -> BoxFuture<'_, Result<GuidedTurnResult, PluginError>>;
+
+    /// Attaches `block` to the currently active assistant turn in `room`, or posts a standalone
+    /// assistant message carrying `fallback_text` and `block` when no turn is active.
+    fn attach_block_or_post(
+        &self,
+        room: RoomId,
+        fallback_text: String,
+        block: MessageBlock,
+    ) -> BoxFuture<'_, Result<Option<ChatMessage>, PluginError>>;
 }
