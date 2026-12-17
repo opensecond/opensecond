@@ -18,14 +18,18 @@
 //! - [`dependencies`]: what waits on which connection (`dependency_links`).
 //! - [`lifecycle`]: a connection going out and coming back: steps blocked and resumed, its
 //!   Needs-you item raised and withdrawn.
+//! - [`browse`]: the Browse catalog, the suggestions for a Space and the owner's requests.
+//! - [`inbound`]: the `/mcp/external` gateway's callers: client grants and account tokens.
 
 pub mod access;
 pub mod apps;
 pub mod auth;
+pub mod browse;
 pub mod calendar;
 pub mod catalog;
 pub mod dependencies;
 pub mod gate;
+pub mod inbound;
 pub mod library;
 pub mod lifecycle;
 pub mod mcp;
@@ -49,9 +53,9 @@ use opensecond_core::RandomSource;
 use opensecond_core::space::Space;
 use opensecond_core::{Clock, SpaceId};
 use opensecond_db::{
-    ConnectionStore, ConnectorStore, Database, DbError, DependencyStore, LedgerEntry, NewSpace,
-    ScopeStore, SpaceChange, SpaceRemoval, SpaceStore, StoredConnectionState, StoredPolicy,
-    TaskStore,
+    ConnectionStore, ConnectorRequestStore, ConnectorStore, Database, DbError, DependencyStore,
+    InboundClientStore, LedgerEntry, NewSpace, ScopeStore, SpaceChange, SpaceRemoval, SpaceStore,
+    StoredConnectionState, StoredPolicy, TaskStore,
 };
 use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin};
 use serde_json::Value;
@@ -233,6 +237,14 @@ struct Inner {
     watching: tokio::sync::Mutex<()>,
     /// Wakes the watcher when a sign-in state changes.
     nudge: Arc<tokio::sync::Notify>,
+    /// Where the inbound clients' tokens get their randomness.
+    random: Arc<dyn RandomSource>,
+    /// The `/mcp/external` gateway: its address, the account's issuer and its keys.
+    inbound: inbound::InboundAuth,
+    /// The inbound clients' grants.
+    inbound_clients: InboundClientStore,
+    /// The owner's connector requests.
+    requests: ConnectorRequestStore,
 }
 
 /// What connections reach outside the server, and how: what a test swaps.
@@ -246,6 +258,9 @@ pub struct ConnectionDeps {
     pub allow_loopback: bool,
     /// How old an MCP server's tool list may be before it is read (and classified) again.
     pub mcp_tool_list_ttl_secs: u64,
+    /// The account's authorization server, whose tokens `/mcp/external` takes besides the
+    /// client grants (none: client grants only).
+    pub inbound_issuer: Option<inbound::InboundIssuer>,
 }
 
 impl Default for ConnectionDeps {
@@ -256,6 +271,7 @@ impl Default for ConnectionDeps {
             launcher: Arc::new(LocalLauncher),
             allow_loopback: false,
             mcp_tool_list_ttl_secs: 60,
+            inbound_issuer: None,
         }
     }
 }
@@ -312,7 +328,7 @@ impl ConnectionService {
                 format!("{}/gmail/callback", parts.public_url.trim_end_matches('/'))
             }),
             Arc::clone(&parts.clock),
-            parts.random,
+            Arc::clone(&parts.random),
             events.clone(),
             Arc::clone(&nudge),
         );
@@ -344,6 +360,10 @@ impl ConnectionService {
                 tasks: db.tasks(),
                 watching: tokio::sync::Mutex::new(()),
                 nudge,
+                random: parts.random,
+                inbound: inbound::InboundAuth::new(&parts.public_url, parts.deps.inbound_issuer),
+                inbound_clients: db.inbound_clients(),
+                requests: db.connector_requests(),
             }),
         }
     }
@@ -932,6 +952,7 @@ impl ConnectionService {
                 decision: row.entry.decision,
                 task: row.entry.task_id,
                 agent: row.entry.agent_id,
+                inbound_client: row.entry.inbound_client,
                 standing_ok: row.entry.standing_ok,
                 as_owner: row.entry.as_owner,
             })
@@ -1253,9 +1274,41 @@ impl ConnectionService {
             agent_id: call.agent.clone(),
             as_owner: group.is_some_and(|g| g.as_owner),
             payload_digest: Some(gate::payload_digest(call)),
+            inbound_client: call.inbound.as_ref().map(|i| i.client_id.clone()),
             ..LedgerEntry::default()
         };
         let name = call.source.id();
+
+        // Check an outside client's grant boundaries (granted Spaces and scopes) before reading
+        // or reconciling the connection's own lifecycle state.
+        if let Some(inbound) = &call.inbound {
+            if !inbound.spaces.contains(&call.space) {
+                return self
+                    .refuse(
+                        entry,
+                        "space_denied",
+                        format!(
+                            "inbound_space_denied: this client may act only in the Spaces the \
+                             owner granted it, and Space {} isn't one.",
+                            call.space.get()
+                        ),
+                    )
+                    .await;
+            }
+            if call.group != "read" && !inbound.may_change {
+                return self
+                    .refuse(
+                        entry,
+                        "never",
+                        format!(
+                            "inbound_scope: this client may only read; {} on {name} needs the \
+                             mcp:tools scope, which only the owner can grant.",
+                            group.map_or(call.group, |g| g.label)
+                        ),
+                    )
+                    .await;
+            }
+        }
 
         // 1. Lifecycle.
         let life = match self.lifecycle(app, &call.source).await {

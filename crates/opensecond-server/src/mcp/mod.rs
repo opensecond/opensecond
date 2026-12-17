@@ -151,10 +151,32 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
         )));
     };
     let args = Value::Object(params.arguments.unwrap_or_default());
+    let mut call_ctx = ctx.clone();
+    if let Some(caller) = &ctx.inbound {
+        call_ctx.inbound_space = Some(caller.space_of(&args));
+    }
     // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
     // Space, policy, then the call, then its ledger row.
     // Both boxed: the gate's look-ups are deep futures, and every tool call awaits them.
-    let pass = match Box::pin(crate::services::connections::gate::bind(&name, &args, ctx)).await {
+    let bound = Box::pin(crate::services::connections::gate::bind(
+        &name, &args, &call_ctx,
+    ))
+    .await;
+    let bound = match (&ctx.inbound, bound) {
+        // An outside client's call is bound to its Spaces and scopes, which the gate checks.
+        (Some(caller), Some(mut gated)) => {
+            caller.scope_call(&args, &mut gated);
+            Some(gated)
+        }
+        // And one the gate can't place never runs.
+        (Some(_), None) => {
+            return result(ToolOutput::error(format!(
+                "inbound_not_gated: {name} isn't open to outside clients."
+            )));
+        }
+        (None, bound) => bound,
+    };
+    let pass = match bound {
         Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
             crate::services::connections::Admission::Run(pass) => Some(pass),
             crate::services::connections::Admission::Refused(why) => {
@@ -163,7 +185,7 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
         },
         None => None,
     };
-    let output = match tool.call(ctx, args).await {
+    let output = match tool.call(&call_ctx, args).await {
         Ok(output) => output,
         Err(ToolError::Invalid(reason)) => ToolOutput::error(format!(
             "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {reason}"

@@ -46,6 +46,7 @@ mod files;
 mod goal_links;
 mod health_data;
 pub mod import;
+mod inbound;
 mod lab;
 mod links;
 mod log_lines;
@@ -122,6 +123,10 @@ pub use family::{FamilyStore, HOME_ROOM};
 pub use files::FileStore;
 pub use goal_links::GoalLinkStore;
 pub use health_data::HealthStore;
+pub use inbound::{
+    ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
+    NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
+};
 pub use lab::{
     BeliefsReceiptRow, CompactTurnRow, FocusEventRow, LabLabel, LabStore, MAX_LAB_LABELS,
     PerceiveDecisionRow, WakeCounts, WakeReceiptRow,
@@ -555,6 +560,18 @@ impl Database {
     #[must_use]
     pub fn connectors(&self) -> ConnectorStore {
         ConnectorStore::new(self.conn.clone())
+    }
+
+    /// The outside AI clients that call `/mcp/external` (ADR 0046): their revocable grants.
+    #[must_use]
+    pub fn inbound_clients(&self) -> InboundClientStore {
+        InboundClientStore::new(self.conn.clone())
+    }
+
+    /// Requested apps and MCP servers (ADR 0046): "Requested by you".
+    #[must_use]
+    pub fn connector_requests(&self) -> ConnectorRequestStore {
+        ConnectorRequestStore::new(self.conn.clone())
     }
 
     /// What waits on which connection (ADR 0046): `dependency_links`, and the outages the

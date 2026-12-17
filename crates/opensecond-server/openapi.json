@@ -1122,6 +1122,549 @@
         ]
       }
     },
+    "/api/connections/catalog": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The Browse catalog: the connector library's apps, well-known remote MCP servers, and the\nAI accounts and devices, each with its sign-in, action groups (and the policies they start\nat), \"Try asking\" prompts and whether it is connected in the Space. `category` keeps one\ncategory; `q` keeps the entries every word of it matches (by name, tags, what they can do\nor the prompts), best match first.",
+        "operationId": "catalog",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only this category (one of [`CATEGORIES`]).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search text or intent: every word must match the entry's title,\ndescription, tags, capabilities, action groups or \"Try asking\" prompts.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The Space whose connections the status is read in; left out: the Personal Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalog, its categories with their counts, and the status in the Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown category or Space, or a parameter it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/suggestions": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The connectors suggested for a Space, best first, each with why (calls refused there for\nwant of it, the kind of work the Space does, what it works with, its Channels); and \"Try\nasking\" prompts for the connections usable from the Space.",
+        "operationId": "suggestions",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "The Space to suggest for; left out: the Personal Space.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The suggestions and prompts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown Space, or a parameter it doesn't take",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/requests": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Requested apps and MCP servers (\"Requested by you\"), newest first.",
+        "operationId": "requests",
+        "responses": {
+          "200": {
+            "description": "Every request, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRequestsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Asks for an app or MCP server that isn't in the catalog yet.",
+        "operationId": "request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRequestWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, an address that isn't https://, or an unknown category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/requests/{id}": {
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Withdraws a request.",
+        "operationId": "withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Withdrawn"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/inbound": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Every outside AI client's grant: its Spaces and scopes, when it last called, and whether\nit was revoked.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Every grant, revoked ones too, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundClientsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Makes a revocable grant for an outside AI client, bound to the Spaces and scopes chosen.\nIts bearer token is in this answer only: the server keeps only its SHA-256.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboundClientCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The grant and its token, shown this once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundClientCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, no Space, an unknown Space or an unknown scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/connections/inbound/{id}": {
+      "delete": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Revokes a grant at once: the client's next call is refused with `401`. The grant stays\nlisted (revoked), and its ledger rows stay.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The grant's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/.well-known/oauth-protected-resource": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "RFC 9728 protected-resource metadata for the server: its one protected resource,\n`/mcp/external`, the authorization server that issues tokens for it, and its scopes.",
+        "operationId": "protected_resource",
+        "responses": {
+          "200": {
+            "description": "The metadata (RFC 9728)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/oauth-protected-resource/mcp/external": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "RFC 9728 protected-resource metadata for `/mcp/external` (RFC 9728 Section 3.1: the\nresource's path after the well-known prefix), the address the `401` challenge names.",
+        "operationId": "protected_resource_mcp",
+        "responses": {
+          "200": {
+            "description": "The metadata (RFC 9728)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/external": {
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "One MCP message (JSON-RPC 2.0) from an outside AI client: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is a client grant made in Connections, or an\naccount token issued for exactly this resource. Every tool call goes through the\nconnection gate, bound to the client's Spaces and scopes (a tool's `space` argument picks\none of them), and leaves a ledger row naming the client.",
+        "operationId": "mcp_external",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RpcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The request's answer: its result, or a JSON-RPC error. A tool call always has a result, `isError` when it failed or the gate refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RpcResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification, taken; no body"
+          },
+          "400": {
+            "description": "Not JSON, or not one JSON-RPC message (a JSON-RPC error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RpcResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one the gateway doesn't take: unknown, revoked, expired, from another issuer, or for another audience",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`Bearer resource_metadata=\"<this server>/.well-known/oauth-protected-resource/mcp/external\"`, with `error=\"invalid_token\"` when a token was sent"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An account token that grants none of mcp:read and mcp:tools",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`Bearer error=\"insufficient_scope\"`, with the scopes and the metadata's address"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/pair/new": {
       "post": {
         "tags": [
@@ -22583,6 +23126,186 @@
           }
         }
       },
+      "CatalogCategory": {
+        "type": "object",
+        "description": "One category, with how many entries it holds under the query.",
+        "required": [
+          "id",
+          "label",
+          "count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The entries in it that match `q` (whatever `category` says).",
+            "minimum": 0
+          }
+        }
+      },
+      "CatalogEntry": {
+        "type": "object",
+        "description": "One thing the owner can connect.",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "kind",
+          "category",
+          "source",
+          "authModes",
+          "capabilities",
+          "actionGroups",
+          "tags",
+          "starterPrompts",
+          "connected",
+          "connectionIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id (`gmail`, `linear`, `claude`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "description": {
+            "type": "string",
+            "description": "What it does, in a sentence."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What its connections are: `app`, `mcp`, `ai` or `device`."
+          },
+          "category": {
+            "type": "string",
+            "description": "Its category (one of [`CATEGORIES`])."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the entry comes from: `library` (a connector's manifest), `curated` (a\nwell-known remote MCP server) or `builtin` (AI accounts and devices)."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A remote MCP server's endpoint, for adding it."
+          },
+          "authModes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How it signs in: `oauth`, `api_key`, `none` or `local_handoff`."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it can do: `read`, `watch`, `act`."
+          },
+          "actionGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogGroup"
+            },
+            "description": "Its action groups, with the policies they start at."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Words it is found by."
+          },
+          "starterPrompts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "\"Try asking\" prompts for once it is connected."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "It has a connection usable from the Space."
+          },
+          "connectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those connections' ids."
+          }
+        }
+      },
+      "CatalogGroup": {
+        "type": "object",
+        "description": "One action group an entry brings, with the policy it starts at.",
+        "required": [
+          "id",
+          "label",
+          "defaultPolicy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id (`read`, `send`)."
+          },
+          "label": {
+            "type": "string",
+            "description": "What the owner reads."
+          },
+          "defaultPolicy": {
+            "$ref": "#/components/schemas/GroupPolicy",
+            "description": "The policy it starts at."
+          },
+          "fixedCore": {
+            "type": "boolean",
+            "description": "A fixed-core effect (sending as the owner, paying): never `allow`."
+          }
+        }
+      },
+      "CatalogPage": {
+        "type": "object",
+        "description": "`GET /api/connections/catalog`.",
+        "required": [
+          "space",
+          "categories",
+          "entries"
+        ],
+        "properties": {
+          "space": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The Space the status is read in."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogCategory"
+            },
+            "description": "Every category."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "description": "The entries that match, best match first for a query, else in catalog order."
+          }
+        }
+      },
       "Channel": {
         "type": "object",
         "description": "One conversation an agent is in.",
@@ -24314,6 +25037,13 @@
             "type": "string",
             "description": "The Agent that called."
           },
+          "inboundClient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The outside AI client that called through `/mcp/external`."
+          },
           "standingOk": {
             "type": "boolean",
             "description": "It went through under the owner's standing OK."
@@ -25035,6 +25765,111 @@
           "kpis": {
             "$ref": "#/components/schemas/ConnectionKpis",
             "description": "The week's numbers, over every connection."
+          }
+        }
+      },
+      "ConnectorRequestView": {
+        "type": "object",
+        "description": "One request.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id (for `DELETE`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is called."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it lives."
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Intended use or details."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The category it would go in."
+          },
+          "status": {
+            "type": "string",
+            "description": "`requested`, `planned`, `available` or `declined`."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it was asked for."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it last changed."
+          }
+        }
+      },
+      "ConnectorRequestWrite": {
+        "type": "object",
+        "description": "`POST /api/connections/requests`: a requested app or MCP server.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What it is called, 1 to 80 characters."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it lives: an `https://` address, up to 500 characters."
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Intended use or details, up to 1000 characters."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The category it would go in (one of [`CATEGORIES`])."
+          }
+        }
+      },
+      "ConnectorRequestsPage": {
+        "type": "object",
+        "description": "`GET /api/connections/requests`: \"Requested by you\".",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorRequestView"
+            },
+            "description": "Every request, newest first."
           }
         }
       },
@@ -30729,6 +31564,155 @@
           "status": {
             "type": "string",
             "description": "Its status."
+          }
+        }
+      },
+      "InboundClientCreate": {
+        "type": "object",
+        "description": "`POST /api/connections/inbound`: a new grant.",
+        "required": [
+          "name",
+          "spaces"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The owner's name for the client (\"Desk assistant\"), 1 to 80 characters."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces it may act in, at least one."
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What it may do; left out: both `mcp:read` and `mcp:tools`."
+          }
+        }
+      },
+      "InboundClientCreated": {
+        "type": "object",
+        "description": "`POST /api/connections/inbound` → `201`: the grant and its bearer token, shown this once\n(the server keeps only its SHA-256).",
+        "required": [
+          "client",
+          "token",
+          "resource"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/InboundClientView",
+            "description": "The grant."
+          },
+          "token": {
+            "type": "string",
+            "description": "Its bearer token, for `Authorization: Bearer <token>` at `resource`."
+          },
+          "resource": {
+            "type": "string",
+            "description": "The URL the client calls."
+          }
+        }
+      },
+      "InboundClientView": {
+        "type": "object",
+        "description": "One outside AI client's grant.",
+        "required": [
+          "id",
+          "name",
+          "clientId",
+          "spaces",
+          "scopes",
+          "createdAt",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id (for `DELETE`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The owner's name for it."
+          },
+          "clientId": {
+            "type": "string",
+            "description": "Its public id, as the action ledger's `inboundClient` names it."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The Spaces it may act in."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it may do (`mcp:read`, `mcp:tools`)."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When it was made."
+          },
+          "lastUsedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When it last called."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the owner revoked it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active": {
+            "type": "boolean",
+            "description": "It may still call (not revoked)."
+          }
+        }
+      },
+      "InboundClientsPage": {
+        "type": "object",
+        "description": "`GET /api/connections/inbound`.",
+        "required": [
+          "clients",
+          "resource"
+        ],
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboundClientView"
+            },
+            "description": "Every grant, revoked ones too, oldest first."
+          },
+          "resource": {
+            "type": "string",
+            "description": "The URL the clients call (`/mcp/external` on this server)."
           }
         }
       },
@@ -40331,6 +41315,48 @@
           "dismissed"
         ]
       },
+      "ProtectedResourceMetadata": {
+        "type": "object",
+        "description": "RFC 9728 protected-resource metadata. Its keys are the RFC's own (`snake_case`).",
+        "required": [
+          "resource",
+          "authorization_servers",
+          "bearer_methods_supported",
+          "scopes_supported",
+          "resource_name"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string",
+            "description": "The resource: this server's `/mcp/external` URL. A token's audience must be exactly this."
+          },
+          "authorization_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The authorization servers that issue tokens for it: the account directory's issuer\n(none when the server has no account)."
+          },
+          "bearer_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How a token is sent: in the `Authorization` header only."
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes it takes."
+          },
+          "resource_name": {
+            "type": "string",
+            "description": "Its name, for a consent screen."
+          }
+        }
+      },
       "ProviderAuth": {
         "type": "string",
         "description": "One of: authenticated, unauthenticated, unknown. A newer server may send another word; clients keep it as it is.",
@@ -44971,6 +45997,29 @@
           }
         }
       },
+      "StarterPrompt": {
+        "type": "object",
+        "description": "One \"Try asking\" prompt.",
+        "required": [
+          "prompt",
+          "connector",
+          "connectionId"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What to ask."
+          },
+          "connector": {
+            "type": "string",
+            "description": "The catalog entry it uses."
+          },
+          "connectionId": {
+            "type": "string",
+            "description": "The connection in the Space it goes through."
+          }
+        }
+      },
       "State": {
         "type": "object",
         "description": "The state of one room, and everything around it.",
@@ -45642,6 +46691,31 @@
           "view"
         ]
       },
+      "SuggestedConnector": {
+        "type": "object",
+        "description": "One connector suggested for a Space.",
+        "required": [
+          "entry",
+          "reason",
+          "score"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/CatalogEntry",
+            "description": "The catalog entry."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it is suggested, in plain words."
+          },
+          "score": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its rank's score: higher first; equal scores go in catalog order.",
+            "minimum": 0
+          }
+        }
+      },
       "SuggestedReply": {
         "type": "object",
         "description": "A one-tap answer the assistant offers under its reply: a short chip that sends a message.",
@@ -45659,6 +46733,36 @@
               "null"
             ],
             "description": "What tapping it sends, when not the label itself."
+          }
+        }
+      },
+      "SuggestionsPage": {
+        "type": "object",
+        "description": "`GET /api/connections/suggestions`.",
+        "required": [
+          "space",
+          "recommendedConnectors",
+          "starterPrompts"
+        ],
+        "properties": {
+          "space": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The Space."
+          },
+          "recommendedConnectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedConnector"
+            },
+            "description": "Catalog entries not connected in the Space, best first."
+          },
+          "starterPrompts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StarterPrompt"
+            },
+            "description": "\"Try asking\" prompts for the connections usable from the Space."
           }
         }
       },

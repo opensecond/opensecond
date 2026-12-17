@@ -402,6 +402,9 @@ pub struct ConnectionActivity {
     pub task: Option<String>,
     /// The Agent that called.
     pub agent: String,
+    /// The outside AI client that called through `/mcp/external`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbound_client: Option<String>,
     /// It went through under the owner's standing OK.
     #[serde(default)]
     pub standing_ok: bool,

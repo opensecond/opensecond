@@ -21,8 +21,11 @@ base64 = { workspace = true }
 opensecond-agent-turn = { workspace = true }
 opensecond-capability = { workspace = true }
 opensecond-connector-core = { workspace = true }
+opensecond-connector-github = { workspace = true }
 opensecond-connector-gmail = { workspace = true }
 opensecond-connector-google-calendar = { workspace = true }
+opensecond-connector-google-drive = { workspace = true }
+opensecond-connector-imap = { workspace = true }
 opensecond-connector-mcp = { workspace = true }
 opensecond-connector-oauth = { workspace = true }
 opensecond-connector-outlook = { workspace = true }
@@ -37,6 +40,8 @@ flate2 = { workspace = true, features = ["rust_backend"] }
 futures-util = { workspace = true }
 garde = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Account tokens for /mcp/external, checked against the issuer's keys (ADR 0046).
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
 qrcode = { workspace = true, features = ["svg"] }
 regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }

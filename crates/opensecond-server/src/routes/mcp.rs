@@ -103,6 +103,8 @@ pub(super) async fn mcp_room(
         session: calling_session(&request),
         runner: false,
         hut: None,
+        inbound: None,
+        inbound_space: None,
     };
     if wants_flat(&request) {
         return reply_flat(&body, &tools, &ctx).await;
@@ -268,6 +270,8 @@ pub(super) async fn mcp_runner(
         session: calling_session(&request),
         runner: true,
         hut: None,
+        inbound: None,
+        inbound_space: None,
     };
     // A session on an ACP agent asks for flat tool schemas, as a room's does.
     if wants_flat(&request) {
@@ -357,6 +361,8 @@ pub(super) async fn mcp_hut(
         session: calling_session(&request),
         runner: false,
         hut: Some(machine),
+        inbound: None,
+        inbound_space: None,
     };
     if wants_flat(&request) {
         return reply_flat(&body, &tools, &ctx).await;

@@ -113,6 +113,8 @@ pub(super) async fn mcp_worker(
         session: None,
         runner: false,
         hut: None,
+        inbound: None,
+        inbound_space: None,
     };
     // A session that sends the flat-schemas header (an ACP agent's) gets its tools' schemas
     // flat, as on the room endpoint.

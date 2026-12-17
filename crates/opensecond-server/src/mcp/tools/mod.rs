@@ -309,6 +309,12 @@ pub(crate) struct ToolContext {
     pub(crate) runner: bool,
     /// The runner hut machine name when called via `/mcp/hut`, so file tools pull from that hut.
     pub(crate) hut: Option<String>,
+    /// The outside AI client that called through `/mcp/external`: every call it makes is bound
+    /// to its Spaces and scopes at the gate, and a call the gate can't place is refused.
+    pub(crate) inbound: Option<crate::services::connections::inbound::InboundCaller>,
+    /// The Space resolved for the current `/mcp/external` call (from its `space` argument or
+    /// the caller's first Space), when called through the inbound gateway.
+    pub(crate) inbound_space: Option<opensecond_core::SpaceId>,
 }
 
 /// One MCP tool.

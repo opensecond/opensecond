@@ -624,6 +624,15 @@ async fn dependencies(
                 .map(std::path::PathBuf::from),
         )),
         agent_bridge: bridge,
+        connections: services::connections::ConnectionDeps {
+            inbound_issuer: config.inbound_issuer.as_ref().map(|issuer| {
+                services::connections::inbound::InboundIssuer {
+                    issuer: issuer.as_str().trim_end_matches('/').to_owned(),
+                    keys: services::connections::inbound::InboundKeys::Discover,
+                }
+            }),
+            ..services::connections::ConnectionDeps::default()
+        },
         plugins: plugins::builtin_plugins_reading(&builtin_ai),
         builtin_ai: Some(builtin_ai),
         ember_lite,

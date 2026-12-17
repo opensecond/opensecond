@@ -414,6 +414,29 @@ impl ConnectionStore {
         })
     }
 
+    /// Every decision made in the Space `space_id` since `since`, as `(connection, decision)`,
+    /// oldest first: what the suggestions rank the catalog by.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn decisions_in_space(
+        &self,
+        space_id: &str,
+        since: Timestamp,
+    ) -> Result<Vec<(String, String)>, DbError> {
+        Ok(action_ledger::Entity::find()
+            .select_only()
+            .column(action_ledger::Column::ConnectionId)
+            .column(action_ledger::Column::Decision)
+            .filter(action_ledger::Column::SpaceId.eq(space_id))
+            .filter(action_ledger::Column::AtMs.gte(millis(since)))
+            .order_by_asc(action_ledger::Column::Id)
+            .into_tuple()
+            .all(&self.conn)
+            .await?)
+    }
+
     /// Actions taken (`allowed` or `approved`) since `since`, by connection.
     ///
     /// # Errors

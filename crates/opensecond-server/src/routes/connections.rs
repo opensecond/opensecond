@@ -519,7 +519,7 @@ pub(super) async fn mcp_add(
     }
 }
 
-fn failure(error: &ConnectionError) -> Response {
+pub(super) fn failure(error: &ConnectionError) -> Response {
     let status = match error {
         ConnectionError::NotFound => StatusCode::NOT_FOUND,
         ConnectionError::Invalid(_) => StatusCode::BAD_REQUEST,
@@ -548,6 +548,6 @@ fn failure(error: &ConnectionError) -> Response {
     refusal(status, &error.to_string())
 }
 
-fn refusal(status: StatusCode, error: &str) -> Response {
+pub(super) fn refusal(status: StatusCode, error: &str) -> Response {
     (status, Json(ErrorBody::new(error))).into_response()
 }
