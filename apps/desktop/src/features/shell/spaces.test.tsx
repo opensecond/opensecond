@@ -126,7 +126,7 @@ describe("Two or more Spaces", () => {
     expect(home).toHaveAttribute("data-working", "true");
     patch({ issues: [], rooms: rooms.map((r) => (r.id === 1 ? { ...r, busy: true, doing: "Reading the plan" } : r)) });
     expect(home).toHaveAttribute("title", "Reading the plan");
-    expect(home).toHaveTextContent("working");
+    expect(home).toHaveTextContent("yours");
   });
 
   it("marks an agent with one dot only when it needs you or is blocked, never for unread messages", () => {
