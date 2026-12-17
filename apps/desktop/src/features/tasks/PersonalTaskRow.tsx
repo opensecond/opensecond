@@ -94,7 +94,7 @@ export function PersonalTaskRow({
   return (
     <div
       data-testid={`personal-task-${task.id}`}
-      className="group flex items-center gap-3.5 border-t border-[var(--eh-border-subtle)] px-4 py-3 transition-colors first:border-t-0 focus-within:bg-[var(--eh-surface-raised)] hover:bg-[var(--eh-surface-raised)]"
+      className="group flex items-center gap-3.5 px-4 py-3 transition-colors focus-within:bg-[var(--eh-surface-raised)] hover:bg-[var(--eh-surface-raised)]"
     >
       <CompletionBox done={done} label={done ? `Reopen ${task.title}` : `Complete ${task.title}`} onToggle={onToggleDone} />
 

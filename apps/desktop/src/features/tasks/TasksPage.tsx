@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Issue, Project, TaskStatus } from "@/api/types.ts";
-import { Button, EmptyState, Icon, SegmentedControl, Select, cn, useToast } from "@/design-system/index.ts";
+import { Button, EmptyState, Icon, Select, cn, useToast } from "@/design-system/index.ts";
 import { PREVIEW_ISSUES, fireAndForget, goalDotVar, todayIsoDay, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -105,7 +105,7 @@ function Fold({ open, onToggle, children, testId }: { open: boolean; onToggle: (
   );
 }
 
-const GROUP = "mt-8 mb-1.5 px-4 text-list font-medium text-[var(--eh-text-faint)] first:mt-4";
+const GROUP = "mt-8 mb-1.5 px-4 text-list font-medium text-[var(--eh-text-faint)] first:mt-3";
 
 /**
  * Tasks & calendar: Today shows what the assistant is running, what is due, bigger work as folds and what finished.
@@ -126,6 +126,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
 
   const [view, setView] = useState<PersonalView>(() => viewFromId(initialViewId) ?? "today");
   const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [filterOpen, setFilterOpen] = useState(false);
   const [remoteOpen, setRemoteOpen] = useState<Issue[] | null>(null);
   const [remoteDone, setRemoteDone] = useState<Issue[] | null>(null);
   const [overrides, setOverrides] = useState<Record<number, Partial<Issue>>>({});
@@ -402,31 +403,55 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   return (
     <div data-testid="tasks-page" data-view={view} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex w-full max-w-[912px] flex-col gap-5 px-8 pt-7 pb-16">
-          <header className="flex flex-wrap items-end justify-between gap-6">
-            <div>
-              <h1 className="text-screen-title font-semibold tracking-[-0.025em] text-[var(--eh-text)]">Tasks &amp; calendar</h1>
-              <p className="mt-1 text-list text-[var(--eh-text-faint)]">{summary}</p>
+        <header className="flex flex-wrap items-end justify-between gap-6 px-8 pt-7 pb-6">
+          <div>
+            <h1 className="text-screen-title font-semibold tracking-[-0.025em] text-[var(--eh-text)]">Tasks &amp; calendar</h1>
+            <p className="mt-1 text-list text-[var(--eh-text-faint)]">{summary}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div
+              role="radiogroup"
+              aria-label="Tasks or calendar"
+              className="flex h-10 items-center rounded-full border border-[var(--eh-border)] p-1"
+            >
+              {(["list", "calendar"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={v === "list"}
+                  onClick={() => v === "calendar" && store.getState().navigate({ kind: "calendar" })}
+                  className={cn(
+                    "h-[30px] rounded-full px-3.5 text-list transition-colors",
+                    v === "list"
+                      ? "bg-[var(--eh-surface-raised)] font-semibold text-[var(--eh-text)]"
+                      : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+                  )}
+                >
+                  {v === "list" ? "List" : "Calendar"}
+                </button>
+              ))}
             </div>
-            <div className="flex items-center gap-2.5">
-              <SegmentedControl
-                size="sm"
-                aria-label="Tasks or calendar"
-                value="list"
-                onChange={(v) => {
-                  if (v === "calendar") store.getState().navigate({ kind: "calendar" });
-                }}
-                options={[
-                  { value: "list", label: "List" },
-                  { value: "calendar", label: "Calendar" },
-                ]}
-              />
-              <Button variant="primary" size="lg" data-testid="tasks-new" onClick={openAdd}>
-                New task
-              </Button>
-            </div>
-          </header>
-
+            <button
+              type="button"
+              aria-label="Filter by project"
+              aria-pressed={filterOpen}
+              data-testid="tasks-filter"
+              onClick={() => {
+                if (!filterOpen) setView("anytime");
+                else setProjectFilter("all");
+                setFilterOpen(!filterOpen);
+              }}
+              className="grid h-[38px] w-[38px] place-items-center rounded-full border border-[var(--eh-border)] text-[var(--eh-text)] transition-colors hover:text-[var(--eh-text)]"
+            >
+              <Icon name="sliders" className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <Button variant="primary" size="lg" data-testid="tasks-new" onClick={openAdd}>
+              New task
+            </Button>
+          </div>
+        </header>
+        <div className="flex w-full max-w-[912px] flex-col gap-5 px-8 pt-1 pb-16">
           <div role="radiogroup" aria-label="Task view" className="-mt-1 flex gap-1.5">
             {VIEWS.map((v) => (
               <ViewTab
@@ -448,10 +473,10 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
             />
           )}
 
-          {view === "anytime" && anytimeFilterOptions.length > 2 && (
+          {view === "anytime" && filterOpen && (
             <div className="flex justify-end">
               <div className="w-48">
-                <Select aria-label="Filter by project" value={projectFilter} onChange={setProjectFilter} options={anytimeFilterOptions} />
+                <Select aria-label="Project" value={projectFilter} onChange={setProjectFilter} options={anytimeFilterOptions} />
               </div>
             </div>
           )}
@@ -468,7 +493,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
                         type="button"
                         data-testid={`running-task-${t.id}`}
                         onClick={() => store.getState().navigate({ kind: "task", taskId: t.id })}
-                        className="flex w-full items-center gap-3.5 border-t border-[var(--eh-border-subtle)] px-4 py-3 text-left transition-colors first:border-t-0 hover:bg-[var(--eh-surface-raised)]"
+                        className="flex w-full items-center gap-3.5 px-4 py-3 text-left transition-colors hover:bg-[var(--eh-surface-raised)]"
                       >
                         <span
                           aria-hidden="true"
