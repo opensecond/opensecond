@@ -569,6 +569,8 @@ mod tests {
     #[test]
     fn space_partition_frontmatter_roundtrips_and_checks_visibility() {
         const WORK: &str = "---\ntitle: Deploy Window\nsource: chat\nupdated: 2026-10-14T09:00:00.000Z\nspace: 2\n---\nReleases happen Tuesdays.\n";
+        const GLOBAL: &str = "---\ntitle: Timezone\nsource: owner\nupdated: 2026-10-14T09:00:00.000Z\nspace: global\n---\nUTC+3.\n";
+
         let work = parse("work", "deploy-window.md", WORK);
         assert_eq!(work.space_id, Some(2));
         assert!(!work.shared);
@@ -578,7 +580,6 @@ mod tests {
         assert!(work.visible_in_space(2));
         assert_eq!(render(&work, "2026-10-14T09:00:00.000Z"), WORK);
 
-        const GLOBAL: &str = "---\ntitle: Timezone\nsource: owner\nupdated: 2026-10-14T09:00:00.000Z\nspace: global\n---\nUTC+3.\n";
         let global = parse("preferences", "timezone.md", GLOBAL);
         assert_eq!(global.space_id, None);
         assert!(global.shared);
