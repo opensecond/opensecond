@@ -1122,6 +1122,21 @@ async fn memory_openapi_routes_cover_every_documented_status() {
     state.recall().index().await.unwrap();
 
     let doc: Value = serde_json::to_value(opensecond_server::openapi()).unwrap();
+    for schema_name in [
+        "MemoryGraphResponse",
+        "MemoryConceptNodeView",
+        "MemoryConceptLinkView",
+        "MemoryGraphLinkRequest",
+        "MemoryRetentionResponse",
+        "MemoryRetentionItemView",
+        "MemoryRetentionReviewRequest",
+        "MemoryRetentionReviewResponse",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(schema_name).is_some(),
+            "{schema_name}"
+        );
+    }
     let mut expected_statuses = BTreeSet::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
         if !path.starts_with("/api/plugins/memory/") {
