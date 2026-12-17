@@ -211,6 +211,7 @@ export const PREVIEW_DECISIONS_BY_TASK: Record<number, Decision> = {
     question: "Confirm code-signing keychain profile name on the macOS build runner.",
     kind: "do",
     context: "Phase 5 notarization pipeline needs the Team ID and notarization profile alias.",
+    brief: ["Found the Team ID in your developer account and drafted the runner config with the profile alias."],
     asked: new Date(Date.now() - 3 * 3600_000).toISOString(),
     options: ["Set keychain profile to opensecond-notary", "Keep dry-run unsigned packaging for now"],
   },

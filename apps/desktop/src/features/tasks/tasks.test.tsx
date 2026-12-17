@@ -1127,7 +1127,7 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     expect(within(screen.getByTestId("task-result-file-3401")).getByRole("button", { name: "Copy" })).toBeInTheDocument();
 
     expect(screen.getByTestId("task-brief-fold")).toHaveAttribute("data-open", "false");
-    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Ask for a revision or follow up...");
+    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Ask for a change or a follow-up…");
     expect(screen.queryByText(/Sends to its run|Message the run on/)).not.toBeInTheDocument();
 
     // The steps and the trace open from their hairline folds.

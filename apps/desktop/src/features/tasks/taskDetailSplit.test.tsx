@@ -204,7 +204,7 @@ describe("Task details, split workspace: outputs first", () => {
 
     expect(screen.getByTestId("task-brief-fold")).toHaveAttribute("data-open", "false");
     expect(screen.getByTestId("task-details-fold")).toHaveAttribute("data-open", "false");
-    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Ask for a revision or follow up...");
+    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Ask for a change or a follow-up…");
   });
 
   it("puts the rail beside the outputs when wide, and stacks it under them when narrow", async () => {

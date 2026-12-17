@@ -81,7 +81,7 @@ function CompactRow({
       <span className="flex w-4 shrink-0 justify-center">
         <StepMark state={step.state} isRunning={isRunning} waiting={waiting} />
       </span>
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-list">
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-list leading-4">
         <span className={cn("truncate", isSkipped ? "text-[var(--eh-text-faint)]" : "text-[var(--eh-text-muted)]")}>{step.title}</span>
         {isSkipped && <span className="shrink-0 text-caption text-[var(--eh-text-faint)]">Skipped</span>}
       </span>
@@ -120,7 +120,9 @@ function ActiveBand({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-start gap-2.5">
-          <span className={cn("min-w-0 flex-1 truncate text-list", isBlocked ? "text-[var(--eh-text)]" : "text-[var(--eh-text)]")}>
+          <span
+            className={cn("min-w-0 flex-1 truncate text-list leading-4", isBlocked ? "text-[var(--eh-text)]" : "text-[var(--eh-text)]")}
+          >
             {step.title}
           </span>
           <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
