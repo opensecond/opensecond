@@ -25,16 +25,24 @@ pub struct WakeConfigView {
     pub wrong_act_cost: f64,
     /// `M`: cost of a miss.
     pub miss_cost: f64,
+    /// `V_min`: minimum stakes required for the Ask outcome.
+    pub ask_min_stakes: f64,
     /// `1 − κ/(G+C)`: action rate needed to wake unasked.
     pub act_threshold: f64,
     /// `κ/(G+M)`: addressed probability needed to ask.
     pub ask_threshold: f64,
     /// Whether calibration forgets (7-day half-life) and detects source changes.
     pub forgetting: bool,
+    /// Forgetting half-life in seconds (`0` when forgetting is off).
+    pub forgetting_half_life_secs: f64,
+    /// CUSUM change-detection alarm threshold in nats (`0` when forgetting is off).
+    pub cusum_threshold: f64,
     /// Kinds that always wake in Active mode.
     pub always_wake_kinds: Vec<String>,
     /// Longest a dropped batch waits in Active mode, in seconds.
     pub digest_after_secs: i64,
+    /// Default minimum labelled samples required to safely apply fitted cost constants.
+    pub min_fit_samples: u64,
 }
 
 /// `POST /config`: what to change (anything left out stays).
@@ -65,12 +73,18 @@ pub struct WakeConfigUpdate {
     /// `M` (0 to 100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub miss_cost: Option<f64>,
+    /// `V_min` minimum stakes for Ask (0 to 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_min_stakes: Option<f64>,
     /// Forgetting on or off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgetting: Option<bool>,
     /// Kinds that always wake in Active mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_wake_kinds: Option<Vec<String>>,
+    /// Longest a deferred or dropped batch waits in Active mode, in seconds (60 to 86,400).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_after_secs: Option<i64>,
 }
 
 /// A window of days (1 to 90, 7 by default).
@@ -107,6 +121,12 @@ pub struct WakeScoreView {
     pub would_defer: u64,
     /// Drop.
     pub would_drop: u64,
+    /// Wakes sent with Ask framing.
+    pub applied_ask: u64,
+    /// Ask-framed wakes where the turn replied or worked.
+    pub ask_replied: u64,
+    /// Ask-framed wakes that ended `NO_REPLY`.
+    pub ask_no_reply: u64,
     /// Gate woke, turn replied.
     pub true_wakes: u64,
     /// Gate woke, turn was `NO_REPLY`.
@@ -134,14 +154,29 @@ pub struct WakeSourceView {
     pub source: String,
     /// Posterior action rate (classic counts).
     pub posterior: f64,
+    /// Time-discounted posterior action rate under forgetting as of now.
+    pub effective_posterior: f64,
     /// Wakes that replied.
     pub acted: u64,
     /// Wakes that ended `NO_REPLY`.
     pub no_reply: u64,
     /// Calibrated threshold offset.
     pub threshold_offset: f64,
+    /// Time-discounted threshold offset under forgetting as of now.
+    pub effective_threshold_offset: f64,
+    /// Discounted acted evidence weight.
+    pub weighted_acted: f64,
+    /// Discounted `NO_REPLY` evidence weight.
+    pub weighted_no_reply: f64,
+    /// Upward CUSUM statistic (nats).
+    pub cusum_up: f64,
+    /// Downward CUSUM statistic (nats).
+    pub cusum_down: f64,
     /// Source changes detected.
     pub change_points: u64,
+    /// Epoch seconds of the most recent outcome update, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_updated_at: Option<i64>,
 }
 
 /// `GET /summary`.
@@ -270,6 +305,14 @@ pub struct WakeFitResponse {
     pub days: u32,
     /// Joined receipts fitted on.
     pub samples: u64,
+    /// Minimum labelled samples required before auto-applying fitted constants.
+    pub min_samples: u64,
+    /// Labelled daytime samples in the window.
+    pub daytime_samples: u64,
+    /// Labelled quiet-hours samples in the window.
+    pub quiet_samples: u64,
+    /// Whether at least one fitted constant met the sample floor.
+    pub can_apply: bool,
     /// Base cost in effect.
     pub current_base_cost: f64,
     /// Quiet surcharge in effect.
@@ -292,4 +335,55 @@ pub struct WakeFitResponse {
     pub current_loss: f64,
     /// The same with the fitted ones.
     pub fitted_loss: f64,
+}
+
+/// `POST /fit/apply`: fit and safely apply cost constants over a labelled window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WakeFitApplyRequest {
+    /// Window in days (1 to 90; 7 by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    /// Minimum labelled samples required per constant (20 to 10,000; 20 by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_samples: Option<u64>,
+    /// Whether to apply the fitted `base_cost` when sufficiently sampled (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_base_cost: Option<bool>,
+    /// Whether to apply the fitted `quiet_hours_penalty` when sufficiently sampled (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_quiet_hours_penalty: Option<bool>,
+    /// Reject when the fitted constants fail to reduce loss over current constants (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_improvement: Option<bool>,
+}
+
+/// Result of `POST /fit/apply`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeFitApplyResponse {
+    /// Whether the gate configuration was updated.
+    pub applied: bool,
+    /// Window evaluated, in days.
+    pub days: u32,
+    /// Total joined receipts evaluated.
+    pub samples: u64,
+    /// Minimum labelled samples enforced.
+    pub min_samples: u64,
+    /// Applied `base_cost`, if updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_base_cost: Option<f64>,
+    /// Applied `quiet_hours_penalty`, if updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_quiet_hours_penalty: Option<f64>,
+    /// Previous `base_cost`.
+    pub previous_base_cost: f64,
+    /// Previous `quiet_hours_penalty`.
+    pub previous_quiet_hours_penalty: f64,
+    /// Loss with previous constants.
+    pub current_loss: f64,
+    /// Loss with candidate constants.
+    pub fitted_loss: f64,
+    /// Updated settings.
+    pub config: WakeConfigView,
 }

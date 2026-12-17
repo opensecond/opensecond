@@ -6,11 +6,11 @@
 //! turn ([`gate`]). The verdict is **wake**, **ask** (wake, framed to ask the owner one short
 //! question), **defer** (coalescing, or past quiet hours) or **drop** (below the floor).
 //!
-//! - **Shadow** (the default): every verdict is kept as a receipt and the room wakes as
-//!   before, so each receipt meets the real outcome of its turn (a reply, a quiet turn that
-//!   used tools, or `NO_REPLY`), which calibrates the gate per room and event kind.
-//! - **Active**: the verdict is applied; deferred and dropped batches wait for the room's
-//!   next wake (six hours at most), and the kinds someone waits on always wake.
+//! - **Active** (the default): verdicts are applied; deferred and dropped batches wait for
+//!   the room's next wake (six hours at most), and the kinds someone waits on always wake.
+//! - **Shadow**: every verdict is kept as a receipt and the room wakes as before, so each
+//!   receipt meets the real outcome of its turn (a reply, a quiet turn that used tools, or
+//!   `NO_REPLY`), which calibrates the gate per room and event kind.
 //! - **Off**: the room wakes as before and nothing is kept.
 //!
 //! The kernel fails open: a gate that errs, panics or answers late wakes the room. Receipts
@@ -57,7 +57,7 @@ const WAKE_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
     name: Cow::Borrowed("wake_tables"),
 }];
 
-const WAKE_SETTINGS_SCHEMA: &str = r#"{"type":"object","properties":{"mode":{"type":"string","enum":["off","shadow","active"],"default":"shadow"}}}"#;
+const WAKE_SETTINGS_SCHEMA: &str = r#"{"type":"object","properties":{"mode":{"type":"string","enum":["off","shadow","active"],"default":"active"}}}"#;
 
 /// Static microkernel manifest declared by [`WakePlugin`].
 pub const WAKE_MANIFEST: PluginManifest = PluginManifest {
@@ -65,9 +65,9 @@ pub const WAKE_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Wake"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Gates event wakes with opensecond-wake's Value of Computation rule: in shadow it keeps a \
-         receipt for each batch and learns from the real outcome; active, it holds back what \
-         is not worth a turn.",
+        "Gates event wakes with opensecond-wake's Value of Computation rule: active by default \
+         to hold back what is not worth a turn (or ask/wake when valuable), with shadow and off \
+         modes selectable via settings.",
     ),
     capabilities: Cow::Borrowed(WAKE_CAPABILITIES),
     hooks: Cow::Borrowed(WAKE_HOOKS),
@@ -92,7 +92,7 @@ impl Default for WakePlugin {
 }
 
 impl WakePlugin {
-    /// A Wake plugin in shadow mode until its saved settings say otherwise.
+    /// A Wake plugin in active mode until its saved settings say otherwise.
     #[must_use]
     pub fn new() -> Self {
         Self {

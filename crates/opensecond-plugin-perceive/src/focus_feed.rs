@@ -91,6 +91,14 @@ impl PerceiveFocusSignal {
     }
 }
 
+/// Entry pushed on the grounding feed for every observed turn (`packet: None` when the turn
+/// abstained, escalated, failed, or emitted no mentions, so consumers wake up immediately).
+#[derive(Clone, Debug)]
+pub(crate) struct GroundFeedEntry {
+    pub(crate) message_id: MessageId,
+    pub(crate) packet: Option<opensecond_plugin_sdk::GroundingPacket>,
+}
+
 /// Something a feed holds, one per message.
 pub(crate) trait FeedItem {
     fn message_id(&self) -> MessageId;
@@ -102,7 +110,7 @@ impl FeedItem for PerceiveFocusSignal {
     }
 }
 
-impl FeedItem for opensecond_plugin_sdk::GroundingPacket {
+impl FeedItem for GroundFeedEntry {
     fn message_id(&self) -> MessageId {
         self.message_id
     }

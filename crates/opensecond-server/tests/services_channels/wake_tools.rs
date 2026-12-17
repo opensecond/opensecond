@@ -134,7 +134,8 @@ async fn ordinary_events_gather_into_one_wake() {
 #[tokio::test]
 async fn a_wake_reads_ten_events_and_leaves_the_rest_for_the_next() {
     let app = quiet_app().await;
-    app.assistant.answers(&[], None);
+    // Reply to the first batch so Active Wake does not hold the trailing 2 "note" events after NO_REPLY.
+    app.assistant.answers(&[], Some("Noted."));
     let events = opensecond_db::Database::connect(&app.url)
         .await
         .unwrap()

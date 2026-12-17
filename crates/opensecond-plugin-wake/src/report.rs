@@ -40,6 +40,12 @@ pub struct Score {
     pub would_defer: u64,
     /// Drop.
     pub would_drop: u64,
+    /// Wakes applied with Ask framing.
+    pub applied_ask: u64,
+    /// Applied Ask turns that replied or worked.
+    pub ask_replied: u64,
+    /// Applied Ask turns that ended `NO_REPLY`.
+    pub ask_no_reply: u64,
     /// Against the real outcomes.
     pub confusion: Confusion,
 }
@@ -93,6 +99,14 @@ pub fn score(rows: &[ReceiptRow]) -> Score {
             crate::gate::Verdict::Defer => s.would_defer += 1,
             crate::gate::Verdict::Drop => s.would_drop += 1,
         }
+        if row.receipt.applied == crate::gate::Applied::Ask {
+            s.applied_ask += 1;
+            if replied {
+                s.ask_replied += 1;
+            } else {
+                s.ask_no_reply += 1;
+            }
+        }
         let woke = row.receipt.verdict.wakes();
         match (woke, replied) {
             (true, true) => s.confusion.true_wakes += 1,
@@ -117,15 +131,36 @@ pub fn samples(rows: &[ReceiptRow]) -> Vec<FitSample> {
         .collect()
 }
 
+/// Counts `(daytime, quiet_hours)` fit samples.
+#[must_use]
+pub fn sample_counts(samples: &[FitSample]) -> (u64, u64) {
+    let mut daytime = 0_u64;
+    let mut quiet = 0_u64;
+    for sample in samples {
+        if sample.quiet {
+            quiet += 1;
+        } else {
+            daytime += 1;
+        }
+    }
+    (daytime, quiet)
+}
+
 /// Fits `base_cost` and `quiet_hours_penalty` to `rows`, against the constants in effect.
 #[must_use]
 pub fn fit(rows: &[ReceiptRow], current_base: f64, current_quiet: f64) -> FitReport {
-    fit_cost_constants(
-        &samples(rows),
-        current_base,
-        current_quiet,
-        &FitConfig::default(),
-    )
+    fit_with_config(rows, current_base, current_quiet, &FitConfig::default())
+}
+
+/// Fits `base_cost` and `quiet_hours_penalty` to `rows` under a caller-supplied [`FitConfig`].
+#[must_use]
+pub fn fit_with_config(
+    rows: &[ReceiptRow],
+    current_base: f64,
+    current_quiet: f64,
+    cfg: &FitConfig,
+) -> FitReport {
+    fit_cost_constants(&samples(rows), current_base, current_quiet, cfg)
 }
 
 #[cfg(test)]
@@ -159,23 +194,32 @@ mod tests {
 
     #[test]
     fn scoreboard_counts_against_real_outcomes() {
+        let mut ask_row = row(Verdict::Ask, Some(Outcome::Replied), 2.0);
+        ask_row.receipt.applied = Applied::Ask;
+        let mut ask_no_row = row(Verdict::Ask, Some(Outcome::NoReply), 1.5);
+        ask_no_row.receipt.applied = Applied::Ask;
         let rows = vec![
             row(Verdict::Wake, Some(Outcome::Replied), 5.0),
             row(Verdict::Wake, Some(Outcome::NoReply), 3.0),
             row(Verdict::Drop, Some(Outcome::NoReply), 0.1),
             row(Verdict::Defer, Some(Outcome::Replied), 1.0),
-            row(Verdict::Ask, Some(Outcome::Replied), 2.0),
+            ask_row,
+            ask_no_row,
             row(Verdict::Wake, None, 9.0),
             row(Verdict::Wake, Some(Outcome::Cut), 9.0),
         ];
         let s = score(&rows);
-        assert_eq!(s.joined, 5);
+        assert_eq!(s.joined, 6);
         assert_eq!(s.replied, 3);
+        assert_eq!(s.applied_ask, 2);
+        assert_eq!(s.ask_replied, 1);
+        assert_eq!(s.ask_no_reply, 1);
         assert_eq!(s.confusion.true_wakes, 2);
-        assert_eq!(s.confusion.wasted_wakes, 1);
+        assert_eq!(s.confusion.wasted_wakes, 2);
         assert_eq!(s.confusion.missed, 1);
         assert_eq!(s.confusion.saved, 1);
-        assert_eq!(s.real_no_reply_rate(), Some(0.4));
-        assert_eq!(samples(&rows).len(), 5);
+        assert_eq!(s.real_no_reply_rate(), Some(0.5));
+        assert_eq!(samples(&rows).len(), 6);
+        assert_eq!(sample_counts(&samples(&rows)), (6, 0));
     }
 }

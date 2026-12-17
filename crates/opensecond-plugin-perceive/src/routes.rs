@@ -8,9 +8,11 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::dto::{
-    PerceiveAnalyzeRequest, PerceiveAnalyzeResponse, PerceiveConfigUpdateRequest,
-    PerceiveConfigView, PerceiveDecisionsQuery, PerceiveDecisionsResponse, PerceiveFeedbackRequest,
-    PerceiveFeedbackResponse, PerceiveGrammarResponse, PerceiveSummaryResponse,
+    PerceiveAnalyzeRequest, PerceiveAnalyzeResponse, PerceiveCalibrationReloadRequest,
+    PerceiveCalibrationReloadResponse, PerceiveConfigUpdateRequest, PerceiveConfigView,
+    PerceiveDecisionsQuery, PerceiveDecisionsResponse, PerceiveFeedbackRequest,
+    PerceiveFeedbackResponse, PerceiveGrammarResponse, PerceiveProbeResponse,
+    PerceiveSummaryResponse,
 };
 use crate::service::{PerceiveOpError, PerceiveService};
 
@@ -19,7 +21,9 @@ type RouteResult<T> = Result<Json<T>, (StatusCode, Json<ErrorBody>)>;
 pub(crate) fn router(service: PerceiveService) -> OpenApiRouter<()> {
     OpenApiRouter::new()
         .routes(routes!(get_summary))
+        .routes(routes!(get_probe))
         .routes(routes!(post_config))
+        .routes(routes!(post_calibration_reload))
         .routes(routes!(get_decisions))
         .routes(routes!(post_analyze))
         .routes(routes!(post_feedback))
@@ -182,4 +186,45 @@ async fn post_feedback(
 )]
 async fn get_grammar(State(_service): State<PerceiveService>) -> Json<PerceiveGrammarResponse> {
     Json(PerceiveService::grammar_payload())
+}
+
+/// Probe live Perceive backend readiness, calibration state, and grounding activation.
+#[utoipa::path(
+    get,
+    path = "/probe",
+    tag = "perceive-plugin",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Live Perceive backend readiness probe", body = PerceiveProbeResponse),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+    )
+)]
+async fn get_probe(State(service): State<PerceiveService>) -> RouteResult<PerceiveProbeResponse> {
+    service.probe().await.map(Json).map_err(map_op_err)
+}
+
+/// Reload and verify external Perceive `manifest.json`, `calibration.json`, and `GGUF` `SHA-256`
+/// artifacts without clobbering active calibration on error.
+#[utoipa::path(
+    post,
+    path = "/calibration/reload",
+    tag = "perceive-plugin",
+    security(("bearer" = [])),
+    request_body = PerceiveCalibrationReloadRequest,
+    responses(
+        (status = 200, description = "Reloaded and verified Perceive calibration artifacts", body = PerceiveCalibrationReloadResponse),
+        (status = 400, description = "Invalid artifact path, malformed JSON, or SHA-256 checksum mismatch", body = ErrorBody),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+    )
+)]
+async fn post_calibration_reload(
+    State(service): State<PerceiveService>,
+    Json(body): Json<PerceiveCalibrationReloadRequest>,
+) -> RouteResult<PerceiveCalibrationReloadResponse> {
+    validate_dto(&body)?;
+    service
+        .reload_calibration(body)
+        .await
+        .map(Json)
+        .map_err(map_op_err)
 }

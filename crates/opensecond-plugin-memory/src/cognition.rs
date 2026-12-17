@@ -839,23 +839,49 @@ impl MemoryCognition {
     /// # Errors
     ///
     /// Returns a descriptive error string if grounding or revision fails.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "grounds packet mentions/claims, skips speculations, and records assert/retract revision receipts"
-    )]
     pub fn ingest_chat_packet(
         &mut self,
         packet: &GroundingPacket,
     ) -> Result<ChatGroundingOutcome, String> {
+        self.ingest_chat_packet_in_space(packet, None)
+    }
+
+    /// Ingests one perceived chat [`GroundingPacket`] partitioned by optional Space identifier,
+    /// isolating non-personal Space ground scopes and revision slots from the Personal Space.
+    ///
+    /// # Errors
+    ///
+    /// Returns a descriptive error string if grounding or revision fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "grounds packet mentions/claims, skips speculations, and records assert/retract revision receipts"
+    )]
+    pub fn ingest_chat_packet_in_space(
+        &mut self,
+        packet: &GroundingPacket,
+        space_id: Option<i64>,
+    ) -> Result<ChatGroundingOutcome, String> {
         let at_secs = packet.observed_at.as_second();
         let speaker_label = packet.speaker.as_str().to_owned();
         let source_kind = chat_source_kind(packet.speaker);
-        let scope = GroundScopeId::new(MEMORY_CHAT_SCOPE);
-        let source_ref = format!(
-            "message:{} (room:{})",
-            packet.message_id.get(),
-            packet.room.get()
-        );
+        let space_partition = space_id.filter(|&sid| sid != crate::mnemonic::PERSONAL_SPACE_ID);
+        let scope_label = match space_partition {
+            Some(sid) => format!("{MEMORY_CHAT_SCOPE}:space:{sid}"),
+            None => MEMORY_CHAT_SCOPE.to_owned(),
+        };
+        let scope = GroundScopeId::new(scope_label.clone());
+        let source_ref = match space_id {
+            Some(sid) => format!(
+                "message:{} (room:{}, space:{sid})",
+                packet.message_id.get(),
+                packet.room.get()
+            ),
+            None => format!(
+                "message:{} (room:{})",
+                packet.message_id.get(),
+                packet.room.get()
+            ),
+        };
         let batch = chat_packet_to_batch(packet, &scope, &source_ref);
 
         let ground_receipt = self.ground.ingest(batch).map_err(|err| err.to_string())?;
@@ -869,7 +895,7 @@ impl MemoryCognition {
                 claim_id: spec.raw_claim_id,
                 entity_id: spec.entity.as_str().to_owned(),
                 slot_key: format!(
-                    "memory:chat/{}.{}",
+                    "{scope_label}/{}.{}",
                     spec.entity.as_str(),
                     spec.raw_predicate
                 ),
@@ -892,7 +918,7 @@ impl MemoryCognition {
                 fact_id: None,
                 claim_id: mid.as_str().to_owned(),
                 entity_id: "deferred".to_owned(),
-                slot_key: format!("memory:chat/{}", mid.as_str()),
+                slot_key: format!("{scope_label}/{}", mid.as_str()),
                 speaker: speaker_label.clone(),
                 source_ref: source_ref.clone(),
                 authority: chat_authority_label(packet.speaker).to_owned(),
@@ -911,7 +937,10 @@ impl MemoryCognition {
 
         let rev_scope = RevisionScopeId::new(MEMORY_REVISION_SCOPE);
         for grounded in ground_receipt.grounded_claims {
-            let entity = format!("chat/{}", grounded.slot.entity.as_str());
+            let entity = match space_partition {
+                Some(sid) => format!("chat/space:{sid}/{}", grounded.slot.entity.as_str()),
+                None => format!("chat/{}", grounded.slot.entity.as_str()),
+            };
             let attribute = grounded.slot.attribute.as_str();
             let slot = match grounded.slot.cardinality {
                 GroundCardinality::Functional => {
@@ -927,10 +956,13 @@ impl MemoryCognition {
                 .iter()
                 .find(|d| d.mention_id == grounded.source_mention_id)
                 .map(|d| d.id.as_str().to_owned());
+            let claim_id = match space_partition {
+                Some(sid) => format!("chat-s{sid}-{}", grounded.claim_id),
+                None => format!("chat-{}", grounded.claim_id),
+            };
 
             match grounded.action {
                 ClaimAction::Assert => {
-                    let claim_id = format!("chat-{}", grounded.claim_id);
                     let mut claim = Claim::new(
                         claim_id.clone(),
                         slot,
@@ -998,7 +1030,6 @@ impl MemoryCognition {
                     });
                 }
                 ClaimAction::Retract => {
-                    let claim_id = format!("chat-{}", grounded.claim_id);
                     let admission = self.chat_trust.admission(source_kind);
                     match admission {
                         Admission::Hold => {
@@ -1856,5 +1887,49 @@ mod tests {
                 .any(|r| r.grounding_status == "deferred"),
             "{deferred_out:?}"
         );
+    }
+
+    #[test]
+    fn chat_packets_are_partitioned_across_spaces() {
+        let mut cog = MemoryCognition::default();
+        let make_pkt = |msg_id: i64, val: &str| GroundingPacket {
+            room: RoomId::new(msg_id),
+            message_id: MessageId::new(msg_id),
+            speaker: Speaker::Person,
+            observed_at: jiff::Timestamp::from_second(1_796_000_000 + msg_id).unwrap(),
+            mentions: vec![GroundingMention {
+                id: "m1".to_owned(),
+                surface: "checkout-api".to_owned(),
+                keys: vec![GroundingKey {
+                    kind: "service".to_owned(),
+                    value: "checkout-api".to_owned(),
+                    exclusive: true,
+                }],
+            }],
+            claims: vec![GroundingClaim {
+                id: "c1".to_owned(),
+                subject_mention_id: "m1".to_owned(),
+                predicate: "runs on".to_owned(),
+                value: val.to_owned(),
+                polarity: GroundingPolarity::Assert,
+                when: None,
+                confidence: 0.92,
+                evidence: format!("checkout-api runs on {val}"),
+            }],
+        };
+
+        let p1 = cog
+            .ingest_chat_packet_in_space(&make_pkt(10, "gcp"), Some(1))
+            .unwrap();
+        let p2 = cog
+            .ingest_chat_packet_in_space(&make_pkt(11, "aws"), Some(2))
+            .unwrap();
+
+        assert_eq!(p1.revision_receipts[0].outcome, "expanded");
+        assert_eq!(p2.revision_receipts[0].outcome, "expanded");
+        assert!(!p1.grounding_receipts[0].slot_key.contains("space:2"));
+        assert!(p2.grounding_receipts[0].slot_key.contains("space:2"));
+        assert!(p1.grounding_receipts[0].source_ref.contains("space:1"));
+        assert!(p2.grounding_receipts[0].source_ref.contains("space:2"));
     }
 }

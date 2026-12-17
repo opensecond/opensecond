@@ -26,9 +26,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use opensecond_core::{MessageId, RoomId};
 use opensecond_wake::{
-    AskConfig, CalibrationConfig, InMemoryWakeStore, IngestReceipt, LeaseId, RuntimeState, ScopeId,
-    SourceKey, StoreError, TargetId, Timestamp, VocConfig, WakeConfig, WakeDecision, WakeEngine,
-    WakeError, WakeOutcome, WakeStoreSnapshot, delay_loss, wake_cost,
+    AskConfig, CalibratedParams, CalibrationConfig, InMemoryWakeStore, IngestReceipt, LeaseId,
+    RuntimeState, ScopeId, SourceKey, SourceStats, StoreError, TargetId, Timestamp, VocConfig,
+    WakeConfig, WakeDecision, WakeEngine, WakeError, WakeOutcome, WakeStoreSnapshot, delay_loss,
+    effective_parameters_at, wake_cost,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,9 +44,9 @@ pub enum WakeMode {
     /// Not at all.
     Off,
     /// It decides and keeps receipts; every room wakes as before.
-    #[default]
     Shadow,
-    /// Its verdicts are applied.
+    /// Its verdicts are applied (the default).
+    #[default]
     Active,
 }
 
@@ -81,16 +82,13 @@ pub struct GateConfig {
 }
 
 impl Default for GateConfig {
-    /// Shadow mode, with the constants a replay of a week of real event wakes chose (most of
-    /// them `NO_REPLY`): the server's own hourly ceiling (20) as the wake cap and only a light
-    /// congestion weight (the ceilings already bound busy rooms); a 6-hour evaluation delay,
-    /// as long as a dropped batch can wait; the `base_cost` with the lowest replayed loss
-    /// (missing a reply weighs five wasted wakes); and an Ask outcome kept rare (`κ = 5`,
-    /// stakes at least 2), since event kinds alone say little about whether the owner is
-    /// addressed.
+    /// Active mode, with forgetting (7-day half-life and CUSUM drift detection) enabled, Ask
+    /// calibration enabled, the 6-hour hold cap (`digest_after_secs`), and the constants chosen
+    /// from replaying real event wakes (light congestion weight under the hourly ceiling, a
+    /// 6-hour evaluation delay, and an Ask outcome kept selective with `κ = 5`, stakes ≥ 2).
     fn default() -> Self {
         Self {
-            mode: WakeMode::Shadow,
+            mode: WakeMode::Active,
             voc: VocConfig {
                 base_cost: 0.5,
                 congestion_weight: 1.0,
@@ -346,6 +344,7 @@ struct Posted {
     receipt_id: String,
     sources: Vec<String>,
     leases: Vec<String>,
+    asked: bool,
     at: i64,
 }
 
@@ -400,10 +399,21 @@ impl Gate {
 
     /// Every calibrated source.
     #[must_use]
-    pub fn sources(&self) -> Vec<opensecond_wake::SourceStats> {
+    pub fn sources(&self) -> Vec<SourceStats> {
         self.engine
             .list_source_stats(&ScopeId::new(SCOPE))
             .unwrap_or_default()
+    }
+
+    /// Effective forgetting/CUSUM parameters for `stats` at `now`.
+    #[must_use]
+    pub fn effective_source(&self, stats: &SourceStats, now: jiff::Timestamp) -> CalibratedParams {
+        effective_parameters_at(
+            stats,
+            1.0,
+            &self.config.wake_config().calibration,
+            to_bunyan(now),
+        )
     }
 
     /// The verdict on `input`'s batch. Never fails: an engine error wakes the room (fail
@@ -467,6 +477,21 @@ impl Gate {
             Verdict::Drop
         };
 
+        let oldest_seen = events
+            .iter()
+            .map(|e| e.seen_at)
+            .min()
+            .unwrap_or(now.unix_secs());
+        let oldest_event_at = input
+            .events
+            .iter()
+            .map(|e| e.at.as_second())
+            .min()
+            .unwrap_or(now.unix_secs());
+        let cap_until = oldest_event_at
+            .min(oldest_seen)
+            .saturating_add(self.config.digest_after_secs);
+
         let hold_until = match verdict {
             Verdict::Defer => self
                 .engine
@@ -476,17 +501,19 @@ impl Gate {
                     buckets
                         .into_iter()
                         .find(|b| b.target.as_str() == target)
-                        .map(|b| b.max_wait_at.unix_secs())
+                        .map(|b| {
+                            b.opened_at
+                                .unix_secs()
+                                .saturating_add(self.config.digest_after_secs)
+                                .min(b.max_wait_at.unix_secs())
+                        })
                 })
-                .unwrap_or_else(|| now.unix_secs() + self.config.voc.default_defer_secs),
-            Verdict::Drop => {
-                events
-                    .iter()
-                    .map(|e| e.seen_at)
-                    .min()
-                    .unwrap_or(now.unix_secs())
-                    + self.config.digest_after_secs
-            }
+                .unwrap_or_else(|| {
+                    now.unix_secs()
+                        .saturating_add(self.config.voc.default_defer_secs)
+                })
+                .min(cap_until),
+            Verdict::Drop => cap_until,
             Verdict::Wake | Verdict::Ask => now.unix_secs(),
         };
 
@@ -567,6 +594,16 @@ impl Gate {
     /// The room's last decided batch woke as `message`: its outcome will come back with that
     /// message id. The receipt id, if a batch of the room's was waiting to wake.
     pub fn posted(&mut self, room: RoomId, message: MessageId) -> Option<String> {
+        self.posted_with_ask(room, message, false)
+    }
+
+    /// Like [`Self::posted`], recording whether the wake went out with Ask framing.
+    pub fn posted_with_ask(
+        &mut self,
+        room: RoomId,
+        message: MessageId,
+        asked: bool,
+    ) -> Option<String> {
         let receipt = self.pending.remove(&room.get())?;
         let sources: BTreeSet<String> = receipt.events.iter().map(|e| e.source.clone()).collect();
         let id = receipt.receipt_id.clone();
@@ -576,6 +613,7 @@ impl Gate {
                 receipt_id: receipt.receipt_id,
                 sources: sources.into_iter().collect(),
                 leases: receipt.leases,
+                asked: asked || receipt.applied == Applied::Ask,
                 at: receipt.at,
             },
         );
@@ -591,6 +629,7 @@ impl Gate {
         at: jiff::Timestamp,
     ) -> Option<String> {
         let posted = self.posted.remove(&message.get())?;
+        let wanted = matches!(outcome, Outcome::Replied | Outcome::Worked);
         let label = match outcome {
             Outcome::Replied | Outcome::Worked => WakeOutcome::AckActed,
             Outcome::NoReply => WakeOutcome::AckNoReply,
@@ -612,12 +651,12 @@ impl Gate {
             }
         }
         for source in posted.sources.iter().filter(|s| !covered.contains(*s)) {
-            drop(self.engine.record_observed_outcome(
-                &scope,
-                &SourceKey::new(source.as_str()),
-                label,
-                at,
-            ));
+            let src = SourceKey::new(source.as_str());
+            if posted.asked {
+                drop(self.engine.commit_ask_answer(&scope, &src, wanted, at));
+            } else {
+                drop(self.engine.record_observed_outcome(&scope, &src, label, at));
+            }
         }
         Some(posted.receipt_id)
     }
@@ -743,8 +782,20 @@ mod tests {
     }
 
     #[test]
+    fn default_mode_is_active() {
+        assert_eq!(WakeMode::default(), WakeMode::Active);
+        assert_eq!(GateConfig::default().mode, WakeMode::Active);
+    }
+
+    #[test]
     fn shadow_always_wakes_and_learns_from_the_real_outcome() {
-        let mut gate = Gate::new(GateConfig::default(), None);
+        let mut gate = Gate::new(
+            GateConfig {
+                mode: WakeMode::Shadow,
+                ..GateConfig::default()
+            },
+            None,
+        );
         let input = batch(1, 10, &["recheck"], 0);
         let receipt = gate.decide(&input);
         assert_eq!(receipt.mode, WakeMode::Shadow);
@@ -802,5 +853,150 @@ mod tests {
         gate.outcome(MessageId::new(9), Outcome::NoReply, at(10));
         let restored = Gate::new(GateConfig::default(), Some(gate.snapshot()));
         assert_eq!(restored.sources(), gate.sources());
+    }
+
+    #[test]
+    fn digest_after_secs_cap_releases_held_batch_after_six_hours() {
+        let mut gate = Gate::new(GateConfig::default(), None);
+        let mut b = batch(4, 100, &["recheck"], 0);
+        let initial = gate.decide(&b);
+        assert!(
+            matches!(
+                initial.applied,
+                Applied::Hold { until } if until == at(6 * 3_600).as_second()
+            ),
+            "{initial:?}"
+        );
+        // Before 6h, still held; at 6h (digest_after_secs elapsed), released to wake.
+        b.now = at(3_600);
+        assert!(matches!(gate.decide(&b).applied, Applied::Hold { .. }));
+        b.now = at(6 * 3_600);
+        let released = gate.decide(&b);
+        assert_eq!(released.applied, Applied::Wake);
+        assert_eq!(
+            released.override_reason.as_deref(),
+            Some("the hold has run out")
+        );
+
+        // When quiet-hours Defer exceeds a configured digest_after_secs cap, the cap bounds it.
+        gate.reconfigure(GateConfig {
+            digest_after_secs: 3_600,
+            ..GateConfig::default()
+        });
+        let mut quiet_batch = batch(5, 200, &["thread"], 0);
+        quiet_batch.quiet = true;
+        let held = gate.decide(&quiet_batch);
+        assert!(
+            matches!(
+                held.applied,
+                Applied::Hold { until } if until <= at(3_600).as_second()
+            ),
+            "{held:?}"
+        );
+        quiet_batch.now = at(3_600);
+        let flush = gate.decide(&quiet_batch);
+        assert_eq!(flush.applied, Applied::Wake);
+        assert_eq!(
+            flush.override_reason.as_deref(),
+            Some("the hold has run out")
+        );
+    }
+
+    #[test]
+    fn ask_outcome_updates_source_calibration() {
+        let mut gate = Gate::new(GateConfig::default(), None);
+        // `important` starts slightly above `act_threshold` (0.19 > 0.167); one NO_REPLY lowers
+        // `p` to 0.152 <= 0.167 while keeping `alpha = 0.55 > ask_threshold` (0.50), triggering Ask.
+        let seed = gate.decide(&batch(2, 49, &["important"], 0));
+        assert_eq!(seed.applied, Applied::Wake);
+        gate.posted(RoomId::new(2), MessageId::new(699));
+        gate.outcome(MessageId::new(699), Outcome::NoReply, at(10));
+
+        let ask = gate.decide(&batch(2, 50, &["important"], 20));
+        assert_eq!(ask.verdict, Verdict::Ask);
+        assert_eq!(ask.applied, Applied::Ask);
+        assert_eq!(
+            gate.posted_with_ask(RoomId::new(2), MessageId::new(700), true)
+                .as_deref(),
+            Some(ask.receipt_id.as_str())
+        );
+        assert_eq!(
+            gate.outcome(MessageId::new(700), Outcome::NoReply, at(30)),
+            Some(ask.receipt_id)
+        );
+        let stats = gate
+            .sources()
+            .into_iter()
+            .find(|s| s.source.as_str() == "room:2/important")
+            .expect("ask source tracked");
+        assert_eq!(stats.no_reply, 2);
+
+        // With higher ask_effort (0.25 act threshold), a worked Ask records acted=1 across snapshot.
+        gate.reconfigure(GateConfig {
+            ask: AskConfig {
+                ask_effort: 4.5,
+                min_stakes: 2.0,
+                ..AskConfig::enabled()
+            },
+            ..GateConfig::default()
+        });
+        let ask2 = gate.decide(&batch(2, 51, &["important"], 60));
+        assert_eq!(ask2.applied, Applied::Ask);
+        gate.posted_with_ask(RoomId::new(2), MessageId::new(701), false);
+        gate.outcome(MessageId::new(701), Outcome::Worked, at(80));
+        let restored = Gate::new(GateConfig::default(), Some(gate.snapshot()));
+        let after = restored
+            .sources()
+            .into_iter()
+            .find(|s| s.source.as_str() == "room:2/important")
+            .expect("ask source restored");
+        assert_eq!(after.acted, 1);
+        assert_eq!(after.no_reply, 2);
+    }
+
+    #[test]
+    fn forgetting_decays_after_half_life_and_cusum_detects_shift() {
+        let mut gate = Gate::new(
+            GateConfig {
+                mode: WakeMode::Shadow,
+                ..GateConfig::default()
+            },
+            None,
+        );
+        let mut id = 1_000_i64;
+        for step in 0..35_i64 {
+            let t = 3_000 + step * 60;
+            let msg = MessageId::new(20_000 + step);
+            gate.decide(&batch(10, id, &["check"], t));
+            id += 1;
+            assert!(gate.posted(RoomId::new(10), msg).is_some());
+            gate.outcome(msg, Outcome::NoReply, at(t + 10));
+        }
+        let stats_before = gate
+            .sources()
+            .into_iter()
+            .find(|s| s.source.as_str() == "room:10/check")
+            .expect("source exists");
+        let eff_now = gate.effective_source(&stats_before, at(3_000 + 35 * 60));
+        let eff_week_later = gate.effective_source(&stats_before, at(3_000 + 35 * 60 + 7 * 86_400));
+        assert!(
+            eff_week_later.effective_threshold_offset < eff_now.effective_threshold_offset * 0.55
+        );
+        assert!(eff_week_later.posterior_p > eff_now.posterior_p);
+
+        for step in 0..10_i64 {
+            let t = 6_000 + step * 60;
+            let msg = MessageId::new(30_000 + step);
+            gate.decide(&batch(10, id, &["check"], t));
+            id += 1;
+            assert!(gate.posted(RoomId::new(10), msg).is_some());
+            gate.outcome(msg, Outcome::Replied, at(t + 10));
+        }
+        let drifted = gate
+            .sources()
+            .into_iter()
+            .find(|s| s.source.as_str() == "room:10/check")
+            .expect("drifted source exists");
+        assert!(drifted.drift.change_points > 0, "{drifted:?}");
     }
 }

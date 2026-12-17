@@ -2,8 +2,10 @@
 //! the mentions, their stable keys and the accepted claims) to subscribed grounding plugins
 //! (`BeliefsPlugin`, `MemoryPlugin`) wired by the host as an SDK [`GroundingSource`].
 //!
-//! `after_turn` pushes a packet only when Perceive accepted its local reading and the turn
-//! mentions something; a consumer waiting on any other turn times out cleanly.
+//! `after_turn` pushes a [`crate::focus_feed::GroundFeedEntry`] for every observed turn (`packet:
+//! Some(...)` when Perceive accepted its local reading with mentions, or `packet: None` when
+//! abstained, escalated, failed, or unmentioned) so subscribed consumers wake immediately
+//! without stalling on timeouts.
 
 use std::time::Duration;
 
@@ -103,7 +105,7 @@ impl GroundingSource for PerceiveGroundFeed {
     }
 
     fn wait_budget(&self) -> Duration {
-        self.service.inference_timeout()
+        self.service.inference_timeout() + Duration::from_millis(500)
     }
 
     fn wait_for(
@@ -111,27 +113,36 @@ impl GroundingSource for PerceiveGroundFeed {
         message_id: MessageId,
         timeout: Duration,
     ) -> BoxFuture<'_, Option<GroundingPacket>> {
-        Box::pin(
-            self.service
+        Box::pin(async move {
+            let entry = self
+                .service
                 .ground_feed_state()
-                .observe(message_id, timeout),
-        )
+                .observe(message_id, timeout)
+                .await?;
+            if entry.packet.is_some() {
+                self.service.record_grounding_packet_delivered();
+            }
+            entry.packet
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::focus_feed::MessageFeed;
+    use crate::focus_feed::{GroundFeedEntry, MessageFeed};
 
-    fn packet(id: i64) -> GroundingPacket {
-        GroundingPacket {
-            room: RoomId::new(1),
+    fn packet(id: i64) -> GroundFeedEntry {
+        GroundFeedEntry {
             message_id: MessageId::new(id),
-            speaker: Speaker::Person,
-            observed_at: jiff::Timestamp::UNIX_EPOCH,
-            mentions: Vec::new(),
-            claims: Vec::new(),
+            packet: Some(GroundingPacket {
+                room: RoomId::new(1),
+                message_id: MessageId::new(id),
+                speaker: Speaker::Person,
+                observed_at: jiff::Timestamp::UNIX_EPOCH,
+                mentions: Vec::new(),
+                claims: Vec::new(),
+            }),
         }
     }
 
@@ -197,7 +208,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_packet_is_taken_once_by_its_message() {
-        let feed: MessageFeed<GroundingPacket> = MessageFeed::default();
+        let feed: MessageFeed<GroundFeedEntry> = MessageFeed::default();
         feed.push(packet(3));
         feed.push(packet(4));
         let got = feed
@@ -212,7 +223,7 @@ mod tests {
 
     #[tokio::test]
     async fn observe_delivers_same_packet_to_multiple_consumers() {
-        let feed: MessageFeed<GroundingPacket> = MessageFeed::default();
+        let feed: MessageFeed<GroundFeedEntry> = MessageFeed::default();
         feed.push(packet(7));
         let first = feed
             .observe(MessageId::new(7), Duration::from_millis(10))
@@ -220,7 +231,33 @@ mod tests {
         let second = feed
             .observe(MessageId::new(7), Duration::from_millis(10))
             .await;
-        assert_eq!(first.map(|p| p.message_id), Some(MessageId::new(7)));
-        assert_eq!(second.map(|p| p.message_id), Some(MessageId::new(7)));
+        assert_eq!(
+            first.and_then(|e| e.packet).map(|p| p.message_id),
+            Some(MessageId::new(7))
+        );
+        assert_eq!(
+            second.and_then(|e| e.packet).map(|p| p.message_id),
+            Some(MessageId::new(7))
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_entry_wakes_consumers_immediately_without_timeout() {
+        let feed = std::sync::Arc::new(MessageFeed::<GroundFeedEntry>::default());
+        let pusher = std::sync::Arc::clone(&feed);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            pusher.push(GroundFeedEntry {
+                message_id: MessageId::new(11),
+                packet: None,
+            });
+        });
+        let started = std::time::Instant::now();
+        let entry = feed
+            .observe(MessageId::new(11), Duration::from_secs(2))
+            .await
+            .expect("sentinel entry wakes waiter");
+        assert!(entry.packet.is_none());
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 }

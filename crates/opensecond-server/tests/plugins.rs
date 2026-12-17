@@ -1555,7 +1555,32 @@ async fn the_wake_plugin_keeps_a_shadow_receipt_and_joins_the_turn_outcome() {
         vec![Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>],
     )
     .await;
-    // A recheck is below the gate's floor, but shadow mode wakes the room as before.
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+    let session = state
+        .auth()
+        .open_session(&opensecond_core::DeviceDetails::new(
+            Some("test-laptop"),
+            Some("Test"),
+            Some("laptop-1"),
+        ))
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {}", session.tokens.access.as_str());
+    let (status, body) = send_req(
+        &router,
+        Request::post("/api/plugins/wake/config")
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"mode":"shadow"}"#))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["mode"],
+        "shadow"
+    );
+    // A recheck is below the gate's floor, so shadow mode keeps the receipt and wakes as before.
     state
         .wake()
         .event(
@@ -1574,17 +1599,6 @@ async fn the_wake_plugin_keeps_a_shadow_receipt_and_joins_the_turn_outcome() {
         "shadow still wakes"
     );
 
-    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
-    let session = state
-        .auth()
-        .open_session(&opensecond_core::DeviceDetails::new(
-            Some("test-laptop"),
-            Some("Test"),
-            Some("laptop-1"),
-        ))
-        .await
-        .unwrap();
-    let bearer = format!("Bearer {}", session.tokens.access.as_str());
     let mut receipts = Value::Null;
     for _ in 0..50 {
         let (status, body) = send_req(
@@ -1656,16 +1670,15 @@ async fn an_active_wake_gate_holds_a_batch_below_its_floor() {
     let bearer = format!("Bearer {}", session.tokens.access.as_str());
     let (status, body) = send_req(
         &router,
-        Request::post("/api/plugins/wake/config")
+        Request::get("/api/plugins/wake/summary")
             .header("authorization", &bearer)
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"mode":"active"}"#))
+            .body(Body::empty())
             .unwrap(),
     )
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["mode"],
+        serde_json::from_str::<Value>(&body).unwrap()["config"]["mode"],
         "active"
     );
 

@@ -19656,6 +19656,42 @@
         ]
       }
     },
+    "/api/plugins/perceive/probe": {
+      "get": {
+        "tags": [
+          "perceive-plugin"
+        ],
+        "summary": "Probe live Perceive backend readiness, calibration state, and grounding activation.",
+        "operationId": "get_probe",
+        "responses": {
+          "200": {
+            "description": "Live Perceive backend readiness probe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerceiveProbeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/perceive/config": {
       "post": {
         "tags": [
@@ -19686,6 +19722,62 @@
           },
           "400": {
             "description": "Invalid configuration values or insecure endpoint URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/perceive/calibration/reload": {
+      "post": {
+        "tags": [
+          "perceive-plugin"
+        ],
+        "summary": "Reload and verify external Perceive `manifest.json`, `calibration.json`, and `GGUF` `SHA-256`\nartifacts without clobbering active calibration on error.",
+        "operationId": "post_calibration_reload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PerceiveCalibrationReloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reloaded and verified Perceive calibration artifacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerceiveCalibrationReloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid artifact path, malformed JSON, or SHA-256 checksum mismatch",
             "content": {
               "application/json": {
                 "schema": {
@@ -20591,6 +20683,72 @@
           },
           "401": {
             "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/wake/fit/apply": {
+      "post": {
+        "tags": [
+          "wake-plugin"
+        ],
+        "summary": "Fits `base_cost` and `quiet_hours_penalty` over the window and applies them safely once the\nsample-count floor and loss improvement guards pass.",
+        "operationId": "post_fit_apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WakeFitApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Fitted cost constants applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WakeFitApplyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fit/apply parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Insufficient labelled samples or non-improving fit",
             "content": {
               "application/json": {
                 "schema": {
@@ -43253,14 +43411,14 @@
             "items": {
               "type": "string"
             },
-            "description": "Recommended GGUF quantizations."
+            "description": "Recommended `GGUF` quantizations."
           },
           "modelPath": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Configured external GGUF path, if any."
+            "description": "Configured external `GGUF` path, if any."
           },
           "expectedSha256": {
             "type": [
@@ -43287,11 +43445,48 @@
           },
           "verified": {
             "type": "boolean",
-            "description": "`true` when a local GGUF file passed `SHA-256` verification."
+            "description": "`true` when a local `GGUF` file passed `SHA-256` verification."
           },
           "manifestLoaded": {
             "type": "boolean",
             "description": "`true` when an external `manifest.json` was loaded."
+          },
+          "manifestPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Filesystem path of loaded `manifest.json`, if any."
+          },
+          "manifestSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase `SHA-256` digest of the loaded `manifest.json` file, if any."
+          },
+          "manifestModelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model identifier declared inside `manifest.json`, if loaded."
+          },
+          "manifestVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model version tag declared inside `manifest.json` (for example `\"v2\"`), if loaded."
+          },
+          "manifestSchemaVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Schema version declared inside `manifest.json`, if loaded.",
+            "minimum": 0
           },
           "error": {
             "type": [
@@ -43329,9 +43524,91 @@
             "type": "boolean",
             "description": "`true` when the latest backend probe succeeded (always `false` when disabled)."
           },
+          "latencyMs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Measured probe round-trip latency in milliseconds, if attempted."
+          },
           "detail": {
             "type": "string",
             "description": "Concise readiness message."
+          }
+        }
+      },
+      "PerceiveCalibrationReloadRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/plugins/perceive/calibration/reload`.",
+        "properties": {
+          "modelPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional external local `GGUF` artifact path override (empty string clears)."
+          },
+          "expectedSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional expected 64-hex `SHA-256` checksum override (empty string clears)."
+          },
+          "manifestPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional external `manifest.json` path override (empty string clears)."
+          },
+          "calibrationPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional external `calibration.json` path override (empty string clears)."
+          },
+          "resetOnlinePlatt": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to reset per-room online `Platt` updates back to the loaded artifact priors."
+          }
+        }
+      },
+      "PerceiveCalibrationReloadResponse": {
+        "type": "object",
+        "description": "Result returned by `POST /api/plugins/perceive/calibration/reload`.",
+        "required": [
+          "reloaded",
+          "onlinePlattReset",
+          "calibration",
+          "artifact",
+          "grounding"
+        ],
+        "properties": {
+          "reloaded": {
+            "type": "boolean",
+            "description": "Always `true` when artifacts verified and reloaded cleanly."
+          },
+          "onlinePlattReset": {
+            "type": "boolean",
+            "description": "`true` when per-room online `Platt` calibrators were reset to artifact priors."
+          },
+          "calibration": {
+            "$ref": "#/components/schemas/PerceiveCalibrationView",
+            "description": "Active calibration and conformal thresholds after reload."
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/PerceiveArtifactStatusView",
+            "description": "External artifact manifest and `SHA-256` verification state after reload."
+          },
+          "grounding": {
+            "$ref": "#/components/schemas/PerceiveGroundingStatusView",
+            "description": "Live grounding fan-out readiness after reload."
           }
         }
       },
@@ -43343,8 +43620,11 @@
           "source",
           "tauLow",
           "tauHigh",
+          "targetRiskAlpha",
+          "calibrationN",
           "plattSlope",
           "plattIntercept",
+          "plattL2Reg",
           "minMutationMargin",
           "confidenceFeature",
           "onlineUpdates"
@@ -43365,6 +43645,43 @@
             ],
             "description": "Filesystem path of loaded `calibration.json`, if any."
           },
+          "calibrationSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase `SHA-256` digest of the loaded `calibration.json` file, if any."
+          },
+          "schemaVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Schema version declared inside `calibration.json`, if any.",
+            "minimum": 0
+          },
+          "modelId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target model identifier declared inside `calibration.json`, if any."
+          },
+          "modelVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target model release version declared inside `calibration.json`, if any."
+          },
+          "ggufSha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expected `GGUF` `SHA-256` bound inside `calibration.json`, if declared."
+          },
           "tauLow": {
             "type": "number",
             "format": "double",
@@ -43375,15 +43692,30 @@
             "format": "double",
             "description": "Upper local-acceptance conformal threshold (`tau_high`)."
           },
+          "targetRiskAlpha": {
+            "type": "number",
+            "format": "double",
+            "description": "Target split-conformal miscoverage risk level `alpha` in `(0, 1)`."
+          },
+          "calibrationN": {
+            "type": "integer",
+            "description": "Held-out calibration sample count `calibration_n`.",
+            "minimum": 0
+          },
           "plattSlope": {
             "type": "number",
             "format": "double",
-            "description": "Active Platt slope."
+            "description": "Active `Platt` slope."
           },
           "plattIntercept": {
             "type": "number",
             "format": "double",
-            "description": "Active Platt intercept."
+            "description": "Active `Platt` intercept."
+          },
+          "plattL2Reg": {
+            "type": "number",
+            "format": "double",
+            "description": "L2 regularization penalty applied during online `Platt` updates."
           },
           "minMutationMargin": {
             "type": "number",
@@ -43396,7 +43728,7 @@
           },
           "onlineUpdates": {
             "type": "integer",
-            "description": "Number of online Platt updates applied from operator feedback.",
+            "description": "Number of online `Platt` updates applied from operator feedback.",
             "minimum": 0
           }
         }
@@ -43910,6 +44242,48 @@
           }
         }
       },
+      "PerceiveGroundingStatusView": {
+        "type": "object",
+        "description": "Live chat-grounding fan-out readiness and delivery counters across downstream consumers.",
+        "required": [
+          "active",
+          "consumers",
+          "packetsEmitted",
+          "packetsDelivered"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "`true` when turn observation, a non-disabled backend, and calibration are all active."
+          },
+          "consumers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Registered downstream grounding consumer plugin identifiers (`beliefs`, `memory`, etc.)."
+          },
+          "packetsEmitted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total `GroundingPacket` deliveries emitted by `after_turn`.",
+            "minimum": 0
+          },
+          "packetsDelivered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total grounding packet observations delivered to downstream consumers.",
+            "minimum": 0
+          },
+          "inactiveReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Concise explanation when live grounding is currently inactive."
+          }
+        }
+      },
       "PerceiveOpenProposalInput": {
         "type": "object",
         "description": "Active proposal supplied to `POST /api/plugins/perceive/analyze`.",
@@ -43933,6 +44307,47 @@
           }
         }
       },
+      "PerceiveProbeResponse": {
+        "type": "object",
+        "description": "Live backend readiness and calibration check returned by `GET /api/plugins/perceive/probe`.",
+        "required": [
+          "backend",
+          "calibrationLoaded",
+          "artifactVerified",
+          "groundingActive",
+          "checkedAt"
+        ],
+        "properties": {
+          "backend": {
+            "$ref": "#/components/schemas/PerceiveBackendStatusView",
+            "description": "Live backend status and probe result (`reachable == false` when disabled)."
+          },
+          "calibrationLoaded": {
+            "type": "boolean",
+            "description": "`true` when an external `calibration.json` artifact is loaded."
+          },
+          "artifactVerified": {
+            "type": "boolean",
+            "description": "`true` when a local `GGUF` artifact passed `SHA-256` verification."
+          },
+          "groundingActive": {
+            "type": "boolean",
+            "description": "`true` when calibrated live chat grounding is active."
+          },
+          "artifactError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest manifest, calibration, or `SHA-256` verification error, if any."
+          },
+          "checkedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC probe timestamp in Unix seconds."
+          }
+        }
+      },
       "PerceiveSummaryResponse": {
         "type": "object",
         "description": "Complete non-sensitive status payload returned by `GET /api/plugins/perceive/summary`.",
@@ -43942,6 +44357,7 @@
           "backend",
           "calibration",
           "artifact",
+          "grounding",
           "telemetry",
           "storedDecisionsCount"
         ],
@@ -43965,6 +44381,10 @@
           "artifact": {
             "$ref": "#/components/schemas/PerceiveArtifactStatusView",
             "description": "External artifact manifest and `SHA-256` verification state."
+          },
+          "grounding": {
+            "$ref": "#/components/schemas/PerceiveGroundingStatusView",
+            "description": "Live chat-grounding fan-out readiness and delivery counters."
           },
           "telemetry": {
             "$ref": "#/components/schemas/PerceiveTelemetryView",
@@ -55556,6 +55976,14 @@
             "format": "double",
             "description": "`M` (0 to 100)."
           },
+          "askMinStakes": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`V_min` minimum stakes for Ask (0 to 100)."
+          },
           "forgetting": {
             "type": [
               "boolean",
@@ -55572,6 +56000,14 @@
               "type": "string"
             },
             "description": "Kinds that always wake in Active mode."
+          },
+          "digestAfterSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Longest a deferred or dropped batch waits in Active mode, in seconds (60 to 86,400)."
           }
         },
         "additionalProperties": false
@@ -55588,11 +56024,15 @@
           "actGain",
           "wrongActCost",
           "missCost",
+          "askMinStakes",
           "actThreshold",
           "askThreshold",
           "forgetting",
+          "forgettingHalfLifeSecs",
+          "cusumThreshold",
           "alwaysWakeKinds",
-          "digestAfterSecs"
+          "digestAfterSecs",
+          "minFitSamples"
         ],
         "properties": {
           "mode": {
@@ -55633,6 +56073,11 @@
             "format": "double",
             "description": "`M`: cost of a miss."
           },
+          "askMinStakes": {
+            "type": "number",
+            "format": "double",
+            "description": "`V_min`: minimum stakes required for the Ask outcome."
+          },
           "actThreshold": {
             "type": "number",
             "format": "double",
@@ -55647,6 +56092,16 @@
             "type": "boolean",
             "description": "Whether calibration forgets (7-day half-life) and detects source changes."
           },
+          "forgettingHalfLifeSecs": {
+            "type": "number",
+            "format": "double",
+            "description": "Forgetting half-life in seconds (`0` when forgetting is off)."
+          },
+          "cusumThreshold": {
+            "type": "number",
+            "format": "double",
+            "description": "CUSUM change-detection alarm threshold in nats (`0` when forgetting is off)."
+          },
           "alwaysWakeKinds": {
             "type": "array",
             "items": {
@@ -55658,6 +56113,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Longest a dropped batch waits in Active mode, in seconds."
+          },
+          "minFitSamples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Default minimum labelled samples required to safely apply fitted cost constants.",
+            "minimum": 0
           }
         }
       },
@@ -55766,12 +56227,141 @@
           }
         }
       },
+      "WakeFitApplyRequest": {
+        "type": "object",
+        "description": "`POST /fit/apply`: fit and safely apply cost constants over a labelled window.",
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Window in days (1 to 90; 7 by default).",
+            "minimum": 0
+          },
+          "minSamples": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minimum labelled samples required per constant (20 to 10,000; 20 by default).",
+            "minimum": 0
+          },
+          "applyBaseCost": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to apply the fitted `base_cost` when sufficiently sampled (default true)."
+          },
+          "applyQuietHoursPenalty": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to apply the fitted `quiet_hours_penalty` when sufficiently sampled (default true)."
+          },
+          "requireImprovement": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Reject when the fitted constants fail to reduce loss over current constants (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WakeFitApplyResponse": {
+        "type": "object",
+        "description": "Result of `POST /fit/apply`.",
+        "required": [
+          "applied",
+          "days",
+          "samples",
+          "minSamples",
+          "previousBaseCost",
+          "previousQuietHoursPenalty",
+          "currentLoss",
+          "fittedLoss",
+          "config"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "Whether the gate configuration was updated."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Window evaluated, in days.",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total joined receipts evaluated.",
+            "minimum": 0
+          },
+          "minSamples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Minimum labelled samples enforced.",
+            "minimum": 0
+          },
+          "appliedBaseCost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Applied `base_cost`, if updated."
+          },
+          "appliedQuietHoursPenalty": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Applied `quiet_hours_penalty`, if updated."
+          },
+          "previousBaseCost": {
+            "type": "number",
+            "format": "double",
+            "description": "Previous `base_cost`."
+          },
+          "previousQuietHoursPenalty": {
+            "type": "number",
+            "format": "double",
+            "description": "Previous `quiet_hours_penalty`."
+          },
+          "currentLoss": {
+            "type": "number",
+            "format": "double",
+            "description": "Loss with previous constants."
+          },
+          "fittedLoss": {
+            "type": "number",
+            "format": "double",
+            "description": "Loss with candidate constants."
+          },
+          "config": {
+            "$ref": "#/components/schemas/WakeConfigView",
+            "description": "Updated settings."
+          }
+        }
+      },
       "WakeFitResponse": {
         "type": "object",
         "description": "`GET /fit`: the cost constants that best explain the window's outcomes.",
         "required": [
           "days",
           "samples",
+          "minSamples",
+          "daytimeSamples",
+          "quietSamples",
+          "canApply",
           "currentBaseCost",
           "currentQuietHoursPenalty",
           "current",
@@ -55793,6 +56383,28 @@
             "format": "int64",
             "description": "Joined receipts fitted on.",
             "minimum": 0
+          },
+          "minSamples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Minimum labelled samples required before auto-applying fitted constants.",
+            "minimum": 0
+          },
+          "daytimeSamples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Labelled daytime samples in the window.",
+            "minimum": 0
+          },
+          "quietSamples": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Labelled quiet-hours samples in the window.",
+            "minimum": 0
+          },
+          "canApply": {
+            "type": "boolean",
+            "description": "Whether at least one fitted constant met the sample floor."
           },
           "currentBaseCost": {
             "type": "number",
@@ -56011,6 +56623,9 @@
           "wouldAsk",
           "wouldDefer",
           "wouldDrop",
+          "appliedAsk",
+          "askReplied",
+          "askNoReply",
           "trueWakes",
           "wastedWakes",
           "missed",
@@ -56065,6 +56680,24 @@
             "type": "integer",
             "format": "int64",
             "description": "Drop.",
+            "minimum": 0
+          },
+          "appliedAsk": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wakes sent with Ask framing.",
+            "minimum": 0
+          },
+          "askReplied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ask-framed wakes where the turn replied or worked.",
+            "minimum": 0
+          },
+          "askNoReply": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ask-framed wakes that ended `NO_REPLY`.",
             "minimum": 0
           },
           "trueWakes": {
@@ -56123,9 +56756,15 @@
         "required": [
           "source",
           "posterior",
+          "effectivePosterior",
           "acted",
           "noReply",
           "thresholdOffset",
+          "effectiveThresholdOffset",
+          "weightedActed",
+          "weightedNoReply",
+          "cusumUp",
+          "cusumDown",
           "changePoints"
         ],
         "properties": {
@@ -56137,6 +56776,11 @@
             "type": "number",
             "format": "double",
             "description": "Posterior action rate (classic counts)."
+          },
+          "effectivePosterior": {
+            "type": "number",
+            "format": "double",
+            "description": "Time-discounted posterior action rate under forgetting as of now."
           },
           "acted": {
             "type": "integer",
@@ -56155,11 +56799,44 @@
             "format": "double",
             "description": "Calibrated threshold offset."
           },
+          "effectiveThresholdOffset": {
+            "type": "number",
+            "format": "double",
+            "description": "Time-discounted threshold offset under forgetting as of now."
+          },
+          "weightedActed": {
+            "type": "number",
+            "format": "double",
+            "description": "Discounted acted evidence weight."
+          },
+          "weightedNoReply": {
+            "type": "number",
+            "format": "double",
+            "description": "Discounted `NO_REPLY` evidence weight."
+          },
+          "cusumUp": {
+            "type": "number",
+            "format": "double",
+            "description": "Upward CUSUM statistic (nats)."
+          },
+          "cusumDown": {
+            "type": "number",
+            "format": "double",
+            "description": "Downward CUSUM statistic (nats)."
+          },
           "changePoints": {
             "type": "integer",
             "format": "int64",
             "description": "Source changes detected.",
             "minimum": 0
+          },
+          "lastUpdatedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Epoch seconds of the most recent outcome update, if any."
           }
         }
       },

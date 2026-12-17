@@ -641,7 +641,10 @@ async fn dependencies(
             }),
             ..services::connections::ConnectionDeps::default()
         },
-        plugins: plugins::builtin_plugins_reading(&builtin_ai),
+        plugins: plugins::builtin_plugins_reading_with_perceive(
+            &builtin_ai,
+            config.perceive.to_bootstrap(),
+        ),
         builtin_ai: Some(builtin_ai),
         ember_lite,
         machine_key_path: config.machine_key.file.clone(),

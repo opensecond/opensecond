@@ -3,7 +3,7 @@
 //! / `HostedHttp`), scoped SQLite persistence, and `KernelEventPublisher`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -18,31 +18,35 @@ use opensecond_perceive::{
     export_gbnf_grammar, export_json_schema,
 };
 use opensecond_plugin_sdk::{
-    ContextFrame, GroundingPacket, PluginContext, PluginError, PluginHealth, Speaker,
-    TurnCompletedEvent, TurnContextInput, TurnMessageSummary, TurnOutcome,
+    ContextFrame, PluginContext, PluginError, PluginHealth, Speaker, TurnCompletedEvent,
+    TurnContextInput, TurnMessageSummary, TurnOutcome,
 };
 use serde_json::{Value, json};
 
 use crate::PERCEIVE_PLUGIN_ID;
 use crate::backend::{
     BackendError, BackendKind, DisabledBackend, HostedHttpBackend, LocalLlamaCppBackend,
-    PerceiveBackend, is_valid_env_var_name, validate_hosted_endpoint_url,
+    PerceiveBackend, PerceiveBootstrapConfig, is_valid_env_var_name, validate_hosted_endpoint_url,
     validate_local_endpoint_url,
 };
 use crate::dto::{
     PerceiveAnalyzeRequest, PerceiveAnalyzeResponse, PerceiveArtifactStatusView,
-    PerceiveBackendStatusView, PerceiveCalibrationView, PerceiveClaimView,
-    PerceiveConfigUpdateRequest, PerceiveConfigView, PerceiveDecisionsQuery,
-    PerceiveDecisionsResponse, PerceiveFeedbackRequest, PerceiveFeedbackResponse,
-    PerceiveGrammarResponse, PerceiveSummaryResponse, PerceiveTelemetryView,
+    PerceiveBackendStatusView, PerceiveCalibrationReloadRequest, PerceiveCalibrationReloadResponse,
+    PerceiveCalibrationView, PerceiveClaimView, PerceiveConfigUpdateRequest, PerceiveConfigView,
+    PerceiveDecisionsQuery, PerceiveDecisionsResponse, PerceiveFeedbackRequest,
+    PerceiveFeedbackResponse, PerceiveGrammarResponse, PerceiveGroundingStatusView,
+    PerceiveProbeResponse, PerceiveSummaryResponse, PerceiveTelemetryView,
 };
-use crate::focus_feed::{FocusFeedState, MessageFeed, PerceiveFocusSignal};
+use crate::focus_feed::{FocusFeedState, GroundFeedEntry, MessageFeed, PerceiveFocusSignal};
 use crate::ground_feed::packet_from_decision;
 use crate::manifest::{
-    ArtifactVerification, CalibrationArtifact, RECOMMENDED_MODEL_ID, RECOMMENDED_MODEL_VERSION,
-    RECOMMENDED_QUANTIZATIONS, load_and_verify_artifacts, normalize_sha256_hex,
+    ArtifactVerification, CalibrationArtifact, ModelManifest, RECOMMENDED_MODEL_ID,
+    RECOMMENDED_MODEL_VERSION, RECOMMENDED_QUANTIZATIONS, load_and_verify_artifacts,
+    normalize_sha256_hex,
 };
-use crate::store::{PerceivePersistence, default_config, room_scope};
+use crate::store::{
+    PerceivePersistence, apply_calibration_to_snapshot, default_config, room_scope,
+};
 
 const MIN_CONTEXT_BUDGET: u32 = 24;
 const CONTEXT_RECENT_DECISIONS: usize = 3;
@@ -72,6 +76,8 @@ struct PerceiveTelemetry {
     saturation_warnings: AtomicU64,
     backend_failures: AtomicU64,
     feedback_updates: AtomicU64,
+    grounding_packets_emitted: AtomicU64,
+    grounding_packets_delivered: AtomicU64,
 }
 
 impl PerceiveTelemetry {
@@ -119,8 +125,12 @@ struct PerceiveRuntimeState {
     config: PerceiveConfigView,
     backend: Arc<dyn PerceiveBackend>,
     custom_backend: Option<Arc<dyn PerceiveBackend>>,
+    manifest: Option<ModelManifest>,
+    manifest_path: Option<String>,
+    manifest_sha256: Option<String>,
     calibration: Option<CalibrationArtifact>,
     calibration_path: Option<String>,
+    calibration_sha256: Option<String>,
     manifest_loaded: bool,
     verification: ArtifactVerification,
     artifact_error: Option<String>,
@@ -136,8 +146,12 @@ impl PerceiveRuntimeState {
             config: default_config(),
             backend,
             custom_backend,
+            manifest: None,
+            manifest_path: None,
+            manifest_sha256: None,
             calibration: None,
             calibration_path: None,
+            calibration_sha256: None,
             manifest_loaded: false,
             verification: ArtifactVerification::default(),
             artifact_error: None,
@@ -156,11 +170,13 @@ impl PerceiveRuntimeState {
 struct PerceiveServiceInner {
     ctx: OnceLock<PluginContext>,
     persistence: OnceLock<PerceivePersistence>,
+    bootstrap: Option<PerceiveBootstrapConfig>,
     runtime: RwLock<PerceiveRuntimeState>,
     scope_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    ground_consumers: RwLock<BTreeSet<String>>,
     telemetry: PerceiveTelemetry,
     focus_feed: FocusFeedState,
-    ground_feed: MessageFeed<GroundingPacket>,
+    ground_feed: MessageFeed<GroundFeedEntry>,
 }
 
 /// Shared, cheaply cloneable Perceive service used by hooks, MCP tools, and HTTP routes.
@@ -181,12 +197,25 @@ impl PerceiveService {
     }
 
     pub(crate) fn with_custom_backend(custom_backend: Option<Arc<dyn PerceiveBackend>>) -> Self {
+        Self::with_options(custom_backend, None)
+    }
+
+    pub(crate) fn with_bootstrap(bootstrap: PerceiveBootstrapConfig) -> Self {
+        Self::with_options(None, Some(bootstrap))
+    }
+
+    fn with_options(
+        custom_backend: Option<Arc<dyn PerceiveBackend>>,
+        bootstrap: Option<PerceiveBootstrapConfig>,
+    ) -> Self {
         Self {
             inner: Arc::new(PerceiveServiceInner {
                 ctx: OnceLock::new(),
                 persistence: OnceLock::new(),
+                bootstrap,
                 runtime: RwLock::new(PerceiveRuntimeState::new(custom_backend)),
                 scope_locks: Mutex::new(HashMap::new()),
+                ground_consumers: RwLock::new(BTreeSet::new()),
                 telemetry: PerceiveTelemetry::default(),
                 focus_feed: FocusFeedState::default(),
                 ground_feed: MessageFeed::default(),
@@ -221,8 +250,27 @@ impl PerceiveService {
         &self.inner.focus_feed
     }
 
-    pub(crate) fn ground_feed_state(&self) -> &MessageFeed<GroundingPacket> {
+    pub(crate) fn ground_feed_state(&self) -> &MessageFeed<GroundFeedEntry> {
         &self.inner.ground_feed
+    }
+
+    pub(crate) fn register_ground_consumer(&self, consumer: &str) {
+        let trimmed = consumer.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.inner
+            .ground_consumers
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(trimmed.to_owned());
+    }
+
+    pub(crate) fn record_grounding_packet_delivered(&self) {
+        self.inner
+            .telemetry
+            .grounding_packets_delivered
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn set_backend_override(&self, backend: Option<Arc<dyn PerceiveBackend>>) {
@@ -242,7 +290,12 @@ impl PerceiveService {
         let _ = ctx.event_publisher()?;
 
         let persistence = PerceivePersistence::new(store);
-        let loaded_cfg = persistence.load_config().await?;
+        let defaults = self
+            .inner
+            .bootstrap
+            .clone()
+            .unwrap_or_else(PerceiveBootstrapConfig::from_env);
+        let loaded_cfg = persistence.load_config_with_defaults(&defaults).await?;
 
         drop(self.inner.persistence.set(persistence));
         drop(self.inner.ctx.set(ctx.clone()));
@@ -268,41 +321,23 @@ impl PerceiveService {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         rt.config = cfg;
-        match backend_res {
+        let backend_err = match backend_res {
             Ok(backend) => {
                 rt.backend = backend;
+                None
             }
             Err(err) => {
                 tracing::warn!(error = %err, "invalid persisted perceive backend config; failing open to disabled");
                 rt.backend = Arc::new(DisabledBackend);
-                rt.artifact_error = Some(err.to_string());
+                Some(err.to_string())
             }
-        }
+        };
 
-        match artifacts_res {
-            Ok(loaded) => {
-                rt.manifest_loaded = loaded.manifest.is_some();
-                rt.calibration = loaded.calibration;
-                rt.calibration_path = loaded.calibration_path.map(|p| p.display().to_string());
-                rt.verification = loaded.verification;
-                if backend_res_ok(&rt.backend, &rt.config) {
-                    rt.artifact_error = None;
-                }
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "perceive artifact/SHA-256 verification failed");
-                rt.manifest_loaded = false;
-                rt.calibration = None;
-                rt.calibration_path = None;
-                rt.verification = ArtifactVerification {
-                    path: rt.config.model_path.clone(),
-                    expected_sha256: rt.config.expected_sha256.clone(),
-                    actual_sha256: None,
-                    size_bytes: None,
-                    verified: false,
-                };
-                rt.artifact_error = Some(err.to_string());
-            }
+        let _ = apply_artifact_load_result(&mut rt, artifacts_res);
+        if let Some(err_msg) = backend_err
+            && rt.artifact_error.is_none()
+        {
+            rt.artifact_error = Some(err_msg);
         }
     }
 
@@ -453,6 +488,40 @@ impl PerceiveService {
         }])
     }
 
+    fn notify_turn_unavailable(&self, room: RoomId, message_id: opensecond_core::MessageId) {
+        self.inner
+            .focus_feed
+            .push(PerceiveFocusSignal::unavailable(room, message_id));
+        self.inner.ground_feed.push(GroundFeedEntry {
+            message_id,
+            packet: None,
+        });
+    }
+
+    async fn lift_with_timeout(
+        &self,
+        room: RoomId,
+        backend: &Arc<dyn PerceiveBackend>,
+        lift_req: &opensecond_perceive::LiftRequest,
+        timeout_ms: u64,
+    ) -> Result<Option<opensecond_perceive::RawModelOutput>, String> {
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), backend.lift(lift_req)).await
+        {
+            Ok(Ok(output)) => Ok(Some(output)),
+            Ok(Err(BackendError::Disabled)) => Ok(None),
+            Ok(Err(err)) => {
+                let msg = err.to_string();
+                self.record_backend_failure_fail_open(room, &msg);
+                Err(msg)
+            }
+            Err(_) => {
+                let msg = format!("perception backend timed out after {timeout_ms} ms");
+                self.record_backend_failure_fail_open(room, &msg);
+                Err(msg)
+            }
+        }
+    }
+
     /// `after_turn`: evaluates completed user turns off the critical reply path using the
     /// configured [`PerceiveBackend`] and fails open on disabled/unreachable backends.
     pub(crate) async fn after_turn(&self, event: &TurnCompletedEvent) -> Result<(), PluginError> {
@@ -478,56 +547,39 @@ impl PerceiveService {
             return Ok(());
         }
 
-        let ctx = self.context()?;
-        let persistence = self.persistence()?;
-        let recent = ctx.turn_reader()?.recent_messages(event.room, 8).await?;
-        let unavailable = || {
-            self.inner.focus_feed.push(PerceiveFocusSignal::unavailable(
-                event.room,
-                event.prompt_message_id,
-            ));
+        let Ok(ctx) = self.context() else {
+            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            return self.context().map(|_| ());
         };
+        let Ok(persistence) = self.persistence() else {
+            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            return self.persistence().map(|_| ());
+        };
+        let recent = ctx
+            .turn_reader()?
+            .recent_messages(event.room, 8)
+            .await
+            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))?;
         let Some(envelope) = build_turn_envelope(&recent, event) else {
-            unavailable();
+            self.notify_turn_unavailable(event.room, event.prompt_message_id);
             return Ok(());
         };
         let scope = envelope.scope.clone();
         let ts_secs = event.completed_at.as_second();
 
-        let lift_req = match self
+        let lift_req = self
             .prepare_envelope(persistence, &scope, &envelope, calibration.as_ref())
             .await
-        {
-            Ok(req) => req,
-            Err(err) => {
-                unavailable();
-                return Err(PluginError::HookFailed(err));
-            }
-        };
+            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))
+            .map_err(PluginError::HookFailed)?;
 
-        let raw_output =
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), backend.lift(&lift_req))
-                .await
-            {
-                Ok(Ok(output)) => output,
-                Ok(Err(BackendError::Disabled)) => {
-                    unavailable();
-                    return Ok(());
-                }
-                Ok(Err(err)) => {
-                    unavailable();
-                    self.record_backend_failure_fail_open(event.room, &err.to_string());
-                    return Ok(());
-                }
-                Err(_) => {
-                    unavailable();
-                    self.record_backend_failure_fail_open(
-                        event.room,
-                        &format!("after_turn inference timed out after {timeout_ms} ms"),
-                    );
-                    return Ok(());
-                }
-            };
+        let Ok(Some(raw_output)) = self
+            .lift_with_timeout(event.room, &backend, &lift_req, timeout_ms)
+            .await
+        else {
+            self.notify_turn_unavailable(event.room, event.prompt_message_id);
+            return Ok(());
+        };
 
         let decision = self
             .finalize_envelope(
@@ -542,7 +594,7 @@ impl PerceiveService {
                 true,
             )
             .await
-            .inspect_err(|_| unavailable())
+            .inspect_err(|_| self.notify_turn_unavailable(event.room, event.prompt_message_id))
             .map_err(PluginError::HookFailed)?;
 
         self.hand_on(event, &recent, &decision);
@@ -571,15 +623,23 @@ impl PerceiveService {
             .iter()
             .find(|m| m.id == event.prompt_message_id)
             .map_or(Speaker::Other, |m| Speaker::from_author(&m.author));
-        if let Some(packet) = packet_from_decision(
+        let packet = packet_from_decision(
             event.room,
             event.prompt_message_id,
             speaker,
             event.completed_at,
             decision,
-        ) {
-            self.inner.ground_feed.push(packet);
+        );
+        if packet.is_some() {
+            self.inner
+                .telemetry
+                .grounding_packets_emitted
+                .fetch_add(1, Ordering::Relaxed);
         }
+        self.inner.ground_feed.push(GroundFeedEntry {
+            message_id: event.prompt_message_id,
+            packet,
+        });
     }
 
     async fn prepare_envelope(
@@ -711,34 +771,12 @@ impl PerceiveService {
         let probe = active.probe().await;
 
         let main_scope = room_scope(RoomId::MAIN);
-        let main_feedback = persistence
-            .load_engine(&main_scope)
-            .await
-            .map_or(0, |engine| engine.feedback_count());
+        let main_engine = persistence.load_engine(&main_scope).await.ok();
         let stored_decisions_count = persistence.count_decisions().await?;
 
-        let calibration_view = build_calibration_view(
-            rt.calibration.as_ref(),
-            rt.calibration_path.clone(),
-            main_feedback,
-        );
-
-        let artifact = PerceiveArtifactStatusView {
-            weights_bundled: false,
-            recommended_model_id: RECOMMENDED_MODEL_ID.to_owned(),
-            recommended_model_version: RECOMMENDED_MODEL_VERSION.to_owned(),
-            recommended_quantizations: RECOMMENDED_QUANTIZATIONS
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-            model_path: rt.config.model_path.clone(),
-            expected_sha256: rt.verification.expected_sha256.clone(),
-            actual_sha256: rt.verification.actual_sha256.clone(),
-            size_bytes: rt.verification.size_bytes,
-            verified: rt.verification.verified,
-            manifest_loaded: rt.manifest_loaded,
-            error: rt.artifact_error.clone(),
-        };
+        let calibration_view = build_calibration_view(&rt, main_engine.as_ref());
+        let artifact = build_artifact_view(&rt);
+        let grounding = self.grounding_status(&rt);
 
         Ok(PerceiveSummaryResponse {
             plugin_id: PERCEIVE_PLUGIN_ID.to_owned(),
@@ -748,13 +786,182 @@ impl PerceiveService {
                 label: active.label().to_owned(),
                 configured: active.kind() != BackendKind::Disabled,
                 reachable: probe.reachable,
+                latency_ms: probe.latency_ms,
                 detail: probe.detail,
             },
             calibration: calibration_view,
             artifact,
+            grounding,
             telemetry: self.inner.telemetry.snapshot(),
             stored_decisions_count,
         })
+    }
+
+    pub(crate) async fn probe(&self) -> Result<PerceiveProbeResponse, PerceiveOpError> {
+        let _ = self.persistence()?;
+        let rt = self
+            .inner
+            .runtime
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let active = rt.active_backend();
+        let probe = active.probe().await;
+        let grounding = self.grounding_status(&rt);
+
+        Ok(PerceiveProbeResponse {
+            backend: PerceiveBackendStatusView {
+                kind: active.kind(),
+                label: active.label().to_owned(),
+                configured: active.kind() != BackendKind::Disabled,
+                reachable: probe.reachable,
+                latency_ms: probe.latency_ms,
+                detail: probe.detail,
+            },
+            calibration_loaded: rt.calibration.is_some(),
+            artifact_verified: rt.verification.verified,
+            grounding_active: grounding.active,
+            artifact_error: rt.artifact_error,
+            checked_at: JiffTimestamp::now().as_second(),
+        })
+    }
+
+    pub(crate) async fn reload_calibration(
+        &self,
+        req: PerceiveCalibrationReloadRequest,
+    ) -> Result<PerceiveCalibrationReloadResponse, PerceiveOpError> {
+        let persistence = self.persistence()?;
+        let current = {
+            self.inner
+                .runtime
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .config
+                .clone()
+        };
+
+        let config_changed = req.model_path.is_some()
+            || req.expected_sha256.is_some()
+            || req.manifest_path.is_some()
+            || req.calibration_path.is_some();
+
+        let mut candidate = current;
+        apply_opt_patch(&mut candidate.model_path, req.model_path);
+        apply_opt_patch(&mut candidate.manifest_path, req.manifest_path);
+        apply_opt_patch(&mut candidate.calibration_path, req.calibration_path);
+        if let Some(sha) = req.expected_sha256 {
+            let trimmed = sha.trim();
+            candidate.expected_sha256 = if trimmed.is_empty() {
+                None
+            } else {
+                Some(
+                    normalize_sha256_hex(trimmed)
+                        .map_err(|err| PerceiveOpError::BadRequest(err.to_string()))?,
+                )
+            };
+        }
+
+        let loaded = load_and_verify_artifacts(
+            candidate.model_path.as_deref().map(Path::new),
+            candidate.expected_sha256.as_deref(),
+            candidate.manifest_path.as_deref().map(Path::new),
+            candidate.calibration_path.as_deref().map(Path::new),
+        )
+        .await
+        .map_err(|err| PerceiveOpError::BadRequest(err.to_string()))?;
+
+        let want_reset = req.reset_online_platt.unwrap_or(false);
+        if want_reset && loaded.calibration.is_none() {
+            return Err(PerceiveOpError::BadRequest(
+                "resetOnlinePlatt requires a configured calibration.json artifact".to_owned(),
+            ));
+        }
+
+        if config_changed {
+            persistence.save_config(&candidate).await?;
+        }
+        let now_secs = JiffTimestamp::now().as_second();
+        let online_platt_reset =
+            if let Some(cal) = loaded.calibration.as_ref().filter(|_| want_reset) {
+                let _ = persistence.reset_online_platt_all(cal, now_secs).await?;
+                true
+            } else {
+                false
+            };
+
+        let snapshot_rt = {
+            let mut rt = self
+                .inner
+                .runtime
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            rt.config = candidate;
+            let _ = apply_artifact_load_result(&mut rt, Ok(loaded));
+            rt.clone()
+        };
+
+        let main_scope = room_scope(RoomId::MAIN);
+        let main_engine = persistence.load_engine(&main_scope).await.ok();
+        let calibration = build_calibration_view(&snapshot_rt, main_engine.as_ref());
+        let artifact = build_artifact_view(&snapshot_rt);
+        let grounding = self.grounding_status(&snapshot_rt);
+
+        self.publish_event(
+            "calibration_reloaded",
+            json!({
+                "calibrationLoaded": calibration.loaded,
+                "calibrationSha256": calibration.calibration_sha256,
+                "verified": artifact.verified,
+                "onlinePlattReset": online_platt_reset,
+            }),
+        );
+
+        Ok(PerceiveCalibrationReloadResponse {
+            reloaded: true,
+            online_platt_reset,
+            calibration,
+            artifact,
+            grounding,
+        })
+    }
+
+    fn grounding_status(&self, rt: &PerceiveRuntimeState) -> PerceiveGroundingStatusView {
+        let backend_kind = rt.active_backend().kind();
+        let active = rt.config.observe_turns
+            && backend_kind != BackendKind::Disabled
+            && rt.calibration.is_some();
+        let inactive_reason = if active {
+            None
+        } else if !rt.config.observe_turns {
+            Some("observeTurns is disabled".to_owned())
+        } else if backend_kind == BackendKind::Disabled {
+            Some("backend is disabled".to_owned())
+        } else {
+            Some("calibration.json is not loaded".to_owned())
+        };
+        let consumers = self
+            .inner
+            .ground_consumers
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect();
+        PerceiveGroundingStatusView {
+            active,
+            consumers,
+            packets_emitted: self
+                .inner
+                .telemetry
+                .grounding_packets_emitted
+                .load(Ordering::Relaxed),
+            packets_delivered: self
+                .inner
+                .telemetry
+                .grounding_packets_delivered
+                .load(Ordering::Relaxed),
+            inactive_reason,
+        }
     }
 
     pub(crate) async fn update_config(
@@ -856,26 +1063,13 @@ impl PerceiveService {
             .await
             .map_err(PerceiveOpError::BadRequest)?;
 
-        let raw_output =
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), backend.lift(&lift_req))
-                .await
-            {
-                Ok(Ok(out)) => out,
-                Ok(Err(BackendError::Disabled)) => {
-                    return Err(PerceiveOpError::ServiceUnavailable(
-                        "perception backend is disabled".to_owned(),
-                    ));
-                }
-                Ok(Err(err)) => {
-                    self.record_backend_failure_fail_open(room, &err.to_string());
-                    return Err(PerceiveOpError::ServiceUnavailable(err.to_string()));
-                }
-                Err(_) => {
-                    let msg = format!("perception backend timed out after {timeout_ms} ms");
-                    self.record_backend_failure_fail_open(room, &msg);
-                    return Err(PerceiveOpError::ServiceUnavailable(msg));
-                }
-            };
+        let raw_output = self
+            .lift_with_timeout(room, &backend, &lift_req, timeout_ms)
+            .await
+            .map_err(PerceiveOpError::ServiceUnavailable)?
+            .ok_or_else(|| {
+                PerceiveOpError::ServiceUnavailable("perception backend is disabled".to_owned())
+            })?;
 
         let persist = req.persist.unwrap_or(true);
         let decision = self
@@ -1055,8 +1249,12 @@ fn apply_artifact_load_result(
     match artifacts_res {
         Ok(loaded) => {
             rt.manifest_loaded = loaded.manifest.is_some();
+            rt.manifest = loaded.manifest;
+            rt.manifest_path = loaded.manifest_path.map(|p| p.display().to_string());
+            rt.manifest_sha256 = loaded.manifest_sha256;
             rt.calibration = loaded.calibration;
             rt.calibration_path = loaded.calibration_path.map(|p| p.display().to_string());
+            rt.calibration_sha256 = loaded.calibration_sha256;
             rt.verification = loaded.verification;
             rt.artifact_error = None;
             (None, rt.verification.verified)
@@ -1064,8 +1262,12 @@ fn apply_artifact_load_result(
         Err(err) => {
             let msg = err.to_string();
             rt.manifest_loaded = false;
+            rt.manifest = None;
+            rt.manifest_path = None;
+            rt.manifest_sha256 = None;
             rt.calibration = None;
             rt.calibration_path = None;
+            rt.calibration_sha256 = None;
             rt.verification = ArtifactVerification {
                 path: rt.config.model_path.clone(),
                 expected_sha256: rt.config.expected_sha256.clone(),
@@ -1180,10 +1382,6 @@ fn build_analyze_response(
     }
 }
 
-fn backend_res_ok(backend: &Arc<dyn PerceiveBackend>, cfg: &PerceiveConfigView) -> bool {
-    backend.kind() == cfg.backend
-}
-
 fn apply_opt_patch(slot: &mut Option<String>, patch: Option<String>) {
     if let Some(value) = patch {
         let trimmed = value.trim();
@@ -1242,43 +1440,77 @@ fn apply_calibration_to_engine(
         return Ok(());
     };
     let mut snapshot = engine.export_snapshot();
-    snapshot.thresholds = cal
-        .to_conformal_thresholds()
-        .map_err(|err| err.to_string())?;
-    if snapshot.feedback_count == 0 {
-        snapshot.calibrator = cal.to_platt_calibrator().map_err(|err| err.to_string())?;
-    }
-    if let Some(feature) = cal.confidence_feature {
-        snapshot.config.confidence_feature = feature;
-    }
-    if let Some(margin) = cal.min_mutation_margin {
-        snapshot.config.cascade.min_mutation_margin = margin;
-    }
-    if let Some(alpha) = cal.target_risk_alpha {
-        snapshot.config.target_risk_alpha = alpha;
-    }
+    apply_calibration_to_snapshot(&mut snapshot, cal, false)?;
     *engine = PerceptionEngine::from_snapshot(snapshot).map_err(|err| err.to_string())?;
     Ok(())
 }
 
+fn build_artifact_view(rt: &PerceiveRuntimeState) -> PerceiveArtifactStatusView {
+    PerceiveArtifactStatusView {
+        weights_bundled: false,
+        recommended_model_id: RECOMMENDED_MODEL_ID.to_owned(),
+        recommended_model_version: RECOMMENDED_MODEL_VERSION.to_owned(),
+        recommended_quantizations: RECOMMENDED_QUANTIZATIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
+        model_path: rt.config.model_path.clone(),
+        expected_sha256: rt.verification.expected_sha256.clone(),
+        actual_sha256: rt.verification.actual_sha256.clone(),
+        size_bytes: rt.verification.size_bytes,
+        verified: rt.verification.verified,
+        manifest_loaded: rt.manifest_loaded,
+        manifest_path: rt.manifest_path.clone(),
+        manifest_sha256: rt.manifest_sha256.clone(),
+        manifest_model_id: rt.manifest.as_ref().map(|m| m.model_id.clone()),
+        manifest_version: rt.manifest.as_ref().map(|m| m.model_version.clone()),
+        manifest_schema_version: rt.manifest.as_ref().and_then(|m| m.schema_version),
+        error: rt.artifact_error.clone(),
+    }
+}
+
 fn build_calibration_view(
-    cal: Option<&CalibrationArtifact>,
-    calibration_path: Option<String>,
-    online_updates: usize,
+    rt: &PerceiveRuntimeState,
+    main_engine: Option<&PerceptionEngine>,
 ) -> PerceiveCalibrationView {
-    if let Some(artifact) = cal {
-        let platt = artifact.resolved_platt().unwrap_or_default();
+    let online_updates = main_engine.map_or(0, PerceptionEngine::feedback_count);
+    let live_platt = main_engine
+        .filter(|e| e.feedback_count() > 0)
+        .map(PerceptionEngine::calibrator);
+
+    if let Some(artifact) = rt.calibration.as_ref() {
+        let artifact_platt = artifact.resolved_platt().unwrap_or_default();
+        let (platt_slope, platt_intercept, platt_l2_reg) = match live_platt {
+            Some(p) => (p.slope, p.intercept, p.l2_reg),
+            None => (
+                artifact_platt.slope,
+                artifact_platt.intercept,
+                artifact_platt.l2_reg,
+            ),
+        };
         let feature = artifact
             .confidence_feature
             .unwrap_or(ConfidenceFeature::DecisionComposite);
+        let thresholds = artifact.to_conformal_thresholds().ok();
         return PerceiveCalibrationView {
             loaded: true,
             source: "calibration.json".to_owned(),
-            calibration_path,
+            calibration_path: rt.calibration_path.clone(),
+            calibration_sha256: rt.calibration_sha256.clone(),
+            schema_version: artifact.schema_version,
+            model_id: artifact.model_id.clone(),
+            model_version: artifact.model_version.clone(),
+            gguf_sha256: artifact
+                .gguf_sha256
+                .as_deref()
+                .and_then(|s| normalize_sha256_hex(s).ok()),
             tau_low: artifact.tau_low,
             tau_high: artifact.tau_high,
-            platt_slope: platt.slope,
-            platt_intercept: platt.intercept,
+            target_risk_alpha: thresholds.as_ref().map_or(0.10, |t| t.target_risk_alpha),
+            calibration_n: thresholds.as_ref().map_or(1, |t| t.calibration_n),
+            platt_slope,
+            platt_intercept,
+            platt_l2_reg,
             min_mutation_margin: artifact
                 .min_mutation_margin
                 .unwrap_or(CascadeConfig::default().min_mutation_margin),
@@ -1288,15 +1520,31 @@ fn build_calibration_view(
     }
 
     let thresholds = ConformalThresholds::default();
-    let platt = PlattCalibrator::default();
+    let default_platt = PlattCalibrator::default();
+    let (platt_slope, platt_intercept, platt_l2_reg) = match live_platt {
+        Some(p) => (p.slope, p.intercept, p.l2_reg),
+        None => (
+            default_platt.slope,
+            default_platt.intercept,
+            default_platt.l2_reg,
+        ),
+    };
     PerceiveCalibrationView {
         loaded: false,
         source: "bunyan-perceive-default".to_owned(),
         calibration_path: None,
+        calibration_sha256: None,
+        schema_version: None,
+        model_id: None,
+        model_version: None,
+        gguf_sha256: None,
         tau_low: thresholds.tau_low,
         tau_high: thresholds.tau_high,
-        platt_slope: platt.slope,
-        platt_intercept: platt.intercept,
+        target_risk_alpha: thresholds.target_risk_alpha,
+        calibration_n: thresholds.calibration_n,
+        platt_slope,
+        platt_intercept,
+        platt_l2_reg,
         min_mutation_margin: CascadeConfig::default().min_mutation_margin,
         confidence_feature: feature_name(ConfidenceFeature::DecisionComposite),
         online_updates,
