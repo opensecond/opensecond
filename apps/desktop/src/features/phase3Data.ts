@@ -14,6 +14,7 @@ import type {
   TaskView,
   WorkRow,
 } from "@/api/types.ts";
+import { PREVIEW_ROUND_ARTIFACTS } from "@/state/previewWork.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 /** Returns a memoized API client when connected to a live server, or `null` in preview mode. */
@@ -389,6 +390,7 @@ export const PREVIEW_ISSUES: Issue[] = [
     decision: PREVIEW_DECISIONS_BY_TASK[205],
     updated: new Date(Date.now() - 25 * 60_000).toISOString(),
     threadRoom: 3,
+    artifacts: PREVIEW_ROUND_ARTIFACTS,
   },
   {
     id: 206,
