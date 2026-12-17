@@ -13,6 +13,7 @@ use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::learning::sounds_like_correction;
 use opensecond_core::memory::profile::eligible;
 use opensecond_core::memory::recall::{Filter, read_bound, source as recall_source};
+use opensecond_core::{RoomId, SpaceId, task::TaskId};
 use opensecond_plugin_sdk::{
     ContextFrame, EpisodeQuery, GroundingSource, MemorySnapshot, PluginContext, PluginError,
     PluginHealth, RecallIndexStats, SignalEvent, SignalUrgency, TaskLifecycleEvent,
@@ -27,18 +28,25 @@ use crate::cognition::{
     VALID_GROUNDING_STATUSES, VALID_REVISION_OUTCOMES,
 };
 use crate::dto::{
-    MemoryConfigUpdateRequest, MemoryConfigView, MemoryConflictResolveRequest,
-    MemoryCueActionRequest, MemoryCueView, MemoryGroundingQuery, MemoryGroundingResponse,
+    MemoryConceptLinkView, MemoryConfigUpdateRequest, MemoryConfigView,
+    MemoryConflictResolveRequest, MemoryCueActionRequest, MemoryCueView, MemoryGraphLinkRequest,
+    MemoryGraphQuery, MemoryGraphResponse, MemoryGroundingQuery, MemoryGroundingResponse,
     MemoryObservationView, MemoryObservationsQuery, MemoryObservationsResponse,
-    MemoryProfilePreviewView, MemoryProfileQuery, MemoryProfileResponse, MemoryRecallSearchRequest,
-    MemoryRecallSearchResponse, MemoryRecallStatsView, MemoryRevisionReceiptView,
-    MemoryRevisionsQuery, MemoryRevisionsResponse, MemorySummaryResponse,
+    MemoryProfilePreviewView, MemoryProfileQuery, MemoryProfileResponse, MemoryRecallHitView,
+    MemoryRecallSearchRequest, MemoryRecallSearchResponse, MemoryRecallStatsView,
+    MemoryRetentionQuery, MemoryRetentionResponse, MemoryRetentionReviewRequest,
+    MemoryRetentionReviewResponse, MemoryRevisionReceiptView, MemoryRevisionsQuery,
+    MemoryRevisionsResponse, MemorySummaryResponse,
 };
-use crate::facts::{fact_to_api_with_grounding, summarize_facts};
+use crate::facts::{fact_to_api_enriched, summarize_facts};
 use crate::learning::summarize_learning;
+use crate::mnemonic::{
+    FactRetentionSnapshot, HotGraphSnapshot, MemoryMnemonic, MnemonicOpError, PERSONAL_SPACE_ID,
+    effective_space, health_str,
+};
 use crate::profile::{
     EPISODE_SOURCES, FactIndex, MAX_PUSHED_EPISODES, PushedEpisode, TurnMemory, build_profile,
-    build_prompt_profile, build_turn_context_frame, collect_eligible_facts, episode_terms,
+    build_prompt_profile_in_space, build_turn_context_frame, collect_eligible_facts, episode_terms,
     select_episodes,
 };
 use crate::recall::format_search_response;
@@ -76,6 +84,8 @@ struct MemoryHotCache {
     cues: Vec<MemoryCueView>,
     facts: FactIndex,
     fact_grounding: BTreeMap<String, FactGroundingInfo>,
+    fact_retention: BTreeMap<String, FactRetentionSnapshot>,
+    graph: HotGraphSnapshot,
     tombstones: Vec<Tombstone>,
 }
 
@@ -93,6 +103,8 @@ impl Default for MemoryHotCache {
             cues: Vec::new(),
             facts: FactIndex::default(),
             fact_grounding: BTreeMap::new(),
+            fact_retention: BTreeMap::new(),
+            graph: HotGraphSnapshot::default(),
             tombstones: Vec::new(),
         }
     }
@@ -115,6 +127,7 @@ struct MemoryServiceInner {
     persistence: OnceLock<MemoryPersistence>,
     grounding: Option<Arc<dyn GroundingSource>>,
     cognition: Mutex<MemoryCognition>,
+    mnemonic: Mutex<MemoryMnemonic>,
     hot_cache: RwLock<MemoryHotCache>,
     stats: MemoryStats,
 }
@@ -147,6 +160,7 @@ impl MemoryService {
                 persistence: OnceLock::new(),
                 grounding,
                 cognition: Mutex::new(MemoryCognition::default()),
+                mnemonic: Mutex::new(MemoryMnemonic::new()),
                 hot_cache: RwLock::new(MemoryHotCache::default()),
                 stats: MemoryStats::default(),
             }),
@@ -204,8 +218,38 @@ impl MemoryService {
                 .await?;
         }
 
+        let mut loaded_mnemonic = MemoryMnemonic::new();
+        let stored_concepts = persistence.load_all_concepts().await?;
+        let stored_links = persistence.load_all_concept_links().await?;
+        let stored_retention = persistence.load_all_retention_states().await?;
+        let reviews_recorded = persistence.count_retention_reviews().await?;
+        loaded_mnemonic.load_from(
+            stored_concepts,
+            stored_links,
+            stored_retention,
+            reviews_recorded,
+        );
+
+        let mut mnemonic_seed_facts: Vec<Fact> = facts
+            .iter()
+            .filter(|f| f.superseded_by.is_none() && !loaded_mnemonic.has_fact(&f.id))
+            .cloned()
+            .collect();
+        mnemonic_seed_facts.sort_by(|a, b| a.updated.cmp(&b.updated).then_with(|| a.id.cmp(&b.id)));
+        for fact in &mnemonic_seed_facts {
+            let delta = loaded_mnemonic.sync_fact(fact, false, now_secs);
+            persistence.upsert_concept(&delta.concept).await?;
+            persistence.upsert_retention_state(&delta.retention).await?;
+            if let Some(review) = &delta.review {
+                persistence.insert_retention_review(review).await?;
+            }
+        }
+
         let fact_grounding = loaded_cog.fact_grounding_map();
+        let fact_retention = loaded_mnemonic.retention_map(now_secs);
+        let graph = loaded_mnemonic.hot_graph_snapshot();
         *self.inner.cognition.lock().await = loaded_cog;
+        *self.inner.mnemonic.lock().await = loaded_mnemonic;
 
         {
             let mut guard = self
@@ -217,6 +261,8 @@ impl MemoryService {
             guard.cues = cues;
             guard.facts = index;
             guard.fact_grounding = fact_grounding;
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
             guard.tombstones = tombstones;
         }
 
@@ -349,14 +395,55 @@ impl MemoryService {
     }
 
     pub(crate) fn enrich_fact(&self, fact: Fact) -> opensecond_api::facts::Fact {
-        let info = self.grounding_for_fact(&fact.id);
-        fact_to_api_with_grounding(fact, info.as_ref())
+        let now_secs = self.now_secs();
+        let (info, retention) = {
+            let guard = self
+                .inner
+                .hot_cache
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let info = guard.fact_grounding.get(&fact.id).cloned();
+            let retention = guard.fact_retention.get(&fact.id).map(|snap| {
+                let mut live = snap.clone();
+                live.below_threshold = snap.is_below_threshold_at(now_secs);
+                if let Some(r) = snap.live_retrievability(now_secs) {
+                    live.retrievability = Some(r);
+                    health_str(opensecond_mnemonic::queue::classify_health(
+                        Some(r),
+                        &opensecond_mnemonic::QueuePolicy::default(),
+                    ))
+                    .clone_into(&mut live.health);
+                }
+                live
+            });
+            (info, retention)
+        };
+        fact_to_api_enriched(fact, info.as_ref(), retention.as_ref())
     }
 
     pub(crate) async fn on_fact_written(
         &self,
         fact: &Fact,
         same_fact_update: bool,
+    ) -> Option<FactCognitionOutcome> {
+        self.record_fact_cognition_and_mnemonic(fact, same_fact_update, false)
+            .await
+    }
+
+    pub(crate) async fn on_fact_confirmed(&self, fact: &Fact) -> Option<FactCognitionOutcome> {
+        self.record_fact_cognition_and_mnemonic(fact, true, true)
+            .await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "synchronizes grounding, revision, mnemonic graph/retention, hot cache, and SQLite rows"
+    )]
+    async fn record_fact_cognition_and_mnemonic(
+        &self,
+        fact: &Fact,
+        same_fact_update: bool,
+        is_confirmation: bool,
     ) -> Option<FactCognitionOutcome> {
         self.notify_fact_upserted(fact.clone());
         let now_secs = self.now_secs();
@@ -373,6 +460,23 @@ impl MemoryService {
             (outcome, cog.fact_grounding_map(), cog.snapshot())
         };
 
+        let (mnemonic_delta, removed_superseded_ids, fact_retention, graph) = {
+            let mut mn = self.inner.mnemonic.lock().await;
+            let delta = mn.sync_fact(fact, is_confirmation, now_secs);
+            let mut removed = Vec::new();
+            for superseded_id in &outcome.superseded_fact_ids {
+                if superseded_id != &fact.id {
+                    removed.extend(mn.remove_fact(superseded_id));
+                }
+            }
+            (
+                delta,
+                removed,
+                mn.retention_map(now_secs),
+                mn.hot_graph_snapshot(),
+            )
+        };
+
         {
             let mut guard = self
                 .inner
@@ -380,6 +484,8 @@ impl MemoryService {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             guard.fact_grounding = fact_grounding;
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
             for superseded_id in &outcome.superseded_fact_ids {
                 guard.facts.remove(superseded_id);
             }
@@ -400,6 +506,32 @@ impl MemoryService {
             }
             if let Err(err) = store.save_cognition_state(&snapshot, now_secs).await {
                 tracing::warn!(%err, fact_id = %fact.id, "failed persisting memory cognition snapshot");
+            }
+            if let Some(old_scope) = &mnemonic_delta.removed_old_scope
+                && let Err(err) = store
+                    .delete_concept_in_scope(old_scope, &mnemonic_delta.concept.concept_id)
+                    .await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed removing old concept scope partition");
+            }
+            if let Err(err) = store.upsert_concept(&mnemonic_delta.concept).await {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting mnemonic concept");
+            }
+            if let Err(err) = store
+                .upsert_retention_state(&mnemonic_delta.retention)
+                .await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting mnemonic retention state");
+            }
+            if let Some(review) = &mnemonic_delta.review
+                && let Err(err) = store.insert_retention_review(review).await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed persisting mnemonic confirmation review");
+            }
+            if !removed_superseded_ids.is_empty()
+                && let Err(err) = store.delete_mnemonic_for_ids(&removed_superseded_ids).await
+            {
+                tracing::warn!(%err, fact_id = %fact.id, "failed removing superseded mnemonic rows");
             }
         }
 
@@ -423,10 +555,6 @@ impl MemoryService {
         Some(outcome)
     }
 
-    pub(crate) async fn on_fact_confirmed(&self, fact: &Fact) -> Option<FactCognitionOutcome> {
-        self.on_fact_written(fact, true).await
-    }
-
     pub(crate) async fn on_fact_dropped(&self, fact_id: &str, reason: &str) {
         self.notify_fact_removed(fact_id);
         let now_secs = self.now_secs();
@@ -441,12 +569,25 @@ impl MemoryService {
             };
             (receipt, cog.fact_grounding_map(), cog.snapshot())
         };
+        let (removed_mnemonic_ids, fact_retention, graph) = {
+            let mut mn = self.inner.mnemonic.lock().await;
+            let mut ids = mn.remove_fact(fact_id);
+            if !ids.iter().any(|id| id == fact_id) {
+                ids.push(fact_id.to_owned());
+            }
+            (ids, mn.retention_map(now_secs), mn.hot_graph_snapshot())
+        };
 
-        self.inner
-            .hot_cache
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .fact_grounding = fact_grounding;
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_grounding = fact_grounding;
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
+        }
 
         if let Some(store) = self.inner.persistence.get() {
             if let Some(ref rev_receipt) = receipt
@@ -456,6 +597,9 @@ impl MemoryService {
             }
             if let Err(err) = store.save_cognition_state(&snapshot, now_secs).await {
                 tracing::warn!(%err, fact_id, "failed saving cognition snapshot on fact drop");
+            }
+            if let Err(err) = store.delete_mnemonic_for_ids(&removed_mnemonic_ids).await {
+                tracing::warn!(%err, fact_id, "failed deleting mnemonic rows on fact drop");
             }
         }
     }
@@ -472,6 +616,11 @@ impl MemoryService {
             }
             (cog.fact_grounding_map(), cog.snapshot())
         };
+        let (purged_mnemonic_ids, fact_retention, graph) = {
+            let mut mn = self.inner.mnemonic.lock().await;
+            let ids = mn.purge_matching_forget(fact_id, tombstone);
+            (ids, mn.retention_map(now_secs), mn.hot_graph_snapshot())
+        };
         {
             let mut guard = self
                 .inner
@@ -479,11 +628,20 @@ impl MemoryService {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             guard.fact_grounding = fact_grounding;
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
             guard.tombstones.push(tombstone.clone());
         }
         if let Some(store) = self.inner.persistence.get() {
-            self.purge_forgotten_store(store, fact_id, tombstone, &snapshot, now_secs)
-                .await;
+            self.purge_forgotten_store(
+                store,
+                fact_id,
+                tombstone,
+                &snapshot,
+                &purged_mnemonic_ids,
+                now_secs,
+            )
+            .await;
         }
     }
 
@@ -493,6 +651,7 @@ impl MemoryService {
         fact_id: &str,
         tombstone: &Tombstone,
         snapshot: &crate::cognition::CognitionSnapshot,
+        purged_mnemonic_ids: &[String],
         now_secs: i64,
     ) {
         if let Err(err) = store.save_cognition_state(snapshot, now_secs).await {
@@ -516,6 +675,13 @@ impl MemoryService {
             Err(err) => {
                 tracing::warn!(%err, fact_id, "failed purging revision receipts on forget");
                 0
+            }
+        };
+        let purged_mnemonic = match store.delete_mnemonic_for_ids(purged_mnemonic_ids).await {
+            Ok(counts) => counts,
+            Err(err) => {
+                tracing::warn!(%err, fact_id, "failed purging mnemonic tables on forget");
+                crate::mnemonic::MnemonicPurgeCounts::default()
             }
         };
         let mut purged_cues = Vec::new();
@@ -561,6 +727,10 @@ impl MemoryService {
             || purged_snapshots > 0
             || purged_grounding > 0
             || purged_revisions > 0
+            || purged_mnemonic.concepts > 0
+            || purged_mnemonic.links > 0
+            || purged_mnemonic.retention_states > 0
+            || purged_mnemonic.retention_reviews > 0
         {
             self.emit_event(
                 "cues_purged",
@@ -571,6 +741,10 @@ impl MemoryService {
                     "removedSnapshots": purged_snapshots,
                     "removedGroundingReceipts": purged_grounding,
                     "removedRevisionReceipts": purged_revisions,
+                    "removedMnemonicConcepts": purged_mnemonic.concepts,
+                    "removedMnemonicLinks": purged_mnemonic.links,
+                    "removedRetentionStates": purged_mnemonic.retention_states,
+                    "removedRetentionReviews": purged_mnemonic.retention_reviews,
                 }),
             );
         }
@@ -585,9 +759,25 @@ impl MemoryService {
 
     // ---- Microkernel lifecycle hooks ----
 
+    /// Resolves the ADR 0045 Space identifier owning `room` (`PERSONAL_SPACE_ID` fallback).
+    pub(crate) async fn room_space_of(&self, room: RoomId) -> i64 {
+        let Some(ctx) = self.inner.ctx.get() else {
+            return PERSONAL_SPACE_ID;
+        };
+        let Ok(reader) = ctx.room_reader() else {
+            return PERSONAL_SPACE_ID;
+        };
+        tokio::time::timeout(PROJECT_NAME_BUDGET, reader.room_space(room))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .map_or(PERSONAL_SPACE_ID, SpaceId::get)
+    }
+
     /// The `before_turn_context` hook: the cues, the facts the prompt names, and the past
-    /// conversations recall finds for it, all within [`EPISODE_BUDGET`] or so (the facts and
-    /// cues are in memory; the search for past conversations is given up past its budget).
+    /// conversations recall finds for it, partitioned strictly by ADR 0045 Space, within
+    /// [`EPISODE_BUDGET`] or so.
     pub(crate) async fn before_turn_context(&self, input: &TurnContextInput) -> Vec<ContextFrame> {
         let config = self
             .inner
@@ -602,13 +792,17 @@ impl MemoryService {
         {
             return Vec::new();
         }
-        let project_name = self.project_name(input).await;
+        let (project_name, room_space) =
+            futures_util::future::join(self.project_name(input), self.room_space_of(input.room))
+                .await;
         let episodes = if config.auto_match_episodes {
-            self.recall_episodes(input, project_name.as_deref()).await
+            self.recall_episodes(input, project_name.as_deref(), room_space)
+                .await
         } else {
             Vec::new()
         };
 
+        let now_secs = self.now_secs();
         let guard = self
             .inner
             .hot_cache
@@ -618,6 +812,10 @@ impl MemoryService {
             cues: &guard.cues,
             facts: &guard.facts,
             fact_grounding: &guard.fact_grounding,
+            fact_retention: &guard.fact_retention,
+            graph: &guard.graph,
+            room_space,
+            now_secs,
             project_name: project_name.as_deref(),
             episodes: &episodes,
         };
@@ -653,12 +851,17 @@ impl MemoryService {
     }
 
     /// The pieces of past conversations to give the turn: searched for within
-    /// [`EPISODE_BUDGET`] (none past it), without the room's latest messages, judged and
-    /// chosen by [`select_episodes`].
+    /// [`EPISODE_BUDGET`] (none past it), strictly filtered to `room_space`, without the room's
+    /// latest messages, judged and chosen by [`select_episodes`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "runs bounded episode recall search and enforces Space partition boundaries"
+    )]
     async fn recall_episodes(
         &self,
         input: &TurnContextInput,
         project_name: Option<&str>,
+        room_space: i64,
     ) -> Vec<PushedEpisode> {
         let Some(ctx) = self.inner.ctx.get() else {
             return Vec::new();
@@ -688,15 +891,21 @@ impl MemoryService {
                 Err(_) => Vec::new(),
             }
         };
+        let room_spaces_fut = async {
+            match ctx.room_reader() {
+                Ok(rooms) => rooms.room_spaces().await.unwrap_or_default(),
+                Err(_) => std::collections::HashMap::new(),
+            }
+        };
         let started = Instant::now();
         let searched = tokio::time::timeout(
             EPISODE_BUDGET,
-            futures_util::future::join(reader.search_episodes(&query), recent),
+            futures_util::future::join3(reader.search_episodes(&query), recent, room_spaces_fut),
         )
         .await;
-        let (found, recent) = match searched {
-            Ok((Ok(found), recent)) => (found, recent),
-            Ok((Err(err), _)) => {
+        let (mut found, recent, room_spaces) = match searched {
+            Ok((Ok(found), recent, room_spaces)) => (found, recent, room_spaces),
+            Ok((Err(err), _, _)) => {
                 tracing::debug!(%err, "memory: past conversations could not be searched");
                 return Vec::new();
             }
@@ -708,6 +917,45 @@ impl MemoryService {
                 return Vec::new();
             }
         };
+
+        // Enforce Space partition boundaries before episode selection.
+        let task_reader = ctx.task_reader().ok();
+        let mut kept_hits = Vec::with_capacity(found.hits.len());
+        for hit in found.hits {
+            match hit.doc.source.as_str() {
+                "chat" => {
+                    let hit_space = hit.room.map_or(PERSONAL_SPACE_ID, |r| {
+                        room_spaces.get(&r).map_or(PERSONAL_SPACE_ID, |s| s.get())
+                    });
+                    if hit_space == room_space {
+                        kept_hits.push(hit);
+                    }
+                }
+                "task" => {
+                    let task_id = parse_task_id_from_reference(&hit.doc.reference);
+                    let hit_space = match (task_id, &task_reader) {
+                        (Some(id), Some(tr)) => tr
+                            .get_task(id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|t| t.space)
+                            .map_or(PERSONAL_SPACE_ID, SpaceId::get),
+                        _ => PERSONAL_SPACE_ID,
+                    };
+                    if hit_space == room_space {
+                        kept_hits.push(hit);
+                    }
+                }
+                _ => {
+                    if room_space == PERSONAL_SPACE_ID {
+                        kept_hits.push(hit);
+                    }
+                }
+            }
+        }
+        found.hits = kept_hits;
+
         let mut recent: HashSet<i64> = recent.iter().map(|message| message.id.get()).collect();
         recent.insert(input.message_id.get());
         let tombstones = self
@@ -936,7 +1184,7 @@ impl MemoryService {
         let obs = MemoryObservationView {
             observation_id: self.next_id("obs-signal"),
             kind: "signal_event".to_owned(),
-            room_id: event.room.map(opensecond_core::RoomId::get),
+            room_id: event.room.map(RoomId::get),
             task_id: None,
             summary: format!(
                 "[{}:{}] {}",
@@ -983,6 +1231,11 @@ impl MemoryService {
         let cognition_summary = {
             let cog = self.inner.cognition.lock().await;
             cog.summary(grounding_count, revision_count, rejected_count)
+        };
+        let now_secs = self.now_secs();
+        let mnemonic_summary = {
+            let mn = self.inner.mnemonic.lock().await;
+            mn.summary(now_secs)
         };
 
         {
@@ -1040,6 +1293,7 @@ impl MemoryService {
             searches_observed: self.inner.stats.searches_observed.load(Ordering::Relaxed),
             episodes_pushed: self.inner.stats.episodes_pushed.load(Ordering::Relaxed),
             cognition: cognition_summary,
+            mnemonic: mnemonic_summary,
             active_cues,
             recent_observations,
         })
@@ -1057,7 +1311,8 @@ impl MemoryService {
             .await
             .unwrap_or_default();
         let today = today_for_ctx(ctx);
-        let rendered = build_prompt_profile(&facts, query.project.as_deref(), &today);
+        let rendered =
+            build_prompt_profile_in_space(&facts, query.project.as_deref(), &today, query.space_id);
         let snapshot_id = if query.persist_snapshot.unwrap_or(false) {
             let id = self.next_id("profile");
             store
@@ -1089,6 +1344,10 @@ impl MemoryService {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates recall query, Space-scoped ConceptGraph neighbor expansion, and FSRS-5 re-ranking"
+    )]
     pub(crate) async fn search_recall(
         &self,
         req: MemoryRecallSearchRequest,
@@ -1125,16 +1384,140 @@ impl MemoryService {
             since,
             until,
             without_notes: req.without_notes.unwrap_or(false),
-            room: req.room_id.map(opensecond_core::RoomId::new),
+            room: req.room_id.map(RoomId::new),
+            space: req.space_id.map(SpaceId::new),
         };
+        let allow_graph_facts = filter
+            .source
+            .as_deref()
+            .is_none_or(|s| s == recall_source::FACT);
         let limit = req.limit.unwrap_or(8).clamp(1, 30);
+        let candidate_limit = (limit + 8).min(30);
         let started = Instant::now();
         let found = ctx
             .memory_reader()?
-            .search_recall(query_text, limit, &filter)
+            .search_recall(query_text, candidate_limit, &filter)
             .await?;
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        Ok(format_search_response(query_text, found, latency_ms))
+        let mut resp = format_search_response(query_text, found, latency_ms);
+
+        let direct_count = resp.hits.len();
+        let seed_fact_ids: Vec<String> = resp
+            .hits
+            .iter()
+            .filter(|h| h.source == recall_source::FACT)
+            .map(|h| h.reference.clone())
+            .collect();
+        let now_secs = self.now_secs();
+        let signals = {
+            let mn = self.inner.mnemonic.lock().await;
+            mn.recall_ranking_signals(&seed_fact_ids, req.space_id, now_secs)
+        };
+
+        if allow_graph_facts && !signals.graph_boosts.is_empty() {
+            let seed_set: HashSet<&str> = seed_fact_ids.iter().map(String::as_str).collect();
+            let neighbor_ids: HashSet<&str> = signals
+                .graph_boosts
+                .keys()
+                .map(String::as_str)
+                .filter(|id| {
+                    !seed_set.contains(*id)
+                        && !signals.below_threshold.get(*id).copied().unwrap_or(false)
+                })
+                .collect();
+            if !neighbor_ids.is_empty() {
+                let facts = ctx
+                    .memory_reader()?
+                    .list_facts(None)
+                    .await
+                    .unwrap_or_default();
+                for fact in facts {
+                    if !neighbor_ids.contains(fact.id.as_str())
+                        || fact.superseded_by.is_some()
+                        || fact.pending
+                        || req.space_id.is_some_and(|s| !fact.visible_in_space(s))
+                    {
+                        continue;
+                    }
+                    let date_ok = fact
+                        .updated
+                        .parse::<jiff::Timestamp>()
+                        .ok()
+                        .is_none_or(|ts| {
+                            since.is_none_or(|s| ts >= s) && until.is_none_or(|u| ts <= u)
+                        });
+                    if !date_ok {
+                        continue;
+                    }
+                    let space_id = if fact.shared {
+                        None
+                    } else {
+                        Some(fact.effective_space_id().unwrap_or(PERSONAL_SPACE_ID))
+                    };
+                    let place = format!("fact {}", fact.id);
+                    resp.hits.push(MemoryRecallHitView {
+                        id: 0,
+                        source: recall_source::FACT.to_owned(),
+                        reference: fact.id,
+                        title: fact.title,
+                        text: cut(&fact.text, 240).to_owned(),
+                        place,
+                        trust: recall_source::FACT.to_owned(),
+                        at: Some(fact.updated),
+                        space_id,
+                        retrievability: None,
+                        graph_boost: None,
+                    });
+                }
+            }
+        }
+
+        let mut scored_hits: Vec<(usize, f64, MemoryRecallHitView)> = resp
+            .hits
+            .into_iter()
+            .enumerate()
+            .map(|(idx, mut hit)| {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "small recall candidate index fits cleanly in f64"
+                )]
+                let base_score = if idx < direct_count {
+                    1.0 / (60.0 + idx as f64)
+                } else {
+                    (1.0 / (60.0 + direct_count as f64)) * 0.85
+                };
+                let mut rank_multiplier = 1.0;
+                if hit.source == recall_source::FACT {
+                    if let Some(&space_opt) = signals.spaces.get(&hit.reference) {
+                        hit.space_id = space_opt;
+                    }
+                    if let Some(&r) = signals.retrievabilities.get(&hit.reference) {
+                        hit.retrievability = Some(r);
+                        let below = signals
+                            .below_threshold
+                            .get(&hit.reference)
+                            .copied()
+                            .unwrap_or(false);
+                        rank_multiplier = if below { 0.25 } else { 0.5 + 0.5 * r };
+                    }
+                    if let Some(&boost) = signals.graph_boosts.get(&hit.reference) {
+                        hit.graph_boost = Some(boost);
+                        rank_multiplier += boost * 0.35;
+                    }
+                } else if let Some(space) = req.space_id {
+                    hit.space_id = Some(space);
+                }
+                (idx, base_score * rank_multiplier, hit)
+            })
+            .collect();
+
+        scored_hits.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        resp.hits = scored_hits
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, hit)| hit)
+            .collect();
+        Ok(resp)
     }
 
     pub(crate) async fn update_config(
@@ -1213,12 +1596,20 @@ impl MemoryService {
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| self.next_id("cue"), str::to_owned);
                 let existing = store.get_cue(&cue_id).await?;
+                let shared = req.shared.unwrap_or(false);
+                let space_id = if shared {
+                    None
+                } else {
+                    req.space_id.map(|id| effective_space(Some(id)))
+                };
                 let cue = MemoryCueView {
                     cue_id: cue_id.clone(),
                     title,
                     content,
                     fact_id: req.fact_id,
                     room_id: req.room_id,
+                    space_id,
+                    shared,
                     priority: req.priority.unwrap_or(80),
                     include_in_context: req.include_in_context.unwrap_or(true),
                     source: existing
@@ -1356,6 +1747,151 @@ impl MemoryService {
         store.save_cognition_state(&snapshot, now_secs).await?;
         Ok(receipt)
     }
+
+    pub(crate) async fn concept_graph(
+        &self,
+        query: MemoryGraphQuery,
+    ) -> Result<MemoryGraphResponse, MemoryOpError> {
+        let _ = self.require_persistence()?;
+        let now_secs = self.now_secs();
+        let max_hops = query.max_hops.unwrap_or(1).clamp(1, 4);
+        let mn = self.inner.mnemonic.lock().await;
+        mn.graph_view(
+            query.space_id,
+            query.concept_id.as_deref(),
+            max_hops,
+            now_secs,
+        )
+        .map_err(map_mnemonic_err)
+    }
+
+    pub(crate) async fn upsert_concept_link(
+        &self,
+        req: MemoryGraphLinkRequest,
+    ) -> Result<MemoryConceptLinkView, MemoryOpError> {
+        let store = self.require_persistence()?;
+        let now_secs = self.now_secs();
+        let (delta, fact_retention, graph) = {
+            let mut mn = self.inner.mnemonic.lock().await;
+            let delta = mn.add_link(&req, now_secs).map_err(map_mnemonic_err)?;
+            (delta, mn.retention_map(now_secs), mn.hot_graph_snapshot())
+        };
+
+        for concept in &delta.created_concepts {
+            store.upsert_concept(concept).await?;
+        }
+        for state in &delta.created_states {
+            store.upsert_retention_state(state).await?;
+        }
+        store.upsert_concept_link(&delta.link).await?;
+
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
+        }
+
+        self.emit_event(
+            "concept_link_upserted",
+            json!({
+                "scopeId": delta.view.scope_id,
+                "fromConceptId": delta.view.from_concept_id,
+                "toConceptId": delta.view.to_concept_id,
+                "kind": delta.view.kind,
+                "weight": delta.view.weight,
+            }),
+        );
+
+        Ok(delta.view)
+    }
+
+    pub(crate) async fn list_retention(
+        &self,
+        query: MemoryRetentionQuery,
+    ) -> Result<MemoryRetentionResponse, MemoryOpError> {
+        let _ = self.require_persistence()?;
+        let now_secs = self.now_secs();
+        let limit = query.limit.unwrap_or(50).clamp(1, 200);
+        let mn = self.inner.mnemonic.lock().await;
+        mn.list_retention(
+            query.space_id,
+            query.below_threshold,
+            query.health.as_deref(),
+            limit,
+            now_secs,
+        )
+        .map_err(map_mnemonic_err)
+    }
+
+    pub(crate) async fn review_retention(
+        &self,
+        item_id: &str,
+        req: MemoryRetentionReviewRequest,
+    ) -> Result<MemoryRetentionReviewResponse, MemoryOpError> {
+        let store = self.require_persistence()?;
+        let now_secs = self.now_secs();
+        let review_id = self.next_id("mrev");
+        let (delta, fact_retention, graph) = {
+            let mut mn = self.inner.mnemonic.lock().await;
+            let delta = mn
+                .record_review(
+                    item_id,
+                    &req.outcome,
+                    req.space_id,
+                    req.priority_floor,
+                    req.note.as_deref(),
+                    now_secs,
+                    review_id,
+                )
+                .map_err(map_mnemonic_err)?;
+            (delta, mn.retention_map(now_secs), mn.hot_graph_snapshot())
+        };
+
+        store.upsert_retention_state(&delta.state).await?;
+        store.insert_retention_review(&delta.review).await?;
+
+        {
+            let mut guard = self
+                .inner
+                .hot_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.fact_retention = fact_retention;
+            guard.graph = graph;
+        }
+
+        self.emit_event(
+            "retention_reviewed",
+            json!({
+                "reviewId": delta.response.review_id,
+                "itemId": delta.response.item.item_id,
+                "outcome": delta.response.outcome,
+                "rating": delta.response.rating,
+                "stabilityDays": delta.response.item.stability_days,
+                "belowThreshold": delta.response.item.below_threshold,
+            }),
+        );
+
+        Ok(delta.response)
+    }
+}
+
+fn map_mnemonic_err(err: MnemonicOpError) -> MemoryOpError {
+    match err {
+        MnemonicOpError::NotFound(msg) => MemoryOpError::NotFound(msg),
+        MnemonicOpError::BadRequest(msg) => MemoryOpError::BadRequest(msg),
+    }
+}
+
+fn parse_task_id_from_reference(reference: &str) -> Option<TaskId> {
+    let key = reference.split('@').next()?.trim();
+    let (_, raw_num) = key.split_once('-')?;
+    let id: i64 = raw_num.parse().ok()?;
+    (id > 0).then(|| TaskId::new(id))
 }
 
 fn today_for_ctx(ctx: &PluginContext) -> String {

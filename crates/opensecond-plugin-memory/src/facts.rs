@@ -10,6 +10,7 @@ use crate::cognition::{
     FactGroundingInfo, classify_fact_authority, classify_fact_grounding_status,
 };
 use crate::dto::MemoryFactsStatsView;
+use crate::mnemonic::{FactRetentionSnapshot, PERSONAL_SPACE_ID};
 
 /// What the assistant is told when it tries to keep what the owner forgot.
 pub const FORGOTTEN: &str = "The owner asked to forget this, so it is not kept. Don't save it \
@@ -38,6 +39,20 @@ impl ProjectChange {
     }
 }
 
+/// What a change does to the ADR 0045 Space partition a fact belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpaceChange {
+    /// Leave the existing Space partition unchanged (new facts default to Personal Space `1`).
+    #[default]
+    Keep,
+    /// Bind exclusively to the Personal Space (`space_id = None, shared = false`).
+    Personal,
+    /// Bind to a specific Space identifier (`space_id = Some(id)`).
+    In(i64),
+    /// Mark globally shared across all Spaces (`shared = true`).
+    Shared,
+}
+
 /// A fact to keep: new (no id, or a title its category doesn't have yet) or changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SetFact {
@@ -53,6 +68,8 @@ pub struct SetFact {
     pub source: Option<String>,
     /// The project it belongs to.
     pub project: ProjectChange,
+    /// ADR 0045 Space partition change for this fact.
+    pub space: SpaceChange,
     /// Who puts it there ([`origin`]), as the server decides; none: what it had (a new fact:
     /// the assistant).
     pub origin: Option<String>,
@@ -137,6 +154,18 @@ pub fn fact_to_api_with_grounding(
     fact: Fact,
     grounding: Option<&FactGroundingInfo>,
 ) -> opensecond_api::facts::Fact {
+    fact_to_api_enriched(fact, grounding, None)
+}
+
+/// Converts a core [`Fact`] into its wire representation (`opensecond_api::facts::Fact`),
+/// enriching it with cached cognition provenance and FSRS-5 retention status when available.
+#[must_use]
+pub fn fact_to_api_enriched(
+    fact: Fact,
+    grounding: Option<&FactGroundingInfo>,
+    retention: Option<&FactRetentionSnapshot>,
+) -> opensecond_api::facts::Fact {
+    let scope_key = fact.scope_key();
     let tier = classify_fact_authority(
         fact.origin.as_deref(),
         fact.pending,
@@ -182,6 +211,11 @@ pub fn fact_to_api_with_grounding(
         authority: Some(authority),
         grounding_status: Some(grounding_status),
         grounding_receipt_id,
+        space_id: fact.space_id,
+        shared: fact.shared,
+        scope_id: Some(scope_key),
+        retention_health: retention.map(|r| r.health.clone()),
+        below_threshold: retention.map(|r| r.below_threshold),
     }
 }
 
@@ -235,6 +269,22 @@ pub fn apply_project_change(change: ProjectChange, was: Option<String>) -> Optio
     }
 }
 
+/// Resolves the updated `(space_id, shared)` partition pair from `change` and prior values.
+#[must_use]
+pub fn apply_space_change(
+    change: SpaceChange,
+    was_space: Option<i64>,
+    was_shared: bool,
+) -> (Option<i64>, bool) {
+    match change {
+        SpaceChange::Keep => (was_space, was_shared),
+        SpaceChange::Personal => (None, false),
+        SpaceChange::In(id) if id == PERSONAL_SPACE_ID || id < 1 => (None, false),
+        SpaceChange::In(id) => (Some(id), false),
+        SpaceChange::Shared => (None, true),
+    }
+}
+
 /// Checks ADR 0034 tombstone rules: non-owner writes matching a forgotten tombstone are refused.
 ///
 /// # Errors
@@ -280,6 +330,13 @@ pub fn plan_fact_write(
         tombstones,
     )?;
 
+    let (target_space, target_shared) = apply_space_change(change.space, None, false);
+    let target_effective_space = if target_shared {
+        None
+    } else {
+        Some(target_space.unwrap_or(PERSONAL_SPACE_ID))
+    };
+
     let matched = match change.id.as_deref().filter(|id| !id.is_empty()) {
         Some(id) => Some(
             existing_in_scope
@@ -294,6 +351,8 @@ pub fn plan_fact_write(
                 fact.superseded_by.is_none()
                     && fact.category == change.category
                     && plain(&fact.title) == plain(&change.title)
+                    && fact.shared == target_shared
+                    && fact.effective_space_id() == target_effective_space
             })
             .max_by(|a, b| {
                 let rank = |fact: &Fact| {
@@ -371,6 +430,7 @@ pub fn plan_fact_write(
         .map(|existing| existing.id.clone());
 
     let was = old.unwrap_or_default();
+    let (space_id, shared) = apply_space_change(change.space, was.space_id, was.shared);
     let fact = Fact {
         id: id.clone(),
         category: change.category.clone(),
@@ -385,6 +445,8 @@ pub fn plan_fact_write(
             .or_else(|| Some(origin::ASSISTANT.to_owned())),
         from: change.from.clone().or_else(|| was.from.clone()),
         pending: change.pending || isolated_pending,
+        space_id,
+        shared,
         ..was
     };
 

@@ -2,6 +2,7 @@
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`), and the ungated
 //! `OutageReader`, `WorkspaceReadinessReader`, and `OnboardingHost`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -113,6 +114,16 @@ pub trait RoomReader: Send + Sync + fmt::Debug {
 
     /// Lists all active and archived rooms.
     fn list_rooms(&self) -> BoxFuture<'_, Result<Vec<RoomSummary>, PluginError>>;
+
+    /// Resolves the ADR 0045 `SpaceId` owning room `id`, if known.
+    fn room_space(&self, _id: RoomId) -> BoxFuture<'_, Result<Option<SpaceId>, PluginError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Resolves the ADR 0045 `SpaceId` mapping for every known room.
+    fn room_spaces(&self) -> BoxFuture<'_, Result<HashMap<RoomId, SpaceId>, PluginError>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
 }
 
 /// Read-only access to room turns, injected on `PluginContext` for `Capability::ReadTurns`.

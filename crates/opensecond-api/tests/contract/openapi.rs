@@ -291,6 +291,11 @@ fn schemas_use_the_wire_names() {
         "authority",
         "groundingStatus",
         "groundingReceiptId",
+        "spaceId",
+        "shared",
+        "scopeId",
+        "retentionHealth",
+        "belowThreshold",
     ] {
         assert!(properties(&document, "Fact").contains_key(key), "{key}");
     }

@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use jiff::tz::TimeZone;
-use opensecond_core::Clock;
 use opensecond_core::task::ProjectId;
+use opensecond_core::{Clock, SpaceId};
 use opensecond_db::ProjectStore;
 use opensecond_plugin_memory::MemoryPlugin;
-use opensecond_plugin_memory::profile::{build_profile, build_prompt_profile};
+use opensecond_plugin_memory::profile::{build_profile, build_prompt_profile_in_space};
 
 use super::facts::FactService;
 
@@ -82,15 +82,37 @@ impl ProfileService {
         &self,
         project: Option<ProjectId>,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        self.for_prompt_in_space(project, None).await
+    }
+
+    /// What a session's prompt says about the owner in a room of `project` and `space`:
+    /// filters facts to `space` (plus globally shared facts) and updates `_profile.md` when
+    /// running for Personal/global scope.
+    ///
+    /// # Errors
+    ///
+    /// When the facts can't be read, or the project's name.
+    pub async fn for_prompt_in_space(
+        &self,
+        project: Option<ProjectId>,
+        space: Option<SpaceId>,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
         let facts = self.facts.facts(None).await?;
         let project_name = match project {
             Some(project_id) => self.projects.get(project_id).await?.map(|p| p.name),
             None => None,
         };
-        let rendered = build_prompt_profile(&facts, project_name.as_deref(), &self.today());
-        self.facts
-            .write_profile(rendered.profile.file_markdown)
-            .await?;
+        let rendered = build_prompt_profile_in_space(
+            &facts,
+            project_name.as_deref(),
+            &self.today(),
+            space.map(SpaceId::get),
+        );
+        if space.is_none() || space == Some(SpaceId::PERSONAL) {
+            self.facts
+                .write_profile(rendered.profile.file_markdown)
+                .await?;
+        }
         Ok(rendered.prompt_section)
     }
 }

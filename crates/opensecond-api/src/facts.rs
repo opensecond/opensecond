@@ -101,6 +101,21 @@ pub struct Fact {
     /// Latest grounding receipt identifier linking to `/api/plugins/memory/grounding`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grounding_receipt_id: Option<String>,
+    /// ADR 0045 Space identifier owning this fact (`None` for legacy Personal or shared facts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// Whether this fact is explicitly shared across all Spaces (`scope = "global"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// Canonical partition scope identifier (`"space:<id>"` or `"global"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<String>,
+    /// FSRS-5 retention health band (`new`, `solid`, `fading`, `due`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_health: Option<String>,
+    /// Whether FSRS-5 retrievability or ignore outcomes crossed the priority-drop floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below_threshold: Option<bool>,
 }
 
 impl Fact {

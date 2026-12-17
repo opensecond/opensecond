@@ -24,11 +24,22 @@ use crate::extract::{JsonBody, SignedIn, Viewer};
 use crate::services::facts::FactError;
 use crate::services::notes::NoteError;
 
+/// `GET /api/facts`'s optional partition filter.
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FactsQuery {
+    /// Only facts visible in this ADR 0045 Space (plus globally shared facts).
+    #[serde(default)]
+    space_id: Option<i64>,
+}
+
 /// Every fact, most recently changed first, with the standing rules and the rules on trial.
 #[utoipa::path(
     get,
     path = "/api/facts",
     tag = "memory",
+    params(FactsQuery),
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The facts and rules", body = FactsPage),
@@ -42,8 +53,17 @@ use crate::services::notes::NoteError;
 pub(super) async fn facts(
     State(app): State<AppState>,
     _viewer: Viewer,
+    Query(query): Query<FactsQuery>,
 ) -> Result<Json<FactsPage>, ApiError> {
-    let facts = app.facts().facts(None).await.map_err(fact_fault)?;
+    let space = query
+        .space_id
+        .filter(|&id| id >= 1)
+        .map(opensecond_core::SpaceId::new);
+    let facts = app
+        .facts()
+        .facts_in_space(None, space)
+        .await
+        .map_err(fact_fault)?;
     let learning = app.learning();
     let lessons = learning.lessons().await.map_err(db_fault)?;
     let trials = learning.trials().await.map_err(db_fault)?;

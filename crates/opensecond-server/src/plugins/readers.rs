@@ -2,6 +2,7 @@
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`, `OutageReader`) and
 //! `PluginStorageBackend` bridging `opensecond_db::PluginStore`.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
@@ -19,10 +20,10 @@ use opensecond_core::memory::recall::{Filter, Found};
 use opensecond_core::message::{Author, HistoryQuery};
 use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
-use opensecond_core::{RoomId, is_mobile_platform};
+use opensecond_core::{RoomId, SpaceId, is_mobile_platform};
 use opensecond_db::{
     Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, ProjectStore,
-    RoomStore, SqlValue, TaskStore, WORKSPACE_ROLE,
+    RoomStore, ScopeStore, SqlValue, TaskStore, WORKSPACE_ROLE,
 };
 use opensecond_plugin_sdk::{
     AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
@@ -135,13 +136,24 @@ impl TaskReader for KernelTaskReader {
 #[derive(Clone, Debug)]
 pub struct KernelRoomReader {
     rooms: RoomStore,
+    scopes: Option<ScopeStore>,
 }
 
 impl KernelRoomReader {
     /// Wraps `rooms`.
     #[must_use]
     pub fn new(rooms: RoomStore) -> Self {
-        Self { rooms }
+        Self {
+            rooms,
+            scopes: None,
+        }
+    }
+
+    /// Attaches [`ScopeStore`] so callers can inspect each room's ADR 0045 Space partition.
+    #[must_use]
+    pub fn with_scopes(mut self, scopes: ScopeStore) -> Self {
+        self.scopes = Some(scopes);
+        self
     }
 }
 
@@ -182,6 +194,32 @@ impl RoomReader for KernelRoomReader {
                     project: r.project,
                 })
                 .collect())
+        })
+    }
+
+    fn room_space(&self, id: RoomId) -> BoxFuture<'_, Result<Option<SpaceId>, PluginError>> {
+        Box::pin(async move {
+            let Some(scopes) = &self.scopes else {
+                return Ok(None);
+            };
+            let meta = scopes
+                .meta(id)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            Ok(meta.map(|m| m.space))
+        })
+    }
+
+    fn room_spaces(&self) -> BoxFuture<'_, Result<HashMap<RoomId, SpaceId>, PluginError>> {
+        Box::pin(async move {
+            let Some(scopes) = &self.scopes else {
+                return Ok(HashMap::new());
+            };
+            let metas = scopes
+                .all_meta()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            Ok(metas.into_iter().map(|m| (m.room, m.space)).collect())
         })
     }
 }

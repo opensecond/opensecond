@@ -10633,6 +10633,18 @@
         ],
         "summary": "Every fact, most recently changed first, with the standing rules and the rules on trial.",
         "operationId": "facts",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Only facts visible in this ADR 0045 Space (plus globally shared facts).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The facts and rules",
@@ -18149,6 +18161,19 @@
             }
           },
           {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Optional ADR 0045 Space partition filter.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
             "name": "persistSnapshot",
             "in": "path",
             "description": "Whether to persist a profile snapshot in `plugin_memory_profile_snapshots`.",
@@ -18653,6 +18678,322 @@
           },
           "404": {
             "description": "Target conflict identifier not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/graph": {
+      "get": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Inspect the Space-partitioned `ConceptGraph` nodes and typed relationship links.",
+        "operationId": "get_graph",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Optional ADR 0045 Space partition filter (includes globally shared concepts).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "conceptId",
+            "in": "query",
+            "description": "Optional focal concept identifier (`category/slug` or `concept-id`) for neighborhood extraction.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxHops",
+            "in": "query",
+            "description": "Maximum undirected hops around `conceptId` (`1..=4`, defaults to `1`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Space-scoped ConceptGraph nodes and links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryGraphResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid graph query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Requested center concept was not found in scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/graph/links": {
+      "post": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Create or update a Space-scoped typed `ConceptGraph` relationship link.",
+        "operationId": "post_graph_links",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryGraphLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Upserted ConceptGraph link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConceptLinkView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid link payload or cross-Space partition mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced concept not found and no creation title supplied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/retention": {
+      "get": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Inspect live FSRS-5 memory retention states and decaying or below-threshold items.",
+        "operationId": "get_retention",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Optional ADR 0045 Space partition filter (includes globally shared items).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "belowThreshold",
+            "in": "query",
+            "description": "When set, filter to items above (`false`) or below (`true`) the priority-drop threshold.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "health",
+            "in": "query",
+            "description": "Optional FSRS-5 health filter (`new`, `solid`, `fading`, `due`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of items returned (`1..=200`, defaults to `50`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "FSRS-5 retention states evaluated at current time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRetentionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter or unknown health band",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/memory/retention/{item_id}/review": {
+      "post": {
+        "tags": [
+          "memory-plugin"
+        ],
+        "summary": "Record an FSRS-5 review outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`) for a tracked item.",
+        "operationId": "post_retention_review",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "description": "Tracked retention item id (URL-encode slashes or use ':' separator)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRetentionReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated FSRS-5 stability, retrievability, and threshold state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryRetentionReviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Blank item id, unknown outcome, or invalid priority floor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target retention item not found in scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -30714,6 +31055,39 @@
               "null"
             ],
             "description": "Latest grounding receipt identifier linking to `/api/plugins/memory/grounding`."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space identifier owning this fact (`None` for legacy Personal or shared facts)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether this fact is explicitly shared across all Spaces (`scope = \"global\"`)."
+          },
+          "scopeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical partition scope identifier (`\"space:<id>\"` or `\"global\"`)."
+          },
+          "retentionHealth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "FSRS-5 retention health band (`new`, `solid`, `fading`, `due`)."
+          },
+          "belowThreshold": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether FSRS-5 retrievability or ignore outcomes crossed the priority-drop floor."
           }
         }
       },
@@ -38841,6 +39215,179 @@
           }
         }
       },
+      "MemoryConceptLinkView": {
+        "type": "object",
+        "description": "Directed typed edge rendered by `GET /api/plugins/memory/graph` and `POST /api/plugins/memory/graph/links`.",
+        "required": [
+          "scopeId",
+          "shared",
+          "fromConceptId",
+          "toConceptId",
+          "kind",
+          "weight",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "scopeId": {
+            "type": "string",
+            "description": "Canonical partition scope (`\"space:<id>\"` or `\"global\"`)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space identifier owning this edge (`None` when globally shared)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether this edge belongs to the shared global partition."
+          },
+          "fromConceptId": {
+            "type": "string",
+            "description": "Source concept identifier."
+          },
+          "toConceptId": {
+            "type": "string",
+            "description": "Target concept identifier."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Typed relationship (`requires`, `solves`, `contrasts_with`, `part_of`, `extends`)."
+          },
+          "weight": {
+            "type": "number",
+            "format": "double",
+            "description": "Edge association weight (`0.1..=2.0`) used for `ConceptGraph` recall boost."
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional rationale explaining the link."
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Creation timestamp in Unix seconds."
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last update timestamp in Unix seconds."
+          }
+        }
+      },
+      "MemoryConceptNodeView": {
+        "type": "object",
+        "description": "Concept node rendered by `GET /api/plugins/memory/graph`.",
+        "required": [
+          "conceptId",
+          "scopeId",
+          "shared",
+          "title",
+          "intuition",
+          "topics",
+          "health",
+          "belowThreshold",
+          "prerequisitesReady",
+          "unreadyPrerequisites",
+          "updatedAt"
+        ],
+        "properties": {
+          "conceptId": {
+            "type": "string",
+            "description": "Concept identifier (`category/slug` for synced facts, or custom slug)."
+          },
+          "scopeId": {
+            "type": "string",
+            "description": "Canonical partition scope (`\"space:<id>\"` or `\"global\"`)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space identifier owning this concept (`None` when globally shared)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether this concept is shared across Spaces."
+          },
+          "factId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked context-folder fact id when backed by a fact."
+          },
+          "title": {
+            "type": "string",
+            "description": "Human-readable title."
+          },
+          "intuition": {
+            "type": "string",
+            "description": "Core explanation or mental model."
+          },
+          "formalAnchor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional formal anchor or invariant."
+          },
+          "whereItBreaks": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional boundary condition or failure mode."
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Topic tags."
+          },
+          "retrievability": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Instantaneous FSRS-5 retrievability in `[0.0, 1.0]`, if reviewed."
+          },
+          "health": {
+            "type": "string",
+            "description": "FSRS-5 health band (`new`, `solid`, `fading`, `due`)."
+          },
+          "belowThreshold": {
+            "type": "boolean",
+            "description": "Whether live retrievability or ignore outcomes crossed the priority-drop threshold."
+          },
+          "prerequisitesReady": {
+            "type": "boolean",
+            "description": "Whether all transitive `requires` prerequisites meet the readiness floor."
+          },
+          "unreadyPrerequisites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Transitive prerequisite concept ids currently below the readiness floor."
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last modification timestamp in Unix seconds."
+          }
+        }
+      },
       "MemoryConfigUpdateRequest": {
         "type": "object",
         "description": "Partial update request for `POST /api/plugins/memory/config`.",
@@ -39078,6 +39625,21 @@
             "format": "int64",
             "description": "Optional room restriction (`None` means workspace-wide)."
           },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional ADR 0045 Space identifier (`None` defaults to Personal Space `1` unless `shared`)."
+          },
+          "shared": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this cue is globally shared across all Spaces (defaults to `false`)."
+          },
           "priority": {
             "type": [
               "integer",
@@ -39135,6 +39697,18 @@
             ],
             "format": "int64",
             "description": "Optional room scope (`None` applies to all rooms)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space owning this cue (`None` defaults to Personal Space unless `shared`)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether this cue is globally shared across all Spaces."
           },
           "priority": {
             "type": "integer",
@@ -39213,6 +39787,124 @@
             "type": "integer",
             "description": "Facts superseded by a newer or higher-authority fact.",
             "minimum": 0
+          }
+        }
+      },
+      "MemoryGraphLinkRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/plugins/memory/graph/links`.",
+        "required": [
+          "fromConceptId",
+          "toConceptId",
+          "kind"
+        ],
+        "properties": {
+          "fromConceptId": {
+            "type": "string",
+            "description": "Origin concept identifier (`category/slug` or concept slug)."
+          },
+          "toConceptId": {
+            "type": "string",
+            "description": "Target concept identifier (`category/slug` or concept slug)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Semantic link kind (`requires`, `solves`, `contrasts_with`, `part_of`, `extends`)."
+          },
+          "weight": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Optional association weight (`0.1..=2.0`, defaults to `1.0`)."
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional rationale explaining why the concepts are linked."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space identifier owning this link (`None` defaults to Personal Space `1` unless `shared`)."
+          },
+          "shared": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this link belongs to the global shared partition."
+          },
+          "fromTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional title to auto-create `fromConceptId` if absent in this Space."
+          },
+          "toTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional title to auto-create `toConceptId` if absent in this Space."
+          }
+        }
+      },
+      "MemoryGraphResponse": {
+        "type": "object",
+        "description": "Response returned by `GET /api/plugins/memory/graph`.",
+        "required": [
+          "hasPrerequisiteCycle",
+          "nodes",
+          "links"
+        ],
+        "properties": {
+          "scopeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active partition filter scope (`\"space:<id>\"`), if filtered by `spaceId`."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Active Space filter, if supplied."
+          },
+          "centerConceptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Focal concept id when `conceptId` was supplied."
+          },
+          "hasPrerequisiteCycle": {
+            "type": "boolean",
+            "description": "Whether the visible `requires` subgraph contains a directed cycle."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryConceptNodeView"
+            },
+            "description": "Concept nodes visible in the queried partition/neighborhood."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryConceptLinkView"
+            },
+            "description": "Directed typed links visible in the queried partition/neighborhood."
           }
         }
       },
@@ -39386,6 +40078,55 @@
             "type": "integer",
             "description": "Auto-detected correction candidates awaiting triage.",
             "minimum": 0
+          }
+        }
+      },
+      "MemoryMnemonicSummaryView": {
+        "type": "object",
+        "description": "Summary counters for `opensecond-mnemonic` `ConceptGraph` and FSRS-5 retention state.",
+        "required": [
+          "concepts",
+          "links",
+          "retentionItems",
+          "dueItems",
+          "belowThresholdItems",
+          "reviewsRecorded",
+          "hasPrerequisiteCycle"
+        ],
+        "properties": {
+          "concepts": {
+            "type": "integer",
+            "description": "Total tracked `ConceptGraph` nodes across Spaces.",
+            "minimum": 0
+          },
+          "links": {
+            "type": "integer",
+            "description": "Total typed `ConceptGraph` links across Spaces.",
+            "minimum": 0
+          },
+          "retentionItems": {
+            "type": "integer",
+            "description": "Total items tracked under FSRS-5 retention scheduling.",
+            "minimum": 0
+          },
+          "dueItems": {
+            "type": "integer",
+            "description": "Items whose live FSRS-5 health is currently `due`.",
+            "minimum": 0
+          },
+          "belowThresholdItems": {
+            "type": "integer",
+            "description": "Items currently below the forgetting/priority-drop threshold (`below_threshold`).",
+            "minimum": 0
+          },
+          "reviewsRecorded": {
+            "type": "integer",
+            "description": "Total persisted FSRS-5 review outcomes recorded.",
+            "minimum": 0
+          },
+          "hasPrerequisiteCycle": {
+            "type": "boolean",
+            "description": "Whether any `requires` prerequisite subgraph currently contains a cycle."
           }
         }
       },
@@ -39575,6 +40316,30 @@
               "null"
             ],
             "description": "ISO 8601 timestamp, if present."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space partition owning this hit, when known."
+          },
+          "retrievability": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Live FSRS-5 retrievability in `[0.0, 1.0]` when the hit is tracked by retention scheduling."
+          },
+          "graphBoost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`ConceptGraph` neighbor boost applied during recall re-ranking, if any."
           }
         }
       },
@@ -39632,6 +40397,14 @@
             ],
             "format": "int64",
             "description": "Only the chat said in this room (its id)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional ADR 0045 Space partition filter (plus globally shared items)."
           }
         }
       },
@@ -39711,6 +40484,276 @@
               "null"
             ],
             "description": "Recorded embedding model identifier and dimension, if known."
+          }
+        }
+      },
+      "MemoryRetentionItemView": {
+        "type": "object",
+        "description": "Live FSRS-5 retention state view returned by `GET /api/plugins/memory/retention`.",
+        "required": [
+          "itemId",
+          "scopeId",
+          "shared",
+          "title",
+          "health",
+          "priorityFloor",
+          "belowThreshold",
+          "reviewCount",
+          "lapses",
+          "ignoreCount",
+          "manualBoostCount",
+          "overdueDays"
+        ],
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "description": "Tracked item identifier (fact id or concept id)."
+          },
+          "scopeId": {
+            "type": "string",
+            "description": "Canonical partition scope (`\"space:<id>\"` or `\"global\"`)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "ADR 0045 Space identifier (`None` when globally shared)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether this item is globally shared across Spaces."
+          },
+          "factId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked context-folder fact id, if backed by a fact."
+          },
+          "title": {
+            "type": "string",
+            "description": "Human-readable title."
+          },
+          "difficulty": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "FSRS-5 Difficulty in `[1.0, 10.0]`, if reviewed."
+          },
+          "stabilityDays": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "FSRS-5 Stability in days (interval at `R = 0.90`), if reviewed."
+          },
+          "retrievability": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Live FSRS-5 Retrievability in `[0.0, 1.0]` evaluated at query time."
+          },
+          "health": {
+            "type": "string",
+            "description": "FSRS-5 health classification (`new`, `solid`, `fading`, `due`)."
+          },
+          "priorityFloor": {
+            "type": "number",
+            "format": "double",
+            "description": "Configured retrievability threshold below which the item drops priority."
+          },
+          "belowThreshold": {
+            "type": "boolean",
+            "description": "Whether live retrievability or ignore outcomes crossed the drop threshold."
+          },
+          "reviewCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total FSRS-5 reviews recorded for this item.",
+            "minimum": 0
+          },
+          "lapses": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total FSRS-5 lapses (`again` / `ignore` after initial review).",
+            "minimum": 0
+          },
+          "ignoreCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Consecutive explicit `ignore` outcomes since last positive confirmation/boost.",
+            "minimum": 0
+          },
+          "manualBoostCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total manual `boost` actions recorded.",
+            "minimum": 0
+          },
+          "lastOutcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Most recent outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`)."
+          },
+          "lastReviewAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix timestamp of the most recent review."
+          },
+          "nextDueAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Projected Unix timestamp when retrievability hits desired retention (`0.90`)."
+          },
+          "overdueDays": {
+            "type": "number",
+            "format": "double",
+            "description": "Days overdue past `nextDueAt` (`0.0` if not overdue)."
+          }
+        }
+      },
+      "MemoryRetentionResponse": {
+        "type": "object",
+        "description": "Response returned by `GET /api/plugins/memory/retention`.",
+        "required": [
+          "items",
+          "total",
+          "belowThresholdCount",
+          "dueCount"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRetentionItemView"
+            },
+            "description": "Retention items ordered by urgency (below-threshold & lowest retrievability first)."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total matching items across the queried filter.",
+            "minimum": 0
+          },
+          "belowThresholdCount": {
+            "type": "integer",
+            "description": "Count of matching items currently below the priority-drop threshold.",
+            "minimum": 0
+          },
+          "dueCount": {
+            "type": "integer",
+            "description": "Count of matching items currently in `due` health.",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryRetentionReviewRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/plugins/memory/retention/{item_id}/review`.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "Review outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`)."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional Space scope guard; when supplied, items outside this Space return 404."
+          },
+          "priorityFloor": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Optional updated retrievability priority-drop threshold (`0.05..=0.95`)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise learner/operator review note."
+          }
+        }
+      },
+      "MemoryRetentionReviewResponse": {
+        "type": "object",
+        "description": "Response returned by `POST /api/plugins/memory/retention/{item_id}/review`.",
+        "required": [
+          "reviewId",
+          "item",
+          "outcome",
+          "rating",
+          "elapsedDays",
+          "retrievabilityBefore",
+          "nextIntervalDays",
+          "reviewedAt"
+        ],
+        "properties": {
+          "reviewId": {
+            "type": "string",
+            "description": "Recorded review audit identifier."
+          },
+          "item": {
+            "$ref": "#/components/schemas/MemoryRetentionItemView",
+            "description": "Updated retention item state after applying the FSRS-5 review."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Normalized outcome applied (`boost`, `easy`, `good`, `hard`, `again`, `ignore`)."
+          },
+          "rating": {
+            "type": "string",
+            "description": "FSRS-5 grade applied (`Easy`, `Good`, `Hard`, `Again`)."
+          },
+          "elapsedDays": {
+            "type": "number",
+            "format": "double",
+            "description": "Elapsed days since previous review (`0.0` on initial encounter)."
+          },
+          "retrievabilityBefore": {
+            "type": "number",
+            "format": "double",
+            "description": "Predicted retrievability right before this review."
+          },
+          "nextIntervalDays": {
+            "type": "number",
+            "format": "double",
+            "description": "Scheduled interval in days until retrievability reaches `0.90`."
+          },
+          "stabilityRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Ratio `new_stability / previous_stability`, if previously reviewed."
+          },
+          "reviewedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Review timestamp in Unix seconds."
           }
         }
       },
@@ -39928,6 +40971,10 @@
           "cognition": {
             "$ref": "#/components/schemas/MemoryCognitionSummaryView",
             "description": "Grounding and truth-maintenance revision telemetry."
+          },
+          "mnemonic": {
+            "$ref": "#/components/schemas/MemoryMnemonicSummaryView",
+            "description": "`ConceptGraph` and FSRS-5 retention telemetry (`opensecond-mnemonic`)."
           },
           "activeCues": {
             "type": "array",

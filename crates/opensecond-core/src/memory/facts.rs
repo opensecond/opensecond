@@ -112,9 +112,45 @@ pub struct Fact {
     pub last_used: Option<String>,
     /// `pin` or `hide`: the owner's say on the profile.
     pub profile: Option<String>,
+    /// ADR 0045 Space owning this fact (`None` defaults to Personal Space `1` unless `shared`).
+    pub space_id: Option<i64>,
+    /// Explicitly shared across all Spaces (`scope = "global"`).
+    pub shared: bool,
 }
 
 impl Fact {
+    /// Effective Space id owning this fact (`None` when globally shared across Spaces).
+    #[must_use]
+    pub fn effective_space_id(&self) -> Option<i64> {
+        if self.shared {
+            None
+        } else {
+            Some(
+                self.space_id
+                    .filter(|&id| id > 0)
+                    .unwrap_or_else(|| crate::SpaceId::PERSONAL.get()),
+            )
+        }
+    }
+
+    /// Canonical `ScopeId` string (`"global"` when shared, otherwise `"space:<id>"`).
+    #[must_use]
+    pub fn scope_key(&self) -> String {
+        match self.effective_space_id() {
+            Some(space_id) => format!("space:{space_id}"),
+            None => "global".to_owned(),
+        }
+    }
+
+    /// Whether this fact is visible inside `space_id` (shared facts or matching Space partition).
+    #[must_use]
+    pub fn visible_in_space(&self, space_id: i64) -> bool {
+        self.shared
+            || self
+                .effective_space_id()
+                .is_some_and(|owner| owner == space_id)
+    }
+
     /// Whether it was still true on `day` (`2026-11-28`): no `valid` end before then, and
     /// nothing took its place.
     #[must_use]
@@ -163,6 +199,11 @@ pub fn parse(category: &str, file: &str, raw: &str) -> Fact {
     };
     let now = meta("now").filter(|now| !now.is_empty());
     let given = |key: &str| meta(key).filter(|value| !value.is_empty());
+    let (space_id, shared) = match given("space").as_deref().map(str::trim) {
+        Some(raw) if raw.eq_ignore_ascii_case("global") => (None, true),
+        Some(raw) => (raw.parse::<i64>().ok().filter(|&id| id > 0), false),
+        None => (None, false),
+    };
     Fact {
         id: format!("{category}/{}", file.strip_suffix(".md").unwrap_or(file)),
         category: category.to_owned(),
@@ -186,6 +227,8 @@ pub fn parse(category: &str, file: &str, raw: &str) -> Fact {
         sensitive: given("sensitive"),
         last_used: given("last_used"),
         profile: given("profile").filter(|say| matches!(say.as_str(), "pin" | "hide")),
+        space_id,
+        shared,
     }
 }
 
@@ -262,6 +305,11 @@ pub fn render(fact: &Fact, now: &str) -> String {
     }
     if fact.pending {
         extra.push("pending: yes\n".to_owned());
+    }
+    if fact.shared {
+        extra.push("space: global\n".to_owned());
+    } else if let Some(space_id) = fact.space_id.filter(|&id| id > 0) {
+        extra.push(format!("space: {space_id}\n"));
     }
     format!(
         "---\ntitle: {}\nsource: {}\nupdated: {now}\n{}---\n{}\n",
@@ -516,5 +564,37 @@ mod tests {
         assert_eq!(person_name("Ada Lovelace (engine; waits)"), "Ada Lovelace");
         assert_eq!(person_name("Grace - the admiral"), "Grace");
         assert_eq!(person_name("Grace"), "Grace");
+    }
+
+    #[test]
+    fn space_partition_frontmatter_roundtrips_and_checks_visibility() {
+        const WORK: &str = "---\ntitle: Deploy Window\nsource: chat\nupdated: 2026-10-14T09:00:00.000Z\nspace: 2\n---\nReleases happen Tuesdays.\n";
+        const GLOBAL: &str = "---\ntitle: Timezone\nsource: owner\nupdated: 2026-10-14T09:00:00.000Z\nspace: global\n---\nUTC+3.\n";
+
+        let work = parse("work", "deploy-window.md", WORK);
+        assert_eq!(work.space_id, Some(2));
+        assert!(!work.shared);
+        assert_eq!(work.effective_space_id(), Some(2));
+        assert_eq!(work.scope_key(), "space:2");
+        assert!(!work.visible_in_space(1));
+        assert!(work.visible_in_space(2));
+        assert_eq!(render(&work, "2026-10-14T09:00:00.000Z"), WORK);
+
+        let global = parse("preferences", "timezone.md", GLOBAL);
+        assert_eq!(global.space_id, None);
+        assert!(global.shared);
+        assert_eq!(global.effective_space_id(), None);
+        assert_eq!(global.scope_key(), "global");
+        assert!(global.visible_in_space(1));
+        assert!(global.visible_in_space(2));
+        assert_eq!(render(&global, "2026-10-14T09:00:00.000Z"), GLOBAL);
+
+        let legacy = parse("people", "ada-lovelace.md", FILE);
+        assert_eq!(legacy.space_id, None);
+        assert!(!legacy.shared);
+        assert_eq!(legacy.effective_space_id(), Some(1));
+        assert_eq!(legacy.scope_key(), "space:1");
+        assert!(legacy.visible_in_space(1));
+        assert!(!legacy.visible_in_space(2));
     }
 }

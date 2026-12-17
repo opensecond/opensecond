@@ -680,7 +680,9 @@ impl PluginRegistry {
             builder = builder.with_task_reader(Arc::new(KernelTaskReader::new(self.db.tasks())));
         }
         if manifest.has_capability(Capability::ReadRooms) {
-            builder = builder.with_room_reader(Arc::new(KernelRoomReader::new(self.db.rooms())));
+            builder = builder.with_room_reader(Arc::new(
+                KernelRoomReader::new(self.db.rooms()).with_scopes(self.db.scopes()),
+            ));
         }
         if manifest.has_capability(Capability::ReadTurns) {
             builder = builder.with_turn_reader(Arc::new(KernelTurnReader::new(self.db.messages())));
