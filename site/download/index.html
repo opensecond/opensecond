@@ -1,158 +1,69 @@
 <!doctype html>
-<html lang="en" class="no-js" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
 <title>Download · OpenSecond</title>
-<meta name="description" content="Download OpenSecond for Mac and Windows, or the standalone server for Linux, macOS and Windows. Free and open source, with checksums and signatures on GitHub.">
+<meta name="description" content="Download OpenSecond for Mac, Windows or a Linux server, and pair your phone. Every build is public, with checksums and a signature.">
 <link rel="canonical" href="https://opensecond.ai/download/">
-<meta name="author" content="OpenSecond">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OpenSecond">
+<meta property="og:title" content="Download · OpenSecond">
+<meta property="og:description" content="Download OpenSecond for Mac, Windows or a Linux server, and pair your phone. Every build is public, with checksums and a signature.">
+<meta property="og:url" content="https://opensecond.ai/download/">
 <meta property="og:image" content="https://opensecond.ai/og.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="OpenSecond: a personal AI agent that lives on your computer.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#000000">
-<link rel="icon" href="/favicon.ico" sizes="32x32">
-<link rel="icon" href="/shared/brand/favicon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/shared/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/shared/cbase.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/orb.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/app.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/cta.css?v=0320276b78">
-<link rel="stylesheet" href="/site.css?v=0320276b78">
-<script src="/shared/theme.js?v=0320276b78"></script>
+<meta name="theme-color" content="#121212">
+<script src="/shared/theme.js?v=ec30e496bb"></script>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/shared/web.css?v=ec30e496bb">
+<style>*{margin:0;box-sizing:border-box}body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased}.wrap{max-width:1120px;margin:0 auto;padding:0 40px}.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}.h2{font-size:var(--text-headline);font-weight:600;letter-spacing:-.03em;line-height:1.12}.lead{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}.pl{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:var(--radius-lg);padding:28px;display:flex;flex-direction:column;gap:6px}.pl .ic{width:44px;height:44px;border-radius:12px;background:var(--color-card-2);display:grid;place-items:center;margin-bottom:14px}.pl h3{font-size:var(--text-section);font-weight:600}.pl p{font-size:var(--text-list);color:var(--color-ink-faint);line-height:1.5}.pl .act{margin-top:auto;padding-top:22px;display:flex;gap:8px;flex-wrap:wrap}.mono{display:block;width:22px;height:22px;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}.code{font-family:var(--font-mono);font-size:var(--text-list);background:var(--color-card-2);border:1px solid var(--color-line);border-radius:var(--radius-md);padding:16px 18px;color:var(--color-ink-muted);display:flex;justify-content:space-between}</style>
+<script type="module" src="/shared/download.js?v=ec30e496bb"></script>
 </head>
-<body class="doc">
+<body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="nav">
-  <div class="wrap nav-in">
-    <a class="brand" href="/" aria-label="OpenSecond, alpha, home">
-      <span class="brand-mark-wrap" aria-hidden="true">
-        <img class="brand-mark on-dark" src="/shared/brand/mark.svg" alt="" width="28" height="28">
-        <img class="brand-mark on-light" src="/shared/brand/mark-light.svg" alt="" width="28" height="28">
-      </span>
-      <span class="wordmark">OpenSecond</span>
-      <span class="alpha-tag" title="OpenSecond is in alpha">Alpha</span>
-    </a>
-    <div class="nav-actions">
-      <a class="nav-link" href="/docs/">Docs</a>
-      <button type="button" class="nav-theme" data-theme-toggle="icon" aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
-        <svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.2M12 19.8V22M4.93 4.93l1.56 1.56M17.51 17.51l1.56 1.56M2 12h2.2M19.8 12H22M4.93 19.07l1.56-1.56M17.51 6.49l1.56-1.56"/></svg>
-        <svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.35 14.35A8.5 8.5 0 0 1 9.65 3.65a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
-      </button>
-      <a class="nav-cta" href="/download/">Download</a>
-    </div>
-  </div>
-</header>
-<main id="main" class="doc-main">
-<div class="wrap doc-wrap">
-<article class="doc-body">
-<h1>Download</h1>
-<p class="updated">Alpha · every build is a GitHub release, with checksums and a signature</p>
-<p class="lede">Free and open source. The desktop app for Mac and Windows has the local engine built in, and you can also run the standalone server on Linux. Install it on your computer; your phone and other devices pair with it.</p>
-<div class="dl-card" id="download" data-download>
-  <div data-dl-body aria-live="polite">
-    <p class="dl-ver"><span class="badge soon">Alpha</span><span>Builds are published on GitHub, with their checksums.</span></p>
-    <p class="dl-honest">Early and changing fast. Expect rough edges; your data stays on your own computer.</p>
-    <div class="ctas dl-main"><a class="cta-main" href="https://github.com/opensecond/opensecond/releases">Download OpenSecond <span class="arrow" aria-hidden="true">→</span></a></div>
-    <p class="dl-note">Mac: Apple Silicon (arm64) and Intel (x64) · macOS 13+. Windows: 10 and 11 · x64. Linux: standalone server.</p>
-    <details class="dl-all">
-      <summary>All platforms &amp; SHA256SUMS</summary>
-      <div class="dl-all-body">
-        <ul class="dl-all-list">
-          <li><a href="https://github.com/opensecond/opensecond/releases">Browse all installers &amp; server archives on GitHub</a></li>
-        </ul>
-        <div class="dl-all-sums"><a href="https://github.com/opensecond/opensecond/releases">SHA256SUMS on GitHub</a><span aria-hidden="true"> · </span><a href="#check-download">Verify checksums</a></div>
-      </div>
-    </details>
-    <p class="dl-links"><a href="https://github.com/opensecond/opensecond/releases">Alpha release notes and checksums</a><span aria-hidden="true"> · </span><a href="/docs/install/">Installing the alpha</a></p>
-  </div>
-  <p class="dl-wait"><a href="mailto:hello@opensecond.ai?subject=OpenSecond%20beta&amp;body=Please%20let%20me%20know%20when%20the%20OpenSecond%20beta%20is%20out.">Not ready for alpha? Get notified for beta</a></p>
+<header class="sn" data-active="download"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" aria-current="page" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header>
+<main id="main">
+<section class="wrap" style="padding:96px 40px 56px;display:grid;grid-template-columns:1fr 420px;gap:64px;align-items:center">
+<div><p class="eb">Download · Alpha</p>
+<h1 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:14px">Get OpenSecond.</h1>
+<p class="lead" style="font-size:var(--text-section);margin-top:18px;max-width:560px">Install it on your computer. It becomes your server, and your phone and other computers pair with it. Ready in about 2 minutes.</p>
+<div style="display:flex;align-items:center;gap:12px;margin-top:32px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><span style="font-size:var(--text-caption);color:var(--color-ink-faint)">Apple Silicon · macOS 13+ · Intel build below</span></div>
 </div>
-
-<section class="dl-expect" id="models" aria-labelledby="models-h">
-  <h2 id="models-h">Free &amp; open source — bring your own AI</h2>
-  <p>OpenSecond is free and open source under MIT or Apache-2.0, with no OpenSecond subscription required.</p>
-  <ul>
-    <li><b>Built-in Lite setup mode:</b> greets you on first launch and walks you through pairing and setup right away.</li>
-    <li><b>Your own AI providers:</b> connect Claude Code, Codex, OpenCode, or API keys with failover pools and synced favorites. Your credentials stay on your own computer.</li>
-  </ul>
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="rr"><span class="ord">1</span><div class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg></div><div class="body"><div class="t">Install and open</div><div class="d">The app starts your server on this computer.</div></div><div class="st"><span class="badge" data-tone="neutral" data-check="false"><svg class="tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>1 min</span></span></div></div>
+<div class="rr"><span class="ord">2</span><div class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9M17 6l3 3"></path></svg></div><div class="body"><div class="t">Sign in with your AI</div><div class="d">Claude, ChatGPT or Antigravity.</div></div><div class="st"><span class="badge" data-tone="neutral" data-check="false"><svg class="tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>30 s</span></span></div></div>
+<div class="rr"><span class="ord">3</span><div class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"></rect><path d="M11 18h2"></path></svg></div><div class="body"><div class="t">Scan to add your phone</div><div class="d">A QR code pairs it in one go.</div></div><div class="st"><span class="badge" data-tone="neutral" data-check="false"><svg class="tick" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>30 s</span></span></div></div>
+</div>
 </section>
 
-<section class="mobile-card" id="mobile" data-mobile-card aria-labelledby="mobile-h">
-  <h2 id="mobile-h">Mobile (iPhone &amp; Android)</h2>
-  <p class="mobile-lede">Pair your phone with OpenSecond on your Mac, Windows PC, or Linux computer to chat, answer approvals, and follow tasks on the go.</p>
-  <div class="mobile-grid">
-    <div class="mobile-item">
-      <div class="mobile-item-head">
-        <h3>Android</h3>
-        <span class="badge ok">Google Play testing</span>
-      </div>
-      <p>Install directly via Google Play's testing track and pair with your computer.</p>
-      <a class="mobile-btn" data-mobile-android href="https://play.google.com/apps/internaltest/4701039477728004495" target="_blank" rel="noopener noreferrer">Join Android testing track <span class="arrow" aria-hidden="true">→</span></a>
-    </div>
-    <div class="mobile-item">
-      <div class="mobile-item-head">
-        <h3>iPhone</h3>
-        <span class="badge soon">TestFlight</span>
-      </div>
-      <p>Install via Apple TestFlight and pair with your computer.</p>
-      <div class="mobile-slot" data-mobile-ios-slot>
-        <span class="mobile-pending">TestFlight public invite — coming soon</span>
-        <a class="mobile-notify" href="mailto:hello@opensecond.ai?subject=OpenSecond%20iPhone%20TestFlight&amp;body=Please%20send%20me%20the%20OpenSecond%20iPhone%20TestFlight%20link%20when%20it%20opens.">Get notified when TestFlight opens</a>
-      </div>
-    </div>
-  </div>
+<section class="wrap" style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">
+<div class="pl"><div class="ic"><span class="mono" style="--m:url(/shared/logos/apple.svg)"></span></div><h3>Mac</h3><p>Apple Silicon and Intel. macOS 13 or later. Signed and notarized by Apple.</p><div class="act"><a class="btn" data-tone="primary" data-arrow="false" href="https://github.com/opensecond/opensecond/releases"><span>Apple Silicon</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="https://github.com/opensecond/opensecond/releases"><span>Intel</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
+<div class="pl"><div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM11.5 4.3L21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg></div><h3>Windows</h3><p>Windows 10 and 11, 64-bit. Installs for you alone, no admin prompt.</p><div class="act"><a class="btn" data-tone="secondary" data-arrow="false" href="https://github.com/opensecond/opensecond/releases"><span>Download for Windows</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
+<div class="pl"><div class="ic"><span class="mono" style="--m:url(/shared/logos/linux.svg)"></span></div><h3>Linux server</h3><p>The standalone server for a home box or a machine you rent. x64 and arm64.</p><div class="act"><a class="btn" data-tone="secondary" data-arrow="false" href="https://github.com/opensecond/opensecond/releases"><span>Server archives</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
 </section>
 
-<h2>What's in a release</h2>
-<p>Each release on <a href="https://github.com/opensecond/opensecond/releases">GitHub</a> holds these files, where <code>V</code> is its version. OpenSecond is in alpha: early and changing fast, with your data on your own computer.</p>
-<table>
-<thead><tr><th>File</th><th>What it is</th></tr></thead>
-<tbody>
-<tr><td><code>OpenSecond-V-macos-arm64.dmg</code>, <code>OpenSecond-V-macos-x64.dmg</code></td><td>The Mac app, with the local engine built in. Apple Silicon (<code>arm64</code>) and Intel (<code>x64</code>), macOS 13 or later. Signed and notarized by Apple.</td></tr>
-<tr><td><code>OpenSecond-V-windows-x64.exe</code></td><td>The Windows app, with the local engine built in. Windows 10 and 11, 64-bit. Installs for you alone, with no admin prompt. Not code-signed yet.</td></tr>
-<tr><td><code>opensecond-server-V-linux-x64.tar.gz</code>, <code>…-linux-arm64.tar.gz</code>, <code>…-macos-universal.tar.gz</code>, <code>…-windows-x64.zip</code></td><td>The standalone local engine as a server, for Linux or an always-on computer.</td></tr>
-<tr><td><code>SHA256SUMS</code>, <code>SHA256SUMS.minisig</code></td><td>The checksum of every file, and their signature.</td></tr>
-</tbody>
-</table>
-
-<h2 id="windows">Windows, while the installer isn't signed</h2>
-<p>The current Windows alpha installer doesn't have a code-signing certificate yet, so Windows SmartScreen may stop it with "Windows protected your PC". To install it anyway:</p>
-<ol>
-  <li>Check the download against <code>SHA256SUMS</code> first (below).</li>
-  <li>Open the <code>.exe</code> installer. If SmartScreen warns, choose <b>More info</b>, then <b>Run anyway</b>.</li>
-  <li>It installs for your user under <code>%LOCALAPPDATA%\Programs</code> and adds the app to the Start menu. Remove it from Settings → Apps.</li>
-</ol>
-
-<h2 id="check-download">Check a download</h2>
-<p>Compare a file's SHA-256 with its line in <code>SHA256SUMS</code>:</p>
-<pre><code>shasum -a 256 OpenSecond-V-macos-arm64.dmg              # macOS
-certutil -hashfile OpenSecond-V-windows-x64.exe SHA256  # Windows
-sha256sum -c SHA256SUMS --ignore-missing                # Linux</code></pre>
-<p>Then check that <code>SHA256SUMS</code> itself is authentic, with <a href="https://jedisct1.github.io/minisign/">minisign</a> and the release key:</p>
-<pre><code>minisign -Vm SHA256SUMS -P RWRER1atPjEA/9GrQdW+h0cy57Fiy526c7fbp1tkAabdvdSNURP3nnyD</code></pre>
-<p>The <a href="/docs/install/">install guide</a> has every step, for each system.</p>
-
-</article>
+<section class="wrap" style="padding-top:96px">
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+<div class="pl" id="mobile" data-mobile-card style="flex-direction:row;gap:28px;align-items:center"><div style="flex:1"><p class="eb">Phone</p><h3 style="margin-top:8px">iPhone and Android</h3><p style="margin-top:6px">Chat, approve and follow tasks on the go. Pairs with your server by QR.</p><div class="act"><span data-mobile-ios-slot><a class="btn" data-tone="secondary" data-arrow="false" href="mailto:hello@opensecond.ai?subject=OpenSecond%20iPhone%20TestFlight&amp;body=Please%20send%20me%20the%20OpenSecond%20iPhone%20TestFlight%20link%20when%20it%20opens."><span>TestFlight</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></span><a class="btn" data-tone="secondary" data-arrow="false" href="https://play.google.com/apps/internaltest/4701039477728004495" data-mobile-android rel="noopener noreferrer"><span>Google Play testing</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div><div style="width:96px;height:160px;border:1px solid var(--color-line-3);border-radius:22px;padding:8px;flex:none"><div style="width:100%;height:100%;border-radius:15px;background:var(--color-card-2);display:grid;place-items:center"><svg viewBox="-54 -54 108 108" width="30" height="30" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div></div></div>
+<div class="pl"><p class="eb">Always on</p><h3 style="margin-top:8px">Rather not keep your laptop open?</h3><p style="margin-top:6px">Calico cloud, your own sealed machine run by us, is coming soon. Until then, run it on your own server.</p><div class="act"><a class="btn" data-tone="secondary" data-arrow="true" href="/docs/servers/"><span>Self-host guide</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
 </div>
+</section>
+
+<section class="wrap" style="padding-top:96px;padding-bottom:120px;display:grid;grid-template-columns:400px 1fr;gap:72px">
+<div><p class="eb" id="check-download">Every build is public</p><h2 class="h2" style="margin-top:12px">Check what you install.</h2><p class="lead" style="margin-top:14px">Each release is built on GitHub with a SHA256SUMS file and its signature. The Windows installer isn't code-signed yet, so check it first. The <a class="ul" href="/docs/install/">install guide</a> has every step.</p></div>
+<div style="display:flex;flex-direction:column;gap:12px;justify-content:center">
+<div class="code"><span>shasum -a 256 OpenSecond-macos-arm64.dmg</span><span style="color:var(--color-ink-faint)">macOS</span></div>
+<div class="code"><span>certutil -hashfile OpenSecond-windows-x64.exe SHA256</span><span style="color:var(--color-ink-faint)">Windows</span></div>
+<div class="code"><span>sha256sum -c SHA256SUMS --ignore-missing</span><span style="color:var(--color-ink-faint)">Linux</span></div>
+<div class="code"><span>minisign -Vm SHA256SUMS -P RWRER1atPjEA/9GrQdW+h0cy57Fiy526c7fbp1tkAabdvdSNURP3nnyD</span><span style="color:var(--color-ink-faint)">Signature</span></div>
+<div style="display:flex;gap:10px;margin-top:8px"><a class="btn" data-tone="ghost" data-arrow="true" href="https://github.com/opensecond/opensecond/releases"><span>All releases on GitHub</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="ghost" data-arrow="true" href="https://github.com/opensecond/opensecond/releases"><span>Release notes</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+</div>
+</section>
 </main>
-<footer class="foot">
-  <div class="wrap foot-in">
-    <span class="foot-brand">
-      <span class="brand-mark-wrap" aria-hidden="true">
-        <img class="on-dark" src="/shared/brand/mark.svg" alt="" width="20" height="20">
-        <img class="on-light" src="/shared/brand/mark-light.svg" alt="" width="20" height="20">
-      </span>
-      <span>OpenSecond · MIT or Apache-2.0</span>
-    </span>
-    <span class="foot-links"><a href="/download/">Download</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/trademarks/">Trademarks</a><a href="mailto:hello@opensecond.ai">Contact</a><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">Light mode</button></span>
-  </div>
-</footer>
-<script type="module" src="/shared/doc.js?v=0320276b78"></script>
+<footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
 </body>
 </html>

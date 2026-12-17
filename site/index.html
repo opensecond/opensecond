@@ -1,314 +1,110 @@
 <!doctype html>
-<html lang="en" class="no-js" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenSecond — Your personal AI assistant</title>
-<meta name="description" content="Your personal AI assistant. It remembers your life, handles the busywork, and asks your OK before acting. Free and open source.">
-<meta property="og:title" content="OpenSecond — Your personal AI assistant">
-<meta property="og:description" content="Remembers your life, handles the busywork, and asks your OK before acting.">
-<meta property="og:image" content="https://opensecond.ai/og.png">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://opensecond.ai/">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="OpenSecond — Your personal AI assistant">
-<meta name="twitter:description" content="Remembers your life, handles the busywork, and asks your OK before acting. Free and open source.">
-<meta name="twitter:image" content="https://opensecond.ai/og.png">
+<title>OpenSecond by Calico: wake up to work already done</title>
+<meta name="description" content="Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters. Free and open source, on the AI you already pay for.">
 <link rel="canonical" href="https://opensecond.ai/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OpenSecond">
+<meta property="og:title" content="OpenSecond by Calico: wake up to work already done">
+<meta property="og:description" content="Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters. Free and open source, on the AI you already pay for.">
+<meta property="og:url" content="https://opensecond.ai/">
+<meta property="og:image" content="https://opensecond.ai/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#121212">
+<script src="/shared/theme.js?v=ec30e496bb"></script>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<link rel="preload" href="/shared/fonts/instrument-sans-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/shared/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
-<script src="/shared/theme.js?v=0320276b78"></script>
-<link rel="stylesheet" href="/shared/cbase.css?v=0320276b78">
-<link rel="stylesheet" href="/site.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/cta.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/app.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/features.css?v=0320276b78">
-<link rel="stylesheet" href="/shared/orb.css?v=0320276b78">
+<link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/shared/web.css?v=ec30e496bb">
+<style>*{margin:0;box-sizing:border-box}body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased}.wrap{max-width:1200px;margin:0 auto;padding:0 40px}.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}.h2{font-size:var(--text-headline);font-weight:600;letter-spacing:-.03em;line-height:1.12}.lead{font-size:var(--text-section);line-height:1.5;color:var(--color-ink-muted)}.body{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}.logo{width:20px;height:20px;display:block}.mono{background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}.split{display:grid;grid-template-columns:340px 1fr;gap:64px;align-items:center}.split.rev{grid-template-columns:1fr 340px}.pts{padding:0;margin-top:20px;display:flex;flex-direction:column;gap:10px;font-size:var(--text-list);color:var(--color-ink-muted)}.pts li{list-style:none;display:flex;gap:10px}.pts li::before{content:"";width:14px;height:1px;background:var(--color-line-3);margin-top:10px;flex:none}.soon{display:inline-flex;font-size:var(--text-micro);font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:var(--radius-pill);border:1px dashed var(--color-line-3);color:var(--color-ink-faint);text-transform:uppercase}.ic{width:40px;height:40px;border-radius:12px;background:var(--color-card-2);display:grid;place-items:center}</style>
+<script type="module" src="/shared/download.js?v=ec30e496bb"></script>
 </head>
-<body class="home">
+<body>
 <a class="skip" href="#main">Skip to content</a>
-
-<header class="nav">
-  <div class="wrap nav-in">
-    <a class="brand" href="/" aria-label="OpenSecond, alpha, home">
-      <span class="brand-mark-wrap" aria-hidden="true">
-        <img class="on-dark" src="/shared/brand/mark.svg" alt="" width="22" height="22">
-        <img class="on-light" src="/shared/brand/mark-light.svg" alt="" width="22" height="22">
-      </span>
-      <span class="wordmark">OpenSecond</span>
-      <span class="alpha-tag">Alpha</span>
-    </a>
-    <div class="nav-actions">
-      <a class="nav-link" href="/docs/">Docs</a>
-      <button type="button" class="nav-theme" data-theme-toggle="icon" aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
-        <svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.2M12 19.8V22M4.93 4.93l1.56 1.56M17.51 17.51l1.56 1.56M2 12h2.2M19.8 12H22M4.93 19.07l1.56-1.56M17.51 6.49l1.56-1.56"/></svg>
-        <svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.35 14.35A8.5 8.5 0 0 1 9.65 3.65a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>
-      </button>
-      <a class="nav-cta" href="/download/">Download</a>
-    </div>
-  </div>
-</header>
-
+<header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header>
 <main id="main">
-  <section class="hero" aria-labelledby="hero-h">
-    <div class="wrap hero-in">
-      <h1 id="hero-h">Your personal <em>AI assistant<span class="stop">.</span></em></h1>
-      <p class="hero-lead">Remembers your life, handles the busywork, and asks your OK before acting.</p>
-      <a class="cta-main cta-lg" data-dl-button data-dl-plain href="/download/">Download for Mac <span class="arrow" aria-hidden="true">→</span></a>
-      <p class="cta-caption">Free · Mac, Windows, iPhone &amp; Android</p>
-    </div>
-  </section>
+<section class="wrap" style="padding-top:104px;display:grid;grid-template-columns:1fr 460px;gap:64px;align-items:center">
+<div>
+<p style="display:inline-flex;align-items:center;gap:10px;font-size:var(--text-caption);color:var(--color-ink-muted);border:1px solid var(--color-line-2);border-radius:var(--radius-pill);padding:6px 14px"><span style="width:6px;height:6px;border-radius:50%;background:var(--color-ok)"></span>Free and open source · Alpha</p>
+<h1 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:24px">Wake up to work already done.</h1>
+<p class="lead" style="max-width:460px;margin-top:20px">Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters.</p>
+<div style="display:flex;gap:12px;margin-top:36px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/features/"><span>See what it does</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+<div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:32px;font-size:var(--text-list);color:var(--color-ink-muted)"><span style="color:var(--color-ink-faint)">Works with</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/claude.svg">Claude Code</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/openai.svg);color:var(--color-ink)"></span>Codex &amp; ChatGPT</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/antigravity.svg">Antigravity</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/ollama.svg);color:var(--color-ink)"></span>Ollama</span></div>
+</div>
+<div style="background:var(--color-card);border:1px solid var(--color-line-2);border-radius:var(--radius-lg);padding:22px;box-shadow:0 40px 80px -40px rgba(0,0,0,.6)">
+<div class="sl"><span>While you slept</span><i>Today, 7:00 AM</i></div>
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Morning brief is ready</span><span class="d">3 meetings, 1 deadline, rain after 4 PM</span></span><span class="tr">6:58</span><span class="ex"></span></div>
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Reminder: passport expires in 6 weeks</span><span class="d">Spotted while booking Lisbon</span></span><span class="tr">2:14</span><span class="ex"></span></div>
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Compared 3 dentists near home</span><span class="d">Two have Saturday slots</span></span><span class="tr">1:40</span><span class="ex"></span></div>
+<div style="margin-top:14px"><div class="ak" data-urgency="normal"><div class="top"><span class="kd">Send</span><span class="src">Mail agent</span></div><div class="q">Send 4 drafted replies?</div><div class="cx">Gmail · Personal</div><div class="ac"><span class="btn" data-tone="primary" data-arrow="false"><span>Review</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div></div>
+</div>
+</section>
 
-  <section class="example" aria-label="An example">
-    <div class="wrap">
-      <div class="card" data-demo data-scene="flights">
-        <div class="card-tabs" role="tablist" aria-label="Examples">
-          <button type="button" role="tab" aria-selected="true" data-scene-tab="flights">Flights</button>
-          <button type="button" role="tab" aria-selected="false" data-scene-tab="messages">Messages</button>
-          <button type="button" role="tab" aria-selected="false" data-scene-tab="morning">Morning</button>
-        </div>
-        <div class="card-body" data-card-body aria-live="polite">
-          <p class="msg-you"><span class="sr">You: </span><span data-you>Book New York for Tuesday.</span></p>
-          <div class="msg-second">
-            <span class="who" aria-hidden="true"><span data-orb="mini" data-tap="off"></span></span>
-            <p><span class="sr">Second: </span><span data-reply>Found the 8:15&nbsp;AM nonstop to JFK — aisle seat, $248.</span></p>
-          </div>
-          <p class="card-memory"><span class="mem-k">Remembered:</span> <span data-memory>aisle seat · free before 2&nbsp;PM · SoHo hotel</span></p>
-        </div>
-        <div class="card-act" data-card-act>
-          <span class="act-note">Also on your phone</span>
-          <span class="act-b"><button type="button" class="btn-ghost" data-answer="no">Cancel</button><button type="button" class="btn-solid" data-answer="yes">Approve $248</button></span>
-        </div>
-      </div>
-    </div>
-  </section>
+<section class="wrap" style="margin-top:56px"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Book the Lisbon trip</span></div><img alt="OpenSecond · Book the Lisbon trip" loading="lazy" src="/shared/screens/task-working.webp" alt="OpenSecond app screen"></figure></section><section class="wrap" style="margin-top:140px"><div class="split">
+<div><p class="eb">While you're away</p><h2 class="h2" style="margin-top:12px">It doesn't wait for you to ask.</h2><p class="body" style="margin-top:14px">It runs on your server, not in a browser tab, so it keeps going overnight: scheduled checks, a morning brief, and reminders before things slip.</p><ul class="pts"><li>Reminders you set, and ones it spots on its own</li><li>Morning brief and meeting prep</li><li>Wakes you only for what matters</li></ul></div>
+<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Activity</span></div><img alt="OpenSecond · Activity" loading="lazy" src="/shared/screens/activity.webp" alt="OpenSecond app screen"></figure>
+</div></section>
 
-  <section class="showcase" id="how-it-works" aria-labelledby="show-h">
-    <span class="anchor-alias" id="architecture" aria-hidden="true"></span>
-    <div class="wrap">
-      <h2 id="show-h" class="show-h">How it <em>works.</em></h2>
-      <div class="show" data-show>
-        <div class="show-tabs" role="tablist" aria-label="What OpenSecond does">
-          <button type="button" class="feat" role="tab" id="feat-memory" aria-controls="scene-memory" aria-selected="true" data-feat="memory">
-            <span class="feat-t"><span class="feat-long">SuperMemory</span><span class="feat-short" aria-hidden="true">Memory</span></span>
-            <span class="feat-d"><span>Remembers your life, and updates itself when plans change.</span></span>
-            <span class="feat-bar" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="feat" role="tab" id="feat-router" aria-controls="scene-router" aria-selected="false" tabindex="-1" data-feat="router">
-            <span class="feat-t"><span class="feat-long">Smart Model Router</span><span class="feat-short" aria-hidden="true">Router</span></span>
-            <span class="feat-d"><span>Uses fast, fine-tuned open models alongside top frontier models — great answers, lower cost, zero downtime.</span></span>
-            <span class="feat-bar" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="feat" role="tab" id="feat-swarms" aria-controls="scene-swarms" aria-selected="false" tabindex="-1" data-feat="swarms">
-            <span class="feat-t"><span class="feat-long">Agent Swarms &amp; Live Board</span><span class="feat-short" aria-hidden="true">Swarms</span></span>
-            <span class="feat-d"><span>A team of specialists works in parallel on one clean shared board you can watch live.</span></span>
-            <span class="feat-bar" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="feat" role="tab" id="feat-tokens" aria-controls="scene-tokens" aria-selected="false" tabindex="-1" data-feat="tokens">
-            <span class="feat-t"><span class="feat-long">Token Efficiency</span><span class="feat-short" aria-hidden="true">Tokens</span></span>
-            <span class="feat-d"><span>Sends only what matters, not your entire history — faster, sharper, and far cheaper.</span></span>
-            <span class="feat-bar" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="feat" role="tab" id="feat-gates" aria-controls="scene-gates" aria-selected="false" tabindex="-1" data-feat="gates">
-            <span class="feat-t"><span class="feat-long">Deterministic Gates</span><span class="feat-short" aria-hidden="true">Gates</span></span>
-            <span class="feat-d"><span>Predictable rules — not guesswork — decide when to wake you, tidy old chats, and keep topics separate.</span></span>
-            <span class="feat-bar" aria-hidden="true"></span>
-          </button>
-        </div>
-        <p class="show-desc" data-show-desc aria-hidden="true">Remembers your life, and updates itself when plans change.</p>
+<section class="wrap" style="margin-top:140px"><div class="split rev">
+<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Tasks</span></div><img alt="OpenSecond · Tasks" loading="lazy" src="/shared/screens/tasks.webp" alt="OpenSecond app screen"></figure>
+<div><p class="eb">Tasks</p><h2 class="h2" style="margin-top:12px">Hand it a task. Watch it get done.</h2><p class="body" style="margin-top:14px">Every job becomes a task with a plan you can follow. It does the work, shows what it made, and stops to ask when it needs you.</p><ul class="pts"><li>A worker of its own for each big task</li><li>One clear question when it's stuck</li><li>Payments and sends always wait for your OK</li></ul></div>
+</div></section>
 
-        <div class="stage" data-stage>
-          <div class="scene s-memory" id="scene-memory" role="tabpanel" aria-labelledby="feat-memory" data-scene="memory">
-            <p class="sr">Alex emails that Friday dinner moved to 8 PM. The Friday dinner note crosses out 7 PM and updates itself to 8 PM, next to the aisle seat and SoHo hotel notes.</p>
-            <div class="sc" aria-hidden="true">
-              <div class="m-mail" data-node="mail">
-                <span class="m-from"><img src="/shared/logos/gmail.png" alt="" width="14" height="14">Alex<span class="m-when">· just now</span></span>
-                <span class="m-text">Moved Friday dinner to 8&nbsp;PM.</span>
-              </div>
-              <div class="m-notes">
-                <div class="m-note m-dinner" data-node="dinner">
-                  <span class="m-k">Friday dinner</span>
-                  <span class="m-time"><span class="m-old">7&nbsp;PM</span><span class="m-new">8&nbsp;PM</span></span>
-                  <span class="m-upd"><svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Updated on its own</span>
-                </div>
-                <div class="m-note m-side"><span class="m-k">Aisle seat</span><span class="m-v">Mornings</span></div>
-                <div class="m-note m-side"><span class="m-k">SoHo hotel</span><span class="m-v">Tue, 3&nbsp;PM</span></div>
-              </div>
-              <svg class="links"><path class="link is-accent m-l1" data-link="mail dinner" pathLength="1"/></svg>
-            </div>
-          </div>
+<section class="wrap" style="margin-top:140px"><div class="split">
+<div><p class="eb">Agents with a goal</p><h2 class="h2" style="margin-top:12px">Give a room a goal. Let a team of agents chase it.</h2><p class="body" style="margin-top:14px">Put several agents in one room, set the goal, and let them split the work. Manage each one, or @ one to ask directly.</p><ul class="pts"><li>An orchestrator keeps the room on the goal</li><li>Coming soon: share an agent or a room with a friend</li></ul></div>
+<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · # Research</span></div><img alt="OpenSecond · # Research" loading="lazy" src="/shared/screens/agents-room.webp" alt="OpenSecond app screen"></figure>
+</div></section>
 
-          <div class="scene s-router" id="scene-router" role="tabpanel" aria-labelledby="feat-router" data-scene="router" hidden>
-            <p class="sr">Sorting 40 morning emails goes to a fast, low-cost tuned open model, and reviewing a term sheet goes to a top frontier model for deep reasoning. When that model is busy, the work switches to a backup frontier model on its own.</p>
-            <div class="sc" aria-hidden="true">
-              <div class="r-col r-tasks">
-                <span class="cap">Your tasks</span>
-                <span class="chip r-task" data-node="t1">Sort 40 morning emails</span>
-                <span class="chip r-task" data-node="t2">Review term sheet</span>
-              </div>
-              <div class="r-col r-models">
-                <span class="cap">Models</span>
-                <span class="r-model r-open" data-node="open"><b>Tuned Open Model</b><small>Instant · low cost</small></span>
-                <span class="r-model r-top" data-node="top"><span class="r-in"><b>Top Frontier Model</b><small>Deep reasoning</small></span><em class="r-busy">Busy</em></span>
-                <span class="r-model r-backup" data-node="backup"><b>Backup Frontier Model</b><small class="r-sub"><span class="r-standby">Standing by</span><span class="r-switched"><svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Switched automatically</span></small></span>
-              </div>
-              <svg class="links">
-                <path class="link r-l1" data-link="t1 open" pathLength="1"/>
-                <path class="link r-l2" data-link="t2 top" pathLength="1"/>
-                <path class="link r-l3" data-link="t2 backup" pathLength="1"/>
-                <path class="pulse r-p1" data-link="t1 open" pathLength="1"/>
-                <path class="pulse r-p2" data-link="t2 top" pathLength="1"/>
-                <path class="pulse r-p3" data-link="t2 backup" pathLength="1"/>
-              </svg>
-            </div>
-          </div>
+<section class="wrap" style="margin-top:140px"><div class="split rev">
+<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Connections</span></div><img alt="OpenSecond · Connections" loading="lazy" src="/shared/screens/connections.webp" alt="OpenSecond app screen"></figure>
+<div><p class="eb">Connections</p><h2 class="h2" style="margin-top:12px">Reaches everything in your life.</h2><p class="body" style="margin-top:14px"><a href="/apps/" class="ul">300+ apps</a> and any MCP server. A personal and a work Gmail side by side, kept apart in spaces, each with its own rules.</p></div>
+</div></section><section class="wrap" style="margin-top:140px">
+<p class="eb">Everywhere you are</p><h2 class="h2" style="margin-top:12px;max-width:640px">In your browser, your pocket, and on every machine you own.</h2>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px">
+<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Browser · Live</span></div><img alt="Browser · Live" loading="lazy" src="/shared/screens/browser.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Chrome extension</p><h3>Works in your own browser</h3><p class="sfc-tx">Compares prices and books things in its own tab group. Watch live, or take over any time.</p></article>
+<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Needs you</span></div><img alt="Needs you" loading="lazy" src="/shared/screens/needs-you.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Phone app</p><h3>Manage it from anywhere</h3><p class="sfc-tx">iPhone and Android. Approve, answer, or start a task by voice. Pairs with one QR code.</p></article>
+<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Devices</span></div><img alt="Devices" loading="lazy" src="/shared/screens/devices.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Several machines</p><h3>Puts every computer to work</h3><p class="sfc-tx">Add your other Macs, PCs or servers as workers. Big jobs run where they fit best.</p></article>
+</div>
 
-          <div class="scene s-swarms" id="scene-swarms" role="tabpanel" aria-labelledby="feat-swarms" data-scene="swarms" hidden>
-            <p class="sr">Three agents work at the same time, on flights, the hotel and your calendar. Each drops a checked card on one shared board: the 8:15 AM flight to JFK for $248, the SoHo hotel at 3 PM, and free before 2 PM. The board becomes one card: New York trip ready, approve?</p>
-            <div class="sc" aria-hidden="true">
-              <span class="cap w-c1">Working</span>
-              <span class="cap w-c2">Shared board</span>
-              <span class="cap w-c3">Ready for you</span>
-              <div class="w-agents">
-                <span class="chip w-agent" data-node="a1">Flights<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg><i class="w-run"></i></span>
-                <span class="chip w-agent" data-node="a2">Hotel<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg><i class="w-run"></i></span>
-                <span class="chip w-agent" data-node="a3">Calendar<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg><i class="w-run"></i></span>
-              </div>
-              <div class="w-board">
-                <span class="w-slot" data-node="c1"><span class="w-card">JFK 8:15&nbsp;AM · $248<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg></span></span>
-                <span class="w-slot" data-node="c2"><span class="w-card">SoHo · 3&nbsp;PM<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg></span></span>
-                <span class="w-slot" data-node="c3"><span class="w-card">Free before 2&nbsp;PM<svg class="ok" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg></span></span>
-              </div>
-              <div class="w-ready" data-node="ready">
-                <b>New York trip ready</b>
-                <span class="w-q">Approve?</span>
-                <span class="w-btn">Approve</span>
-              </div>
-              <svg class="links">
-                <path class="link w-l1" data-link="a1 c1" pathLength="1"/>
-                <path class="link w-l2" data-link="a2 c2" pathLength="1"/>
-                <path class="link w-l3" data-link="a3 c3" pathLength="1"/>
-                <path class="link is-accent w-l4" data-link="c1 ready" pathLength="1"/>
-                <path class="link is-accent w-l5" data-link="c2 ready" pathLength="1"/>
-                <path class="link is-accent w-l6" data-link="c3 ready" pathLength="1"/>
-              </svg>
-            </div>
-          </div>
+</section>
 
-          <div class="scene s-tokens" id="scene-tokens" role="tabpanel" aria-labelledby="feat-tokens" data-scene="tokens" hidden>
-            <p class="sr">A tall pile of old chats, receipts and repeated files goes through a filter, and only three cards come out: aisle seat in the mornings, free before 2 PM, and the SoHo hotel at 3 PM. A meter shrinks to a short bar: only what matters, up to five times lighter.</p>
-            <div class="sc" aria-hidden="true">
-              <span class="cap k-c1">Everything</span>
-              <span class="cap k-c2">What it sends</span>
-              <ul class="k-pile">
-                <li>Old chat · March</li>
-                <li>Receipt · $12.40</li>
-                <li>Aisle seat, mornings</li>
-                <li>Same PDF, 3 copies</li>
-                <li>Newsletter</li>
-                <li>Free before 2&nbsp;PM</li>
-                <li>Old chat · June</li>
-                <li>SoHo hotel, 3&nbsp;PM</li>
-              </ul>
-              <span class="k-filter"></span>
-              <ul class="k-sent">
-                <li>Aisle seat, mornings</li>
-                <li>Free before 2&nbsp;PM</li>
-                <li>SoHo hotel, 3&nbsp;PM</li>
-              </ul>
-              <div class="k-meter"><span class="k-track"><span class="k-bar"></span></span><span class="k-label">Only what matters · up to 5x lighter</span></div>
-            </div>
-          </div>
+<section class="wrap" style="margin-top:120px">
+<p class="eb">Built on</p>
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:20px">
+<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your AI plans</p><h3>The AI you already pay for</h3><p class="sfc-tx">Sign in with Claude, ChatGPT or Antigravity. Several accounts, and it switches when one hits its limit.</p></article>
+<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Super-memory</p><h3>Remembers what matters</h3><p class="sfc-tx">Facts, habits and rules it learns from you, per space. When plans change, it updates itself.</p></article>
+</div></section>
 
-          <div class="scene s-gates" id="scene-gates" role="tabpanel" aria-labelledby="feat-gates" data-scene="gates" hidden>
-            <p class="sr">Three simple rules. Wake: 14 newsletters are filtered, and only the urgent note, flight delayed 40 minutes, wakes you. Compact: a long thread folds into one summary card. Focus: switching from the New York trip to a reply to Alex parks the trip intact, so topics never mix.</p>
-            <div class="sc" aria-hidden="true">
-              <div class="g-row g-wake">
-                <span class="g-name">Wake</span>
-                <span class="g-in">
-                  <span class="chip g-news">14 newsletters</span>
-                  <span class="chip g-urgent">Flight delayed 40 min</span>
-                  <span class="g-tag g-filtered">Filtered</span>
-                </span>
-                <span class="g-gate"><i></i><i></i></span>
-                <span class="g-out">
-                  <span class="chip g-on g-urgent-out">Flight delayed 40 min</span>
-                  <span class="g-tag is-accent g-woke">Woke you</span>
-                </span>
-              </div>
-              <div class="g-row g-compact">
-                <span class="g-name">Compact</span>
-                <span class="g-in">
-                  <span class="g-thread"><i></i><i></i><i></i><i></i><i></i></span>
-                  <span class="g-tag g-count">24 messages</span>
-                </span>
-                <span class="g-gate"><i></i><i></i></span>
-                <span class="g-out">
-                  <span class="chip g-on g-sum">Alex approved $18k</span>
-                  <span class="g-tag g-tidied">History tidied</span>
-                </span>
-              </div>
-              <div class="g-row g-focus">
-                <span class="g-name">Focus</span>
-                <span class="g-in">
-                  <span class="chip g-wait">Reply to Alex</span>
-                  <span class="chip g-parked">New York trip</span>
-                  <span class="g-tag g-parked-tag">Parked, intact</span>
-                </span>
-                <span class="g-gate"><i></i><i></i></span>
-                <span class="g-out">
-                  <span class="chip g-on g-act1">New York trip</span>
-                  <span class="chip g-on g-act2">Reply to Alex</span>
-                  <span class="g-tag g-nomix">Topics never mix</span>
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
+<section class="wrap" style="margin-top:140px">
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:56px;border:1px solid var(--color-line-2);border-radius:var(--radius-lg);background:var(--color-card)">
+<div><p class="eb">Privacy</p><h2 class="h2" style="margin-top:12px">Your keys. Your machine. We can't read it.</h2><p class="body" style="margin-top:16px">Your chats, memory and sign-ins live on the machine you choose. Calico never sees your messages.</p><div style="margin-top:28px"><a class="btn" data-tone="secondary" data-arrow="true" href="/security/"><span>How privacy works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
+<div style="display:flex;flex-direction:column">
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Sign in with your own accounts</span><span class="d">No OpenSecond-owned Google app. Your Gmail talks to your server only.</span></span><span class="tr"></span><span class="ex"></span></div>
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Nothing acts without your OK</span><span class="d">Payments and sends wait for you. You set what's always allowed.</span></span><span class="tr"></span><span class="ex"></span></div>
+<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Open source, no telemetry</span><span class="d">Read every line on GitHub. The app sends us no usage data.</span></span><span class="tr"></span><span class="ex"></span></div>
+</div></div></section>
 
-  <section class="apps-sec" id="apps" aria-labelledby="apps-h">
-    <span class="anchor-alias" id="plugins" aria-hidden="true"></span>
-    <div class="wrap">
-      <h2 id="apps-h" class="apps-h">Works with <em>your apps.</em></h2>
-      <ul class="app-row">
-        <li><img src="/shared/logos/gmail.png" alt="" width="22" height="22">Gmail</li>
-        <li><img src="/shared/logos/google-calendar.png" alt="" width="22" height="22">Calendar</li>
-        <li><img src="/shared/logos/slack.svg" alt="" width="22" height="22">Slack</li>
-        <li><img src="/shared/logos/whatsapp.svg" alt="" width="22" height="22">WhatsApp</li>
-        <li><img src="/shared/logos/chrome.svg" alt="" width="22" height="22">Chrome</li>
-        <li><svg class="app-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.35-7.5-10.05A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.55C19.5 15.65 12 20 12 20Z"/></svg>Apple Health</li>
-      </ul>
-      <a class="apps-more" href="/apps/">See all apps <span class="arrow" aria-hidden="true">→</span></a>
-    </div>
-  </section>
+<section class="wrap" style="margin-top:140px;text-align:center">
+<p class="eb">Where it lives</p><h2 class="h2" style="margin-top:12px">Free on your computer. Always on when you want it.</h2>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px;text-align:left">
+<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Free</p><h3>This computer</h3><p class="sfc-tx">Runs on your Mac or PC while it's awake. Nothing to set up.</p></article>
+<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Coming soon</p><h3>Calico cloud</h3><p class="sfc-tx">Your own sealed machine, run by us. Always on, set up in about 2 minutes.</p></article>
+<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your hardware</p><h3>Your own server</h3><p class="sfc-tx">A Mac mini at home, a Linux box, or a server you rent.</p></article>
+</div>
+<div style="margin-top:24px;display:flex;justify-content:center"><a class="btn" data-tone="ghost" data-arrow="true" href="/pricing/"><span>Compare pricing and hosting</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+</section>
 
-  <section class="final" aria-labelledby="final-h">
-    <div class="wrap final-in">
-      <h2 id="final-h">Ready in <em>2 minutes.</em></h2>
-      <a class="cta-main cta-lg" data-dl-button data-dl-plain href="/download/">Download for Mac <span class="arrow" aria-hidden="true">→</span></a>
-    </div>
-  </section>
+<section class="wrap" style="margin-top:140px;margin-bottom:120px;text-align:center">
+<svg viewBox="-54 -54 108 108" width="48" height="48" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>
+<h2 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:24px">Ready in 2 minutes.</h2>
+<p class="lead" style="margin-top:14px">Sign in with the AI you already use. Nothing leaves your computer until you choose.</p>
+<div style="display:flex;justify-content:center;gap:12px;margin-top:32px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/download/"><span>Other platforms</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+</section>
 </main>
-
-<footer class="foot foot-line">
-  <div class="wrap foot-row">
-    <a href="https://github.com/opensecond/opensecond">Open source on GitHub</a>
-    <a href="/docs/">Docs</a>
-    <a href="/research/">Research</a>
-    <a href="/privacy/">Privacy</a>
-    <a href="/terms/">Terms</a>
-    <a href="/trademarks/">Trademarks</a>
-    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">Light mode</button>
-  </div>
-</footer>
-<script type="module" src="/site.js?v=0320276b78"></script>
+<footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
 </body>
 </html>
