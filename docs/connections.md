@@ -58,9 +58,9 @@ You can narrow or update `scope`, pause state, Space bindings, or Needs-you snoo
 
 ---
 
-## AI Providers & Failover Pools
+## Model providers
 
-Configured coding-agent and model providers (`Claude`, `Codex`, `Antigravity`, `OpenAI`, `DeepSeek`, `OpenRouter`, `Ollama`) are managed through `/api/providers`, `/api/agent/provider`, `/api/runners/{machine}/setup-engine`, and multi-account failover pools (`/api/pools`), appearing as `ai` connections (`provider:<device>:<id>` and `pool:<id>`) in the unified view.
+Configured coding-agent and model providers (`Claude`, `Codex`, `Antigravity`, `OpenAI`, `DeepSeek`, `OpenRouter`, `Ollama`) and multi-account failover pools (`/api/pools`) are managed through `/api/providers`, `/api/agent/provider`, `/api/runners/{machine}/setup-engine`, and `/api/pools`, appearing as `ai` connections (`provider:<device>:<id>` and `pool:<id>`) in the unified view.
 
 ---
 
