@@ -55,6 +55,7 @@ pub(super) async fn settings(
         .map_err(ApiError::from)?;
     let ctx = ActionContext { app, room, caller };
     settings::apply(&ctx, &body).await?;
+    ctx.app.notify_onboarding_changed().await;
     let state = ctx
         .app
         .state()

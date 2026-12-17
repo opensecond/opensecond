@@ -2,7 +2,7 @@
 
 use opensecond_api::agent_permissions::{AgentPermissions, AgentPermissionsRequest};
 use opensecond_api::agent_provider::{ClaudeCliStatus, ClaudeStatusQuery};
-use opensecond_api::chat::HistoryQuery;
+use opensecond_api::chat::{ChatMessage, HistoryQuery, MessageBlock};
 use opensecond_api::chrome::{ChromeAction, ChromeReply};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::facts::FactsPage;
@@ -12,6 +12,10 @@ use opensecond_api::machines::MachinesPage;
 use opensecond_api::node::{
     DropNodeLinkReply, NodeCard, NodeCardResponse, NodeLink, NodeLinksResponse, RollupMeta,
     SetNodeCardRequest, SetNodeLinkReply, SetNodeLinkRequest,
+};
+use opensecond_api::onboarding::{
+    OnboardingChangedEvent, OnboardingOpenStepResponse, OnboardingSeedResponse,
+    OnboardingStateResponse, OnboardingStepActionRequest,
 };
 use opensecond_api::plugins::{
     ApproveExternalPluginRequest, DeleteExternalPluginResponse, ExternalPluginProxyRequest,
@@ -137,6 +141,13 @@ fn document() -> Value {
     components = with::<ExternalSlotPayload>(components);
     components = with::<ExternalPluginProxyResponse>(components);
     components = with::<TaskLiveEvent>(components);
+    components = with::<ChatMessage>(components);
+    components = with::<MessageBlock>(components);
+    components = with::<OnboardingStateResponse>(components);
+    components = with::<OnboardingSeedResponse>(components);
+    components = with::<OnboardingOpenStepResponse>(components);
+    components = with::<OnboardingStepActionRequest>(components);
+    components = with::<OnboardingChangedEvent>(components);
     let json = OpenApiBuilder::new()
         .components(Some(components.build()))
         .build()
@@ -461,4 +472,47 @@ fn queries_are_query_parameters() {
         names,
         ["pool", "instance", "device", "room", "limit", "before"]
     );
+}
+
+#[test]
+fn onboarding_and_message_block_schemas_use_the_wire_names() {
+    let document = document();
+    assert!(properties(&document, "ChatMessage").contains_key("blocks"));
+    let block_any_of = document["components"]["schemas"]["MessageBlock"]["anyOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(block_any_of.len(), 8);
+    for key in [
+        "stage",
+        "doneCount",
+        "totalCount",
+        "requiredDoneCount",
+        "requiredTotalCount",
+        "nextStepId",
+        "dismissed",
+        "completed",
+        "steps",
+    ] {
+        assert!(
+            properties(&document, "OnboardingStateResponse").contains_key(key),
+            "{key}"
+        );
+        assert!(
+            properties(&document, "FirstStepsBlock").contains_key(key),
+            "{key}"
+        );
+    }
+    for schema_name in [
+        "ConnectAppsBlock",
+        "AgentsIntroBlock",
+        "MemoryIntroBlock",
+        "HostingChoicesBlock",
+        "PhonePairQrBlock",
+        "HowTasksWorkBlock",
+    ] {
+        assert!(
+            document["components"]["schemas"].get(schema_name).is_some(),
+            "{schema_name}"
+        );
+    }
 }

@@ -14,6 +14,7 @@ mod files;
 mod import;
 mod lab;
 mod memory;
+mod message_blocks;
 mod message_proposals;
 mod message_suggested_replies;
 mod message_traces;

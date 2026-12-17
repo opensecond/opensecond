@@ -46,10 +46,13 @@ pub use manifest::{
 };
 pub use plugin::OpenSecondPlugin;
 pub use readers::{
-    CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot, EpisodeHit,
-    EpisodeQuery, EpisodeSearch, HealthReader, HealthSyncSnapshot, MemoryReader, MemorySnapshot,
-    OutageReader, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, TaskPlanStepSummary,
-    TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
+    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
+    EpisodeHit, EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest,
+    GuidedTurnResult, HealthReader, HealthSyncSnapshot, HostedProviderConfig, HostingReadiness,
+    MemoryReader, MemorySnapshot, MintedPairingLink, OnboardingHost, OutageReader,
+    RecallIndexStats, RoomReader, RoomSummary, SkippedSource, TaskPlanStepSummary, TaskReader,
+    TaskSummary, TurnMessageSummary, TurnReader, WorkspaceReadinessReader,
+    WorkspaceReadinessSnapshot,
 };
 pub use router::PluginRouter;
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
@@ -455,5 +458,85 @@ mod tests {
             project: None,
             space: None,
         };
+    }
+
+    #[tokio::test]
+    async fn onboarding_reader_host_and_route_prefix_defaults() {
+        #[derive(Debug)]
+        struct StubReadiness;
+        impl WorkspaceReadinessReader for StubReadiness {}
+
+        #[derive(Debug)]
+        struct StubHost;
+        impl OnboardingHost for StubHost {
+            fn mint_pairing_link(&self) -> BoxFuture<'_, Result<MintedPairingLink, PluginError>> {
+                Box::pin(async {
+                    Ok(MintedPairingLink {
+                        code: "ABCD-EFGH".to_owned(),
+                        link: Some("opensecond://pair?code=ABCD-EFGH".to_owned()),
+                        expires_at: opensecond_api::time::Timestamp::new("2026-12-17T00:10:00Z"),
+                        note: None,
+                    })
+                })
+            }
+
+            fn append_guided_turn(
+                &self,
+                _req: GuidedTurnRequest,
+            ) -> BoxFuture<'_, Result<GuidedTurnResult, PluginError>> {
+                Box::pin(async { Err(PluginError::Internal("stub".to_owned())) })
+            }
+
+            fn attach_block_or_post(
+                &self,
+                _room: RoomId,
+                _fallback_text: String,
+                _block: opensecond_api::chat::MessageBlock,
+            ) -> BoxFuture<'_, Result<Option<opensecond_api::chat::ChatMessage>, PluginError>>
+            {
+                Box::pin(async { Ok(None) })
+            }
+        }
+
+        #[derive(Debug)]
+        struct DefaultPlugin;
+        impl OpenSecondPlugin for DefaultPlugin {
+            fn manifest(&self) -> &PluginManifest {
+                &MINIMAL_MANIFEST
+            }
+
+            fn init<'a>(
+                &'a self,
+                _ctx: &'a PluginContext,
+            ) -> BoxFuture<'a, Result<(), PluginError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let empty_ctx = PluginContext::builder(MINIMAL_MANIFEST).build();
+        assert!(empty_ctx.workspace_readiness_reader().is_err());
+        assert!(empty_ctx.onboarding_host().is_err());
+
+        let ctx = PluginContext::builder(MINIMAL_MANIFEST)
+            .with_workspace_readiness_reader(Arc::new(StubReadiness))
+            .with_onboarding_host(Arc::new(StubHost))
+            .build();
+        let snap = ctx
+            .workspace_readiness_reader()
+            .unwrap()
+            .snapshot()
+            .await
+            .unwrap();
+        assert!(!snap.ai.ready);
+        assert_eq!(snap.hosting.workspace_role, "primary");
+
+        let minted = ctx
+            .onboarding_host()
+            .unwrap()
+            .mint_pairing_link()
+            .await
+            .unwrap();
+        assert_eq!(minted.code, "ABCD-EFGH");
+        assert!(DefaultPlugin.route_prefix().is_none());
     }
 }

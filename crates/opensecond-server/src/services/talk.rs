@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use opensecond_api::chat::MessageRef;
+use opensecond_api::chat::{ChatMessage, MessageBlock, MessageRef, SuggestedReply};
 use opensecond_api::live::{
     LiveActivityGroup, LivePlanItem, LiveStep, LiveStepKind, LiveSubagent, TurnEndReason,
 };
@@ -49,9 +49,9 @@ use opensecond_core::upload::{FileKind, StoredFile};
 use opensecond_core::wake::{PER_WAKE, event_line};
 use opensecond_core::{Clock, EventId, FileId, MessageId, QueuedId, RoomId, Token};
 use opensecond_db::{
-    AgentStore, DbError, EventStore, FileStore, HeldMessage, MessageProposalStore, MessageRefStore,
-    MessageStore, MessageTraceStore, QueuedMessageStore, RoomStore, SettingKey, SettingStore,
-    SuggestedReplyStore, TurnMark,
+    AgentStore, DbError, EventStore, FileStore, HeldMessage, MessageBlockStore,
+    MessageProposalStore, MessageRefStore, MessageStore, MessageTraceStore, QueuedMessageStore,
+    RoomStore, SettingKey, SettingStore, SuggestedReplyStore, TurnMark,
 };
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
@@ -513,6 +513,7 @@ struct Inner {
     traces: MessageTraceStore,
     proposals: MessageProposalStore,
     suggested_replies: SuggestedReplyStore,
+    blocks: MessageBlockStore,
     settings: SettingStore,
     notes: NoteService,
     /// The rooms' events: those waiting ride along with the owner's next turn in their room.
@@ -585,7 +586,9 @@ struct RoomTurns {
     /// Tasks the assistant proposed during the turn, for its reply.
     proposals: Vec<crate::services::proposals::ProposalDraft>,
     /// The one-tap answers the assistant offered during the turn, for its reply.
-    replies: Vec<opensecond_api::chat::SuggestedReply>,
+    replies: Vec<SuggestedReply>,
+    /// Structured interactive cards attached during the turn, for its reply.
+    blocks: Vec<MessageBlock>,
     /// What started the running turn.
     started: Option<TurnStart>,
     /// Server-verified external sender identity for the active inbound channel turn, if any.
@@ -604,6 +607,7 @@ impl Default for RoomTurns {
             outbox: Vec::new(),
             proposals: Vec::new(),
             replies: Vec::new(),
+            blocks: Vec::new(),
             started: None,
             verified_sender: None,
         }
@@ -712,6 +716,8 @@ pub struct TalkParts {
     pub proposals: MessageProposalStore,
     /// The one-tap answers offered with the latest answers.
     pub suggested_replies: SuggestedReplyStore,
+    /// Structured interactive cards kept with the assistant's answers.
+    pub blocks: MessageBlockStore,
     /// The settings, where each room's last stopped message is kept.
     pub settings: SettingStore,
     /// The owner's quick notes: the new ones ride along with Main's next turn.
@@ -752,6 +758,7 @@ impl TalkService {
             traces,
             proposals,
             suggested_replies,
+            blocks,
             settings,
             notes,
             events,
@@ -779,6 +786,7 @@ impl TalkService {
                 traces,
                 proposals,
                 suggested_replies,
+                blocks,
                 settings,
                 notes,
                 events,
@@ -2365,11 +2373,7 @@ impl TalkService {
 
     /// One-tap answers the assistant offers in `room`: they go out with the reply of the turn
     /// running there (or the next one), in place of any offered before in that turn.
-    pub(crate) fn suggest_replies(
-        &self,
-        room: RoomId,
-        replies: Vec<opensecond_api::chat::SuggestedReply>,
-    ) {
+    pub(crate) fn suggest_replies(&self, room: RoomId, replies: Vec<SuggestedReply>) {
         self.turns().entry(room).or_default().replies = replies;
     }
 
@@ -3070,13 +3074,14 @@ impl TalkService {
                 return Err(error);
             }
         };
-        let (sent, proposed, replies) = {
+        let (sent, proposed, replies, blocks) = {
             let mut turns = self.turns();
             let entry = turns.entry(room).or_default();
             (
                 std::mem::take(&mut entry.outbox),
                 std::mem::take(&mut entry.proposals),
                 std::mem::take(&mut entry.replies),
+                std::mem::take(&mut entry.blocks),
             )
         };
         let quiet = reply.trim() == NO_REPLY;
@@ -3094,6 +3099,7 @@ impl TalkService {
                 sent,
                 proposed,
                 replies,
+                blocks,
             },
         )
         .await
@@ -3237,6 +3243,7 @@ impl TalkService {
             sent,
             proposed,
             replies,
+            blocks,
         } = outgoing;
         // One-tap answers go only with words to answer: never on a silent turn's files.
         let replies = if text.trim().is_empty() {
@@ -3286,6 +3293,13 @@ impl TalkService {
             &self.inner.suggested_replies,
             answer.id,
             &replies,
+        )
+        .await?;
+        crate::services::message_blocks::keep(
+            &self.inner.blocks,
+            answer.id,
+            &blocks,
+            self.inner.clock.now(),
         )
         .await?;
         let trace = sink.take_trace();
@@ -3481,6 +3495,12 @@ impl TalkService {
         {
             tracing::warn!(%error, "an answer's suggested replies could not be read");
         }
+        if message.author == Author::Assistant
+            && let Err(error) =
+                crate::services::message_blocks::fill(&self.inner.blocks, &mut lines).await
+        {
+            tracing::warn!(%error, "an answer's message blocks could not be read");
+        }
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
             chat_msg.trace = trace;
@@ -3494,6 +3514,146 @@ impl TalkService {
         self.inner.push.alert(room, title, detail).await;
         self.inner.push.ready().await
     }
+
+    /// Attaches `block` to the currently running turn in `room`; returns `false` when no turn is
+    /// active in `room`.
+    #[must_use]
+    pub fn attach_block(&self, room: RoomId, block: MessageBlock) -> bool {
+        let mut turns = self.turns();
+        let Some(entry) = turns.get_mut(&room) else {
+            return false;
+        };
+        if !entry.active {
+            return false;
+        }
+        entry.blocks.push(block);
+        true
+    }
+
+    /// Appends a user chat message directly to `room` and pushes it via `LiveHub` without
+    /// starting an assistant turn.
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Database`] when storing the message fails.
+    pub async fn post_user_message(
+        &self,
+        room: RoomId,
+        text: String,
+    ) -> Result<ChatMessage, TalkError> {
+        let now = self.inner.clock.now();
+        let stored = self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::User,
+                    text,
+                    reply_to: None,
+                },
+                now,
+            )
+            .await?;
+        let mut lines = crate::services::chat::chat_lines(
+            std::slice::from_ref(&stored),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            now,
+        );
+        let msg = lines.pop().unwrap_or_else(|| ChatMessage {
+            id: crate::convert::message_to_api(stored.id),
+            mine: true,
+            event: false,
+            text: stored.text,
+            time: opensecond_core::message::age_label(stored.created_at, now),
+            at: crate::convert::timestamp_to_api(stored.created_at),
+            files: Vec::new(),
+            reply: None,
+            quotes: Vec::new(),
+            refs: Vec::new(),
+            trace: None,
+            threads: Vec::new(),
+            rollup: None,
+            pinned: false,
+            proposals: Vec::new(),
+            suggested_replies: Vec::new(),
+            blocks: Vec::new(),
+        });
+        self.inner.live.push_message(room, None, msg.clone());
+        Ok(msg)
+    }
+
+    /// Appends an assistant chat message carrying structured `blocks` and `suggested_replies` to
+    /// `room` and pushes it via `LiveHub` without running an LLM turn.
+    ///
+    /// # Errors
+    ///
+    /// [`TalkError::Database`] when storing the message or attachments fails.
+    pub async fn post_assistant_message(
+        &self,
+        room: RoomId,
+        text: String,
+        blocks: &[MessageBlock],
+        suggested_replies: &[SuggestedReply],
+    ) -> Result<ChatMessage, TalkError> {
+        let now = self.inner.clock.now();
+        let stored = self
+            .inner
+            .messages
+            .append(
+                NewMessage {
+                    room,
+                    author: Author::Assistant,
+                    text,
+                    reply_to: None,
+                },
+                now,
+            )
+            .await?;
+        crate::services::message_blocks::keep(&self.inner.blocks, stored.id, blocks, now).await?;
+        crate::services::suggested_replies::keep(
+            &self.inner.suggested_replies,
+            stored.id,
+            suggested_replies,
+        )
+        .await?;
+        let mut lines = crate::services::chat::chat_lines(
+            std::slice::from_ref(&stored),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            now,
+        );
+        let mut msg = lines.pop().unwrap_or_else(|| ChatMessage {
+            id: crate::convert::message_to_api(stored.id),
+            mine: false,
+            event: false,
+            text: stored.text,
+            time: opensecond_core::message::age_label(stored.created_at, now),
+            at: crate::convert::timestamp_to_api(stored.created_at),
+            files: Vec::new(),
+            reply: None,
+            quotes: Vec::new(),
+            refs: Vec::new(),
+            trace: None,
+            threads: Vec::new(),
+            rollup: None,
+            pinned: false,
+            proposals: Vec::new(),
+            suggested_replies: Vec::new(),
+            blocks: Vec::new(),
+        });
+        msg.blocks = blocks.to_vec();
+        msg.suggested_replies = suggested_replies.to_vec();
+        self.inner.live.push_message(room, None, msg.clone());
+        Ok(msg)
+    }
 }
 
 /// What a turn's reply carries besides its text: the files the assistant sent, the tasks it
@@ -3502,13 +3662,15 @@ struct Outgoing {
     sent: Vec<crate::services::reply_files::AttachedFile>,
     proposed: Vec<crate::services::proposals::ProposalDraft>,
     /// Kept only with a reply that has something to answer: alone, they post nothing.
-    replies: Vec<opensecond_api::chat::SuggestedReply>,
+    replies: Vec<SuggestedReply>,
+    /// Structured interactive cards attached during the turn.
+    blocks: Vec<MessageBlock>,
 }
 
 impl Outgoing {
-    /// Neither files nor proposals (one-tap answers alone don't make a reply).
+    /// Neither files, proposals, nor structured blocks (one-tap answers alone don't make a reply).
     fn is_empty(&self) -> bool {
-        self.sent.is_empty() && self.proposed.is_empty()
+        self.sent.is_empty() && self.proposed.is_empty() && self.blocks.is_empty()
     }
 }
 

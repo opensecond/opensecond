@@ -313,6 +313,7 @@ impl SessionStore {
                     id: DeviceId::new(row.id),
                     name: row.name,
                     model: row.hardware,
+                    platform: row.platform,
                     created_at: instant(row.created_at)?,
                     seen_at: instant(row.seen_at)?,
                 })
@@ -343,6 +344,9 @@ pub(crate) async fn open_in(
             let mut device = known.into_active_model();
             device.name = Set(details.name().to_owned());
             device.hardware = Set(details.model().to_owned());
+            if let Some(platform) = details.platform() {
+                device.platform = Set(Some(platform.to_owned()));
+            }
             device.seen_at = Set(millis(now));
             device.revoked_at = Set(None);
             device.update(conn).await?
@@ -351,6 +355,7 @@ pub(crate) async fn open_in(
             device::ActiveModel {
                 name: Set(details.name().to_owned()),
                 hardware: Set(details.model().to_owned()),
+                platform: Set(details.platform().map(str::to_owned)),
                 install: Set(details.install().map(str::to_owned)),
                 created_at: Set(millis(now)),
                 seen_at: Set(millis(now)),

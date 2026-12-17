@@ -68,7 +68,7 @@ mod wire;
 pub mod workspace_transfer;
 
 pub use clock::{Clock, ManualClock, SystemClock};
-pub use device::DeviceDetails;
+pub use device::{DeviceDetails, is_mobile_platform, normalize_platform};
 pub use etag::ETag;
 pub use ids::{
     ApprovalId, DeviceId, EventId, FileId, LogLineId, MessageId, PairingCodeId, QueuedId, RoomId,

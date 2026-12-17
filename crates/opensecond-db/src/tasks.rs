@@ -251,6 +251,17 @@ impl TaskStore {
         Ok(rows.into_iter().map(TaskId::new).collect())
     }
 
+    /// Total number of tasks stored in the workspace (open, waiting, done, or canceled).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn count_all(&self) -> Result<u64, DbError> {
+        use sea_orm::PaginatorTrait as _;
+
+        Ok(issue::Entity::find().count(&self.conn).await?)
+    }
+
     /// The task `id`, if there is one.
     ///
     /// # Errors

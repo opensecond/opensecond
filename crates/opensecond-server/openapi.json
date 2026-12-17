@@ -2828,7 +2828,7 @@
         "tags": [
           "live"
         ],
-        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\na `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
+        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\na `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;\nan `onboarding_changed` event (`OnboardingChangedEvent`) when onboarding progress changes;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
         "operationId": "live",
         "parameters": [
           {
@@ -2854,7 +2854,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A text/event-stream whose every unnamed event's data is a LiveEvent: a Live object while the assistant works, null when its turn has ended; an event named approvals carries an ApprovalsEvent when an approval request changes; an event named room_notifications carries a RoomNotificationsEvent when per-room notification preferences change; an event named room_context carries a RoomContextEvent when this room's conversation context usage updates or resets; an event named rooms carries a RoomsEvent when a room is created, updated, archived, or restored; an event named task_live carries a TaskLiveEvent when a task worker starts, updates its activity step, or ends; an event named plugin_event carries a PluginLiveEvent emitted by a plugin or the kernel",
+            "description": "A text/event-stream whose every unnamed event's data is a LiveEvent: a Live object while the assistant works, null when its turn has ended; an event named approvals carries an ApprovalsEvent when an approval request changes; an event named room_notifications carries a RoomNotificationsEvent when per-room notification preferences change; an event named room_context carries a RoomContextEvent when this room's conversation context usage updates or resets; an event named rooms carries a RoomsEvent when a room is created, updated, archived, or restored; an event named task_live carries a TaskLiveEvent when a task worker starts, updates its activity step, or ends; an event named plugin_event carries a PluginLiveEvent emitted by a plugin or the kernel; an event named onboarding_changed carries an OnboardingChangedEvent whenever live onboarding readiness or step overrides change",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -19833,6 +19833,248 @@
           }
         ]
       }
+    },
+    "/api/onboarding": {
+      "get": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "Live 9-step onboarding checklist state and progress counts.",
+        "operationId": "get_onboarding",
+        "responses": {
+          "200": {
+            "description": "Live First Steps checklist state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/onboarding/seed": {
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "Idempotently seeds `# Main` with the initial onboarding greeting and `first_steps` block\nstrictly when `# Main` has zero messages.",
+        "operationId": "post_seed",
+        "responses": {
+          "200": {
+            "description": "Seed result and current First Steps state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingSeedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/onboarding/steps/{step_id}/open": {
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "Opens a First Step in `# Main`, appending either a deterministic zero-LLM instant\n`MessageBlock` reply or a deterministic guided prompt with `suggestedReplies`.",
+        "operationId": "post_step_open",
+        "parameters": [
+          {
+            "name": "step_id",
+            "in": "path",
+            "description": "Canonical First Step identifier (e.g. `connect_apps`, `first_task`, `phone_app`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Guided chat turn appended in `# Main` and updated state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingOpenStepResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown onboarding step identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/onboarding/steps/{step_id}": {
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "Applies an explicit step action (`ack`, `skip`, or `reset`). Live workspace readiness always\noverrides a stored `skip` or `ack`.",
+        "operationId": "post_step_action",
+        "parameters": [
+          {
+            "name": "step_id",
+            "in": "path",
+            "description": "Canonical First Step identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingStepActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated First Steps checklist state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action payload or `ack` requested for a live-gated step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown onboarding step identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/onboarding/dismiss": {
+      "post": {
+        "tags": [
+          "onboarding"
+        ],
+        "summary": "Dismisses the First Steps onboarding checklist and halts future context-hook injection.",
+        "operationId": "post_dismiss",
+        "responses": {
+          "200": {
+            "description": "Dismissed First Steps checklist state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -19974,6 +20216,13 @@
           "model": {
             "type": "string",
             "description": "The kind of device, as in pairing: at most 40 UTF-16 units."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported."
           },
           "runner": {
             "oneOf": [
@@ -20797,6 +21046,42 @@
           "direct",
           "helper"
         ]
+      },
+      "AgentsIntroBlock": {
+        "type": "object",
+        "description": "Agents overview block for [`MessageBlock::AgentsIntro`].",
+        "required": [
+          "customAgentsCount",
+          "acknowledged",
+          "highlights",
+          "examples"
+        ],
+        "properties": {
+          "customAgentsCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of configured custom agents beyond `main`.",
+            "minimum": 0
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Whether `meet_agents` is currently acknowledged or done."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Key architectural properties of OpenSecond agents."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingAgentExample"
+            },
+            "description": "Concrete starter agent patterns."
+          }
+        }
       },
       "AgentsLine": {
         "type": "object",
@@ -24053,6 +24338,13 @@
               "$ref": "#/components/schemas/SuggestedReply"
             },
             "description": "One-tap answers the assistant offered with this answer. The apps show them only while\nit is the room's latest message, and the server drops them once the person writes again.\nSent only when there are some."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBlock"
+            },
+            "description": "Structured interactive cards attached to this message. Sent only when there are some."
           }
         }
       },
@@ -25534,6 +25826,41 @@
       "ConfiguredAgentId": {
         "type": "string",
         "description": "A configured agent: a slug such as `client-a`; `main` is the default agent. Not a\ntask's sub-agent, which is an [`AgentId`]."
+      },
+      "ConnectAppsBlock": {
+        "type": "object",
+        "description": "Live app/connector onboarding block for [`MessageBlock::ConnectApps`].",
+        "required": [
+          "connectedCount",
+          "catalogTotalCount",
+          "featured",
+          "browseRoute"
+        ],
+        "properties": {
+          "connectedCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of currently connected non-AI apps/MCP servers.",
+            "minimum": 0
+          },
+          "catalogTotalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total entries available in `/api/connections/catalog`.",
+            "minimum": 0
+          },
+          "featured": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingConnectorCard"
+            },
+            "description": "Featured connectors (`gmail`, `google-calendar`, `slack`, `notion`) with live state."
+          },
+          "browseRoute": {
+            "type": "string",
+            "description": "Relative route to browse the full catalog."
+          }
+        }
       },
       "ConnectionActivity": {
         "type": "object",
@@ -29912,6 +30239,76 @@
           }
         }
       },
+      "FirstStepsBlock": {
+        "type": "object",
+        "description": "Live 9-step checklist payload for [`MessageBlock::FirstSteps`].",
+        "required": [
+          "stage",
+          "doneCount",
+          "totalCount",
+          "requiredDoneCount",
+          "requiredTotalCount",
+          "dismissed",
+          "completed",
+          "steps"
+        ],
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/OnboardingStage",
+            "description": "Current workspace stage."
+          },
+          "doneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of steps currently `done` (out of 9).",
+            "minimum": 0
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of steps (9).",
+            "minimum": 0
+          },
+          "requiredDoneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of required steps currently `done` (out of 7).",
+            "minimum": 0
+          },
+          "requiredTotalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of required steps (7).",
+            "minimum": 0
+          },
+          "nextStepId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingStepId",
+                "description": "Next `todo` step, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dismissed": {
+            "type": "boolean",
+            "description": "Whether onboarding is dismissed."
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Whether required steps are completed."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStepState"
+            },
+            "description": "All 9 steps with live status and detail."
+          }
+        }
+      },
       "FlowState": {
         "type": "string",
         "description": "One of: pending, completed, failed, expired. A newer server may send another word; clients keep it as it is.",
@@ -32188,6 +32585,134 @@
           "permissionDecisionReason": {
             "type": "string",
             "description": "Why, for the agent."
+          }
+        }
+      },
+      "HostingChoiceOption": {
+        "type": "object",
+        "description": "One hosting choice inside [`HostingChoicesBlock`].",
+        "required": [
+          "mode",
+          "title",
+          "summary",
+          "current",
+          "available"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/HostingMode",
+            "description": "Hosting mode identifier."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Concise operational description."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this option matches the server's active hosting mode."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether this option is available in the current server distribution."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional provider setup/info URL from distribution configuration."
+          }
+        }
+      },
+      "HostingChoicesBlock": {
+        "type": "object",
+        "description": "Live hosting and devices block for [`MessageBlock::HostingChoices`].",
+        "required": [
+          "currentMode",
+          "workspaceRole",
+          "pairedDevicesCount",
+          "pairedMachinesCount",
+          "remoteReachable",
+          "options"
+        ],
+        "properties": {
+          "currentMode": {
+            "$ref": "#/components/schemas/HostingMode",
+            "description": "Effective current hosting mode."
+          },
+          "workspaceRole": {
+            "type": "string",
+            "description": "Active workspace handover role (`primary` or `runner`)."
+          },
+          "pairedDevicesCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of signed-in devices.",
+            "minimum": 0
+          },
+          "pairedMachinesCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of configured/paired runner machines.",
+            "minimum": 0
+          },
+          "remoteReachable": {
+            "type": "boolean",
+            "description": "Whether a public URL or relay uplink is configured."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostingChoiceOption"
+            },
+            "description": "Available hosting options driven by server/distribution configuration."
+          }
+        }
+      },
+      "HostingMode": {
+        "type": "string",
+        "description": "Workspace hosting mode surfaced on `hosting_choices`.",
+        "enum": [
+          "local",
+          "self_hosted",
+          "hosted"
+        ]
+      },
+      "HowTasksWorkBlock": {
+        "type": "object",
+        "description": "One-time task explanation block for [`MessageBlock::HowTasksWork`].",
+        "required": [
+          "pillars"
+        ],
+        "properties": {
+          "taskId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskId",
+                "description": "First task's id, when triggered by task creation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First task's title, when triggered by task creation."
+          },
+          "pillars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingTaskPillar"
+            },
+            "description": "Core pillars of task threads, plans, and asks."
           }
         }
       },
@@ -37619,6 +38144,41 @@
           }
         }
       },
+      "MemoryIntroBlock": {
+        "type": "object",
+        "description": "Memory overview block for [`MessageBlock::MemoryIntro`].",
+        "required": [
+          "factsCount",
+          "rulesCount",
+          "acknowledged",
+          "layers"
+        ],
+        "properties": {
+          "factsCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Stored user facts count.",
+            "minimum": 0
+          },
+          "rulesCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Standing rules/lessons count.",
+            "minimum": 0
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Whether `memory` is currently acknowledged or done."
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingMemoryLayer"
+            },
+            "description": "Overview of the workspace memory layers."
+          }
+        }
+      },
       "MemoryLearningStatsView": {
         "type": "object",
         "description": "Summary counters for standing rules, trial rules, and correction candidates.",
@@ -38082,6 +38642,150 @@
             "description": "Recent observations, newest first."
           }
         }
+      },
+      "MessageBlock": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "first_steps"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/FirstStepsBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "connect_apps"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/ConnectAppsBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "agents_intro"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/AgentsIntroBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "memory_intro"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/MemoryIntroBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hosting_choices"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/HostingChoicesBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "phone_pair_qr"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/PhonePairQrBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "how_tasks_work"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/HowTasksWorkBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "payload": {}
+            }
+          }
+        ],
+        "description": "Typed interactive card attached to a chat message (plus unknown fallback)"
       },
       "MessageId": {
         "type": "integer",
@@ -39227,6 +39931,480 @@
           }
         }
       },
+      "OnboardingAgentExample": {
+        "type": "object",
+        "description": "Example specialized agent shown inside [`AgentsIntroBlock`].",
+        "required": [
+          "name",
+          "role",
+          "summary"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Example agent name."
+          },
+          "role": {
+            "type": "string",
+            "description": "Role summary."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What this agent focuses on."
+          }
+        }
+      },
+      "OnboardingChangedEvent": {
+        "type": "object",
+        "description": "Live `onboarding_changed` SSE payload emitted on `GET /api/live`.",
+        "required": [
+          "stage",
+          "doneCount",
+          "totalCount",
+          "requiredDoneCount",
+          "requiredTotalCount",
+          "dismissed",
+          "completed",
+          "emittedAt"
+        ],
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/OnboardingStage",
+            "description": "Current workspace stage."
+          },
+          "doneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of steps currently `done` (out of 9).",
+            "minimum": 0
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of First Steps (9).",
+            "minimum": 0
+          },
+          "requiredDoneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of required steps currently `done` (out of 7).",
+            "minimum": 0
+          },
+          "requiredTotalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of required steps (7).",
+            "minimum": 0
+          },
+          "nextStepId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingStepId",
+                "description": "Next `todo` step, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dismissed": {
+            "type": "boolean",
+            "description": "Whether onboarding is dismissed."
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Whether required onboarding steps are completed."
+          },
+          "changedSteps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStepId"
+            },
+            "description": "Step identifiers whose status changed since the previous emission, if any."
+          },
+          "emittedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "UTC timestamp when the change was observed."
+          }
+        }
+      },
+      "OnboardingConnectorCard": {
+        "type": "object",
+        "description": "Summary of one featured connector inside [`ConnectAppsBlock`].",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "connected"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Catalog identifier (`gmail`, `google-calendar`, `slack`, `notion`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "description": {
+            "type": "string",
+            "description": "Concise summary of capabilities."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Whether at least one usable connection exists."
+          },
+          "connectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Active connection identifiers matching this connector."
+          }
+        }
+      },
+      "OnboardingMemoryLayer": {
+        "type": "object",
+        "description": "One memory layer described inside [`MemoryIntroBlock`].",
+        "required": [
+          "title",
+          "summary"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Layer title."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What it stores and how the owner edits or forgets it."
+          }
+        }
+      },
+      "OnboardingOpenStepResponse": {
+        "type": "object",
+        "description": "Response returned by `POST /api/onboarding/steps/{step_id}/open`.",
+        "required": [
+          "stepId",
+          "mode",
+          "assistantMessage",
+          "state"
+        ],
+        "properties": {
+          "stepId": {
+            "$ref": "#/components/schemas/OnboardingStepId",
+            "description": "Opened step identifier."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/OnboardingStepOpenMode",
+            "description": "Whether the step returned an instant structured block or a guided prompt."
+          },
+          "userMessage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatMessage",
+                "description": "User turn bubble appended to `# Main`, if one was created."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistantMessage": {
+            "$ref": "#/components/schemas/ChatMessage",
+            "description": "Assistant reply appended to `# Main`."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBlock"
+            },
+            "description": "Structured blocks attached to `assistant_message`."
+          },
+          "suggestedReplies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedReply"
+            },
+            "description": "One-tap follow-up chips attached to `assistant_message`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/OnboardingStateResponse",
+            "description": "Current onboarding checklist state after opening the step."
+          }
+        }
+      },
+      "OnboardingSeedResponse": {
+        "type": "object",
+        "description": "Response returned by `POST /api/onboarding/seed`.",
+        "required": [
+          "seeded",
+          "state"
+        ],
+        "properties": {
+          "seeded": {
+            "type": "boolean",
+            "description": "`true` when this call inserted the initial greeting into an empty `# Main`."
+          },
+          "message": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatMessage",
+                "description": "The newly seeded assistant message in `# Main`, when `seeded` is `true`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OnboardingStateResponse",
+            "description": "Current onboarding checklist state."
+          }
+        }
+      },
+      "OnboardingStage": {
+        "type": "string",
+        "description": "Coarse workspace onboarding stage.",
+        "enum": [
+          "new",
+          "active"
+        ]
+      },
+      "OnboardingStateResponse": {
+        "type": "object",
+        "description": "Full onboarding state returned by `GET /api/onboarding` and mutation routes.",
+        "required": [
+          "stage",
+          "doneCount",
+          "totalCount",
+          "requiredDoneCount",
+          "requiredTotalCount",
+          "dismissed",
+          "completed",
+          "steps"
+        ],
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/OnboardingStage",
+            "description": "Workspace stage (`new` or `active`)."
+          },
+          "doneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of steps currently in `done` status (out of 9).",
+            "minimum": 0
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of First Steps (always 9).",
+            "minimum": 0
+          },
+          "requiredDoneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of required steps currently in `done` status (out of 7).",
+            "minimum": 0
+          },
+          "requiredTotalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of required First Steps (always 7).",
+            "minimum": 0
+          },
+          "nextStepId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingStepId",
+                "description": "Next `todo` step in canonical order, if not dismissed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dismissed": {
+            "type": "boolean",
+            "description": "Whether the checklist was explicitly dismissed."
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Whether all required First Steps are settled (`done` or `skipped`)."
+          },
+          "dismissedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the checklist was dismissed, if dismissed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when required steps first became completed, if completed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firstChatSeededAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when `# Main` was seeded with the initial onboarding greeting."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "howTasksWorkShownAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the one-time `how_tasks_work` block was shown."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStepState"
+            },
+            "description": "All 9 steps in canonical order."
+          }
+        }
+      },
+      "OnboardingStepAction": {
+        "type": "string",
+        "description": "Mutation requested on `POST /api/onboarding/steps/{step_id}`.",
+        "enum": [
+          "ack",
+          "skip",
+          "reset"
+        ]
+      },
+      "OnboardingStepActionRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/onboarding/steps/{step_id}`.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/OnboardingStepAction",
+            "description": "Action to apply to the target step."
+          }
+        }
+      },
+      "OnboardingStepId": {
+        "type": "string",
+        "description": "Canonical identifier for each of the 9 First Steps.",
+        "enum": [
+          "connect_ai",
+          "connect_apps",
+          "first_task",
+          "meet_agents",
+          "memory",
+          "hosting_devices",
+          "phone_app",
+          "spaces",
+          "goals"
+        ]
+      },
+      "OnboardingStepOpenMode": {
+        "type": "string",
+        "description": "How `POST /api/onboarding/steps/{step_id}/open` answered in `# Main`.",
+        "enum": [
+          "instant_block",
+          "guided_prompt"
+        ]
+      },
+      "OnboardingStepState": {
+        "type": "object",
+        "description": "Live evaluation of a single First Step.",
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "optional",
+          "status",
+          "liveDone",
+          "detail",
+          "canAck"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OnboardingStepId",
+            "description": "Canonical step identifier."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Short explanation of the step."
+          },
+          "optional": {
+            "type": "boolean",
+            "description": "Whether this step is optional."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OnboardingStepStatus",
+            "description": "Current effective status (live truth wins over `skip`)."
+          },
+          "liveDone": {
+            "type": "boolean",
+            "description": "Whether live workspace state satisfies this step independently of overrides."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Live human-readable detail explaining current readiness."
+          },
+          "canAck": {
+            "type": "boolean",
+            "description": "Whether `action: \"ack\"` is allowed for this step."
+          }
+        }
+      },
+      "OnboardingStepStatus": {
+        "type": "string",
+        "description": "Effective status of a First Step.",
+        "enum": [
+          "todo",
+          "done",
+          "skipped"
+        ]
+      },
+      "OnboardingTaskPillar": {
+        "type": "object",
+        "description": "One pillar explained inside [`HowTasksWorkBlock`].",
+        "required": [
+          "title",
+          "summary"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Pillar heading."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Explanation of how tasks behave in OpenSecond."
+          }
+        }
+      },
       "OptionKind": {
         "type": "string",
         "description": "One of: select, boolean. A newer server may send another word; clients keep it as it is.",
@@ -39296,6 +40474,13 @@
           "model": {
             "type": "string",
             "description": "The kind of device, as in pairing: at most 40 UTF-16 units."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported."
           }
         }
       },
@@ -39342,6 +40527,13 @@
               "null"
             ],
             "description": "With `publicKey`: its signature over the `opensecond device key v1` statement, naming the\nmachine's id and the SHA-256 of the normalised code. A key without a valid one is\nrefused (400) and counts as a wrong code."
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client platform tag (`ios`, `android`, `macos`, `windows`, `linux`, `web`), if reported."
           }
         }
       },
@@ -40503,6 +41695,51 @@
           "important": {
             "type": "boolean",
             "description": "Wake the assistant when they write."
+          }
+        }
+      },
+      "PhonePairQrBlock": {
+        "type": "object",
+        "description": "Live phone pairing block for [`MessageBlock::PhonePairQr`].",
+        "required": [
+          "mobilePaired"
+        ],
+        "properties": {
+          "mobilePaired": {
+            "type": "boolean",
+            "description": "Whether a mobile device (`iOS`/`Android`) is currently paired."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fresh single-use pairing code (`ABCD-EFGH`), if minted."
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pairing deep link encoded for `QR` rendering, when machine identity is configured."
+          },
+          "expiresAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the freshly minted code expires."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Helpful pairing hint when a link could not be generated or a phone is already paired."
           }
         }
       },
@@ -53552,6 +54789,10 @@
     {
       "name": "plugins",
       "description": "Microkernel plugins, health, routes, and declarative UI slots"
+    },
+    {
+      "name": "onboarding",
+      "description": "Onboarding First Steps checklist, guided chat turns, and setup cards"
     },
     {
       "name": "briefings",

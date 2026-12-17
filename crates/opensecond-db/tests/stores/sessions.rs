@@ -445,3 +445,46 @@ async fn of_two_reissues_from_one_read_only_the_first_succeeds() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn device_platform_persists_and_distinguishes_mobile_from_desktop() {
+    let (_dir, db) = database().await;
+    let sessions = db.sessions();
+
+    let desktop_id = sessions
+        .open(
+            &DeviceDetails::new(Some("Laptop"), Some("MacBook"), Some("desk-1"))
+                .with_platform(Some("macOS")),
+            &tokens(0),
+            at(0),
+        )
+        .await
+        .unwrap();
+    let phone_id = sessions
+        .open(
+            &DeviceDetails::new(Some("Phone"), Some("iPhone 17"), Some("phone-1"))
+                .with_platform(Some("iOS")),
+            &tokens(1),
+            at(1),
+        )
+        .await
+        .unwrap();
+
+    // Re-pairing the phone without repeating `platform` preserves its stored platform.
+    sessions
+        .open(
+            &DeviceDetails::new(Some("Phone"), Some("iPhone 17"), Some("phone-1")),
+            &tokens(2),
+            at(2),
+        )
+        .await
+        .unwrap();
+
+    let listed = sessions.signed_in(at(3)).await.unwrap();
+    let desktop = listed.iter().find(|d| d.id == desktop_id).unwrap();
+    let phone = listed.iter().find(|d| d.id == phone_id).unwrap();
+    assert_eq!(desktop.platform.as_deref(), Some("macos"));
+    assert!(!desktop.is_mobile());
+    assert_eq!(phone.platform.as_deref(), Some("ios"));
+    assert!(phone.is_mobile());
+}

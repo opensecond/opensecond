@@ -368,6 +368,61 @@ pub struct ServeConfig {
         env = "OPENSECOND_JOIN_RESTORE_MACHINE_KEY"
     )]
     pub join_restore_machine_key: bool,
+    /// Open-core workspace hosting mode and optional distribution-supplied hosted provider.
+    #[command(flatten)]
+    pub hosting: HostingConfig,
+}
+
+/// Optional open-core workspace hosting configuration surfaced by onboarding `hosting_choices`.
+#[derive(Clone, Debug, Default, Args)]
+pub struct HostingConfig {
+    /// Active hosting mode advertised to clients (`local`, `self_hosted`, or `hosted`).
+    #[arg(long = "hosting-mode", env = "OPENSECOND_HOSTING_MODE", value_enum)]
+    pub mode: Option<HostingModeArg>,
+    /// Optional distribution-configured hosted provider display name.
+    #[arg(
+        long = "hosted-provider-name",
+        env = "OPENSECOND_HOSTED_PROVIDER_NAME",
+        value_name = "NAME"
+    )]
+    pub hosted_provider_name: Option<String>,
+    /// Optional description for the distribution-configured hosted provider.
+    #[arg(
+        long = "hosted-provider-summary",
+        env = "OPENSECOND_HOSTED_PROVIDER_SUMMARY",
+        value_name = "TEXT"
+    )]
+    pub hosted_provider_summary: Option<String>,
+    /// Optional setup or info URL for the distribution-configured hosted provider.
+    #[arg(
+        long = "hosted-provider-url",
+        env = "OPENSECOND_HOSTED_PROVIDER_URL",
+        value_name = "URL"
+    )]
+    pub hosted_provider_url: Option<String>,
+}
+
+/// Workspace hosting mode flag for `ServeConfig`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum HostingModeArg {
+    /// Runs locally on the owner's computer.
+    #[default]
+    Local,
+    /// Runs on an owner-managed self-hosted server.
+    #[value(name = "self_hosted", alias = "self-hosted")]
+    SelfHosted,
+    /// Runs on a configured hosted provider.
+    Hosted,
+}
+
+impl From<HostingModeArg> for opensecond_api::onboarding::HostingMode {
+    fn from(arg: HostingModeArg) -> Self {
+        match arg {
+            HostingModeArg::Local => Self::Local,
+            HostingModeArg::SelfHosted => Self::SelfHosted,
+            HostingModeArg::Hosted => Self::Hosted,
+        }
+    }
 }
 
 /// The browser the assistant drives, its live view, and the browser extension the owner's

@@ -182,10 +182,20 @@ pub struct DeviceSummary {
     pub name: String,
     /// Its hardware model; may be empty.
     pub model: String,
+    /// Normalized platform tag (`ios`, `android`, `macos`, ...), if recorded.
+    pub platform: Option<String>,
     /// When it first signed in.
     pub created_at: Timestamp,
     /// When it last used its session.
     pub seen_at: Timestamp,
+}
+
+impl DeviceSummary {
+    /// Whether this device identifies as a mobile client (`ios` or `android`).
+    #[must_use]
+    pub fn is_mobile(&self) -> bool {
+        device::is_mobile_platform(self.platform.as_deref())
+    }
 }
 
 #[cfg(test)]

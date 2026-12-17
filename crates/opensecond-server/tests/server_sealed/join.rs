@@ -476,6 +476,7 @@ async fn a_client_pairs_with_its_account_through_the_relay_with_no_code_outstand
             install: None,
             name: "Phone".to_owned(),
             model: "ios".to_owned(),
+            platform: None,
             runner: None,
         };
         let joined = pairing.join_account(&join, Timeouts::default()).unwrap();

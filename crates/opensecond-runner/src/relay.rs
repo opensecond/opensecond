@@ -159,6 +159,7 @@ pub fn join(route: &RelayRoute, ask: &JoinAsk) -> Result<PairedRunner, RelayErro
         install: None,
         name: ask.device_name.clone(),
         model: std::env::consts::OS.to_owned(),
+        platform: None,
         runner: Some(JoiningRunner {
             name: ask.runner_name.clone(),
             place: ask.place.clone(),

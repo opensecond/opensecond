@@ -35,9 +35,16 @@ pub trait OpenSecondPlugin: Send + Sync + fmt::Debug + 'static {
         Ok(())
     }
 
-    /// Mounts HTTP routes under `/api/plugins/<id>/*`.
+    /// Mounts HTTP routes under `/api/plugins/<id>/*` (or [`Self::route_prefix`] when given).
     fn register_routes(&self, router: PluginRouter) -> PluginRouter {
         router
+    }
+
+    /// Optional custom top-level API mount prefix (for example `"/api/onboarding"`).
+    ///
+    /// When `None` (the default), routes mount under `/api/plugins/<id>/*`.
+    fn route_prefix(&self) -> Option<&'static str> {
+        None
     }
 
     /// Subscribes to lifecycle hooks via `hooks`.

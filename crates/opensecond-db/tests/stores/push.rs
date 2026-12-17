@@ -135,3 +135,38 @@ async fn a_push_address_needs_a_device() {
         "the foreign key refuses an id no device has"
     );
 }
+
+#[tokio::test]
+async fn has_active_device_tracks_registered_apns_and_fcm_devices() {
+    let (_dir, db) = database().await;
+    let push = db.push();
+    let desktop = phone(&db, "Desktop").await;
+    let ios_phone = phone(&db, "iPhone").await;
+    let android_phone = phone(&db, "Pixel").await;
+
+    assert!(!push.has_active_device(&[]).await.unwrap());
+    assert!(
+        !push
+            .has_active_device(&[desktop, ios_phone, android_phone])
+            .await
+            .unwrap()
+    );
+
+    push.register_apns(&apns('c'), ApnsEnv::Production, ios_phone, at(1))
+        .await
+        .unwrap();
+    assert!(!push.has_active_device(&[desktop]).await.unwrap());
+    assert!(push.has_active_device(&[desktop, ios_phone]).await.unwrap());
+
+    db.sessions().sign_out(ios_phone, at(2)).await.unwrap();
+    assert!(!push.has_active_device(&[desktop, ios_phone]).await.unwrap());
+
+    push.register_fcm(&fcm("pixel"), android_phone, at(3))
+        .await
+        .unwrap();
+    assert!(
+        push.has_active_device(&[desktop, android_phone])
+            .await
+            .unwrap()
+    );
+}

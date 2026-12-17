@@ -62,8 +62,17 @@ impl KernelEventBus {
         drop(self.sender.send(event));
     }
 
-    /// Publishes a plugin event both in-process and as an SSE `plugin_event` on `/api/live`.
+    /// Publishes a plugin event both in-process and as an SSE `plugin_event` (and dedicated
+    /// `onboarding_changed` SSE frame for onboarding plugin readiness events) on `/api/live`.
     pub fn publish_plugin_event(&self, event: PluginEvent) {
+        if event.plugin_id == opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID
+            && event.topic == opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT
+            && let Ok(changed) = serde_json::from_value::<
+                opensecond_api::onboarding::OnboardingChangedEvent,
+            >(event.payload.clone())
+        {
+            self.live.publish_onboarding_changed(changed);
+        }
         let live_event = PluginLiveEvent {
             plugin_id: event.plugin_id.clone(),
             topic: event.topic.clone(),

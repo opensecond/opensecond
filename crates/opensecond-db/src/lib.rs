@@ -51,6 +51,7 @@ mod lab;
 mod links;
 mod log_lines;
 mod machines;
+mod message_blocks;
 mod message_proposals;
 mod message_refs;
 mod message_suggested_replies;
@@ -134,6 +135,7 @@ pub use lab::{
 pub use links::{Link, LinkStore};
 pub use log_lines::LogStore;
 pub use machines::{MachineStore, StoredSample};
+pub use message_blocks::{MessageBlockStore, NewMessageBlock, StoredMessageBlock};
 pub use message_proposals::{MessageProposalStore, StoredProposal};
 pub use message_refs::MessageRefStore;
 pub use message_suggested_replies::SuggestedReplyStore;
@@ -511,6 +513,12 @@ impl Database {
     #[must_use]
     pub fn message_proposals(&self) -> MessageProposalStore {
         MessageProposalStore::new(self.conn.clone())
+    }
+
+    /// Structured interactive blocks attached to chat messages.
+    #[must_use]
+    pub fn message_blocks(&self) -> MessageBlockStore {
+        MessageBlockStore::new(self.conn.clone())
     }
 
     /// The one-tap answers the assistant offered with its latest answers.

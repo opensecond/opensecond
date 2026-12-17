@@ -652,6 +652,7 @@ async fn dependencies(
                 .as_ref()
                 .map(services::workspace_transfer::relay_directory_url)
         }),
+        hosting: config.hosting.clone(),
         ..Dependencies::default()
     })
 }

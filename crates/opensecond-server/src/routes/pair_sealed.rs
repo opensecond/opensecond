@@ -31,6 +31,27 @@ use crate::services::pairing::PairingError;
 /// The sentence for a start or finish that broke the exchange's rules.
 const FAILED: &str = "Pairing failed. Try again.";
 
+fn join_refusal_response(refusal: &JoinRefusal) -> (StatusCode, &'static str) {
+    match refusal {
+        JoinRefusal::SignIn => (
+            StatusCode::UNAUTHORIZED,
+            "Your account sign-in has expired. Sign in again, then connect.",
+        ),
+        JoinRefusal::NotThisAccount => (
+            StatusCode::FORBIDDEN,
+            "This Home belongs to another account.",
+        ),
+        JoinRefusal::NotJoined => (
+            StatusCode::FORBIDDEN,
+            "Link this computer to your account as a Device of this Home, then join.",
+        ),
+        _ => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Your account can't be checked right now. Try again in a minute.",
+        ),
+    }
+}
+
 fn refused(status: StatusCode, error: &str) -> Response {
     (status, Json(AuthReply::refused(status.as_u16(), error))).into_response()
 }
@@ -164,7 +185,8 @@ pub(super) async fn finish(
         Some(&request.name),
         Some(&request.model),
         request.install.as_ref().map(InstallId::as_str),
-    );
+    )
+    .with_platform(request.platform.as_deref());
     let key = peer.key();
     let (session, change) = match app
         .pairing()
@@ -184,6 +206,7 @@ pub(super) async fn finish(
     let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
     let ticket = app.sealed().issue_ticket(session.device, now).await.ok();
     peer.paired(session.device);
+    app.notify_onboarding_changed().await;
     Json(AuthReply {
         machine: app.machine().map(Machine::identity),
         ticket,
@@ -250,24 +273,7 @@ pub(super) async fn account(
         .await
     {
         tracing::info!(%refusal, runner = join.runner.is_some(), "refused an account pairing");
-        let (status, sentence) = match refusal {
-            JoinRefusal::SignIn => (
-                StatusCode::UNAUTHORIZED,
-                "Your account sign-in has expired. Sign in again, then connect.",
-            ),
-            JoinRefusal::NotThisAccount => (
-                StatusCode::FORBIDDEN,
-                "This Home belongs to another account.",
-            ),
-            JoinRefusal::NotJoined => (
-                StatusCode::FORBIDDEN,
-                "Link this computer to your account as a Device of this Home, then join.",
-            ),
-            _ => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Your account can't be checked right now. Try again in a minute.",
-            ),
-        };
+        let (status, sentence) = join_refusal_response(&refusal);
         return refused(status, sentence);
     }
     // The runner first: if its name can't be had, nothing is paired.
@@ -288,7 +294,8 @@ pub(super) async fn account(
         Some(&join.name),
         Some(&join.model),
         join.install.as_ref().map(InstallId::as_str),
-    );
+    )
+    .with_platform(join.platform.as_deref());
     let (session, change) = match app
         .pairing()
         .account_redeem(&device, peer.key().as_bytes())
@@ -308,6 +315,7 @@ pub(super) async fn account(
     let now = UnixMillis::try_from(std::time::SystemTime::now()).unwrap_or(UnixMillis::MAX);
     let ticket = app.sealed().issue_ticket(session.device, now).await.ok();
     peer.paired(session.device);
+    app.notify_onboarding_changed().await;
     tracing::info!(device = %session.device, runner = runner.is_some(), "a device of the account paired");
     Json(AccountJoinAnswer {
         device: AuthReply {

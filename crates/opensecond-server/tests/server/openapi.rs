@@ -388,6 +388,11 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", "/api/plugins/compact/config"),
         ("GET", "/api/plugins/compact/stats"),
         ("GET", "/api/plugins/compact/receipts"),
+        ("GET", paths::ONBOARDING),
+        ("POST", paths::ONBOARDING_SEED),
+        ("POST", paths::ONBOARDING_STEP_OPEN),
+        ("POST", paths::ONBOARDING_STEP),
+        ("POST", paths::ONBOARDING_DISMISS),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_owned(), path.to_owned()))

@@ -164,7 +164,10 @@ pub(super) async fn delete(
         return refusal(StatusCode::NOT_FOUND, "No such connection.");
     };
     match app.connections().delete(&app, &id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            app.notify_onboarding_changed().await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(error) => failure(&error),
     }
 }
@@ -389,13 +392,16 @@ pub(super) async fn oauth_callback(
 /// The page the owner's browser lands on after a provider's consent screen.
 pub(super) async fn callback_page(app: &AppState, query: &OAuthCallbackQuery) -> Response {
     match app.connections().callback(app, query).await {
-        Ok(id) => super::gmail::html(
-            200,
-            &format!(
-                "<h2>Signed in</h2><p>{} is connected. You can close this page.</p>",
-                escape(&id)
-            ),
-        ),
+        Ok(id) => {
+            app.notify_onboarding_changed().await;
+            super::gmail::html(
+                200,
+                &format!(
+                    "<h2>Signed in</h2><p>{} is connected. You can close this page.</p>",
+                    escape(&id)
+                ),
+            )
+        }
         Err(error) => {
             let status = match &error {
                 ConnectionError::NotFound => 404,
@@ -513,7 +519,10 @@ pub(super) async fn mcp_add(
         Err(error) => return error.into_response(),
     };
     match app.connections().add_mcp(&app, &request).await {
-        Ok(Added::Ready(view)) => (StatusCode::CREATED, Json(*view)).into_response(),
+        Ok(Added::Ready(view)) => {
+            app.notify_onboarding_changed().await;
+            (StatusCode::CREATED, Json(*view)).into_response()
+        }
         Ok(Added::SignIn(flow)) => (StatusCode::ACCEPTED, Json(flow)).into_response(),
         Err(error) => failure(&error),
     }
@@ -547,7 +556,10 @@ pub(super) async fn imap_connect(
         Err(error) => return error.into_response(),
     };
     match app.connections().connect_imap(&app, &request).await {
-        Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
+        Ok(view) => {
+            app.notify_onboarding_changed().await;
+            (StatusCode::CREATED, Json(view)).into_response()
+        }
         Err(error) => failure(&error),
     }
 }

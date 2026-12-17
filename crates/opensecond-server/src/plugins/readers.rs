@@ -2,33 +2,47 @@
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`, `OutageReader`) and
 //! `PluginStorageBackend` bridging `opensecond_db::PluginStore`.
 
+use std::sync::{Arc, OnceLock, Weak};
+
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use opensecond_api::agent_provider::ClaudeCliState;
+use opensecond_api::chat::{ChatMessage, MessageBlock};
+use opensecond_api::connection_catalog::{CatalogEntry, CatalogQuery};
+use opensecond_api::connections::{ConnectionKind, ConnectionStatus, ConnectionsQuery};
 use opensecond_api::health_today::HealthToday;
-use opensecond_core::RoomId;
+use opensecond_api::onboarding::HostingMode;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
 use opensecond_core::memory::learning::{Lesson, TRIAL_DAYS};
 use opensecond_core::memory::recall::{Filter, Found};
 use opensecond_core::message::{Author, HistoryQuery};
+use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
+use opensecond_core::{RoomId, is_mobile_platform};
 use opensecond_db::{
-    DependencyStore, MessageStore, PluginStore, ProjectStore, RoomStore, SqlValue, TaskStore,
+    Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, ProjectStore,
+    RoomStore, SqlValue, TaskStore, WORKSPACE_ROLE,
 };
 use opensecond_plugin_sdk::{
-    CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot, EpisodeQuery,
-    EpisodeSearch, HealthReader, HealthSyncSnapshot, MemoryReader, MemorySnapshot, OutageReader,
-    PluginError, PluginManifest, PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary,
-    SkippedSource, SqlParam, SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary,
-    TurnMessageSummary, TurnReader,
+    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
+    EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult,
+    HealthReader, HealthSyncSnapshot, HostedProviderConfig, HostingReadiness, MemoryReader,
+    MemorySnapshot, MintedPairingLink, OnboardingHost, OutageReader, PluginError, PluginManifest,
+    PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam,
+    SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
+    WorkspaceReadinessReader, WorkspaceReadinessSnapshot, timestamp_to_api,
 };
 use serde_json::Value;
 
+use crate::app::{AppState, Inner};
+use crate::services::agent_provider::ThinksWith;
 use crate::services::calendar::{CalendarService, text_of, truthy};
 use crate::services::dark::DarkService;
 use crate::services::facts::FactService;
 use crate::services::health_data::HealthDataService;
 use crate::services::learning::LearningService;
+use crate::services::pairing::CodeMaker;
 use crate::services::recall::RecallService;
 
 /// Read-only adapter exposing [`TaskStore`] via [`TaskReader`].
@@ -682,3 +696,535 @@ impl DarkStatusReader for KernelDarkStatusReader {
 pub(crate) struct EmptyDarkStatusReader;
 
 impl DarkStatusReader for EmptyDarkStatusReader {}
+
+/// Fallback empty [`WorkspaceReadinessReader`] when `PluginRegistry` boots outside `AppState`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EmptyWorkspaceReadinessReader;
+
+impl WorkspaceReadinessReader for EmptyWorkspaceReadinessReader {}
+
+/// Fallback [`OnboardingHost`] when `PluginRegistry` boots outside `AppState`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EmptyOnboardingHost;
+
+impl OnboardingHost for EmptyOnboardingHost {
+    fn mint_pairing_link(&self) -> BoxFuture<'_, Result<MintedPairingLink, PluginError>> {
+        Box::pin(async {
+            Err(PluginError::Internal(
+                "onboarding host not bound to kernel AppState".to_owned(),
+            ))
+        })
+    }
+
+    fn append_guided_turn(
+        &self,
+        _req: GuidedTurnRequest,
+    ) -> BoxFuture<'_, Result<GuidedTurnResult, PluginError>> {
+        Box::pin(async {
+            Err(PluginError::Internal(
+                "onboarding host not bound to kernel AppState".to_owned(),
+            ))
+        })
+    }
+
+    fn attach_block_or_post(
+        &self,
+        _room: RoomId,
+        _fallback_text: String,
+        _block: MessageBlock,
+    ) -> BoxFuture<'_, Result<Option<ChatMessage>, PluginError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// Consolidated read-only onboarding snapshot reader backed by kernel services and SQLite stores.
+#[derive(Clone, Debug)]
+pub struct KernelWorkspaceReadinessReader {
+    db: Database,
+    app: Arc<OnceLock<Weak<Inner>>>,
+}
+
+impl KernelWorkspaceReadinessReader {
+    /// Creates an unbound readiness reader over `db` (call [`Self::bind`] once [`AppState`] exists).
+    #[must_use]
+    pub fn new(db: Database) -> Self {
+        Self {
+            db,
+            app: Arc::default(),
+        }
+    }
+
+    /// Binds this reader to the weak kernel state without forming an `Arc` cycle.
+    pub(crate) fn bind(&self, inner: Weak<Inner>) {
+        drop(self.app.set(inner));
+    }
+
+    fn upgrade_app(&self) -> Result<AppState, PluginError> {
+        let weak = self.app.get().ok_or_else(|| {
+            PluginError::Internal("workspace readiness reader not bound to AppState".to_owned())
+        })?;
+        let arc = weak
+            .upgrade()
+            .ok_or_else(|| PluginError::Internal("kernel AppState has been dropped".to_owned()))?;
+        Ok(AppState::from_inner(arc))
+    }
+}
+
+impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
+    fn snapshot(&self) -> BoxFuture<'_, Result<WorkspaceReadinessSnapshot, PluginError>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let ai = read_ai_readiness(&app).await?;
+            let (non_ai_connections_count, catalog_total_count, featured_connectors) =
+                read_connections(&app).await?;
+            let tasks_count = self
+                .db
+                .tasks()
+                .count_all()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let agents = app
+                .agents()
+                .store()
+                .list()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let custom_agents_count =
+                saturating_u32(agents.iter().filter(|a| !a.id.is_main()).count());
+            let user_facts_count = saturating_u32(
+                app.facts()
+                    .facts(None)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?
+                    .len(),
+            );
+            let user_rules_count = saturating_u32(
+                app.learning()
+                    .lessons()
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?
+                    .len(),
+            );
+            let devices = app
+                .auth()
+                .devices()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let active_device_ids: Vec<_> = devices.iter().map(|d| d.id).collect();
+            let push_registered = app
+                .push()
+                .has_active_device(&active_device_ids)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let mobile_paired = push_registered
+                || devices.iter().any(DeviceSummary::is_mobile)
+                || devices
+                    .iter()
+                    .any(|d| is_mobile_platform(d.platform.as_deref()));
+            let hosting =
+                read_hosting_readiness(&self.db, &app, saturating_u32(devices.len())).await?;
+            let spaces_count = saturating_u32(
+                app.connections()
+                    .spaces()
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?
+                    .spaces
+                    .len(),
+            );
+            let goals_count = saturating_u32(
+                app.plan()
+                    .goals()
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?
+                    .len(),
+            );
+            let main_room_message_count = self
+                .db
+                .messages()
+                .count_in_room(RoomId::MAIN)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+
+            Ok(WorkspaceReadinessSnapshot {
+                ai,
+                non_ai_connections_count,
+                featured_connectors,
+                catalog_total_count,
+                tasks_count: u32::try_from(tasks_count).unwrap_or(u32::MAX),
+                custom_agents_count,
+                user_facts_count,
+                user_rules_count,
+                mobile_paired,
+                hosting,
+                spaces_count,
+                goals_count,
+                main_room_message_count,
+            })
+        })
+    }
+}
+
+async fn read_ai_readiness(app: &AppState) -> Result<AiReadiness, PluginError> {
+    let thinks = app
+        .agent_provider()
+        .thinks_with()
+        .await
+        .map_err(|err| PluginError::Storage(err.to_string()))?;
+    let status = app
+        .agent_provider()
+        .status()
+        .await
+        .map_err(|err| PluginError::Storage(err.to_string()))?;
+
+    let mut out = match thinks {
+        ThinksWith::Accounts { count, saved } => AiReadiness {
+            ready: true,
+            provider: saved
+                .map(|p| p.kind().as_str().to_owned())
+                .or_else(|| Some("claude".to_owned())),
+            model: status.model.clone(),
+            detail: format!("Using {count} configured agent account(s)."),
+        },
+        ThinksWith::Saved { provider, model } => AiReadiness {
+            ready: true,
+            provider: Some(provider.kind().as_str().to_owned()),
+            model,
+            detail: format!("Using saved {} provider.", provider.name()),
+        },
+        ThinksWith::Claude { answered: true } | ThinksWith::Unsaved { answered: true } => {
+            AiReadiness {
+                ready: true,
+                provider: Some("claude".to_owned()),
+                model: status.model.clone(),
+                detail: "Agent CLI login verified by recent turn.".to_owned(),
+            }
+        }
+        ThinksWith::Claude { answered: false } | ThinksWith::Unsaved { answered: false } => {
+            let live = app
+                .agent_provider()
+                .live_claude_status()
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            if let Some(cli) = live
+                && cli.state == ClaudeCliState::Ready
+            {
+                AiReadiness {
+                    ready: true,
+                    provider: Some("claude".to_owned()),
+                    model: status.model.clone(),
+                    detail: cli.subscription.map_or_else(
+                        || "Claude Code CLI signed in.".to_owned(),
+                        |s| format!("Claude Code CLI ({s})."),
+                    ),
+                }
+            } else {
+                AiReadiness::default()
+            }
+        }
+        ThinksWith::NoAgent
+        | ThinksWith::SignedOut
+        | ThinksWith::BridgeOff(_)
+        | ThinksWith::ModelMissing(_)
+        | ThinksWith::KeyMissing(_) => AiReadiness::default(),
+    };
+
+    // When no agent CLI path is attached (e.g., API-only setups or test harnesses), honor an
+    // explicitly saved usable provider key or configured account ids cleanly.
+    if !out.ready {
+        if let Some(provider) = status.provider.filter(|_| status.key_set || status.in_use) {
+            out = AiReadiness {
+                ready: true,
+                provider: Some(provider.as_str().to_owned()),
+                model: status.model,
+                detail: format!("Saved {} provider ready.", provider.as_str()),
+            };
+        } else if !app.agent_account_ids().is_empty() {
+            out = AiReadiness {
+                ready: true,
+                provider: Some("claude".to_owned()),
+                model: None,
+                detail: format!(
+                    "{} agent account(s) configured.",
+                    app.agent_account_ids().len()
+                ),
+            };
+        }
+    }
+    Ok(out)
+}
+
+async fn read_connections(
+    app: &AppState,
+) -> Result<(u32, u32, Vec<FeaturedConnectorReadiness>), PluginError> {
+    let views = app
+        .connections()
+        .list(app, &ConnectionsQuery::default())
+        .await
+        .map_err(|err| PluginError::Internal(err.to_string()))?;
+    let non_ai_connections_count = saturating_u32(
+        views
+            .connections
+            .iter()
+            .filter(|v| {
+                matches!(v.kind, ConnectionKind::App | ConnectionKind::Mcp)
+                    && !(v.id == "whatsapp:owner" && v.state != ConnectionStatus::Connected)
+            })
+            .count(),
+    );
+
+    let catalog = app
+        .connections()
+        .catalog(app, &CatalogQuery::default())
+        .await
+        .map_err(|err| PluginError::Internal(err.to_string()))?;
+    let catalog_total_count = saturating_u32(catalog.entries.len());
+
+    let featured_specs = [
+        (
+            "gmail",
+            "Gmail",
+            "Read, search, and answer your Gmail; sending asks first.",
+        ),
+        (
+            "google-calendar",
+            "Google Calendar",
+            "Read calendar events and manage schedule blocks cleanly.",
+        ),
+        (
+            "slack",
+            "Slack",
+            "Follow channels and draft replies in workspace threads.",
+        ),
+        (
+            "notion",
+            "Notion",
+            "Search notes, databases, and docs over MCP.",
+        ),
+    ];
+
+    let mut featured = Vec::with_capacity(featured_specs.len());
+    for (id, default_title, default_desc) in featured_specs {
+        if let Some(entry) = catalog.entries.iter().find(|e| e.id == id) {
+            featured.push(featured_from_entry(entry));
+        } else {
+            let matching_ids: Vec<String> = views
+                .connections
+                .iter()
+                .filter(|v| {
+                    (v.kind == ConnectionKind::App || v.kind == ConnectionKind::Mcp)
+                        && (v.id == id
+                            || v.id.starts_with(&format!("{id}:"))
+                            || v.connector.eq_ignore_ascii_case(id)
+                            || v.label.to_ascii_lowercase().contains(id))
+                })
+                .map(|v| v.id.clone())
+                .collect();
+            featured.push(FeaturedConnectorReadiness {
+                id: id.to_owned(),
+                title: default_title.to_owned(),
+                description: default_desc.to_owned(),
+                connected: !matching_ids.is_empty(),
+                connection_ids: matching_ids,
+            });
+        }
+    }
+
+    Ok((non_ai_connections_count, catalog_total_count, featured))
+}
+
+fn featured_from_entry(entry: &CatalogEntry) -> FeaturedConnectorReadiness {
+    FeaturedConnectorReadiness {
+        id: entry.id.clone(),
+        title: entry.title.clone(),
+        description: entry.description.clone(),
+        connected: entry.connected,
+        connection_ids: entry.connection_ids.clone(),
+    }
+}
+
+async fn read_hosting_readiness(
+    db: &Database,
+    app: &AppState,
+    paired_devices_count: u32,
+) -> Result<HostingReadiness, PluginError> {
+    let workspace_role = db
+        .settings()
+        .get(&WORKSPACE_ROLE)
+        .await
+        .map_err(|err| PluginError::Storage(err.to_string()))?
+        .unwrap_or_else(|| "primary".to_owned());
+    let primary_machine_id = db
+        .settings()
+        .get(&PRIMARY_MACHINE_ID)
+        .await
+        .map_err(|err| PluginError::Storage(err.to_string()))?;
+    let paired_machines_count = saturating_u32(app.runners().machines().len());
+    let non_loopback_public = url::Url::parse(app.public_url())
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| !matches!(h, "127.0.0.1" | "localhost" | "::1"))
+        })
+        .unwrap_or(false);
+    let remote_reachable = non_loopback_public
+        || app.has_relay()
+        || workspace_role != "primary"
+        || primary_machine_id.is_some();
+
+    let cfg = app.hosting();
+    let current_mode = match cfg.mode {
+        Some(mode) => mode.into(),
+        None if remote_reachable => HostingMode::SelfHosted,
+        None => HostingMode::Local,
+    };
+    let hosted_provider = cfg
+        .hosted_provider_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| HostedProviderConfig {
+            name: name.to_owned(),
+            summary: cfg
+                .hosted_provider_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Managed cloud hosting option from server configuration.")
+                .to_owned(),
+            url: cfg
+                .hosted_provider_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_owned),
+        });
+
+    Ok(HostingReadiness {
+        current_mode,
+        workspace_role,
+        paired_devices_count,
+        paired_machines_count,
+        remote_reachable,
+        hosted_provider,
+    })
+}
+
+fn saturating_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Narrow kernel host bridge for minting phone pairing links and appending guided chat turns.
+#[derive(Clone, Debug)]
+pub struct KernelOnboardingHost {
+    db: Database,
+    app: Arc<OnceLock<Weak<Inner>>>,
+}
+
+impl KernelOnboardingHost {
+    /// Creates an unbound host bridge over `db` (call [`Self::bind`] once [`AppState`] exists).
+    #[must_use]
+    pub fn new(db: Database) -> Self {
+        Self {
+            db,
+            app: Arc::default(),
+        }
+    }
+
+    /// Binds this host bridge to the weak kernel state without forming an `Arc` cycle.
+    pub(crate) fn bind(&self, inner: Weak<Inner>) {
+        drop(self.app.set(inner));
+    }
+
+    fn upgrade_app(&self) -> Result<AppState, PluginError> {
+        let weak = self.app.get().ok_or_else(|| {
+            PluginError::Internal("onboarding host not bound to AppState".to_owned())
+        })?;
+        let arc = weak
+            .upgrade()
+            .ok_or_else(|| PluginError::Internal("kernel AppState has been dropped".to_owned()))?;
+        Ok(AppState::from_inner(arc))
+    }
+}
+
+impl OnboardingHost for KernelOnboardingHost {
+    fn mint_pairing_link(&self) -> BoxFuture<'_, Result<MintedPairingLink, PluginError>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let issued = app
+                .pairing()
+                .new_code(CodeMaker::Onboarding)
+                .await
+                .map_err(|err| PluginError::Internal(err.to_string()))?;
+            let code = issued.code.to_string();
+            let link = app.machine().and_then(|machine| {
+                machine
+                    .pairing_link(&code, app.pairing_routes())
+                    .ok()
+                    .map(|l| l.to_url())
+            });
+            let note = link.is_none().then(|| {
+                "No public pairing link is configured on this server yet; type this one-time code in the mobile app."
+                    .to_owned()
+            });
+            Ok(MintedPairingLink {
+                code,
+                link,
+                expires_at: timestamp_to_api(issued.expires_at),
+                note,
+            })
+        })
+    }
+
+    fn append_guided_turn(
+        &self,
+        req: GuidedTurnRequest,
+    ) -> BoxFuture<'_, Result<GuidedTurnResult, PluginError>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            crate::services::suggested_replies::clear(&self.db.suggested_replies(), req.room).await;
+            let user_message = match req.user_text {
+                Some(text) => Some(
+                    app.talk()
+                        .post_user_message(req.room, text)
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?,
+                ),
+                None => None,
+            };
+            let assistant_message = app
+                .talk()
+                .post_assistant_message(
+                    req.room,
+                    req.assistant_text,
+                    &req.blocks,
+                    &req.suggested_replies,
+                )
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            Ok(GuidedTurnResult {
+                user_message,
+                assistant_message,
+            })
+        })
+    }
+
+    fn attach_block_or_post(
+        &self,
+        room: RoomId,
+        fallback_text: String,
+        block: MessageBlock,
+    ) -> BoxFuture<'_, Result<Option<ChatMessage>, PluginError>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            if app.talk().attach_block(room, block.clone()) {
+                return Ok(None);
+            }
+            let posted = app
+                .talk()
+                .post_assistant_message(room, fallback_text, &[block], &[])
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            Ok(Some(posted))
+        })
+    }
+}

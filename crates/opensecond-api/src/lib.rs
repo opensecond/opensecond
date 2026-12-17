@@ -82,6 +82,7 @@ pub mod machines;
 pub mod mcp;
 pub mod node;
 pub mod notes;
+pub mod onboarding;
 pub mod patch;
 pub mod paths;
 pub mod plan;
