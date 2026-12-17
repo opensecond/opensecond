@@ -17,7 +17,7 @@ use opensecond_api::connections::{
     CONNECTION_RECOVERED_EVENT, CONNECTION_REMOVED_EVENT, ConnectionActivityPage,
     ConnectionActivityQuery, ConnectionDependenciesPage, ConnectionEvent, ConnectionFlow,
     ConnectionPatch, ConnectionStart, ConnectionView, ConnectionsPage, ConnectionsQuery,
-    McpAddRequest, McpProbe, McpProbeRequest, OAuthCallbackQuery,
+    ImapConnectRequest, McpAddRequest, McpProbe, McpProbeRequest, OAuthCallbackQuery,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_api::live::PING_INTERVAL_SECS;
@@ -515,6 +515,39 @@ pub(super) async fn mcp_add(
     match app.connections().add_mcp(&app, &request).await {
         Ok(Added::Ready(view)) => (StatusCode::CREATED, Json(*view)).into_response(),
         Ok(Added::SignIn(flow)) => (StatusCode::ACCEPTED, Json(flow)).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+/// Validates and connects an `IMAP`/`SMTP` mailbox using an app-specific password sealed in
+/// the vault.
+#[utoipa::path(
+    post,
+    path = "/api/connections/imap",
+    tag = "connections",
+    security(("bearer" = [])),
+    request_body = ImapConnectRequest,
+    responses(
+        (status = 201, description = "Connected; app password sealed in the vault and folders discovered", body = ConnectionView),
+        (status = 400, description = "Invalid preset, TLS endpoint, scope, unknown Space, or rejected credentials", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 502, description = "The mail server could not be reached", body = ErrorBody),
+    )
+)]
+pub(super) async fn imap_connect(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<ImapConnectRequest>, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let request = match body {
+        Ok(Valid(request)) => request,
+        Err(error) => return error.into_response(),
+    };
+    match app.connections().connect_imap(&app, &request).await {
+        Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
         Err(error) => failure(&error),
     }
 }

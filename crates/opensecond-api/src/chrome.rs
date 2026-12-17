@@ -300,6 +300,53 @@ pub mod extension {
     pub const BY_ASSISTANT: &str = "assistant";
 }
 
+/// A local Chromium-family browser profile discovered from `Local State` (`profile.info_cache`),
+/// cross-referenced against paired Chrome extension profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredChromeProfile {
+    /// Browser identifier (`"chrome"`, `"chromium"`, `"brave"`, `"arc"`).
+    pub browser: String,
+    /// Human-readable browser display label.
+    pub browser_label: String,
+    /// Chromium profile directory key (`"Default"`, `"Profile 1"`, etc.).
+    pub profile_dir: String,
+    /// Display name recorded in `Local State`.
+    pub name: String,
+    /// Signed-in Google/GAIA account email if present in `Local State`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaia_email: Option<String>,
+    /// Whether this profile was most recently active in `Local State`.
+    #[serde(default)]
+    pub is_active: bool,
+    /// Whether this profile is the primary `"Default"` profile directory.
+    #[serde(default)]
+    pub is_default: bool,
+    /// Runner/machine name where this profile was discovered (`None` for server-local host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Whether this profile matches an already-paired Chrome extension profile.
+    #[serde(default)]
+    pub paired: bool,
+    /// Paired extension row id when `paired` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<ChromeProfileId>,
+    /// Connections id (`chrome:<id>`) when `paired` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+}
+
+/// Locally discovered browser profiles across the server host and connected runners.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredChromeProfilesPage {
+    /// Discovered profiles, sorted active/default first.
+    #[serde(default)]
+    pub profiles: Vec<DiscoveredChromeProfile>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

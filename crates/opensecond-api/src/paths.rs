@@ -253,6 +253,8 @@ pub const CONNECTION_FLOW: &str = "/api/connections/flows/{flowId}";
 pub const CONNECTION_MCP_PROBE: &str = "/api/connections/mcp/probe";
 /// `POST`: add an MCP server ([`crate::connections::McpAddRequest`]).
 pub const CONNECTION_MCP: &str = "/api/connections/mcp";
+/// `POST`: connect an app-password `IMAP`/`SMTP` mailbox ([`crate::connections::ImapConnectRequest`]).
+pub const CONNECTION_IMAP: &str = "/api/connections/imap";
 
 /// The Space `id` ([`SPACE`]).
 #[must_use]
@@ -393,6 +395,9 @@ pub const FACT_FORGET: &str = "/api/facts/forget";
 pub const MEMORY_EXPORT: &str = "/api/memory/export";
 /// `POST`: pair, rename, unpair or pause a Chrome profile ([`crate::chrome::ChromeAction`]).
 pub const CHROME: &str = "/api/chrome";
+/// `GET`: locally discovered Chrome/Chromium/Brave/Arc browser profiles cross-referenced with
+/// paired Chrome extension profiles ([`crate::chrome::DiscoveredChromeProfilesPage`]).
+pub const CHROME_DISCOVERED: &str = "/api/chrome/discovered";
 /// `GET ?q=&limit=&...`: tasks from the whole list ([`crate::task_search::TaskQuery`]);
 /// `GET /{id}`: one task's page ([`crate::task_page::TaskPage`]); `PATCH /{id}`: the person
 /// renames it ([`crate::task_rename::RenameTask`]); `POST /{id}/message`: the person writes on

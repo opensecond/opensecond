@@ -14,6 +14,7 @@
 //! - [`vault`]: every connection secret, sealed by `opensecond-vault`.
 //! - [`auth`]: the auth broker: sign-in flows, tokens, revocation.
 //! - [`apps`]: the apps signed in through OAuth (Gmail, Google Calendar, Outlook, Slack).
+//! - [`imap`]: app-password `IMAP`/`SMTP` mailboxes.
 //! - [`mcp`]: the MCP client host.
 //! - [`dependencies`]: what waits on which connection (`dependency_links`).
 //! - [`lifecycle`]: a connection going out and coming back: steps blocked and resumed, its
@@ -29,6 +30,8 @@ pub mod calendar;
 pub mod catalog;
 pub mod dependencies;
 pub mod gate;
+pub mod gdrive;
+pub mod imap;
 pub mod inbound;
 pub mod library;
 pub mod lifecycle;
@@ -245,6 +248,8 @@ struct Inner {
     inbound_clients: InboundClientStore,
     /// The owner's connector requests.
     requests: ConnectorRequestStore,
+    /// Optional custom mail transport (`MockMailTransport` in tests; `None` uses TLS sockets).
+    mail_transport: Option<Arc<dyn opensecond_connector_imap::MailTransport>>,
 }
 
 /// What connections reach outside the server, and how: what a test swaps.
@@ -261,6 +266,8 @@ pub struct ConnectionDeps {
     /// The account's authorization server, whose tokens `/mcp/external` takes besides the
     /// client grants (none: client grants only).
     pub inbound_issuer: Option<inbound::InboundIssuer>,
+    /// Optional custom `IMAP`/`SMTP` transport for offline tests (`None` uses real TLS).
+    pub mail_transport: Option<Arc<dyn opensecond_connector_imap::MailTransport>>,
 }
 
 impl Default for ConnectionDeps {
@@ -272,6 +279,7 @@ impl Default for ConnectionDeps {
             allow_loopback: false,
             mcp_tool_list_ttl_secs: 60,
             inbound_issuer: None,
+            mail_transport: None,
         }
     }
 }
@@ -364,6 +372,7 @@ impl ConnectionService {
                 inbound: inbound::InboundAuth::new(&parts.public_url, parts.deps.inbound_issuer),
                 inbound_clients: db.inbound_clients(),
                 requests: db.connector_requests(),
+                mail_transport: parts.deps.mail_transport,
             }),
         }
     }
@@ -575,8 +584,32 @@ impl ConnectionService {
         id: &str,
     ) -> Result<ConnectionView, ConnectionError> {
         let mut view = self.get(app, id).await?;
+        let (discovery, flipped_expired) =
+            self.discover_connection(id, view.paused.is_some()).await;
+        if flipped_expired {
+            view = self.get(app, id).await?;
+        }
         view.impact = Some(self.impact(&view).await?);
+        view.discovery = discovery;
         Ok(view)
+    }
+
+    async fn discover_connection(
+        &self,
+        id: &str,
+        paused: bool,
+    ) -> (
+        Option<opensecond_api::connections::ConnectionDiscovery>,
+        bool,
+    ) {
+        let Ok(Some(stored)) = self.inner.connectors.get(id).await else {
+            return (None, false);
+        };
+        match stored.connector.as_str() {
+            "imap" => self.discover_imap(&stored, paused).await,
+            "google-drive" => self.discover_gdrive(&stored, paused).await,
+            _ => (None, false),
+        }
     }
 
     /// Changes the connection `id` as `patch` says, each part where it lives, and tells the
@@ -637,6 +670,13 @@ impl ConnectionService {
             })?)),
         };
         let label = patch.label.as_deref().map(|l| nonempty(Some(l)));
+        if let Some(scope) = &patch.scope {
+            if matches!(source, Source::Imap(_)) {
+                imap::validate_imap_scope(scope)?;
+            } else if matches!(source, Source::GoogleDrive(_)) {
+                gdrive::validate_gdrive_scope(scope)?;
+            }
+        }
 
         // Then change each part where it lives.
         for rule in &rules {
@@ -1051,6 +1091,7 @@ impl ConnectionService {
                     dependents: dependents.get(&id).copied().unwrap_or_default(),
                     alert: alerts.get(&id).cloned(),
                     impact: None,
+                    discovery: None,
                     id,
                 }
             })
@@ -1638,4 +1679,24 @@ fn checked_failed(error: &impl std::fmt::Display) -> String {
     format!(
         "connection_check_failed: the connection couldn't be checked ({error}); nothing was done."
     )
+}
+
+pub(super) fn discovery_to_api(
+    summary: opensecond_connector_core::DiscoverySummary,
+) -> opensecond_api::connections::ConnectionDiscovery {
+    opensecond_api::connections::ConnectionDiscovery {
+        summary: summary.summary,
+        counts: summary.counts,
+        items: summary
+            .items
+            .into_iter()
+            .map(|item| opensecond_api::connections::DiscoveredResourceView {
+                kind: item.kind,
+                id: item.external_id,
+                title: item.title,
+                description: item.description,
+                metadata: item.metadata,
+            })
+            .collect(),
+    }
 }

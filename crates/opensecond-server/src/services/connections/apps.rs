@@ -22,6 +22,10 @@ pub struct Endpoints {
     pub gmail_api: String,
     /// Google Calendar's API.
     pub calendar_api: String,
+    /// Google Drive's metadata API.
+    pub drive_api: String,
+    /// Google Drive's media upload API.
+    pub drive_upload_api: String,
     /// Microsoft's sign-in authority, without the tenant (`https://login.microsoftonline.com`).
     pub microsoft_login: String,
     /// Microsoft Graph.
@@ -40,6 +44,8 @@ impl Default for Endpoints {
             google_revoke: "https://oauth2.googleapis.com/revoke".to_owned(),
             gmail_api: opensecond_connector_gmail::DEFAULT_API_BASE_URL.to_owned(),
             calendar_api: opensecond_connector_google_calendar::DEFAULT_API_BASE_URL.to_owned(),
+            drive_api: opensecond_connector_google_drive::DEFAULT_API_BASE_URL.to_owned(),
+            drive_upload_api: opensecond_connector_google_drive::DEFAULT_UPLOAD_BASE_URL.to_owned(),
             microsoft_login: "https://login.microsoftonline.com".to_owned(),
             graph_api: opensecond_connector_outlook::DEFAULT_GRAPH_BASE_URL.to_owned(),
             slack_revoke: "https://slack.com/api/auth.revoke".to_owned(),
@@ -109,6 +115,19 @@ pub const GOOGLE_CALENDAR: AppSpec = AppSpec {
     send_scopes: &[],
 };
 
+/// Google Drive: `drive.readonly` by default; `drive` only when write access is asked for.
+pub const GOOGLE_DRIVE: AppSpec = AppSpec {
+    connector: "google-drive",
+    title: "Google Drive",
+    provider: Provider::Google,
+    read_scopes: &[
+        "openid",
+        "email",
+        opensecond_connector_google_drive::DRIVE_READONLY_SCOPE,
+    ],
+    send_scopes: &[opensecond_connector_google_drive::DRIVE_FULL_SCOPE],
+};
+
 /// Outlook: mail and calendar; `Mail.Send` only when the owner asks for sending.
 pub const OUTLOOK: AppSpec = AppSpec {
     connector: "outlook",
@@ -124,7 +143,7 @@ pub const OUTLOOK: AppSpec = AppSpec {
 };
 
 /// Every app, in the order the catalog lists them.
-pub const APPS: [AppSpec; 3] = [GMAIL, GOOGLE_CALENDAR, OUTLOOK];
+pub const APPS: [AppSpec; 4] = [GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE, OUTLOOK];
 
 /// The app `connector`, if the server signs it in.
 #[must_use]
@@ -221,6 +240,16 @@ mod tests {
         assert!(read.iter().any(|s| s.ends_with("gmail.readonly")));
         assert!(!read.iter().any(|s| s.ends_with("gmail.send")));
         assert!(GMAIL.scopes(true).iter().any(|s| s.ends_with("gmail.send")));
+    }
+
+    #[test]
+    fn google_drive_reads_only_unless_write_is_asked_for() {
+        let read = GOOGLE_DRIVE.scopes(false);
+        assert!(read.iter().any(|s| s.ends_with("drive.readonly")));
+        assert!(!read.iter().any(|s| s.ends_with("/auth/drive")));
+        let write = GOOGLE_DRIVE.scopes(true);
+        assert!(write.iter().any(|s| s.ends_with("drive.readonly")));
+        assert!(write.iter().any(|s| s.ends_with("/auth/drive")));
     }
 
     #[test]

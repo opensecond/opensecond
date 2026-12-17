@@ -1122,6 +1122,72 @@
         ]
       }
     },
+    "/api/connections/imap": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Validates and connects an `IMAP`/`SMTP` mailbox using an app-specific password sealed in\nthe vault.",
+        "operationId": "imap_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImapConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Connected; app password sealed in the vault and folders discovered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid preset, TLS endpoint, scope, unknown Space, or rejected credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The mail server could not be reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/connections/catalog": {
       "get": {
         "tags": [
@@ -13459,6 +13525,42 @@
         ]
       }
     },
+    "/api/chrome/discovered": {
+      "get": {
+        "tags": [
+          "browser"
+        ],
+        "summary": "Locally discovered Chrome/Chromium/Brave/Arc browser profiles from `Local State`,\ncross-referenced with already-paired Chrome extension profiles.",
+        "operationId": "chrome_discovered",
+        "responses": {
+          "200": {
+            "description": "Locally discovered profiles on host and connected runners",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveredChromeProfilesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/chrome/ws": {
       "get": {
         "tags": [
@@ -25159,6 +25261,38 @@
           }
         }
       },
+      "ConnectionDiscovery": {
+        "type": "object",
+        "description": "Read-only discovery summary for a connection, included on `GET /api/connections/{id}`.",
+        "required": [
+          "summary"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "One-line summary of discovered upstream resources."
+          },
+          "counts": {
+            "type": "object",
+            "description": "Counts keyed by resource kind.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredResourceView"
+            },
+            "description": "Bounded sample of discovered resources."
+          }
+        }
+      },
       "ConnectionEvent": {
         "type": "object",
         "description": "A `connection.changed`, `connection.removed`, `connection.flow`, `connection.auth_expired`\nor `connection.recovered` event on `GET /api/connections/events`.",
@@ -25543,14 +25677,14 @@
       },
       "ConnectionStart": {
         "type": "object",
-        "description": "`POST /api/connections/oauth/start`: sign in a new app connection (or another account of\none): `gmail`, `google-calendar`, `outlook` or `slack`.",
+        "description": "`POST /api/connections/oauth/start`: sign in a new app connection (or another account of\none): `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`.",
         "required": [
           "connector"
         ],
         "properties": {
           "connector": {
             "type": "string",
-            "description": "The connector: `gmail`, `google-calendar`, `outlook` or `slack`."
+            "description": "The connector: `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`."
           },
           "name": {
             "type": [
@@ -25583,6 +25717,16 @@
               "null"
             ],
             "description": "Ask for sending too (Gmail's `gmail.send`, Outlook's `Mail.Send`): every send still asks\nthe owner first. Left out: read only."
+          },
+          "write": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Ask for write access too (for `google-drive`: requests `drive` alongside `drive.readonly`,\ngated by `Ask` / `Never` policies). Left out: read only."
+          },
+          "scope": {
+            "description": "Optional connector scope (`{\"folders\": [...]}` or `[...]`), validated before sign-in."
           },
           "client": {
             "oneOf": [
@@ -25739,6 +25883,17 @@
               {
                 "$ref": "#/components/schemas/ConnectionImpact",
                 "description": "What waits on it, in detail: only on `GET /api/connections/{id}`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "discovery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionDiscovery",
+                "description": "What this connection can see upstream (folders, mailboxes), populated on\n`GET /api/connections/{id}` when available."
               },
               {
                 "type": "null"
@@ -26735,6 +26890,129 @@
           "text": {
             "type": "string",
             "description": "What was done."
+          }
+        }
+      },
+      "DiscoveredChromeProfile": {
+        "type": "object",
+        "description": "A local Chromium-family browser profile discovered from `Local State` (`profile.info_cache`),\ncross-referenced against paired Chrome extension profiles.",
+        "required": [
+          "browser",
+          "browserLabel",
+          "profileDir",
+          "name"
+        ],
+        "properties": {
+          "browser": {
+            "type": "string",
+            "description": "Browser identifier (`\"chrome\"`, `\"chromium\"`, `\"brave\"`, `\"arc\"`)."
+          },
+          "browserLabel": {
+            "type": "string",
+            "description": "Human-readable browser display label."
+          },
+          "profileDir": {
+            "type": "string",
+            "description": "Chromium profile directory key (`\"Default\"`, `\"Profile 1\"`, etc.)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name recorded in `Local State`."
+          },
+          "gaiaEmail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Signed-in Google/GAIA account email if present in `Local State`."
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether this profile was most recently active in `Local State`."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Whether this profile is the primary `\"Default\"` profile directory."
+          },
+          "machine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Runner/machine name where this profile was discovered (`None` for server-local host)."
+          },
+          "paired": {
+            "type": "boolean",
+            "description": "Whether this profile matches an already-paired Chrome extension profile."
+          },
+          "profileId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChromeProfileId",
+                "description": "Paired extension row id when `paired` is `true`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Connections id (`chrome:<id>`) when `paired` is `true`."
+          }
+        }
+      },
+      "DiscoveredChromeProfilesPage": {
+        "type": "object",
+        "description": "Locally discovered browser profiles across the server host and connected runners.",
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredChromeProfile"
+            },
+            "description": "Discovered profiles, sorted active/default first."
+          }
+        }
+      },
+      "DiscoveredResourceView": {
+        "type": "object",
+        "description": "One upstream resource surfaced by connector discovery (a mail folder or Drive folder).",
+        "required": [
+          "kind",
+          "id",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Connector-defined resource kind (`folder`)."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable upstream identifier, usable inside `scope`."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional secondary details (counts, unread)."
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Connector-defined attributes.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -31472,6 +31750,139 @@
           "agent_disabled",
           "parked",
           "ready_to_start"
+        ]
+      },
+      "ImapConnectRequest": {
+        "type": "object",
+        "description": "`POST /api/connections/imap`: connect an `IMAP`/`SMTP` mailbox with an app password.",
+        "required": [
+          "preset",
+          "username",
+          "appPassword"
+        ],
+        "properties": {
+          "preset": {
+            "type": "string",
+            "description": "Provider preset: `gmail`, `icloud`, `fastmail`, or `custom`."
+          },
+          "username": {
+            "type": "string",
+            "description": "Login name (normally the full email address)."
+          },
+          "appPassword": {
+            "type": "string",
+            "description": "App-specific password (sealed strictly in the vault, never echoed or stored in plaintext)."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short connection name (`fastmail` makes `imap:fastmail`); defaults to a slug of `username`."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display label in Connections."
+          },
+          "imap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImapEndpointInput",
+                "description": "`IMAP` server endpoint (required when `preset` is `custom`; optional override otherwise)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "smtp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImapEndpointInput",
+                "description": "Optional `SMTP` submission endpoint (optional override for presets, or custom submission host)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enableSmtp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether `SMTP` sending should be configured (defaults to `true` for presets or when `smtp` is set)."
+          },
+          "fromAddress": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional `From` address (defaults to `username`)."
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sender display name."
+          },
+          "draftsFolder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional drafts folder name."
+          },
+          "spaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Spaces this mailbox is usable from; left out: Personal Space."
+          },
+          "scope": {
+            "description": "Folder scope (`{\"folders\": [\"INBOX\", ...]}` or `[\"INBOX\", ...]`)."
+          }
+        }
+      },
+      "ImapEndpointInput": {
+        "type": "object",
+        "description": "An `IMAP` or `SMTP` server host, port and TLS mode.",
+        "required": [
+          "host",
+          "port"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Hostname (also checked against the TLS certificate)."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "TCP port (`1..=65535`).",
+            "minimum": 0
+          },
+          "tls": {
+            "$ref": "#/components/schemas/ImapTlsMode",
+            "description": "TLS mode (`implicit` or `start_tls`)."
+          }
+        }
+      },
+      "ImapTlsMode": {
+        "type": "string",
+        "description": "TLS security mode for an `IMAP` or `SMTP` endpoint (plaintext is never offered).",
+        "enum": [
+          "implicit",
+          "start_tls"
         ]
       },
       "ImpactRoutine": {

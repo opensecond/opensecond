@@ -28,7 +28,15 @@ pub enum Added {
 }
 
 /// The connectors whose connections live in the library's store.
-pub const LIBRARY: [&str; 5] = ["gmail", "google-calendar", "outlook", "slack", "mcp"];
+pub const LIBRARY: [&str; 7] = [
+    "gmail",
+    "imap",
+    "google-calendar",
+    "google-drive",
+    "outlook",
+    "slack",
+    "mcp",
+];
 
 impl From<AuthError> for ConnectionError {
     fn from(error: AuthError) -> Self {
@@ -68,10 +76,20 @@ impl ConnectionService {
     ) -> Result<ConnectionFlow, ConnectionError> {
         let app = apps::app(start.connector.trim()).ok_or_else(|| {
             ConnectionError::Invalid(format!(
-                "{} isn't an app signed in here: gmail, google-calendar or outlook.",
+                "{} isn't an app signed in here: gmail, google-calendar, google-drive or outlook.",
                 start.connector.trim()
             ))
         })?;
+        if let Some(scope) = &start.scope {
+            if app.connector == "google-drive" {
+                super::gdrive::validate_gdrive_scope(scope)?;
+            } else {
+                return Err(ConnectionError::Invalid(format!(
+                    "{} does not accept a folder scope before sign-in.",
+                    app.connector
+                )));
+            }
+        }
         let spaces = self.spaces_named(start.spaces.as_ref()).await?;
         let name = match start.name.as_deref() {
             Some(raw) => short_name(raw).ok_or_else(|| {
@@ -94,9 +112,9 @@ impl ConnectionService {
                 ..StoredConnector::default()
             });
         let mut config = ConnectorConfig::of(&stored);
-        let send = start.send.unwrap_or(config.send);
-        config.send = send;
-        config.scopes = app.scopes(send);
+        let elevated = start.write.or(start.send).unwrap_or(config.send);
+        config.send = elevated;
+        config.scopes = app.scopes(elevated);
         if let Some(client) = &start.client {
             let vault = self.inner.broker.vault();
             vault
@@ -116,6 +134,16 @@ impl ConnectionService {
         stored.config = config.to_json();
         let provider = self.inner.broker.provider_for(&stored).await?;
         self.inner.connectors.put(&stored, now).await?;
+        if let Some(scope) = &start.scope {
+            let mut state = self.inner.store.state(&id).await?.unwrap_or_else(|| {
+                opensecond_db::StoredConnectionState {
+                    connection_id: id.clone(),
+                    ..opensecond_db::StoredConnectionState::default()
+                }
+            });
+            state.scope = (!scope.is_null()).then(|| scope.to_string());
+            self.inner.store.put_state(&state, now).await?;
+        }
         // The Spaces are bound before the sign-in, so the account is usable from them the
         // moment it is signed in.
         if let Some(spaces) = spaces {
@@ -157,6 +185,10 @@ impl ConnectionService {
             AfterSignIn::Mcp
         } else if apps::app(&stored.connector).is_some() {
             AfterSignIn::App
+        } else if stored.connector == "imap" {
+            return Err(ConnectionError::Conflict(format!(
+                "{id} uses an app password: update it via POST /api/connections/imap."
+            )));
         } else {
             return Err(ConnectionError::Conflict(format!(
                 "{id} signs in with a token given on a secret page, not here."
@@ -193,6 +225,24 @@ impl ConnectionService {
         match signed.after {
             AfterSignIn::App => {
                 self.inner.broker.mark(&stored, "connected", None).await;
+                if stored.connector == "google-drive"
+                    && let Ok(Some(mut connected)) = self.inner.connectors.get(&stored.id).await
+                {
+                    let (discovery, _) = self.discover_gdrive(&connected, false).await;
+                    if let Some(discovery) = discovery {
+                        let mut cfg = ConnectorConfig::of(&connected);
+                        cfg.discovery = Some(discovery);
+                        connected.config = cfg.to_json();
+                        if let Err(error) = self.inner.connectors.put(&connected, self.now()).await
+                        {
+                            tracing::warn!(
+                                %error,
+                                connection = %stored.id,
+                                "failed to cache Google Drive discovery"
+                            );
+                        }
+                    }
+                }
             }
             AfterSignIn::Mcp => {
                 let config = ConnectorConfig::of(&stored);
@@ -250,7 +300,7 @@ impl ConnectionService {
     }
 
     /// The Spaces `wanted` names, each checked; none when none were named.
-    async fn spaces_named(
+    pub(super) async fn spaces_named(
         &self,
         wanted: Option<&Vec<i64>>,
     ) -> Result<Option<Vec<SpaceId>>, ConnectionError> {

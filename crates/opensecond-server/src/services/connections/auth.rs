@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
-use opensecond_api::connections::{ConnectionEvent, ConnectionFlow, FlowState, OAuthCallbackQuery};
+use opensecond_api::connections::{
+    ConnectionDiscovery, ConnectionEvent, ConnectionFlow, FlowState, OAuthCallbackQuery,
+};
 use opensecond_connector_core::{BoxFuture, SecretError, SecretStore, TenantKey};
 use opensecond_connector_oauth::{
     DEFAULT_OAUTH_ACCESS_TOKEN_KEY, OAuthError, OAuthManager, OAuthProviderConfig, PkceChallenge,
@@ -68,7 +70,7 @@ pub enum AuthError {
 
 /// What a connection keeps that isn't secret: how it signs in and, for an MCP server, how it
 /// is reached. Stored as `connector_connections.config`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectorConfig {
     /// The scopes its sign-in asks for.
@@ -104,6 +106,36 @@ pub struct ConnectorConfig {
     /// Its version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_version: Option<String>,
+    /// Non-secret IMAP/SMTP mailbox configuration (app password lives strictly in the vault).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imap: Option<ImapStoredConfig>,
+    /// Last discovery snapshot kept for offline fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<ConnectionDiscovery>,
+}
+
+/// Non-secret configuration for an `IMAP`/`SMTP` mailbox (`imap:<account>`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImapStoredConfig {
+    /// Provider preset (`gmail`, `icloud`, `fastmail`, or `custom`).
+    pub preset: String,
+    /// `IMAP` server endpoint (TLS-only).
+    pub imap: opensecond_connector_imap::ServerEndpoint,
+    /// Optional `SMTP` submission endpoint (TLS-only; `None` disables sending).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smtp: Option<opensecond_connector_imap::ServerEndpoint>,
+    /// Login username.
+    pub username: String,
+    /// Optional sender address (`From:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_address: Option<String>,
+    /// Optional sender display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Drafts folder name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafts_folder: Option<String>,
 }
 
 impl ConnectorConfig {

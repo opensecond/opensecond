@@ -35,8 +35,10 @@ mod calendar;
 mod calls;
 mod facts;
 mod files;
+mod gdrive;
 mod gmail;
 mod health_data;
+mod imap;
 mod learning;
 mod mac;
 mod mcp_servers;
@@ -157,6 +159,18 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(slack::SlackFileTool),
         tool(slack::SlackSend),
         tool(gmail::GmailConnect),
+        tool(imap::ImapListFolders),
+        tool(imap::ImapRead),
+        tool(imap::ImapSearch),
+        tool(imap::ImapDraft),
+        tool(imap::ImapSend),
+        tool(gdrive::GdriveList),
+        tool(gdrive::GdriveSearch),
+        tool(gdrive::GdriveRead),
+        tool(gdrive::GdriveCreateDoc),
+        tool(gdrive::GdriveUpdateDoc),
+        tool(gdrive::GdriveShare),
+        tool(gdrive::GdriveTrash),
         tool(whatsapp::WaGroupReply),
         tool(whatsapp::WaGroups),
         tool(whatsapp::WaChatSet),

@@ -17,7 +17,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use opensecond_api::browser::{
     BrowserReply, BrowserSessionReply, ChromePairQuery, ChromePairStatus,
 };
-use opensecond_api::chrome::ChromeReply;
+use opensecond_api::chrome::{ChromeReply, DiscoveredChromeProfilesPage};
 use opensecond_api::error::ErrorBody;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
@@ -239,6 +239,35 @@ pub(super) async fn chrome(
             Err(Refused::Said(
                 StatusCode::CONFLICT,
                 "The server couldn't do that now.".to_owned(),
+            ))
+        }
+    }
+}
+
+/// Locally discovered Chrome/Chromium/Brave/Arc browser profiles from `Local State`,
+/// cross-referenced with already-paired Chrome extension profiles.
+#[utoipa::path(
+    get,
+    path = "/api/chrome/discovered",
+    tag = "browser",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Locally discovered profiles on host and connected runners", body = DiscoveredChromeProfilesPage),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn chrome_discovered(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Result<Json<DiscoveredChromeProfilesPage>, Refused> {
+    super::acting(device)?;
+    match app.chrome().discovered_profiles(app.runners()).await {
+        Ok(page) => Ok(Json(page)),
+        Err(error) => {
+            tracing::error!(%error, "chrome profile discovery failed");
+            Err(Refused::Said(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Couldn't read Chrome profiles.".to_owned(),
             ))
         }
     }

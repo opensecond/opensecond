@@ -233,7 +233,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mail_calendar",
             kind: "app",
             description: "Any mailbox with an app password: iCloud Mail, Fastmail or your own host.",
-            gate: None,
+            gate: Some(Source::Imap(String::new())),
             tags: &[
                 "email", "mail", "inbox", "icloud", "fastmail", "smtp", "imap",
             ],
@@ -245,7 +245,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "docs_storage",
             kind: "app",
             description: "Find, read and draft documents in your Google Drive folders.",
-            gate: None,
+            gate: Some(Source::GoogleDrive(String::new())),
             tags: &[
                 "files",
                 "documents",
@@ -784,7 +784,9 @@ fn spec_id_of_connection(id: &str) -> Option<&'static str> {
     let source = Source::of(id)?;
     let key = match &source {
         Source::Gmail(_) => "gmail",
+        Source::Imap(_) => "imap",
         Source::GoogleCalendar(_) => "google-calendar",
+        Source::GoogleDrive(_) => "google-drive",
         Source::Outlook(_) => "outlook",
         Source::Slack(_) => "slack",
         Source::Bridge { .. } => "github",

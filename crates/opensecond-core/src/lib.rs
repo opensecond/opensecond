@@ -16,6 +16,7 @@ pub mod builds;
 pub mod calendar;
 pub mod calls;
 pub mod chrome;
+pub mod chrome_profiles;
 mod clock;
 pub mod dark;
 mod device;

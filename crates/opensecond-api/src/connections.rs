@@ -173,6 +173,44 @@ pub struct ConnectionView {
     /// What waits on it, in detail: only on `GET /api/connections/{id}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impact: Option<ConnectionImpact>,
+    /// What this connection can see upstream (folders, mailboxes), populated on
+    /// `GET /api/connections/{id}` when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<ConnectionDiscovery>,
+}
+
+/// One upstream resource surfaced by connector discovery (a mail folder or Drive folder).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DiscoveredResourceView {
+    /// Connector-defined resource kind (`folder`).
+    pub kind: String,
+    /// Stable upstream identifier, usable inside `scope`.
+    pub id: String,
+    /// Display title.
+    pub title: String,
+    /// Optional secondary details (counts, unread).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Connector-defined attributes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, Value>,
+}
+
+/// Read-only discovery summary for a connection, included on `GET /api/connections/{id}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectionDiscovery {
+    /// One-line summary of discovered upstream resources.
+    pub summary: String,
+    /// Counts keyed by resource kind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counts: BTreeMap<String, u64>,
+    /// Bounded sample of discovered resources.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<DiscoveredResourceView>,
 }
 
 /// How many tasks, plan steps and routines wait on a connection (open ones only).
@@ -529,13 +567,13 @@ pub struct OAuthClientCredentials {
 }
 
 /// `POST /api/connections/oauth/start`: sign in a new app connection (or another account of
-/// one): `gmail`, `google-calendar`, `outlook` or `slack`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// one): `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "validate", derive(garde::Validate))]
 pub struct ConnectionStart {
-    /// The connector: `gmail`, `google-calendar`, `outlook` or `slack`.
+    /// The connector: `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`.
     #[cfg_attr(feature = "validate", garde(length(min = 1, max = 40)))]
     pub connector: String,
     /// The connection's short name, its id's second half (`work` makes `gmail:work`):
@@ -556,10 +594,126 @@ pub struct ConnectionStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub send: Option<bool>,
+    /// Ask for write access too (for `google-drive`: requests `drive` alongside `drive.readonly`,
+    /// gated by `Ask` / `Never` policies). Left out: read only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub write: Option<bool>,
+    /// Optional connector scope (`{"folders": [...]}` or `[...]`), validated before sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub scope: Option<Value>,
     /// The owner's own OAuth client; left out: the server's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub client: Option<OAuthClientCredentials>,
+}
+
+/// TLS security mode for an `IMAP` or `SMTP` endpoint (plaintext is never offered).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum ImapTlsMode {
+    /// Implicit TLS from byte 0 (`IMAPS` 993, `SMTPS` 465).
+    #[default]
+    Implicit,
+    /// Explicit TLS upgrade via `STARTTLS` before credentials are sent (`IMAP` 143, `SMTP` 587).
+    StartTls,
+}
+
+/// An `IMAP` or `SMTP` server host, port and TLS mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ImapEndpointInput {
+    /// Hostname (also checked against the TLS certificate).
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 255)))]
+    pub host: String,
+    /// TCP port (`1..=65535`).
+    #[cfg_attr(feature = "validate", garde(range(min = 1)))]
+    pub port: u16,
+    /// TLS mode (`implicit` or `start_tls`).
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub tls: ImapTlsMode,
+}
+
+/// `POST /api/connections/imap`: connect an `IMAP`/`SMTP` mailbox with an app password.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ImapConnectRequest {
+    /// Provider preset: `gmail`, `icloud`, `fastmail`, or `custom`.
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 20)))]
+    pub preset: String,
+    /// Login name (normally the full email address).
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 320)))]
+    pub username: String,
+    /// App-specific password (sealed strictly in the vault, never echoed or stored in plaintext).
+    #[cfg_attr(feature = "validate", garde(length(min = 1, max = 512)))]
+    pub app_password: String,
+    /// Short connection name (`fastmail` makes `imap:fastmail`); defaults to a slug of `username`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 40))))]
+    pub name: Option<String>,
+    /// Display label in Connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(chars, max = 80))))]
+    pub label: Option<String>,
+    /// `IMAP` server endpoint (required when `preset` is `custom`; optional override otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub imap: Option<ImapEndpointInput>,
+    /// Optional `SMTP` submission endpoint (optional override for presets, or custom submission host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub smtp: Option<ImapEndpointInput>,
+    /// Whether `SMTP` sending should be configured (defaults to `true` for presets or when `smtp` is set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub enable_smtp: Option<bool>,
+    /// Optional `From` address (defaults to `username`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 320))))]
+    pub from_address: Option<String>,
+    /// Optional sender display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 120))))]
+    pub display_name: Option<String>,
+    /// Optional drafts folder name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 120))))]
+    pub drafts_folder: Option<String>,
+    /// Spaces this mailbox is usable from; left out: Personal Space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 64))))]
+    pub spaces: Option<Vec<i64>>,
+    /// Folder scope (`{"folders": ["INBOX", ...]}` or `["INBOX", ...]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub scope: Option<Value>,
+}
+
+impl std::fmt::Debug for ImapConnectRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImapConnectRequest")
+            .field("preset", &self.preset)
+            .field("username", &self.username)
+            .field("app_password", &"[REDACTED]")
+            .field("name", &self.name)
+            .field("label", &self.label)
+            .field("imap", &self.imap)
+            .field("smtp", &self.smtp)
+            .field("enable_smtp", &self.enable_smtp)
+            .field("from_address", &self.from_address)
+            .field("display_name", &self.display_name)
+            .field("drafts_folder", &self.drafts_folder)
+            .field("spaces", &self.spaces)
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 /// `GET /api/connections/oauth/callback`: what the provider sends the owner's browser back with.

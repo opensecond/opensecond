@@ -59,9 +59,11 @@ fn routine_capability(source: &Source) -> Option<&'static str> {
     match source {
         // Outlook is mail and calendar both: the brief reads its calendar.
         Source::GoogleCalendar(_) | Source::Hands | Source::Outlook(_) => Some(READ_CALENDAR),
-        Source::Gmail(_) | Source::Slack(_) | Source::WhatsAppAssistant | Source::WhatsAppOwner => {
-            Some(READ_MESSAGES)
-        }
+        Source::Gmail(_)
+        | Source::Imap(_)
+        | Source::Slack(_)
+        | Source::WhatsAppAssistant
+        | Source::WhatsAppOwner => Some(READ_MESSAGES),
         _ => None,
     }
 }

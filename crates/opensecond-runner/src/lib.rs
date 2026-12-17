@@ -9,6 +9,7 @@
 //! run a whole runner in-process.
 
 pub mod accounts;
+pub mod chrome_profiles;
 pub mod cli;
 pub mod client;
 pub mod config;

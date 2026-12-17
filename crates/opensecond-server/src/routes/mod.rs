@@ -195,6 +195,7 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         .routes(routes!(connections::flow))
         .routes(routes!(connections::mcp_probe))
         .routes(routes!(connections::mcp_add))
+        .routes(routes!(connections::imap_connect))
         .routes(routes!(connections_browse::catalog))
         .routes(routes!(connections_browse::suggestions))
         .routes(routes!(
@@ -396,6 +397,7 @@ fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(browser::input))
         .routes(routes!(browser::upload))
         .routes(routes!(browser::chrome))
+        .routes(routes!(browser::chrome_discovered))
         .routes(routes!(browser::chrome_ws))
         .routes(routes!(browser::pair_page))
         .routes(routes!(browser::pair_status))
