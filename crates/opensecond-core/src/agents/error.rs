@@ -29,6 +29,24 @@ pub enum AgentError {
     /// A change the default agent does not take.
     #[error("the default agent {0}")]
     DefaultAgent(&'static str),
+    /// An agent's `home_space` must be a positive Space id.
+    #[error("home_space ({0}) must be a positive Space id")]
+    InvalidHomeSpace(crate::SpaceId),
+    /// An external-principal agent cannot belong to the Personal Space.
+    #[error(
+        "external_principal agents cannot belong to the Personal Space; assign a non-Personal Space"
+    )]
+    ExternalPrincipalInPersonalSpace,
+    /// An existing agent's `home_space` cannot be reassigned after creation.
+    #[error("agent {agent}'s home_space ({current}) is immutable once created (got {requested})")]
+    HomeSpaceImmutable {
+        /// The agent id.
+        agent: super::id::AgentId,
+        /// The agent's persisted owning Space.
+        current: crate::SpaceId,
+        /// The requested Space id.
+        requested: crate::SpaceId,
+    },
     /// A channel that can't be one.
     #[error("channels[{index}]: {why}")]
     Channel {

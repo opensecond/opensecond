@@ -123,6 +123,8 @@ const ROUTES_SHARD_PATHS: &[&str] = &[
     paths::CHANNELS,
     paths::ROOM_SCOPE,
     paths::ROOM_AGENTS,
+    paths::ROOM_ROSTER,
+    paths::ROOM_GUESTS,
     paths::ROOM_STAR,
     paths::ROOM_EXTERNAL,
     paths::EXTERNAL_CONNECTION,

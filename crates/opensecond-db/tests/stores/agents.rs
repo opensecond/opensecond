@@ -2,7 +2,6 @@
 //! requesters and threads.
 #![expect(clippy::unwrap_used, reason = "tests")]
 
-use opensecond_core::RoomId;
 use opensecond_core::agents::{
     Agent, AgentAccount, AgentError, AgentId, AgentTool, Channel, ChannelKind, Currency, SpendCap,
     TrustedRequester, VerifiedIdentity,
@@ -11,8 +10,10 @@ use opensecond_core::approvals::{
     ActionKind, Approver, ApproverId, ApproverRecord, Policy, PolicyError, SlackIdentity,
     WebhookTarget,
 };
+use opensecond_core::compute::PrincipalKind;
 use opensecond_core::secret_link::SecretName;
-use opensecond_db::{AgentStoreError, Database, ThreadPlace};
+use opensecond_core::{RoomId, SpaceId};
+use opensecond_db::{AgentStoreError, Database, NewSpace, ThreadPlace};
 
 use crate::common::{at, database};
 
@@ -25,6 +26,8 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         persona: Some("You help the example team.".to_owned()),
         principal: "Example Ltd".to_owned(),
         room: room.id,
+        home_space: SpaceId::PERSONAL,
+        principal_kind: PrincipalKind::InternalSpecialist,
         project: None,
         spend_cap: Some(SpendCap {
             cents: 10_000,
@@ -470,6 +473,8 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         persona: None,
         principal: "Example Ltd".to_owned(),
         room: RoomId::MAIN,
+        home_space: SpaceId::PERSONAL,
+        principal_kind: PrincipalKind::InternalSpecialist,
         project: None,
         spend_cap: None,
         enabled: true,
@@ -652,4 +657,172 @@ async fn a_subtask_and_a_finding_of_an_agents_task_are_the_agents() {
         .await
         .unwrap();
     assert_eq!(tasks.room_of(kid.id).await.unwrap(), None);
+}
+
+fn scoped_agent(
+    id: &str,
+    name: &str,
+    principal: &str,
+    home_space: SpaceId,
+    principal_kind: PrincipalKind,
+) -> Agent {
+    Agent {
+        id: AgentId::parse(id).unwrap(),
+        name: name.to_owned(),
+        persona: None,
+        principal: principal.to_owned(),
+        room: RoomId::MAIN,
+        home_space,
+        principal_kind,
+        project: None,
+        spend_cap: None,
+        enabled: true,
+        worker_shell: false,
+    }
+}
+
+async fn ids_in(agents: &opensecond_db::AgentStore, space: SpaceId) -> Vec<AgentId> {
+    agents
+        .list_in_space(space)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect()
+}
+
+async fn mk_space(spaces: &opensecond_db::SpaceStore, name: &str, tick: i64) -> SpaceId {
+    spaces
+        .create(
+            &NewSpace {
+                name: name.to_owned(),
+                ..NewSpace::default()
+            },
+            at(tick),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+async fn assert_invalid_scoped_agent_writes(db: &Database, eng_lead: &Agent, northwind: SpaceId) {
+    let agents = db.agents();
+    assert!(matches!(
+        agents
+            .create_in_new_room(
+                &scoped_agent(
+                    "bad-external",
+                    "Bad",
+                    "Northwind",
+                    SpaceId::PERSONAL,
+                    PrincipalKind::ExternalPrincipal
+                ),
+                at(5),
+            )
+            .await,
+        Err(AgentStoreError::Invalid(
+            AgentError::ExternalPrincipalInPersonalSpace
+        ))
+    ));
+
+    let personal_room = db
+        .rooms()
+        .create("Personal Helper Room", at(6))
+        .await
+        .unwrap();
+    assert!(matches!(
+        agents
+            .create(
+                &Agent {
+                    id: AgentId::parse("mismatch").unwrap(),
+                    name: "Mismatch".to_owned(),
+                    room: personal_room.id,
+                    ..eng_lead.clone()
+                },
+                at(6),
+            )
+            .await,
+        Err(AgentStoreError::RoomSpaceMismatch { .. })
+    ));
+
+    let mut moved = eng_lead.clone();
+    moved.home_space = northwind;
+    assert!(matches!(
+        agents.update(&moved, at(7)).await,
+        Err(AgentStoreError::Invalid(
+            AgentError::HomeSpaceImmutable { .. }
+        ))
+    ));
+    assert!(matches!(
+        agents
+            .create_in_new_room(
+                &scoped_agent(
+                    "ghost-space",
+                    "Ghost",
+                    "owner",
+                    SpaceId::new(999),
+                    PrincipalKind::InternalSpecialist
+                ),
+                at(8),
+            )
+            .await,
+        Err(AgentStoreError::NoSpace(_))
+    ));
+}
+
+#[tokio::test]
+async fn space_scoped_agents_enforce_home_space_and_principal_kind() {
+    let (_dir, db) = database().await;
+    let spaces = db.spaces();
+    let agents = db.agents();
+    let eng = mk_space(&spaces, "Engineering", 1).await;
+    let northwind = mk_space(&spaces, "Client Northwind", 2).await;
+
+    let eng_lead = agents
+        .create_in_new_room(
+            &scoped_agent(
+                "eng-lead",
+                "Engineering Lead",
+                "owner",
+                eng,
+                PrincipalKind::InternalSpecialist,
+            ),
+            at(3),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        db.scopes()
+            .meta(eng_lead.room)
+            .await
+            .unwrap()
+            .unwrap()
+            .space,
+        eng
+    );
+
+    let liaison = agents
+        .create_in_new_room(
+            &scoped_agent(
+                "northwind-liaison",
+                "Northwind Liaison",
+                "Northwind Corp",
+                northwind,
+                PrincipalKind::ExternalPrincipal,
+            ),
+            at(4),
+        )
+        .await
+        .unwrap();
+    assert_eq!(liaison.home_space, northwind);
+    assert_eq!(liaison.principal_kind, PrincipalKind::ExternalPrincipal);
+
+    assert_eq!(
+        ids_in(&agents, SpaceId::PERSONAL).await,
+        vec![AgentId::MAIN]
+    );
+    assert_eq!(ids_in(&agents, eng).await, vec![eng_lead.id.clone()]);
+    assert_eq!(ids_in(&agents, northwind).await, vec![liaison.id.clone()]);
+
+    assert_invalid_scoped_agent_writes(&db, &eng_lead, northwind).await;
 }

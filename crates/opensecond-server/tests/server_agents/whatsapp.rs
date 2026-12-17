@@ -788,6 +788,8 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
                 persona: None,
                 principal: "Example Ltd".to_owned(),
                 room: room.id,
+                home_space: opensecond_core::SpaceId::PERSONAL,
+                principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
                 project: None,
                 spend_cap: None,
                 enabled: true,

@@ -682,7 +682,14 @@ impl AppState {
             deps: approval_deps,
             roots: agent_roots.clone(),
         });
-        let agents = AgentService::new(db.agents(), db.approvals(), Arc::clone(&clock));
+        let agents = AgentService::new(
+            db.agents(),
+            db.approvals(),
+            db.scopes(),
+            db.spaces(),
+            db.compute(),
+            Arc::clone(&clock),
+        );
         let uploads = UploadService::new(
             db.files(),
             UploadService::folder_beside(db.path()),

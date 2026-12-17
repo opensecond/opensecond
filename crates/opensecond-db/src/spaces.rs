@@ -11,7 +11,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{issue, room, space, space_binding};
+use crate::entity::{configured_agent, issue, room, space, space_binding};
 use crate::time::{instant, millis};
 
 /// A Space to make.
@@ -55,6 +55,9 @@ pub enum SpaceRemoval {
     /// Rooms still belong to it.
     #[error("{0} room(s) still belong to this Space")]
     HasRooms(u64),
+    /// Configured agents still belong to it.
+    #[error("{0} agent(s) still belong to this Space")]
+    HasAgents(u64),
     /// The database's.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -186,6 +189,13 @@ impl SpaceStore {
     pub async fn delete(&self, id: SpaceId) -> Result<bool, SpaceRemoval> {
         if id == SpaceId::PERSONAL {
             return Err(SpaceRemoval::Personal);
+        }
+        let agents = configured_agent::Entity::find()
+            .filter(configured_agent::Column::HomeSpace.eq(id.get()))
+            .count(&self.conn)
+            .await?;
+        if agents > 0 {
+            return Err(SpaceRemoval::HasAgents(agents));
         }
         let rooms = room::Entity::find()
             .filter(room::Column::SpaceId.eq(id.get()))

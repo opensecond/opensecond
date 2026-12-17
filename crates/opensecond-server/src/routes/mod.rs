@@ -298,6 +298,8 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(scopes::create_channel))
         .routes(routes!(scopes::get))
         .routes(routes!(scopes::set_agents))
+        .routes(routes!(scopes::set_roster))
+        .routes(routes!(scopes::invite_guest))
         .routes(routes!(scopes::star, scopes::unstar))
         .routes(routes!(scopes::invite))
         .routes(routes!(scopes::revoke))

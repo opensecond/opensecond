@@ -2,10 +2,9 @@
 //! takes is [`DbError::CorruptValue`], never a guess.
 
 use jiff::Timestamp;
-use opensecond_core::RoomId;
 use opensecond_core::agents::{
     Agent, AgentAccount, AgentId, AgentTool, Channel, ChannelKind, Currency, SpendCap, ToolKind,
-    TrustedRequester, VerifiedIdentity,
+    TrustedRequester, VerifiedIdentity, parse_principal_kind, principal_kind_as_str,
 };
 use opensecond_core::approvals::{
     ActionKind, Approver, ApproverId, ApproverRecord, Exemption, Policy, SlackIdentity,
@@ -13,6 +12,7 @@ use opensecond_core::approvals::{
 };
 use opensecond_core::secret_link::SecretName;
 use opensecond_core::task::ProjectId;
+use opensecond_core::{RoomId, SpaceId};
 use sea_orm::ActiveValue::{NotSet, Set};
 
 use crate::DbError;
@@ -60,6 +60,14 @@ pub(crate) fn cents_column(cents: u64) -> i64 {
 }
 
 pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
+    if row.home_space <= 0 {
+        return Err(corrupt(
+            "configured_agents.home_space",
+            &row.home_space.to_string(),
+        ));
+    }
+    let principal_kind = parse_principal_kind(&row.principal_kind)
+        .ok_or_else(|| corrupt("configured_agents.principal_kind", &row.principal_kind))?;
     let spend_cap = match (row.spend_cap_cents, row.spend_currency.as_deref()) {
         (Some(amount), Some(currency)) => Some(SpendCap {
             cents: cents(amount, "configured_agents.spend_cap_cents")?,
@@ -74,6 +82,8 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
         persona: row.persona,
         principal: row.principal,
         room: RoomId::new(row.room_id),
+        home_space: SpaceId::new(row.home_space),
+        principal_kind,
         project: row.project_id.map(ProjectId::new),
         spend_cap,
         enabled: row.enabled,
@@ -107,6 +117,8 @@ pub(crate) fn agent_row(
         updated_at: Set(millis(now)),
         // The session scope is changed on its own (`ScopeStore::set_session_scope`).
         session_scope: NotSet,
+        home_space: Set(agent.home_space.get()),
+        principal_kind: Set(principal_kind_as_str(agent.principal_kind).to_owned()),
     }
 }
 

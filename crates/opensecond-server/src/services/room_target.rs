@@ -902,6 +902,8 @@ mod tests {
             persona: Some("Help".to_owned()),
             principal: "the owner".to_owned(),
             room: agent_room.id,
+            home_space: opensecond_core::SpaceId::PERSONAL,
+            principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
             project: None,
             spend_cap: None,
             enabled: true,

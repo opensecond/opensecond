@@ -678,7 +678,7 @@ impl StateService {
             row.visibility = Some(meta.visibility.as_str().to_owned());
             row.kind = Some(meta.lifetime.as_str().to_owned());
             row.starred = Some(stars.iter().any(|(starred, _)| *starred == id));
-            row.agents = Some(scope_agents(&snapshot.roster(id), &names));
+            row.agents = Some(scope_agents(&snapshot.roster(id), &names, &snapshot.agents));
             let external: Vec<_> = snapshot.external_of(id).map(external_to_api).collect();
             row.external_connections = (!external.is_empty()).then_some(external);
         }
@@ -737,15 +737,23 @@ pub(crate) const STAR_USER: &str = opensecond_core::scope::OWNER_USER;
 pub(crate) fn scope_agents(
     roster: &[opensecond_core::scope::RosterEntry],
     names: &BTreeMap<opensecond_core::agents::AgentId, String>,
+    agents: &BTreeMap<opensecond_core::agents::AgentId, opensecond_core::agents::Agent>,
 ) -> Vec<api::scopes::ScopeAgent> {
     roster
         .iter()
-        .map(|entry| api::scopes::ScopeAgent {
-            agent: entry.agent.as_str().to_owned(),
-            name: names.get(&entry.agent).cloned(),
-            mode: entry.mode.as_str().to_owned(),
-            lane_policy: entry.lane_policy.as_str().to_owned(),
-            role: entry.role.as_str().to_owned(),
+        .map(|entry| {
+            let record = agents.get(&entry.agent);
+            api::scopes::ScopeAgent {
+                agent: entry.agent.as_str().to_owned(),
+                name: names.get(&entry.agent).cloned(),
+                mode: entry.mode.as_str().to_owned(),
+                lane_policy: entry.lane_policy.as_str().to_owned(),
+                role: entry.role.as_str().to_owned(),
+                home_space: record.map(|a| a.home_space.get()),
+                principal_kind: record.map(|a| {
+                    crate::services::agents::wire::principal_kind_to_api(a.principal_kind)
+                }),
+            }
         })
         .collect()
 }

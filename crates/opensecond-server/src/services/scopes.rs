@@ -7,15 +7,18 @@
 //! Channel; the default Agent for every other room. So a server that never touched a roster
 //! behaves as it did with one assistant per room.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use opensecond_core::agents::AgentId;
+use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::rebac::SpaceAccess;
 use opensecond_core::scope::{
-    AgentMode, Audience, ExternalConnection, LanePolicy, Participant, RosterEntry, ScopeMeta,
-    ScopeNode, ScopeRole, Visibility, owner_subject,
+    AgentMode, Audience, ExternalConnection, LanePolicy, Participant, RosterEntry, ScopeLifetime,
+    ScopeMeta, ScopeNode, ScopeRefusal, ScopeRole, Visibility, check_agent_roster_membership,
+    check_role, owner_subject,
 };
-use opensecond_core::{Clock, RoomId};
-use opensecond_db::{AgentStore, Database, DbError, ScopeStore, ScopeStoreError};
+use opensecond_core::space::SpaceKind;
+use opensecond_core::{Clock, RoomId, SpaceId};
+use opensecond_db::{AgentStore, Database, DbError, ScopeStore, ScopeStoreError, SpaceStore};
 
 /// Every Scope with its effective roster and external connections, read at one time.
 #[derive(Clone, Debug, Default)]
@@ -28,6 +31,8 @@ pub struct ScopeSnapshot {
     pub external: Vec<ExternalConnection>,
     /// Each configured Agent's own room.
     pub agent_rooms: BTreeMap<RoomId, AgentId>,
+    /// Every configured Agent keyed by id.
+    pub agents: BTreeMap<AgentId, Agent>,
     /// When it was read (rosters made up for rooms without one are added at this time).
     pub at: Option<jiff::Timestamp>,
 }
@@ -61,20 +66,54 @@ impl ScopeSnapshot {
             .unwrap_or(AgentId::MAIN)
     }
 
-    /// `room`'s roster: the one written, else its own Agent as its one `active` member.
+    /// `room`'s roster: the one written; for a bounded Scope, inherits its parent Channel's
+    /// stored members (per-channel); else its own Agent, or `main` only within the Personal Space.
     #[must_use]
     pub fn roster(&self, room: RoomId) -> Vec<RosterEntry> {
-        match self.stored.get(&room) {
-            Some(stored) if !stored.is_empty() => stored.clone(),
-            _ => vec![RosterEntry {
-                agent: self.own_agent(room),
+        if let Some(stored) = self.stored.get(&room)
+            && !stored.is_empty()
+        {
+            return stored.clone();
+        }
+        let meta = self.metas.get(&room);
+        if meta.is_some_and(|m| m.lifetime == ScopeLifetime::Bounded) {
+            let parent = self.top_channel(room);
+            if parent != room
+                && let Some(parent_entries) = self.stored.get(&parent)
+                && !parent_entries.is_empty()
+            {
+                return parent_entries
+                    .iter()
+                    .filter(|entry| entry.role == ScopeRole::Member)
+                    .map(|entry| RosterEntry {
+                        lane_policy: LanePolicy::PerChannel,
+                        ..entry.clone()
+                    })
+                    .collect();
+            }
+        }
+        let at = self.at.unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        if let Some(own) = self.agent_rooms.get(&self.top_channel(room)) {
+            return vec![RosterEntry {
+                agent: own.clone(),
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
                 added_by: None,
-                added_at: self.at.unwrap_or(jiff::Timestamp::UNIX_EPOCH),
-            }],
+                added_at: at,
+            }];
         }
+        if meta.is_none_or(|m| m.space == SpaceId::PERSONAL) {
+            return vec![RosterEntry {
+                agent: AgentId::MAIN,
+                mode: AgentMode::Active,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                added_by: None,
+                added_at: at,
+            }];
+        }
+        Vec::new()
     }
 
     /// The external connections of `room`.
@@ -100,7 +139,8 @@ impl ScopeSnapshot {
         // The owner is the one person in every Space for now.
         let owner = owner_subject().ok()?;
         let members = self.metas.values().map(|m| (m.space, owner.clone()));
-        match Audience::build(nodes, members.collect::<Vec<_>>()) {
+        match Audience::build_with_agents(nodes, members.collect::<Vec<_>>(), self.agents.values())
+        {
             Ok(audience) => Some(audience),
             Err(error) => {
                 tracing::warn!(%error, "the Scopes' audience could not be built");
@@ -115,6 +155,7 @@ impl ScopeSnapshot {
 pub struct ScopeService {
     scopes: ScopeStore,
     agents: AgentStore,
+    spaces: SpaceStore,
     clock: std::sync::Arc<dyn Clock>,
 }
 
@@ -125,6 +166,7 @@ impl ScopeService {
         Self {
             scopes: db.scopes(),
             agents: db.agents(),
+            spaces: db.spaces(),
             clock,
         }
     }
@@ -148,21 +190,61 @@ impl ScopeService {
             .into_iter()
             .map(|meta| (meta.room, meta))
             .collect();
-        let agent_rooms = self
-            .agents
-            .list()
-            .await?
-            .into_iter()
+        let all_agents = self.agents.list().await?;
+        let agent_rooms = all_agents
+            .iter()
             .filter(|agent| !agent.id.is_main())
-            .map(|agent| (agent.room, agent.id))
+            .map(|agent| (agent.room, agent.id.clone()))
             .collect();
+        let mut agents: BTreeMap<AgentId, Agent> = all_agents
+            .into_iter()
+            .map(|agent| (agent.id.clone(), agent))
+            .collect();
+        agents.entry(AgentId::MAIN).or_insert_with(Agent::main);
         Ok(ScopeSnapshot {
             metas,
             stored: self.scopes.rosters().await?,
             external: self.scopes.external().await?,
             agent_rooms,
+            agents,
             at: Some(self.clock.now()),
         })
+    }
+
+    /// Loads all configured Agents and hydrates an authoritative `opensecond-rebac` [`SpaceAccess`]
+    /// index over their `home_space` and `principal_kind` bindings.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_space_access(
+        &self,
+    ) -> Result<(SpaceAccess, BTreeMap<AgentId, Agent>), DbError> {
+        let all = self.agents.list().await?;
+        let mut map: BTreeMap<AgentId, Agent> =
+            all.into_iter().map(|a| (a.id.clone(), a)).collect();
+        map.entry(AgentId::MAIN).or_insert_with(Agent::main);
+        let mut access = SpaceAccess::new().map_err(|err| DbError::CorruptValue {
+            column: "configured_agents.home_space",
+            value: err.to_string(),
+        })?;
+        for agent in map.values() {
+            if let Err(err) =
+                access.bind_agent_space(&agent.id, agent.home_space, agent.principal_kind)
+            {
+                tracing::warn!(agent = %agent.id, %err, "skipping corrupt agent Space binding");
+            }
+        }
+        Ok((access, map))
+    }
+
+    /// Reads the [`SpaceKind`] of `space`, if it exists.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn space_kind(&self, space: SpaceId) -> Result<Option<SpaceKind>, DbError> {
+        Ok(self.spaces.get(space).await?.map(|s| s.kind))
     }
 
     /// Every Agent's name, by id (the default Agent's is `Main`).
@@ -269,20 +351,57 @@ pub enum ScopeError {
     /// No such room.
     #[error("no such room")]
     NotFound,
-    /// The request was refused; the text says why.
-    #[error("{0}")]
-    Refused(String),
+    /// The request was refused (400); the text says why, with an optional wire code.
+    #[error("{message}")]
+    Refused {
+        /// Human-readable reason.
+        message: String,
+        /// Optional stable machine-readable code (`ErrorBody.code`).
+        code: Option<&'static str>,
+    },
+    /// Space or principal isolation refused membership (403).
+    #[error("{message}")]
+    Forbidden {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
     /// The database failed.
     #[error(transparent)]
     Database(#[from] DbError),
+}
+
+impl ScopeError {
+    fn refused(message: impl Into<String>) -> Self {
+        Self::Refused {
+            message: message.into(),
+            code: None,
+        }
+    }
+
+    fn from_refusal(refusal: &ScopeRefusal) -> Self {
+        if refusal.is_forbidden() {
+            Self::Forbidden {
+                message: refusal.to_string(),
+                code: refusal.code(),
+            }
+        } else {
+            Self::Refused {
+                message: refusal.to_string(),
+                code: Some(refusal.code()),
+            }
+        }
+    }
 }
 
 impl From<ScopeStoreError> for ScopeError {
     fn from(error: ScopeStoreError) -> Self {
         match error {
             ScopeStoreError::NotFound(_) => Self::NotFound,
+            ScopeStoreError::Refused(refusal) => Self::from_refusal(&refusal),
             ScopeStoreError::Db(error) => Self::Database(error),
-            other => Self::Refused(other.to_string()),
+            other => Self::refused(other.to_string()),
         }
     }
 }
@@ -291,7 +410,7 @@ impl From<crate::services::agent_turns::AgentTurnError> for ScopeError {
     fn from(error: crate::services::agent_turns::AgentTurnError) -> Self {
         match error {
             crate::services::agent_turns::AgentTurnError::Db(error) => Self::Database(error),
-            other => Self::Refused(other.to_string()),
+            other => Self::refused(other.to_string()),
         }
     }
 }
@@ -356,7 +475,11 @@ impl ScopeRoutes {
             task: meta.task.map(crate::convert::task_to_api),
             parent: meta.parent.map(crate::convert::room_to_api),
             starred,
-            agents: crate::services::state::scope_agents(&snapshot.roster(room), &names),
+            agents: crate::services::state::scope_agents(
+                &snapshot.roster(room),
+                &names,
+                &snapshot.agents,
+            ),
             external_connections: snapshot
                 .external_of(room)
                 .map(crate::services::state::external_to_api)
@@ -368,26 +491,49 @@ impl ScopeRoutes {
     ///
     /// # Errors
     ///
-    /// [`ScopeError::Refused`] for a bad name, visibility, Agent or mode.
+    /// [`ScopeError::Refused`] for a bad name, space, visibility, Agent or mode;
+    /// [`ScopeError::Forbidden`] if an initial Agent belongs to another Space or is an external
+    /// principal barred from this Channel.
     pub async fn create_channel(
         &self,
         new: opensecond_api::scopes::NewChannel,
     ) -> Result<opensecond_api::scopes::ScopeView, ScopeError> {
         let name = new.name.trim();
         if name.is_empty() {
-            return Err(ScopeError::Refused("a Channel needs a name".to_owned()));
+            return Err(ScopeError::refused("a Channel needs a name"));
         }
-        let visibility = match new.visibility.as_deref() {
-            None => Visibility::Private,
-            Some(word) => Visibility::parse(word)
-                .ok_or_else(|| ScopeError::Refused(format!("{word:?} is not public or private")))?,
+        let space = match new.space_id {
+            None => SpaceId::PERSONAL,
+            Some(id) if id <= 0 => {
+                return Err(ScopeError::refused("spaceId must be a positive integer"));
+            }
+            Some(id) => SpaceId::new(id),
         };
-        let mut agents = Vec::new();
-        for wanted in &new.agents {
-            let entry = self.entry(wanted).await?;
-            agents.push((entry.agent, entry.mode));
-        }
-        if agents.is_empty() {
+        let Some(space_kind) = self.scopes().space_kind(space).await? else {
+            return Err(ScopeError::refused(format!("no Space {}", space.get())));
+        };
+        let visibility = match new.visibility.as_deref() {
+            None => match space_kind {
+                SpaceKind::Personal => Visibility::Private,
+                SpaceKind::Shared | SpaceKind::Agent => Visibility::Public,
+            },
+            Some(word) => Visibility::parse(word)
+                .ok_or_else(|| ScopeError::refused(format!("{word:?} is not public or private")))?,
+        };
+        let channel_meta = ScopeMeta {
+            room: RoomId::new(1),
+            space,
+            visibility,
+            lifetime: ScopeLifetime::Ongoing,
+            parent: Some(RoomId::MAIN),
+            task: None,
+        };
+        let entries = self
+            .validated_entries(&new.agents, &channel_meta, space_kind, visibility)
+            .await?;
+        let mut agents: Vec<(AgentId, AgentMode)> =
+            entries.into_iter().map(|e| (e.agent, e.mode)).collect();
+        if agents.is_empty() && space == SpaceId::PERSONAL {
             agents.push((AgentId::MAIN, AgentMode::Active));
         }
         let made = self
@@ -396,7 +542,7 @@ impl ScopeRoutes {
             .create_channel(
                 opensecond_db::NewChannel {
                     name: name.to_owned(),
-                    space: opensecond_core::SpaceId::PERSONAL,
+                    space,
                     visibility,
                     agents,
                     by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
@@ -407,11 +553,14 @@ impl ScopeRoutes {
         self.view(made.id).await
     }
 
-    /// Replaces `room`'s roster (and, with a visibility, makes it `#` or `🔒`).
+    /// Replaces `room`'s roster (and, with a visibility, makes it `#` or `🔒`), enforcing strict
+    /// Space + principal isolation before mutating stored rows.
     ///
     /// # Errors
     ///
-    /// [`ScopeError::NotFound`]; [`ScopeError::Refused`] for a bad Agent, mode or policy.
+    /// [`ScopeError::NotFound`]; [`ScopeError::Refused`] for a bad Agent, mode, policy or guest
+    /// in a Channel; [`ScopeError::Forbidden`] for cross-Space or external-principal isolation
+    /// violations.
     pub async fn set_roster(
         &self,
         room: RoomId,
@@ -423,23 +572,16 @@ impl ScopeRoutes {
         let visibility = match change.visibility.as_deref() {
             None => meta.visibility,
             Some(word) => Visibility::parse(word)
-                .ok_or_else(|| ScopeError::Refused(format!("{word:?} is not public or private")))?,
+                .ok_or_else(|| ScopeError::refused(format!("{word:?} is not public or private")))?,
         };
-        let mut wanted = Vec::new();
-        for agent in &change.agents {
-            let mut entry = self.entry(agent).await?;
-            if entry.lane_policy == LanePolicy::PerAgent
-                && (!meta.is_ongoing() || visibility == Visibility::Private)
-            {
-                return Err(ScopeError::Refused(
-                    "one session across Channels is only for public Channels".to_owned(),
-                ));
-            }
-            if !meta.is_ongoing() {
-                entry.lane_policy = LanePolicy::PerChannel;
-            }
-            wanted.push(entry);
-        }
+        let space_kind = self
+            .scopes()
+            .space_kind(meta.space)
+            .await?
+            .unwrap_or(SpaceKind::Shared);
+        let wanted = self
+            .validated_entries(&change.agents, &meta, space_kind, visibility)
+            .await?;
         if visibility != meta.visibility {
             self.scopes()
                 .store()
@@ -458,6 +600,52 @@ impl ScopeRoutes {
             if joined {
                 self.turns.joined(room, &entry.agent).await?;
             }
+        }
+        self.view(room).await
+    }
+
+    /// Invites an Agent (including cross-Space internal specialists and external-principal
+    /// agents) as an isolated `thread_guest` in a bounded Thread or Task.
+    ///
+    /// # Errors
+    ///
+    /// [`ScopeError::NotFound`] if `room` does not exist; [`ScopeError::Refused`] if `room` is
+    /// an ongoing Channel (`guest_in_channel`), `agent` is unknown, or `mode` is invalid.
+    pub async fn invite_guest(
+        &self,
+        room: RoomId,
+        new: opensecond_api::scopes::NewThreadGuest,
+    ) -> Result<opensecond_api::scopes::ScopeView, ScopeError> {
+        let Some(meta) = self.scopes().store().meta(room).await? else {
+            return Err(ScopeError::NotFound);
+        };
+        check_role(meta.lifetime, ScopeRole::ThreadGuest)
+            .map_err(|r| ScopeError::from_refusal(&r))?;
+        let agent = AgentId::parse(new.agent.trim())
+            .map_err(|_| ScopeError::refused(format!("{:?} is not an Agent", new.agent)))?;
+        let (_, agents_map) = self.scopes().agent_space_access().await?;
+        if !agents_map.contains_key(&agent) {
+            return Err(ScopeError::refused(format!("there is no Agent {agent}")));
+        }
+        let mode = match new.mode.as_deref() {
+            None => AgentMode::Mention,
+            Some(word) => AgentMode::parse(word).ok_or_else(|| {
+                ScopeError::refused(format!("{word:?} is not active, listen or mention"))
+            })?,
+        };
+        let before = self.scopes().materialize(room).await?;
+        let joined = !before.iter().any(|old| old.agent == agent);
+        let entry = RosterEntry {
+            agent: agent.clone(),
+            mode,
+            lane_policy: LanePolicy::PerChannel,
+            role: ScopeRole::ThreadGuest,
+            added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
+            added_at: self.clock.now(),
+        };
+        self.scopes().store().put_agent(room, &entry).await?;
+        if joined {
+            self.turns.joined(room, &agent).await?;
         }
         self.view(room).await
     }
@@ -500,14 +688,12 @@ impl ScopeRoutes {
     ) -> Result<opensecond_api::scopes::ExternalConnection, ScopeError> {
         let address = new.address.trim();
         if address.is_empty() {
-            return Err(ScopeError::Refused(
-                "say how to reach them: an address".to_owned(),
-            ));
+            return Err(ScopeError::refused("say how to reach them: an address"));
         }
         let role = match new.role.as_deref() {
             None => ScopeRole::ThreadGuest,
             Some(word) => ScopeRole::parse(word).ok_or_else(|| {
-                ScopeError::Refused(format!("{word:?} is not member or thread_guest"))
+                ScopeError::refused(format!("{word:?} is not member or thread_guest"))
             })?,
         };
         let made = self
@@ -539,35 +725,89 @@ impl ScopeRoutes {
         Ok(self.scopes().store().revoke(id, self.clock.now()).await?)
     }
 
-    /// A roster entry from the wire, for an Agent the server knows.
-    async fn entry(
+    /// Parses and validates all requested roster entries atomically against `meta`, `visibility`,
+    /// `space_kind`, and `opensecond-rebac` `SpaceAccess` before any database writes happen.
+    async fn validated_entries(
         &self,
-        wanted: &opensecond_api::scopes::RosterAgent,
-    ) -> Result<RosterEntry, ScopeError> {
-        let agent = AgentId::parse(wanted.agent.trim())
-            .map_err(|_| ScopeError::Refused(format!("{:?} is not an Agent", wanted.agent)))?;
-        if !self.scopes().agent_names().await?.contains_key(&agent) {
-            return Err(ScopeError::Refused(format!("there is no Agent {agent}")));
+        wanted: &[opensecond_api::scopes::RosterAgent],
+        meta: &ScopeMeta,
+        space_kind: SpaceKind,
+        visibility: Visibility,
+    ) -> Result<Vec<RosterEntry>, ScopeError> {
+        let (access, agents_map) = self.scopes().agent_space_access().await?;
+        let mut seen = BTreeSet::new();
+        let mut entries = Vec::with_capacity(wanted.len());
+        for raw in wanted {
+            let mut entry = parse_roster_entry(raw, &agents_map, self.clock.now())?;
+            if !seen.insert(entry.agent.clone()) {
+                return Err(ScopeError::refused(format!(
+                    "agent {} appears twice in the roster",
+                    entry.agent
+                )));
+            }
+            let agent_record = agents_map
+                .get(&entry.agent)
+                .ok_or_else(|| ScopeError::refused(format!("there is no Agent {}", entry.agent)))?;
+            check_agent_roster_membership(&access, agent_record, meta, space_kind, entry.role)
+                .map_err(|r| ScopeError::from_refusal(&r))?;
+            if entry.lane_policy == LanePolicy::PerAgent
+                && (!meta.is_ongoing()
+                    || visibility == Visibility::Private
+                    || entry.role == ScopeRole::ThreadGuest)
+            {
+                return Err(ScopeError::refused(
+                    "one session across Channels is only for public Channels with members",
+                ));
+            }
+            if !meta.is_ongoing() || entry.role == ScopeRole::ThreadGuest {
+                entry.lane_policy = LanePolicy::PerChannel;
+            }
+            entries.push(entry);
         }
-        let mode = match wanted.mode.as_deref() {
-            None => AgentMode::Active,
-            Some(word) => AgentMode::parse(word).ok_or_else(|| {
-                ScopeError::Refused(format!("{word:?} is not active, listen or mention"))
-            })?,
-        };
-        let lane_policy = match wanted.lane_policy.as_deref() {
-            None => LanePolicy::PerChannel,
-            Some(word) => LanePolicy::parse(word).ok_or_else(|| {
-                ScopeError::Refused(format!("{word:?} is not per_channel or per_agent"))
-            })?,
-        };
-        Ok(RosterEntry {
-            agent,
-            mode,
-            lane_policy,
-            role: ScopeRole::Member,
-            added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
-            added_at: self.clock.now(),
-        })
+        Ok(entries)
     }
+}
+
+fn parse_roster_entry(
+    wanted: &opensecond_api::scopes::RosterAgent,
+    agents_map: &BTreeMap<AgentId, Agent>,
+    now: jiff::Timestamp,
+) -> Result<RosterEntry, ScopeError> {
+    let agent = AgentId::parse(wanted.agent.trim())
+        .map_err(|_| ScopeError::refused(format!("{:?} is not an Agent", wanted.agent)))?;
+    if !agents_map.contains_key(&agent) {
+        return Err(ScopeError::refused(format!("there is no Agent {agent}")));
+    }
+    let role = match wanted.role.as_deref() {
+        None => ScopeRole::Member,
+        Some(word) => ScopeRole::parse(word).ok_or_else(|| {
+            ScopeError::refused(format!("{word:?} is not member or thread_guest"))
+        })?,
+    };
+    let mode = match wanted.mode.as_deref() {
+        None => {
+            if role == ScopeRole::ThreadGuest {
+                AgentMode::Mention
+            } else {
+                AgentMode::Active
+            }
+        }
+        Some(word) => AgentMode::parse(word).ok_or_else(|| {
+            ScopeError::refused(format!("{word:?} is not active, listen or mention"))
+        })?,
+    };
+    let lane_policy = match wanted.lane_policy.as_deref() {
+        None => LanePolicy::PerChannel,
+        Some(word) => LanePolicy::parse(word).ok_or_else(|| {
+            ScopeError::refused(format!("{word:?} is not per_channel or per_agent"))
+        })?,
+    };
+    Ok(RosterEntry {
+        agent,
+        mode,
+        lane_policy,
+        role,
+        added_by: Some(opensecond_core::scope::OWNER_USER.to_owned()),
+        added_at: now,
+    })
 }

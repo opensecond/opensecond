@@ -2,6 +2,10 @@
 
 use opensecond_api::agent_permissions::{AgentPermissions, AgentPermissionsRequest};
 use opensecond_api::agent_provider::{ClaudeCliStatus, ClaudeStatusQuery};
+use opensecond_api::agents::{
+    Agent as ApiAgent, AgentChange, AgentPage, AgentPrincipalKind, AgentRow, AgentSpaceRelation,
+    AgentsPage, AgentsQuery, NewAgent,
+};
 use opensecond_api::chat::{ChatMessage, HistoryQuery, MessageBlock};
 use opensecond_api::chrome::{ChromeAction, ChromeReply};
 use opensecond_api::compute::{
@@ -54,6 +58,9 @@ use opensecond_api::room_notifications::{
 };
 use opensecond_api::rooms::RoomsEvent;
 use opensecond_api::runner::pairing::{NewRunnerCode, PairRunner, RunnerCode, RunnersPage};
+use opensecond_api::scopes::{
+    NewChannel, NewThreadGuest, RosterAgent, RosterChange, ScopeAgent, ScopeView,
+};
 use opensecond_api::settings::SettingsRequest;
 use opensecond_api::state::State;
 use opensecond_api::switches::{SwitchAction, SwitchPage};
@@ -164,6 +171,7 @@ fn document() -> Value {
     components = with::<OnboardingChangedEvent>(components);
     components = add_provisioning_schemas(components);
     components = add_compute_schemas(components);
+    components = add_space_agent_schemas(components);
     let json = OpenApiBuilder::new()
         .components(Some(components.build()))
         .build()
@@ -250,6 +258,31 @@ fn add_compute_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
     components = with::<ComputeDirectiveDto>(components);
     components = with::<ComputePreviewRequest>(components);
     with::<ComputePreviewResponse>(components)
+}
+
+fn add_space_agent_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
+    fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
+        let mut used = Vec::new();
+        T::schemas(&mut used);
+        components
+            .schema(T::name(), T::schema())
+            .schemas_from_iter(used)
+    }
+    components = with::<AgentPrincipalKind>(components);
+    components = with::<AgentSpaceRelation>(components);
+    components = with::<AgentsQuery>(components);
+    components = with::<ApiAgent>(components);
+    components = with::<AgentsPage>(components);
+    components = with::<AgentPage>(components);
+    components = with::<NewAgent>(components);
+    components = with::<AgentChange>(components);
+    components = with::<AgentRow>(components);
+    components = with::<ScopeAgent>(components);
+    components = with::<ScopeView>(components);
+    components = with::<RosterAgent>(components);
+    components = with::<NewChannel>(components);
+    components = with::<RosterChange>(components);
+    with::<NewThreadGuest>(components)
 }
 
 fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<String, Value> {
@@ -726,4 +759,44 @@ fn compute_schemas_use_the_wire_names() {
         );
     }
     assert!(properties(&document, "ErrorBody").contains_key("code"));
+}
+
+#[test]
+fn space_scoped_agent_and_roster_schemas_use_the_wire_names() {
+    let document = document();
+    for key in ["homeSpace", "principalKind", "relation", "brain"] {
+        assert!(properties(&document, "Agent").contains_key(key), "{key}");
+    }
+    for key in ["homeSpace", "principalKind", "brain"] {
+        assert!(properties(&document, "NewAgent").contains_key(key), "{key}");
+    }
+    assert!(properties(&document, "AgentChange").contains_key("principalKind"));
+    for key in ["homeSpace", "principalKind"] {
+        assert!(properties(&document, "AgentRow").contains_key(key), "{key}");
+        assert!(
+            properties(&document, "ScopeAgent").contains_key(key),
+            "{key}"
+        );
+    }
+    assert!(properties(&document, "RosterAgent").contains_key("role"));
+    assert!(properties(&document, "NewChannel").contains_key("spaceId"));
+    for key in ["agent", "mode"] {
+        assert!(
+            properties(&document, "NewThreadGuest").contains_key(key),
+            "{key}"
+        );
+    }
+    assert_eq!(
+        document["components"]["schemas"]["AgentPrincipalKind"]["enum"],
+        serde_json::json!(["internal_specialist", "external_principal"])
+    );
+    assert_eq!(
+        document["components"]["schemas"]["AgentSpaceRelation"]["enum"],
+        serde_json::json!(["home", "guest"])
+    );
+    let params = AgentsQuery::into_params(|| Some(ParameterIn::Query));
+    let param_names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    for expected in ["space", "principalKind", "includeGuests", "includeDisabled"] {
+        assert!(param_names.contains(&expected), "{param_names:?}");
+    }
 }

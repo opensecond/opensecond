@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub use opensecond_compute::{
-    AccountHealthState, ActorKind, ComputeDecision, ComputeDirective, ComputePolicy,
-    ComputeRequest, ComputeTarget, CostClass, DEFAULT_MAX_COOLDOWN_MS, DowngradeReason, DriverKind,
-    GitWorktreeSnapshot, HandoffContext, HandoffDirective, HysteresisConfig, MAX_HANDOFF_CHARS,
-    PlanStepSnapshot, PolicyTier, PoolHeadroomSummary, PrincipalKind, QuotaHit, RoutingError,
-    SpaceComputeGrant, SwarmBudget, SwarmCaps, SwarmDecision, SwarmDemand, SwarmMode,
-    TargetUsageSnapshot, WorkerProfile, advance_health_state, advance_health_state_with_cap,
-    build_handoff_directive, decide_swarm_mode, effective_headroom_pct, effective_used_pct,
-    scrub_secrets, select_compute,
+    AccountHealthState, ActorKind, AgentPrincipalKind, ComputeDecision, ComputeDirective,
+    ComputePolicy, ComputeRequest, ComputeTarget, CostClass, DEFAULT_MAX_COOLDOWN_MS,
+    DowngradeReason, DriverKind, GitWorktreeSnapshot, HandoffContext, HandoffDirective,
+    HysteresisConfig, MAX_HANDOFF_CHARS, PlanStepSnapshot, PolicyTier, PoolHeadroomSummary,
+    PrincipalKind, QuotaHit, RoutingError, SpaceComputeGrant, SwarmBudget, SwarmCaps,
+    SwarmDecision, SwarmDemand, SwarmMode, TargetUsageSnapshot, WorkerProfile,
+    advance_health_state, advance_health_state_with_cap, build_handoff_directive,
+    decide_swarm_mode, effective_headroom_pct, effective_used_pct, scrub_secrets, select_compute,
 };
 
 use crate::SpaceId;

@@ -3,10 +3,12 @@
 //! where a body that can't be one is refused, with the field it names.
 
 use opensecond_api::agents as api;
+use opensecond_api::compute::AgentBrainView;
 use opensecond_api::ids::{ApproverId as ApiApproverId, ConfiguredAgentId};
+use opensecond_core::SpaceId;
 use opensecond_core::agents::{
-    Agent, AgentAccount, AgentId, AgentTool, Channel, ChannelKind, Currency, SpendCap,
-    TrustedRequester, VerifiedIdentity,
+    Agent, AgentAccount, AgentId, AgentPrincipalKind, AgentTool, Channel, ChannelKind, Currency,
+    SpendCap, TrustedRequester, VerifiedIdentity,
 };
 use opensecond_core::approvals::{
     ActionKind, Approver, ApproverId, ApproverRecord, Exemption, Policy, SlackIdentity,
@@ -31,14 +33,39 @@ pub(crate) fn approver_id(id: &str) -> Result<ApproverId, Refusal> {
     ApproverId::parse(id).map_err(|error| error.to_string())
 }
 
-/// `agent` as the contract shows it, with how many of its requests wait.
-pub(crate) fn agent(agent: &Agent, pending: u32) -> api::Agent {
+/// Converts a core [`AgentPrincipalKind`] to its wire [`api::AgentPrincipalKind`].
+pub(crate) const fn principal_kind_to_api(kind: AgentPrincipalKind) -> api::AgentPrincipalKind {
+    match kind {
+        AgentPrincipalKind::InternalSpecialist => api::AgentPrincipalKind::InternalSpecialist,
+        AgentPrincipalKind::ExternalPrincipal => api::AgentPrincipalKind::ExternalPrincipal,
+    }
+}
+
+/// Converts a wire [`api::AgentPrincipalKind`] to its core [`AgentPrincipalKind`].
+pub(crate) const fn principal_kind_from_api(kind: api::AgentPrincipalKind) -> AgentPrincipalKind {
+    match kind {
+        api::AgentPrincipalKind::InternalSpecialist => AgentPrincipalKind::InternalSpecialist,
+        api::AgentPrincipalKind::ExternalPrincipal => AgentPrincipalKind::ExternalPrincipal,
+    }
+}
+
+/// `agent` as the contract shows it, with pending requests, optional Space relation, and Brain.
+pub(crate) fn agent(
+    agent: &Agent,
+    pending: u32,
+    relation: Option<api::AgentSpaceRelation>,
+    brain: Option<AgentBrainView>,
+) -> api::Agent {
     api::Agent {
         id: ConfiguredAgentId::new(agent.id.as_str()),
         name: agent.name.clone(),
         persona: agent.persona.clone(),
         principal: agent.principal.clone(),
         room: room_to_api(agent.room),
+        home_space: agent.home_space.get(),
+        principal_kind: principal_kind_to_api(agent.principal_kind),
+        relation,
+        brain,
         project: agent
             .project
             .map(|project| opensecond_api::ids::ProjectId::new(project.get())),
@@ -60,6 +87,8 @@ pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
         name: agent.name.clone(),
         principal: agent.principal.clone(),
         room: room_to_api(agent.room),
+        home_space: agent.home_space.get(),
+        principal_kind: principal_kind_to_api(agent.principal_kind),
         enabled: agent.enabled,
         pending_approvals: pending,
     }
@@ -67,7 +96,10 @@ pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
 
 /// A new agent from the contract; its room is Main's placeholder when none is named (the store
 /// makes one).
-pub(crate) fn new_agent(new: &api::NewAgent) -> Result<Agent, Refusal> {
+pub(crate) fn new_agent(
+    new: &api::NewAgent,
+    default_home_space: SpaceId,
+) -> Result<Agent, Refusal> {
     Ok(Agent {
         id: agent_id(new.id.as_str())?,
         name: new.name.clone(),
@@ -76,6 +108,11 @@ pub(crate) fn new_agent(new: &api::NewAgent) -> Result<Agent, Refusal> {
         room: new
             .room
             .map_or(opensecond_core::RoomId::MAIN, room_from_api),
+        home_space: new.home_space.map_or(default_home_space, SpaceId::new),
+        principal_kind: new.principal_kind.map_or(
+            AgentPrincipalKind::InternalSpecialist,
+            principal_kind_from_api,
+        ),
         project: new.project.map(|project| ProjectId::new(project.get())),
         spend_cap: new.spend_cap.as_ref().map(spend_cap).transpose()?,
         enabled: new.enabled,

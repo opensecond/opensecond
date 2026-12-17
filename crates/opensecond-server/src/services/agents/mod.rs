@@ -13,20 +13,23 @@ pub mod scope;
 pub mod slack;
 pub(crate) mod wire;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentPage, AgentRow, AgentsPage, Approver, ApproverChange,
-    ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest,
-    ToolsRequest, TrustedRequestersPage,
+    AccountsRequest, AgentChange, AgentPage, AgentRow, AgentSpaceRelation, AgentsPage, AgentsQuery,
+    Approver, ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest,
+    NewAgent, PoliciesRequest, ToolsRequest, TrustedRequestersPage,
 };
 use opensecond_api::patch::Patch;
-use opensecond_core::Clock;
-use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::agents::{Agent, AgentError, AgentId, AgentPrincipalKind};
 use opensecond_core::approvals::{ApproverId, ApproverRecord};
+use opensecond_core::rebac::SpaceAccess;
 use opensecond_core::task::ProjectId;
-use opensecond_db::{AgentStore, AgentStoreError, ApprovalStore, DbError};
+use opensecond_core::{Clock, RoomId, SpaceId};
+use opensecond_db::{
+    AgentStore, AgentStoreError, ApprovalStore, ComputeStore, DbError, ScopeStore, SpaceStore,
+};
 
 pub use self::conversations::{AgentConversations, ConversationError, ConversationParts, Reply};
 pub use self::inbound::InboundError;
@@ -38,6 +41,30 @@ pub enum AgentServiceError {
     /// The body asks for something an agent or its lists may not be (400).
     #[error("{0}")]
     Refused(String),
+    /// A request was refused with a structured wire error code (400).
+    #[error("{message}")]
+    RefusedCode {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
+    /// Action forbidden by Space or compute isolation policy (403).
+    #[error("{message}")]
+    Forbidden {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
+    /// Request refused by a semantic Space or principal invariant (422).
+    #[error("{message}")]
+    Unprocessable {
+        /// Human-readable reason.
+        message: String,
+        /// Stable machine-readable code (`ErrorBody.code`).
+        code: &'static str,
+    },
     /// There is no such agent or approver (404).
     #[error("{0}")]
     NotFound(String),
@@ -54,11 +81,23 @@ impl From<AgentStoreError> for AgentServiceError {
     fn from(error: AgentStoreError) -> Self {
         let words = error.to_string();
         match error {
+            AgentStoreError::Invalid(AgentError::ExternalPrincipalInPersonalSpace) => {
+                Self::Unprocessable {
+                    message: words,
+                    code: "external_principal_personal_space_forbidden",
+                }
+            }
+            AgentStoreError::Invalid(AgentError::HomeSpaceImmutable { .. }) => Self::RefusedCode {
+                message: words,
+                code: "home_space_immutable",
+            },
             AgentStoreError::Invalid(_)
             | AgentStoreError::Policy(_)
             | AgentStoreError::Exemption(_)
             | AgentStoreError::Approver(_)
             | AgentStoreError::NoRoom(_)
+            | AgentStoreError::NoSpace(_)
+            | AgentStoreError::RoomSpaceMismatch { .. }
             | AgentStoreError::NoProject(_)
             | AgentStoreError::NoApprover(_) => Self::Refused(words),
             AgentStoreError::NoAgent(_) => Self::NotFound(words),
@@ -73,16 +112,29 @@ impl From<AgentStoreError> for AgentServiceError {
 pub struct AgentService {
     agents: AgentStore,
     approvals: ApprovalStore,
+    scopes: ScopeStore,
+    spaces: SpaceStore,
+    compute: ComputeStore,
     clock: Arc<dyn Clock>,
 }
 
 impl AgentService {
     /// The service over the stores, at `clock`'s time.
     #[must_use]
-    pub fn new(agents: AgentStore, approvals: ApprovalStore, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        agents: AgentStore,
+        approvals: ApprovalStore,
+        scopes: ScopeStore,
+        spaces: SpaceStore,
+        compute: ComputeStore,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
             agents,
             approvals,
+            scopes,
+            spaces,
+            compute,
             clock,
         }
     }
@@ -104,16 +156,115 @@ impl AgentService {
     ///
     /// The database's.
     pub async fn list(&self) -> Result<AgentsPage, DbError> {
+        match self.list_filtered(&AgentsQuery::default()).await {
+            Ok(page) => Ok(page),
+            Err(AgentServiceError::Db(err)) => Err(err),
+            Err(other) => {
+                tracing::warn!(error = %other, "unfiltered agent listing returned non-db error");
+                Ok(AgentsPage::default())
+            }
+        }
+    }
+
+    /// Lists agents matching `query`, enforcing `opensecond-rebac` Space membership when
+    /// `query.space` is given.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentServiceError::RefusedCode`] for a non-positive `space` filter or
+    /// [`AgentServiceError::Db`].
+    pub async fn list_filtered(
+        &self,
+        query: &AgentsQuery,
+    ) -> Result<AgentsPage, AgentServiceError> {
+        if let Some(space_id) = query.space
+            && space_id <= 0
+        {
+            return Err(AgentServiceError::RefusedCode {
+                message: "space must be a positive integer".to_owned(),
+                code: "invalid_space_id",
+            });
+        }
+        let all_agents = self.agents.list().await?;
         let pending = self.pending().await?;
-        Ok(AgentsPage {
-            agents: self
-                .agents
-                .list()
-                .await?
+        let brains: HashMap<String, _> = self
+            .compute
+            .list_brains()
+            .await?
+            .into_iter()
+            .map(|brain| (brain.agent_id.clone(), brain))
+            .collect();
+        let brain_for = |agent: &Agent| {
+            brains.get(agent.id.as_str()).map(|brain| {
+                crate::services::compute::convert::brain_to_api(agent.id.as_str(), Some(brain))
+            })
+        };
+        let core_kind = query.principal_kind.map(wire::principal_kind_from_api);
+        let include_disabled = query.include_disabled.unwrap_or(query.space.is_none());
+
+        let Some(space_raw) = query.space else {
+            let agents = all_agents
                 .iter()
-                .map(|agent| wire::agent(agent, pending.get(&agent.id).copied().unwrap_or(0)))
-                .collect(),
-        })
+                .filter(|agent| include_disabled || agent.enabled)
+                .filter(|agent| core_kind.is_none_or(|kind| agent.principal_kind == kind))
+                .map(|agent| {
+                    wire::agent(
+                        agent,
+                        pending.get(&agent.id).copied().unwrap_or(0),
+                        None,
+                        brain_for(agent),
+                    )
+                })
+                .collect();
+            return Ok(AgentsPage { agents });
+        };
+
+        let space = SpaceId::new(space_raw);
+        let access = hydrate_agent_space_access(&all_agents)?;
+        let home_ids: BTreeSet<AgentId> = access
+            .list_space_agents(space, core_kind, None)
+            .map_err(|err| AgentServiceError::Refused(err.to_string()))?
+            .into_iter()
+            .collect();
+
+        let mut agents: Vec<opensecond_api::agents::Agent> = all_agents
+            .iter()
+            .filter(|agent| include_disabled || agent.enabled)
+            .filter(|agent| home_ids.contains(&agent.id))
+            .map(|agent| {
+                wire::agent(
+                    agent,
+                    pending.get(&agent.id).copied().unwrap_or(0),
+                    Some(AgentSpaceRelation::Home),
+                    brain_for(agent),
+                )
+            })
+            .collect();
+
+        if query.include_guests {
+            let guest_ids: BTreeSet<AgentId> = self
+                .scopes
+                .guest_agents_in_space(space)
+                .await?
+                .into_iter()
+                .collect();
+            for agent in &all_agents {
+                if !home_ids.contains(&agent.id)
+                    && guest_ids.contains(&agent.id)
+                    && (include_disabled || agent.enabled)
+                    && core_kind.is_none_or(|kind| agent.principal_kind == kind)
+                {
+                    agents.push(wire::agent(
+                        agent,
+                        pending.get(&agent.id).copied().unwrap_or(0),
+                        Some(AgentSpaceRelation::Guest),
+                        brain_for(agent),
+                    ));
+                }
+            }
+        }
+
+        Ok(AgentsPage { agents })
     }
 
     /// The state's `agents`: every agent with its pending count, the default agent first, or
@@ -156,8 +307,11 @@ impl AgentService {
     async fn page_of(&self, agent: &Agent) -> Result<AgentPage, AgentServiceError> {
         let pending = self.pending().await?;
         let id = &agent.id;
+        let brain = self.compute.get_brain(id.as_str()).await?.map(|brain| {
+            crate::services::compute::convert::brain_to_api(id.as_str(), Some(&brain))
+        });
         Ok(AgentPage {
-            agent: wire::agent(agent, pending.get(id).copied().unwrap_or(0)),
+            agent: wire::agent(agent, pending.get(id).copied().unwrap_or(0), None, brain),
             channels: self
                 .agents
                 .channels(id)
@@ -189,15 +343,51 @@ impl AgentService {
         })
     }
 
+    /// Resolves the target `home_space` for a [`NewAgent`] payload before persistence:
+    /// explicit `home_space` when given, else `room`'s Space if `room` is given, else Personal Space.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentServiceError::RefusedCode`] when `home_space` is non-positive,
+    /// [`AgentServiceError::Refused`] when `home_space` does not exist, or
+    /// [`AgentServiceError::Db`].
+    pub async fn resolve_new_agent_home_space(
+        &self,
+        new: &NewAgent,
+    ) -> Result<SpaceId, AgentServiceError> {
+        let resolved = if let Some(space_id) = new.home_space {
+            if space_id <= 0 {
+                return Err(AgentServiceError::RefusedCode {
+                    message: "homeSpace must be a positive integer".to_owned(),
+                    code: "invalid_space_id",
+                });
+            }
+            SpaceId::new(space_id)
+        } else if let Some(room) = new.room {
+            self.scopes
+                .meta(RoomId::new(room.get()))
+                .await?
+                .map_or(SpaceId::PERSONAL, |meta| meta.space)
+        } else {
+            SpaceId::PERSONAL
+        };
+        if self.spaces.get(resolved).await?.is_none() {
+            return Err(AgentServiceError::Refused(format!("no space {resolved}")));
+        }
+        Ok(resolved)
+    }
+
     /// Makes the agent `new`, in the room it names or (none named) in a new room of its own.
     ///
     /// # Errors
     ///
-    /// [`AgentServiceError::Refused`] for an agent that can't be one (Main as its room, a room
-    /// or project that isn't there), [`AgentServiceError::Conflict`] for an id taken or a room
-    /// another agent's, or the database's.
+    /// [`AgentServiceError::Refused`] for an agent that can't be one (Main as its room, a room,
+    /// space or project that isn't there), [`AgentServiceError::Unprocessable`] when an
+    /// external-principal agent targets the Personal Space, [`AgentServiceError::Conflict`] for
+    /// an id taken or a room another agent's, or the database's.
     pub async fn create(&self, new: &NewAgent) -> Result<AgentPage, AgentServiceError> {
-        let agent = wire::new_agent(new).map_err(AgentServiceError::Refused)?;
+        let default_home_space = self.resolve_new_agent_home_space(new).await?;
+        let agent = wire::new_agent(new, default_home_space).map_err(AgentServiceError::Refused)?;
         if agent.id.is_main() {
             return Err(AgentServiceError::Conflict(
                 "main is the default agent's id".to_owned(),
@@ -218,7 +408,8 @@ impl AgentService {
     /// # Errors
     ///
     /// [`AgentServiceError::Refused`] for a change the rules refuse (the default agent's name,
-    /// persona or principal), [`AgentServiceError::NotFound`], or the database's.
+    /// persona or principal), [`AgentServiceError::Unprocessable`] when switching a Personal Space
+    /// agent to `external_principal`, [`AgentServiceError::NotFound`], or the database's.
     pub async fn change(
         &self,
         id: &str,
@@ -231,6 +422,9 @@ impl AgentService {
         }
         if let Some(principal) = &change.principal {
             agent.principal.clone_from(principal);
+        }
+        if let Some(kind) = change.principal_kind {
+            agent.principal_kind = wire::principal_kind_from_api(kind);
         }
         patch(&mut agent.persona, &change.persona, Clone::clone);
         patch(&mut agent.project, &change.project, |project| {
@@ -518,6 +712,31 @@ fn known_agent(id: &str) -> Result<AgentId, AgentServiceError> {
 /// The approver `id` names: one that can't be an approver's id is no approver.
 fn known_approver(id: &str) -> Result<ApproverId, AgentServiceError> {
     wire::approver_id(id).map_err(|_| AgentServiceError::NotFound(format!("no approver {id:?}")))
+}
+
+/// Hydrates `opensecond-rebac` `SpaceAccess` tuples (`home_space` / `external_principal`) for
+/// every configured agent.
+fn hydrate_agent_space_access(agents: &[Agent]) -> Result<SpaceAccess, DbError> {
+    let mut access = SpaceAccess::new().map_err(|err| DbError::CorruptValue {
+        column: "configured_agents.home_space",
+        value: err.to_string(),
+    })?;
+    for agent in agents {
+        if let Err(err) = access.bind_agent_space(&agent.id, agent.home_space, agent.principal_kind)
+        {
+            tracing::warn!(agent = %agent.id, %err, "skipping corrupt agent Space binding");
+        }
+    }
+    if !agents.iter().any(|agent| agent.id.is_main())
+        && let Err(err) = access.bind_agent_space(
+            &AgentId::MAIN,
+            SpaceId::PERSONAL,
+            AgentPrincipalKind::InternalSpecialist,
+        )
+    {
+        tracing::warn!(%err, "failed to bind default agent Space");
+    }
+    Ok(access)
 }
 
 /// Applies a `Patch` to an optional field, converting a value with `convert`.

@@ -49,6 +49,60 @@ open_enum! {
     }
 }
 
+/// Security boundary classification of a persistent Agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentPrincipalKind {
+    /// Owner-trusted internal specialist running inside Personal or Shared Spaces.
+    #[default]
+    InternalSpecialist,
+    /// Client-facing or external-principal Agent confined to its owning Space (or bounded
+    /// Thread guest invitations).
+    ExternalPrincipal,
+}
+
+/// How a returned Agent relates to a queried Space (`GET /api/agents?space=...`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum AgentSpaceRelation {
+    /// The Agent's home Space is this Space.
+    Home,
+    /// The Agent holds an active `thread_guest` invitation in a bounded Thread of this Space.
+    Guest,
+}
+
+/// Query parameters for `GET /api/agents`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "openapi",
+    derive(utoipa::ToSchema, utoipa::IntoParams),
+    into_params(parameter_in = Query)
+)]
+pub struct AgentsQuery {
+    /// Restrict to Agents belonging to this Space (`home_space` relation in `opensecond-rebac`),
+    /// plus active bounded-Thread guests when `includeGuests` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<i64>,
+    /// Restrict to `internal_specialist` or `external_principal` Agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_kind: Option<AgentPrincipalKind>,
+    /// When `space` is set, also include Agents holding an active bounded-Thread guest
+    /// invitation in that Space (`relation = "guest"`). Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_guests: bool,
+    /// Whether disabled Agents are returned. Defaults to `false` when filtering by `space`,
+    /// and `true` when listing all Agents across Spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_disabled: Option<bool>,
+}
+
+fn default_home_space() -> i64 {
+    1
+}
+
 /// An agent, as lists show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +119,18 @@ pub struct Agent {
     pub principal: String,
     /// Its own room.
     pub room: RoomId,
+    /// Owning Space id (`1` for the Personal Space).
+    #[serde(default = "default_home_space")]
+    pub home_space: i64,
+    /// Principal classification (`internal_specialist` or `external_principal`).
+    #[serde(default)]
+    pub principal_kind: AgentPrincipalKind,
+    /// Relation to the queried Space when filtering `GET /api/agents?space=...`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<AgentSpaceRelation>,
+    /// Compute brain configuration for this Team Lead, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brain: Option<crate::compute::AgentBrainView>,
     /// The project it is scoped to.
     #[serde(default)]
     pub project: Option<ProjectId>,
@@ -150,6 +216,20 @@ pub struct NewAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub room: Option<RoomId>,
+    /// Owning Space id (`1` = Personal Space when omitted; inferred from `room` when `room` is
+    /// given without `homeSpace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 1)))]
+    pub home_space: Option<i64>,
+    /// Principal classification (`internal_specialist` by default). External-principal Agents
+    /// cannot target the Personal Space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub principal_kind: Option<AgentPrincipalKind>,
+    /// Optional initial compute Brain binding validated against `homeSpace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub brain: Option<crate::compute::AgentBrainWrite>,
     /// The project it is scoped to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
@@ -232,6 +312,11 @@ pub struct AgentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub worker_shell: Option<bool>,
+    /// Principal classification (`internal_specialist` or `external_principal`). Changing a
+    /// Personal Space Agent to `external_principal` is refused (`422`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub principal_kind: Option<AgentPrincipalKind>,
 }
 
 /// One conversation an agent is in.
@@ -693,6 +778,12 @@ pub struct AgentRow {
     pub principal: String,
     /// Its room.
     pub room: RoomId,
+    /// Owning Space id (`1` for the Personal Space).
+    #[serde(default = "default_home_space")]
+    pub home_space: i64,
+    /// Principal classification (`internal_specialist` or `external_principal`).
+    #[serde(default)]
+    pub principal_kind: AgentPrincipalKind,
     /// Whether it takes turns.
     pub enabled: bool,
     /// How many of its requests wait on an answer.
@@ -856,5 +947,55 @@ mod tests {
         assert_eq!(verified_req.channel_kind, Some(ChannelKind::Slack));
         assert_eq!(verified_req.workspace.as_deref(), Some("T0EXAMPLE"));
         assert_eq!(verified_req.user.as_deref(), Some("U0TRUSTED"));
+    }
+
+    #[test]
+    fn space_scoped_agent_dtos_keep_defaults_and_round_trip() {
+        let legacy: Agent = serde_json::from_value(json!({
+            "id": "client-a",
+            "name": "Example Helper",
+            "principal": "owner",
+            "room": 2,
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(legacy.home_space, 1);
+        assert_eq!(
+            legacy.principal_kind,
+            AgentPrincipalKind::InternalSpecialist
+        );
+        assert_eq!(legacy.relation, None);
+        assert_eq!(legacy.brain, None);
+
+        let external: Agent = serde_json::from_value(json!({
+            "id": "northwind-liaison",
+            "name": "Northwind Liaison",
+            "principal": "Northwind Corp",
+            "room": 4,
+            "homeSpace": 3,
+            "principalKind": "external_principal",
+            "relation": "guest",
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(external.home_space, 3);
+        assert_eq!(
+            external.principal_kind,
+            AgentPrincipalKind::ExternalPrincipal
+        );
+        assert_eq!(external.relation, Some(AgentSpaceRelation::Guest));
+
+        let row: AgentRow = serde_json::from_value(json!({
+            "id": "eng-lead",
+            "name": "Engineering Lead",
+            "principal": "owner",
+            "room": 5,
+            "homeSpace": 2,
+            "principalKind": "internal_specialist",
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(row.home_space, 2);
+        assert_eq!(row.principal_kind, AgentPrincipalKind::InternalSpecialist);
     }
 }

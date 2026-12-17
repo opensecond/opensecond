@@ -34,7 +34,8 @@ pub use opensecond_rebac::{
 use crate::agents::AgentId;
 use crate::approvals::fixed_core::{self, Policy, PolicyError};
 use crate::approvals::{ActionKind, Approver, ApproverId};
-use crate::ids::RoomId;
+use crate::compute::PrincipalKind;
+use crate::ids::{RoomId, SpaceId};
 use crate::task::{ProjectId, TaskId};
 
 /// Namespace type name for human user principals (`user:<id>`).
@@ -79,6 +80,15 @@ pub const REL_APPROVER: &str = "approver";
 
 /// Relation name for explicit exclusions/bans overriding inherited permissions.
 pub const REL_BANNED: &str = "banned";
+
+/// Relation name binding an agent (`agent:<id>`) to its single owning Space (`space:<id>`).
+pub const REL_HOME_SPACE: &str = "home_space";
+
+/// Relation name marking an external-principal agent (`agent:<id>#external_principal@space:<id>`).
+pub const REL_EXTERNAL_PRINCIPAL: &str = "external_principal";
+
+/// Computed relation selecting internal-specialist agents in a Space (`home_space - external_principal`).
+pub const REL_INTERNAL_SPECIALIST: &str = "internal_specialist";
 
 /// Computed permission requiring `owner - banned`.
 pub const REL_EFFECTIVE_OWNER: &str = "effective_owner";
@@ -307,6 +317,9 @@ pub enum AccessError {
         /// Causal `Zookie` revision of the evaluated snapshot.
         evaluated_at: Zookie,
     },
+    /// An external-principal agent cannot be bound to the Personal Space.
+    #[error("external_principal agents cannot be bound to the Personal Space")]
+    ExternalPrincipalInPersonalSpace,
 }
 
 impl From<IdError> for AccessError {
@@ -523,6 +536,15 @@ pub fn agent_object(agent: &AgentId) -> Result<ObjectRef, IdError> {
     ObjectRef::from_parts(TYPE_AGENT, agent.as_str())
 }
 
+/// Extracts an [`AgentId`] from an `agent:<id>` [`ObjectRef`], if valid.
+#[must_use]
+pub fn parse_agent_ref(object: &ObjectRef) -> Option<AgentId> {
+    if object.ty.as_str() != TYPE_AGENT {
+        return None;
+    }
+    AgentId::parse(object.id.as_str()).ok()
+}
+
 /// Builds a validated [`SubjectRef::Direct`] for an OpenSecond agent (`agent:<agent_id>`).
 ///
 /// # Errors
@@ -530,6 +552,24 @@ pub fn agent_object(agent: &AgentId) -> Result<ObjectRef, IdError> {
 /// Returns [`IdError`] if the agent slug violates [`ObjectId`] rules.
 pub fn agent_subject(agent: &AgentId) -> Result<SubjectRef, IdError> {
     SubjectRef::direct(TYPE_AGENT, agent.as_str())
+}
+
+/// Builds a validated [`ObjectRef`] for a numeric [`SpaceId`] (`space:<id>`).
+///
+/// # Errors
+///
+/// Returns [`IdError`] if the formatted identifier violates [`ObjectId`] rules.
+pub fn numeric_space_ref(space: SpaceId) -> Result<ObjectRef, IdError> {
+    ObjectRef::from_parts(TYPE_SPACE, space.get().to_string())
+}
+
+/// Builds a validated [`SubjectRef::Direct`] for a numeric [`SpaceId`] (`space:<id>`).
+///
+/// # Errors
+///
+/// Returns [`IdError`] if the formatted identifier violates [`ObjectId`] rules.
+pub fn space_subject(space: SpaceId) -> Result<SubjectRef, IdError> {
+    SubjectRef::direct(TYPE_SPACE, space.get().to_string())
 }
 
 /// Builds a validated [`SubjectRef::Direct`] for an OpenSecond external [`ApproverId`]
@@ -797,9 +837,23 @@ pub fn opensecond_schema() -> Result<SchemaRegistry, RebacError> {
     let team_ns = NamespaceSchema::new(ty_team)
         .with_relation(RelationName::new(REL_MEMBER)?, RewriteExpr::this())?;
 
+    let r_home_space = RelationName::new(REL_HOME_SPACE)?;
+    let r_external_principal = RelationName::new(REL_EXTERNAL_PRINCIPAL)?;
+    let r_internal_specialist = RelationName::new(REL_INTERNAL_SPECIALIST)?;
+    let agent_ns = NamespaceSchema::new(ty_agent)
+        .with_relation(r_home_space.clone(), RewriteExpr::this())?
+        .with_relation(r_external_principal.clone(), RewriteExpr::this())?
+        .with_relation(
+            r_internal_specialist,
+            RewriteExpr::exclusion(
+                RewriteExpr::computed(r_home_space),
+                RewriteExpr::computed(r_external_principal),
+            ),
+        )?;
+
     let registry = SchemaRegistry::new()
         .with_namespace(NamespaceSchema::new(ty_user))?
-        .with_namespace(NamespaceSchema::new(ty_agent))?
+        .with_namespace(agent_ns)?
         .with_namespace(team_ns)?
         .with_namespace(org_ns)?
         .with_namespace(hierarchical_namespace(ty_space)?)?
@@ -1838,6 +1892,112 @@ impl SpaceAccess {
         lifecycle.deny(proof.authority.clone(), now)?;
         Ok(proof)
     }
+
+    /// Binds `agent` to its single owning `home_space` and records whether it is an
+    /// [`PrincipalKind::ExternalPrincipal`]. Replaces any prior binding on `agent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccessError::ExternalPrincipalInPersonalSpace`] when an external-principal agent
+    /// targets [`SpaceId::PERSONAL`], or [`AccessError`] on identifier/write failure.
+    pub fn bind_agent_space(
+        &mut self,
+        agent: &AgentId,
+        home_space: SpaceId,
+        principal_kind: PrincipalKind,
+    ) -> Result<Zookie, AccessError> {
+        if home_space == SpaceId::PERSONAL && principal_kind == PrincipalKind::ExternalPrincipal {
+            return Err(AccessError::ExternalPrincipalInPersonalSpace);
+        }
+        let agent_obj = agent_object(agent)?;
+        let space_subj = space_subject(home_space)?;
+        let r_home = RelationName::new(REL_HOME_SPACE)?;
+        let mut adds = vec![TupleKey::new(agent_obj.clone(), r_home, space_subj.clone())];
+        if principal_kind == PrincipalKind::ExternalPrincipal {
+            let r_ext = RelationName::new(REL_EXTERNAL_PRINCIPAL)?;
+            adds.push(TupleKey::new(agent_obj.clone(), r_ext, space_subj));
+        }
+        let _ = self.store.remove_all_for_object(&agent_obj)?;
+        self.write_tuples(adds, [])
+    }
+
+    /// Evaluates whether `agent` is owned by `space` (`agent:<id>#home_space@space:<id>`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccessError`] on invalid identifiers, stale snapshot, or evaluation error.
+    pub fn agent_belongs_to_space(
+        &self,
+        agent: &AgentId,
+        space: SpaceId,
+        min_zookie: Option<Zookie>,
+    ) -> Result<bool, AccessError> {
+        let subj = space_subject(space)?;
+        let rel = RelationName::new(REL_HOME_SPACE)?;
+        let obj = agent_object(agent)?;
+        Ok(self.check_relation(&subj, &rel, &obj, min_zookie)?.allowed)
+    }
+
+    /// Evaluates whether `agent` is an external principal in `space`
+    /// (`agent:<id>#external_principal@space:<id>`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccessError`] on invalid identifiers, stale snapshot, or evaluation error.
+    pub fn agent_is_external_principal(
+        &self,
+        agent: &AgentId,
+        space: SpaceId,
+        min_zookie: Option<Zookie>,
+    ) -> Result<bool, AccessError> {
+        let subj = space_subject(space)?;
+        let rel = RelationName::new(REL_EXTERNAL_PRINCIPAL)?;
+        let obj = agent_object(agent)?;
+        Ok(self.check_relation(&subj, &rel, &obj, min_zookie)?.allowed)
+    }
+
+    /// Evaluates whether `agent` is an internal specialist in `space`
+    /// (`home_space - external_principal`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccessError`] on invalid identifiers, stale snapshot, or evaluation error.
+    pub fn agent_is_internal_specialist(
+        &self,
+        agent: &AgentId,
+        space: SpaceId,
+        min_zookie: Option<Zookie>,
+    ) -> Result<bool, AccessError> {
+        let subj = space_subject(space)?;
+        let rel = RelationName::new(REL_INTERNAL_SPECIALIST)?;
+        let obj = agent_object(agent)?;
+        Ok(self.check_relation(&subj, &rel, &obj, min_zookie)?.allowed)
+    }
+
+    /// Lists all [`AgentId`]s owned by `space`, optionally filtered by `principal_kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AccessError`] on invalid identifiers, stale snapshot, or evaluation error.
+    pub fn list_space_agents(
+        &self,
+        space: SpaceId,
+        principal_kind: Option<PrincipalKind>,
+        min_zookie: Option<Zookie>,
+    ) -> Result<Vec<AgentId>, AccessError> {
+        let subj = space_subject(space)?;
+        let rel_name = match principal_kind {
+            None => REL_HOME_SPACE,
+            Some(PrincipalKind::InternalSpecialist) => REL_INTERNAL_SPECIALIST,
+            Some(PrincipalKind::ExternalPrincipal) => REL_EXTERNAL_PRINCIPAL,
+        };
+        let rel = RelationName::new(rel_name)?;
+        let ty_agent = TypeName::new(TYPE_AGENT)?;
+        let refs =
+            self.evaluator()?
+                .list_objects(&self.store, &subj, &rel, &ty_agent, min_zookie)?;
+        Ok(refs.iter().filter_map(parse_agent_ref).collect())
+    }
 }
 
 fn parse_policy_principal(raw: &str) -> Result<PrincipalId, AccessError> {
@@ -2831,6 +2991,127 @@ mod tests {
         assert_eq!(
             lifecycle2.state(),
             opensecond_capability::ElevationState::Denied
+        );
+    }
+
+    fn bind_sample_spaces_and_agents() -> (SpaceAccess, [SpaceId; 3], [AgentId; 4]) {
+        let mut access = SpaceAccess::new().unwrap();
+        let personal = SpaceId::PERSONAL;
+        let engineering = SpaceId::new(2);
+        let client_northwind = SpaceId::new(3);
+
+        let main = AgentId::MAIN;
+        let eng_lead = AgentId::parse("eng-lead").unwrap();
+        let release_lead = AgentId::parse("release-lead").unwrap();
+        let liaison = AgentId::parse("northwind-liaison").unwrap();
+
+        assert_eq!(
+            access.bind_agent_space(&liaison, personal, PrincipalKind::ExternalPrincipal),
+            Err(AccessError::ExternalPrincipalInPersonalSpace)
+        );
+        for (agent, space, kind) in [
+            (&main, personal, PrincipalKind::InternalSpecialist),
+            (&eng_lead, engineering, PrincipalKind::InternalSpecialist),
+            (
+                &release_lead,
+                engineering,
+                PrincipalKind::InternalSpecialist,
+            ),
+            (&liaison, client_northwind, PrincipalKind::ExternalPrincipal),
+        ] {
+            access.bind_agent_space(agent, space, kind).unwrap();
+        }
+        (
+            access,
+            [personal, engineering, client_northwind],
+            [main, eng_lead, release_lead, liaison],
+        )
+    }
+
+    #[test]
+    fn agent_space_bindings_enforce_ownership_and_principal_isolation() {
+        let (
+            access,
+            [personal, engineering, client_northwind],
+            [main, eng_lead, release_lead, liaison],
+        ) = bind_sample_spaces_and_agents();
+
+        assert!(
+            access
+                .agent_belongs_to_space(&main, personal, None)
+                .unwrap()
+        );
+        assert!(
+            !access
+                .agent_belongs_to_space(&main, engineering, None)
+                .unwrap()
+        );
+        assert!(
+            access
+                .agent_is_internal_specialist(&eng_lead, engineering, None)
+                .unwrap()
+        );
+        assert!(
+            !access
+                .agent_is_external_principal(&eng_lead, engineering, None)
+                .unwrap()
+        );
+        assert!(
+            access
+                .agent_is_external_principal(&liaison, client_northwind, None)
+                .unwrap()
+        );
+        assert!(
+            !access
+                .agent_is_internal_specialist(&liaison, client_northwind, None)
+                .unwrap()
+        );
+
+        assert_eq!(
+            access.list_space_agents(personal, None, None).unwrap(),
+            [main]
+        );
+        assert_eq!(
+            access.list_space_agents(engineering, None, None).unwrap(),
+            [eng_lead.clone(), release_lead.clone()]
+        );
+        assert_eq!(
+            access
+                .list_space_agents(engineering, Some(PrincipalKind::InternalSpecialist), None)
+                .unwrap(),
+            [eng_lead, release_lead]
+        );
+        assert_eq!(
+            access
+                .list_space_agents(engineering, Some(PrincipalKind::ExternalPrincipal), None)
+                .unwrap(),
+            Vec::<AgentId>::new()
+        );
+        assert_eq!(
+            access
+                .list_space_agents(client_northwind, None, None)
+                .unwrap(),
+            std::slice::from_ref(&liaison)
+        );
+        assert_eq!(
+            access
+                .list_space_agents(
+                    client_northwind,
+                    Some(PrincipalKind::ExternalPrincipal),
+                    None
+                )
+                .unwrap(),
+            [liaison]
+        );
+        assert_eq!(
+            access
+                .list_space_agents(
+                    client_northwind,
+                    Some(PrincipalKind::InternalSpecialist),
+                    None
+                )
+                .unwrap(),
+            Vec::<AgentId>::new()
         );
     }
 }

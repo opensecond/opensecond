@@ -4,8 +4,34 @@ use std::fmt;
 
 use super::error::{AgentError, text_field};
 use super::id::AgentId;
-use crate::RoomId;
+use crate::compute::PrincipalKind;
+use crate::space::SpaceKind;
 use crate::task::ProjectId;
+use crate::{RoomId, SpaceId};
+
+/// Wire / storage string for [`PrincipalKind::InternalSpecialist`].
+pub const PRINCIPAL_INTERNAL_SPECIALIST: &str = "internal_specialist";
+/// Wire / storage string for [`PrincipalKind::ExternalPrincipal`].
+pub const PRINCIPAL_EXTERNAL_PRINCIPAL: &str = "external_principal";
+
+/// Canonical snake-case string for [`PrincipalKind`].
+#[must_use]
+pub const fn principal_kind_as_str(kind: PrincipalKind) -> &'static str {
+    match kind {
+        PrincipalKind::InternalSpecialist => PRINCIPAL_INTERNAL_SPECIALIST,
+        PrincipalKind::ExternalPrincipal => PRINCIPAL_EXTERNAL_PRINCIPAL,
+    }
+}
+
+/// Parses a snake-case [`PrincipalKind`] wire/storage value.
+#[must_use]
+pub fn parse_principal_kind(raw: &str) -> Option<PrincipalKind> {
+    match raw {
+        PRINCIPAL_INTERNAL_SPECIALIST => Some(PrincipalKind::InternalSpecialist),
+        PRINCIPAL_EXTERNAL_PRINCIPAL => Some(PrincipalKind::ExternalPrincipal),
+        _ => None,
+    }
+}
 
 /// The longest name, in characters.
 pub const NAME_MAX: usize = 80;
@@ -42,6 +68,10 @@ pub struct Agent {
     /// trusts. Off by default, and always off for the default agent, whose workers are the
     /// owner's own.
     pub worker_shell: bool,
+    /// Owning Space for this persistent Team Lead (`1` is the Personal Space).
+    pub home_space: SpaceId,
+    /// Security boundary classification: internal specialist vs. external/client-facing principal.
+    pub principal_kind: PrincipalKind,
 }
 
 impl Agent {
@@ -59,11 +89,14 @@ impl Agent {
             spend_cap: None,
             enabled: true,
             worker_shell: false,
+            home_space: SpaceId::PERSONAL,
+            principal_kind: PrincipalKind::InternalSpecialist,
         }
     }
 
     /// Checks the agent as it would be stored: a name and a principal that say something and
-    /// are not too long, a persona (when given) that says something, and a room of its own.
+    /// are not too long, a persona (when given) that says something, a room of its own, and a
+    /// valid owning Space + principal classification.
     /// The default agent stays as [`Agent::main`] makes it, but for its spending cap: it
     /// cannot be renamed, given a persona, a project or another room, or disabled.
     ///
@@ -81,6 +114,29 @@ impl Agent {
         }
         if self.room == RoomId::MAIN {
             return Err(AgentError::MainRoom);
+        }
+        if self.home_space.get() <= 0 {
+            return Err(AgentError::InvalidHomeSpace(self.home_space));
+        }
+        if self.home_space == SpaceId::PERSONAL
+            && self.principal_kind == PrincipalKind::ExternalPrincipal
+        {
+            return Err(AgentError::ExternalPrincipalInPersonalSpace);
+        }
+        Ok(())
+    }
+
+    /// Verifies that this agent's [`PrincipalKind`] is allowed in a Space of `space_kind`.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentError::ExternalPrincipalInPersonalSpace`] when an external-principal agent targets
+    /// a Personal Space.
+    pub fn validate_home_space_kind(&self, space_kind: SpaceKind) -> Result<(), AgentError> {
+        if space_kind == SpaceKind::Personal
+            && self.principal_kind == PrincipalKind::ExternalPrincipal
+        {
+            return Err(AgentError::ExternalPrincipalInPersonalSpace);
         }
         Ok(())
     }
@@ -104,6 +160,10 @@ impl Agent {
             Some("cannot be disabled")
         } else if self.worker_shell {
             Some("has the owner's own workers, not an agent's")
+        } else if self.home_space != main.home_space {
+            Some("belongs to the Personal Space")
+        } else if self.principal_kind != main.principal_kind {
+            Some("is always an internal specialist")
         } else {
             None
         };
@@ -182,6 +242,8 @@ mod tests {
             }),
             enabled: true,
             worker_shell: true,
+            home_space: SpaceId::PERSONAL,
+            principal_kind: PrincipalKind::InternalSpecialist,
         }
     }
 
@@ -224,8 +286,32 @@ mod tests {
     type Refused = (fn(&mut Agent), &'static str);
 
     #[test]
+    fn external_principal_requires_non_personal_space() {
+        let mut external = agent();
+        external.principal_kind = PrincipalKind::ExternalPrincipal;
+        assert_eq!(
+            external.validate(),
+            Err(AgentError::ExternalPrincipalInPersonalSpace)
+        );
+        external.home_space = SpaceId::new(3);
+        assert_eq!(external.validate(), Ok(()));
+        assert_eq!(
+            external.validate_home_space_kind(SpaceKind::Personal),
+            Err(AgentError::ExternalPrincipalInPersonalSpace)
+        );
+        assert_eq!(external.validate_home_space_kind(SpaceKind::Shared), Ok(()));
+
+        let mut bad_space = agent();
+        bad_space.home_space = SpaceId::new(0);
+        assert_eq!(
+            bad_space.validate(),
+            Err(AgentError::InvalidHomeSpace(SpaceId::new(0)))
+        );
+    }
+
+    #[test]
     fn the_default_agent_keeps_its_shape() {
-        let changes: [Refused; 7] = [
+        let changes: [Refused; 9] = [
             (|a| a.name = "Renamed".to_owned(), "keeps its name"),
             (
                 |a| a.principal = "Someone".to_owned(),
@@ -244,6 +330,14 @@ mod tests {
             (
                 |a| a.worker_shell = true,
                 "has the owner's own workers, not an agent's",
+            ),
+            (
+                |a| a.home_space = SpaceId::new(2),
+                "belongs to the Personal Space",
+            ),
+            (
+                |a| a.principal_kind = PrincipalKind::ExternalPrincipal,
+                "is always an internal specialist",
             ),
         ];
         for (change, why) in changes {

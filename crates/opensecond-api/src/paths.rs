@@ -125,8 +125,17 @@ pub const CHANNELS: &str = "/api/channels";
 /// ([`crate::scopes`]). `{id}` is the room.
 pub const ROOM_SCOPE: &str = "/api/rooms/{id}/scope";
 
-/// `PUT`: a Scope's whole roster of Agents and their modes ([`crate::scopes`]).
+/// `PUT`: a Scope's whole roster of Agents and their modes ([`crate::scopes`]);
+/// [`ROOM_ROSTER`] is the canonical Space-isolated roster endpoint.
 pub const ROOM_AGENTS: &str = "/api/rooms/{id}/agents";
+
+/// `PUT`: replace a Scope's Agent roster with strict Space and principal isolation
+/// ([`crate::scopes::RosterChange`] → [`crate::scopes::ScopeView`]).
+pub const ROOM_ROSTER: &str = "/api/rooms/{id}/roster";
+
+/// `POST`: invite an Agent into a bounded Thread or Task as an isolated `thread_guest`
+/// ([`crate::scopes::NewThreadGuest`] → [`crate::scopes::ScopeView`]).
+pub const ROOM_GUESTS: &str = "/api/rooms/{id}/guests";
 
 /// `PUT`: star a Scope; `DELETE`: unstar it ([`crate::scopes`]).
 pub const ROOM_STAR: &str = "/api/rooms/{id}/star";
@@ -199,6 +208,24 @@ pub fn provider_registry_update(device: &str, id: &str) -> String {
 #[must_use]
 pub fn room_target(id: crate::ids::RoomId) -> String {
     format!("/api/rooms/{id}/target")
+}
+
+/// The Scope view route of room `id` ([`ROOM_SCOPE`]).
+#[must_use]
+pub fn room_scope(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/scope")
+}
+
+/// The canonical Space-isolated roster route of room `id` ([`ROOM_ROSTER`]).
+#[must_use]
+pub fn room_roster(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/roster")
+}
+
+/// The bounded-Thread guest invitation route of room `id` ([`ROOM_GUESTS`]).
+#[must_use]
+pub fn room_guests(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}/guests")
 }
 
 /// Guided engine setup on the runner `machine` ([`RUNNER_SETUP_ENGINE`]).
@@ -698,7 +725,8 @@ pub const CHROME_EXTENSION_ZIP: &str = "/chrome/opensecond-extension.zip";
 /// [`CHROME_EXTENSION_ZIP`] and its pre-rename alias: the server serves both.
 pub const CHROME_EXTENSION_ZIPS: crate::wire::Renamed =
     [CHROME_EXTENSION_ZIP, "/chrome/emberhut-extension.zip"];
-/// `GET`: every agent ([`crate::agents::AgentsPage`]); `POST`: a new one
+/// `GET ?space=&principalKind=&includeGuests=&includeDisabled=`: list agents
+/// ([`crate::agents::AgentsQuery`] → [`crate::agents::AgentsPage`]); `POST`: a new one
 /// ([`crate::agents::NewAgent`]).
 pub const AGENTS: &str = "/api/agents";
 /// `GET`: an agent with its lists ([`crate::agents::AgentPage`]); `PATCH`: change it
