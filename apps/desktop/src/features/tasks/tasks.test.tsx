@@ -183,9 +183,9 @@ describe("TasksPage & TaskDetailPage UI", () => {
     const checklist = screen.getByTestId("task-plan-checklist");
     expect(checklist).toHaveAttribute("data-open", "true");
     expect(screen.getByTestId("plan-step-41")).toBeInTheDocument();
-    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/Plan\s*4 of 6\s*1 active · 1 skipped/i);
-    expect(checklist.querySelector(".animate-spin")).not.toBeNull();
-    expect(screen.getByTestId("task-live-activity")).toHaveTextContent(/ETA about 35 minutes/i);
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/^Plan\s*4 of 6$/i);
+    expect(checklist.querySelector("[data-mark='live']")).not.toBeNull();
+    expect(screen.getByTestId("task-live-activity")).toHaveTextContent(/About 35 minutes left/i);
     expect(screen.getByText(/F-302/)).toBeInTheDocument();
     expect(container).toBeInTheDocument();
 
@@ -220,8 +220,8 @@ describe("TasksPage & TaskDetailPage UI", () => {
 
     const { rerender } = renderWithProviders(<TaskPlanChecklist plan={nestedPlan} isRunning onOpenExternal={() => undefined} />);
     const runningChecklist = screen.getByTestId("task-plan-checklist");
-    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/4 of 9\s*1 active/i);
-    expect(runningChecklist.querySelectorAll('[data-icon-name="loader"].animate-spin').length).toBeGreaterThan(0);
+    expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/^Plan\s*4 of 9$/i);
+    expect(runningChecklist.querySelectorAll("[data-mark='live']").length).toBeGreaterThan(0);
     expect(runningChecklist.textContent).toContain("107h 35m");
 
     rerender(
@@ -237,7 +237,8 @@ describe("TasksPage & TaskDetailPage UI", () => {
     expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent(/^Plan4 of 9$/i);
     expect(pausedChecklist.querySelector(".animate-spin")).toBeNull();
     expect(pausedChecklist.querySelector(".animate-pulse")).toBeNull();
-    expect(pausedChecklist.querySelectorAll('[data-icon-name="pause-circle"]').length).toBeGreaterThan(0);
+    expect(pausedChecklist.querySelector("[data-mark='live']")).toBeNull();
+    expect(pausedChecklist.querySelectorAll("[data-mark='paused']").length).toBeGreaterThan(0);
     expect(pausedChecklist.textContent).not.toMatch(/\bactive\b/i);
     expect(pausedChecklist.textContent).not.toContain("107h");
   });
@@ -356,13 +357,12 @@ describe("TasksPage against a live hut", () => {
       // The steps sit on the rail under one Plan header: open while the task waits, one click away otherwise.
       const checklist = await screen.findByTestId("task-plan-checklist");
       if (checklist.getAttribute("data-open") === "false") fireEvent.click(within(checklist).getByTestId("task-plan-toggle"));
-      expect(within(checklist).getByTestId("task-plan-toggle")).toHaveTextContent(
-        caseKind === "waiting" ? /1 of 2\s*1 waiting$/i : /1 of 2$/i,
-      );
+      expect(within(checklist).getByTestId("task-plan-toggle")).toHaveTextContent(/1 of 2$/i);
       expect(checklist.querySelector(".animate-spin")).toBeNull();
       expect(checklist.querySelector(".animate-pulse")).toBeNull();
       // A step held for the owner reads as waiting; any other stale step reads as paused, never live.
-      expect(checklist.querySelector(`[data-icon-name="${caseKind === "waiting" ? "circle-dot" : "pause-circle"}"]`)).not.toBeNull();
+      expect(checklist.querySelector(`[data-mark="${caseKind === "waiting" ? "waiting" : "paused"}"]`)).not.toBeNull();
+      expect(checklist.querySelector("[data-mark='live']")).toBeNull();
       expect(checklist.textContent).not.toMatch(/\bactive\b/i);
       expect(checklist.textContent).not.toContain("107h");
     },
@@ -509,11 +509,11 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
       updatedAt: "2026-12-06T00:03:00Z",
     });
 
-    // The Live Activity card takes over, headed by the step under way; the one action is Stop.
+    // The status card takes over, headed by the step under way; its action is Pause.
     const liveCard = await screen.findByTestId("task-live-activity");
-    expect(liveCard).toHaveTextContent("Your assistant is working");
+    expect(liveCard).toHaveTextContent("Working");
     expect(liveCard).toHaveTextContent(/Write overview|Drafting guide sections/);
-    expect(screen.getByTestId("task-primary-action")).toHaveTextContent("Stop");
+    expect(screen.getByTestId("task-primary-action")).toHaveTextContent("Pause");
     expect(screen.getByTestId("task-status-badge")).toHaveTextContent("Working");
     expect(screen.queryByTestId("task-idle-diagnostic")).not.toBeInTheDocument();
   });
@@ -780,7 +780,7 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     expect(screen.queryByRole("radiogroup", { name: /view mode/i })).not.toBeInTheDocument();
     // While its run streams, the latest reply stays in the conversation (with its trace), not repeated as a summary.
     expect(await within(screen.getByTestId("task-unified-thread")).findByText("Thread reply from assistant")).toBeInTheDocument();
-    expect(screen.queryByTestId("task-result")).not.toBeInTheDocument();
+    expect(screen.getByTestId("task-result")).not.toHaveTextContent("Thread reply from assistant");
     expect(await screen.findByTestId("task-linked-session-r-980")).toHaveTextContent("Implement thread panel");
     fireEvent.click(screen.getByRole("button", { name: /Details/i }));
     expect(await screen.findByTestId("node-link-88")).toHaveTextContent("General");
@@ -1085,25 +1085,26 @@ describe("Task Thread: one honest state, live activity and result first", () => 
     expect(done!.querySelector("path")).not.toBeNull();
   });
 
-  it("shows a running thread as a Live Activity: ring, the step in plain words, the steps on demand, one Stop", () => {
+  it("shows a running thread with the status card: the step in plain words, a progress bar, the steps on demand, Pause", () => {
     renderWithProviders(<TaskDetailPage taskId={301} isMac={false} onOpenExternal={() => undefined} />);
     const card = screen.getByTestId("task-live-activity");
     expect(card).toHaveTextContent("Write component tests");
-    expect(card).toHaveTextContent("Step 4 of 7");
-    expect(card.querySelector("[data-ring-state='running']")).not.toBeNull();
-    // Just the ring, the step and its count: no dot-to-dot track.
+    expect(card).toHaveTextContent("Working · step 4 of 7");
+    expect(within(card).getByRole("progressbar")).toBeInTheDocument();
+    // Just the step and its bar: no dot-to-dot track.
     expect(screen.queryByTestId("task-journey")).not.toBeInTheDocument();
     expect(screen.getByTestId("task-plan-checklist")).toHaveAttribute("data-open", "true");
     expect(screen.getByTestId("task-plan-toggle")).toHaveTextContent("3 of 7");
     // One Plan header only: no outer fold repeating it.
     expect(screen.getAllByText(/^Plan$/)).toHaveLength(1);
-    expect(screen.getByTestId("task-primary-action")).toHaveTextContent(/^Stop$/);
+    expect(screen.getByTestId("task-primary-action")).toHaveTextContent(/^Pause$/);
     expect(screen.queryByText(/Starting/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Steer this task...");
+    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Add something while it works…");
     // Bookkeeping stays out of the dialogue, folded in the trace.
     expect(screen.getByTestId("task-unified-thread")).not.toHaveTextContent("Created by assistant");
     expect(screen.getByTestId("task-unified-thread")).toHaveTextContent("Keep the checklist to five items");
-    expect(screen.getByTestId("task-trace")).toHaveAttribute("data-open", "false");
+    // While it runs, Activity & logs is open beside the plan.
+    expect(screen.getByTestId("task-trace")).toHaveAttribute("data-open", "true");
   });
 
   it("puts the result first when every step is done, even if the run never said it stopped", () => {

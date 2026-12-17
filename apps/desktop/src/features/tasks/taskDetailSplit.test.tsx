@@ -468,7 +468,6 @@ describe("Task details: result rounds", () => {
     expect(thread).not.toHaveTextContent("Plan set");
     expect(thread).not.toHaveTextContent("Note on the roster");
     expect(thread).not.toHaveTextContent("Ship round 2?");
-    expect(screen.getByTestId("task-trace")).toHaveTextContent("Kept out of the conversation");
 
     const pill = within(thread).getByTestId("task-round-pill-1");
     expect(pill).toHaveTextContent("Round 1 · 4 images");

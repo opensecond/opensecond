@@ -717,7 +717,7 @@ export function Composer({
           </div>
         )}
 
-        {target && (target.hint || (target.queued ?? 0) > 0) && (
+        {target && (target.hint || target.note || (target.queued ?? 0) > 0) && (
           <div
             data-testid="composer-target-hint"
             className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-faint)]"
@@ -726,6 +726,12 @@ export function Composer({
               <>
                 <Icon name="reply" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">{target.hint}</span>
+              </>
+            )}
+            {!target.hint && target.note && (
+              <>
+                <span aria-hidden="true" className="h-[5px] w-[5px] shrink-0 rounded-full bg-[var(--eh-text-muted)]" />
+                <span className="truncate text-[var(--eh-text-muted)]">{target.note}</span>
               </>
             )}
             {(target.queued ?? 0) > 0 && <span className="ml-auto shrink-0 tabular-nums">{target.queued} queued</span>}
