@@ -72,6 +72,17 @@ function shortDay(day: string): string {
     : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
 
+/** "today 09:12", "yesterday 18:40", else "Fri 18 Dec": the frames' clock times. */
+function clockWhen(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (days === 0) return `today ${time}`;
+  if (days === 1) return `yesterday ${time}`;
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
 export interface TaskDetailPageProps {
   taskId: number;
   isMac: boolean;
@@ -136,6 +147,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const [confirmStop, setConfirmStop] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [latestReply, setLatestReply] = useState<ChatMsg | null>(null);
+  const [editingDetails, setEditingDetails] = useState(false);
 
   const [replyText, setReplyText] = useState("");
   const uploadReplyFile = useMemo<UploadComposerFile | null>(
@@ -790,7 +802,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       : isLiveRunning && (task.live?.since ?? task.live?.run?.started)
         ? `Started ${formatRelativeTime(task.live?.since ?? task.live?.run?.started)}`
         : status.state === "done"
-          ? `Finished ${formatRelativeTime(task.doneAt ?? task.updated)}`
+          ? `Finished ${clockWhen(task.doneAt ?? task.updated)}`
           : `Updated ${formatRelativeTime(task.updated)}`,
     task.decideBy ? `Decide by ${shortDay(task.decideBy)}` : task.deadline ? `Due ${shortDay(task.deadline)}` : null,
   ].filter((b): b is string => Boolean(b));
@@ -1069,11 +1081,14 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           {finishedNow && (
             <section data-testid="task-finished-card" className="flex flex-col gap-3">
               <span className="text-caption font-semibold text-[var(--eh-text)]">
-                {status.state === "done" ? `Done · ${formatRelativeTime(finishedAt)}` : "Ready for review"}
+                {status.state === "done" ? `Done · ${clockWhen(finishedAt)}` : "Ready for review"}
               </span>
               <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
                 {status.state === "done" ? "Finished. Nothing left for you to do." : "Look it over, then mark it done."}
               </p>
+              {status.state === "done" && (
+                <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">If anything changes, I will flag it in Needs you.</p>
+              )}
               <div className="flex flex-wrap justify-end gap-2">
                 {status.state === "done" ? (
                   <>
@@ -1191,74 +1206,90 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         </Disclosure>
         <Disclosure label="Details" testId="task-details-fold" defaultOpen={status.state === "done"}>
           <div className="flex flex-col gap-3.5">
-            <dl className="grid gap-x-3 gap-y-1.5 text-caption" style={{ gridTemplateColumns: "88px minmax(0, 1fr)" }}>
-              <dt className="text-[var(--eh-text-faint)]">Task</dt>
-              <dd className="font-mono text-[var(--eh-text)]">{task.key}</dd>
-              <dt className="text-[var(--eh-text-faint)]">Where</dt>
-              <dd className="truncate text-[var(--eh-text)]">{backLabel}</dd>
-              {task.project && (
-                <>
-                  <dt className="text-[var(--eh-text-faint)]">Project</dt>
-                  <dd className="truncate text-[var(--eh-text)]">{task.project}</dd>
-                </>
-              )}
-              <dt className="text-[var(--eh-text-faint)]">Updated</dt>
-              <dd className="text-[var(--eh-text)]">{formatRelativeTime(task.updated)}</dd>
+            <dl className="flex flex-col text-caption">
+              {(
+                [
+                  task.project ? ["Project", task.project] : null,
+                  [isPersonal ? "List" : "Channel", backLabel],
+                  ["Task", task.key],
+                  ["Updated", formatRelativeTime(task.updated)],
+                ] as const
+              )
+                .filter((row) => row !== null)
+                .map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-3 py-[5px]">
+                    <dt className="text-[var(--eh-text-faint)]">{k}</dt>
+                    <dd className="truncate text-right text-[var(--eh-text)]">{v}</dd>
+                  </div>
+                ))}
             </dl>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-caption font-medium text-[var(--eh-text)]">Assigned to</span>
-              <SegmentedControl
-                size="sm"
-                fullWidth
-                aria-label="Assigned to"
-                value={task.owner === "owner" ? "owner" : "assistant"}
-                onChange={(v) => fireAndForget(handleTaskSet({ owner: v }))}
-                options={[
-                  { value: "assistant", label: emberName },
-                  { value: "owner", label: "Me" },
-                ]}
-              />
-            </div>
-            <Select
-              label="Project"
-              value={task.pid ? String(task.pid) : "none"}
-              onChange={(v) => fireAndForget(handleTaskSet({ project: v === "none" ? undefined : Number.parseInt(v, 10) }))}
-              options={[{ value: "none", label: "No project" }, ...storeProjects.map((p) => ({ value: String(p.id), label: p.name }))]}
-            />
-            <div className="flex flex-col gap-1.5">
-              <span className="text-caption font-medium text-[var(--eh-text)]">Size</span>
-              <SegmentedControl
-                size="sm"
-                fullWidth
-                aria-label="Task size"
-                value={task.size ?? "none"}
-                onChange={(v) => fireAndForget(handleTaskSet({ size: v === "none" ? null : v }))}
-                options={[
-                  { value: "none", label: "—" },
-                  { value: "S", label: "S" },
-                  { value: "M", label: "M" },
-                  { value: "L", label: "L" },
-                ]}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="task-deadline-input" className="text-caption font-medium text-[var(--eh-text)]">
-                Deadline {task.deadline ? `(${formatDayLabel(task.deadline)})` : ""}
-              </label>
-              <input
-                id="task-deadline-input"
-                type="date"
-                value={task.deadline ?? ""}
-                onChange={(e) => fireAndForget(handleTaskSet({ deadline: e.target.value || null }))}
-                className="h-9 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2.5 text-list text-[var(--eh-text)] focus:border-[var(--eh-text)] focus:outline-none focus:ring-2 focus:ring-[var(--eh-focus-ring)]"
-              />
-            </div>
-            <Switch
-              checked={Boolean(task.ultra)}
-              onCheckedChange={(checked) => fireAndForget(handleTaskSet({ ultra: checked }))}
-              label="Ultra swarm"
-              description={task.model ?? undefined}
-            />
+            <button
+              type="button"
+              data-testid="task-edit-details"
+              aria-expanded={editingDetails}
+              onClick={() => setEditingDetails(!editingDetails)}
+              className="self-start text-caption text-[var(--eh-text-muted)] underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] hover:text-[var(--eh-text)]"
+            >
+              {editingDetails ? "Done editing" : "Edit details"}
+            </button>
+            {editingDetails && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-caption font-medium text-[var(--eh-text)]">Assigned to</span>
+                  <SegmentedControl
+                    size="sm"
+                    fullWidth
+                    aria-label="Assigned to"
+                    value={task.owner === "owner" ? "owner" : "assistant"}
+                    onChange={(v) => fireAndForget(handleTaskSet({ owner: v }))}
+                    options={[
+                      { value: "assistant", label: emberName },
+                      { value: "owner", label: "Me" },
+                    ]}
+                  />
+                </div>
+                <Select
+                  label="Project"
+                  value={task.pid ? String(task.pid) : "none"}
+                  onChange={(v) => fireAndForget(handleTaskSet({ project: v === "none" ? undefined : Number.parseInt(v, 10) }))}
+                  options={[{ value: "none", label: "No project" }, ...storeProjects.map((p) => ({ value: String(p.id), label: p.name }))]}
+                />
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-caption font-medium text-[var(--eh-text)]">Size</span>
+                  <SegmentedControl
+                    size="sm"
+                    fullWidth
+                    aria-label="Task size"
+                    value={task.size ?? "none"}
+                    onChange={(v) => fireAndForget(handleTaskSet({ size: v === "none" ? null : v }))}
+                    options={[
+                      { value: "none", label: "—" },
+                      { value: "S", label: "S" },
+                      { value: "M", label: "M" },
+                      { value: "L", label: "L" },
+                    ]}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="task-deadline-input" className="text-caption font-medium text-[var(--eh-text)]">
+                    Deadline {task.deadline ? `(${formatDayLabel(task.deadline)})` : ""}
+                  </label>
+                  <input
+                    id="task-deadline-input"
+                    type="date"
+                    value={task.deadline ?? ""}
+                    onChange={(e) => fireAndForget(handleTaskSet({ deadline: e.target.value || null }))}
+                    className="h-9 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2.5 text-list text-[var(--eh-text)] focus:border-[var(--eh-text)] focus:outline-none focus:ring-2 focus:ring-[var(--eh-focus-ring)]"
+                  />
+                </div>
+                <Switch
+                  checked={Boolean(task.ultra)}
+                  onCheckedChange={(checked) => fireAndForget(handleTaskSet({ ultra: checked }))}
+                  label="Ultra swarm"
+                  description={task.model ?? undefined}
+                />
+              </>
+            )}
             {threadRoomId !== null && (
               <NodeContextPanel roomId={threadRoomId} compact initialCard={nodeContextSeed.card} initialLinks={nodeContextSeed.links} />
             )}
@@ -1392,7 +1423,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             </Button>
           )}
           {/* One click docks this task beside its room's chat; the strip's ◫ and ⌥-click do the same. */}
-          {!docked && backRoomId != null && status.state !== "done" && (
+          {!docked && backRoomId != null && (
             <Button
               size="lg"
               variant="secondary"
