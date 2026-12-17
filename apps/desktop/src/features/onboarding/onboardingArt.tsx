@@ -83,33 +83,3 @@ export function PhoneHandoffArt() {
     </svg>
   );
 }
-
-/** First Chat chip glyphs. */
-export function ChipGlyph({ kind }: { kind: "phone" | "personalize" | "task" }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" className="ob-art h-4 w-4 text-[var(--eh-text-muted)]" {...LINE} strokeWidth="1.15">
-      {kind === "phone" && (
-        <>
-          <rect x="3.5" y="1.5" width="7" height="13" rx="1.8" />
-          <path d="M6 12.2h2" />
-          <path d="M12.6 5.6a3.2 3.2 0 0 1 0 4.8" strokeOpacity="0.7" />
-        </>
-      )}
-      {kind === "personalize" && (
-        <>
-          <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.3" fill="currentColor" />
-          <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.3" />
-          <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.3" />
-          <rect x="9" y="9" width="5.5" height="5.5" rx="1.3" fill="currentColor" fillOpacity="0.35" />
-        </>
-      )}
-      {kind === "task" && (
-        <>
-          <path d="M1.8 4.6l1.3 1.3 2.2-2.4" pathLength={1} className="ob-cue-tick" />
-          <path d="M7.5 4.5h7M7.5 8.5h5M2.5 12.5h1M7.5 12.5h3" />
-          <path d="M13.5 10.6v3.4M11.8 12.3h3.4" className="ob-twinkle" />
-        </>
-      )}
-    </svg>
-  );
-}
