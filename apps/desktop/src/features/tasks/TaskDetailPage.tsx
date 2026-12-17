@@ -83,6 +83,14 @@ function clockWhen(iso: string): string {
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
+/** " · took 18 min" from the first line of the task's history to when it finished; nothing when either is missing. */
+function tookLabel(from: string | undefined, to: string | null | undefined): string {
+  if (!from || !to) return "";
+  const min = Math.round((Date.parse(to) - Date.parse(from)) / 60_000);
+  if (!(min > 0)) return "";
+  return min < 60 ? ` · took ${min} min` : ` · took ${Math.round(min / 6) / 10} h`;
+}
+
 export interface TaskDetailPageProps {
   taskId: number;
   isMac: boolean;
@@ -148,6 +156,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [latestReply, setLatestReply] = useState<ChatMsg | null>(null);
   const [editingDetails, setEditingDetails] = useState(false);
+  const composerBoxRef = useRef<HTMLDivElement>(null);
 
   const [replyText, setReplyText] = useState("");
   const uploadReplyFile = useMemo<UploadComposerFile | null>(
@@ -449,6 +458,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const resultAt = latestReply?.at ?? latestMoment?.at ?? null;
   const outputs = splitOutputs(task.artifacts);
   const rounds = groupResultRounds(outputs.media);
+  const latestRound = rounds.at(-1);
+  // A task that published rounds of screens asks you to keep the latest or ask for changes.
+  const roundsAsk = rounds.length > 1 && (!task.decision || task.decision.kind === "do");
   const focusRound = (n: number) => {
     setGalleryRound(n === rounds[rounds.length - 1]?.n ? null : n);
     const el = galleryRef.current;
@@ -802,8 +814,10 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       : isLiveRunning && (task.live?.since ?? task.live?.run?.started)
         ? `Started ${formatRelativeTime(task.live?.since ?? task.live?.run?.started)}`
         : status.state === "done"
-          ? `Finished ${clockWhen(task.doneAt ?? task.updated)}`
-          : `Updated ${formatRelativeTime(task.updated)}`,
+          ? `Finished ${clockWhen(task.doneAt ?? task.updated)}${tookLabel(task.history?.[0]?.at, task.doneAt)}`
+          : roundsAsk
+            ? `Round ${latestRound!.n} published ${clockWhen(latestRound!.at)} · ${rounds.length} rounds`
+            : `Updated ${formatRelativeTime(task.updated)}`,
     task.decideBy ? `Decide by ${shortDay(task.decideBy)}` : task.deadline ? `Due ${shortDay(task.deadline)}` : null,
   ].filter((b): b is string => Boolean(b));
 
@@ -1017,6 +1031,26 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   {task.action ?? task.decision?.question ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
                 </p>
                 {task.decision?.context && <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">{task.decision.context}</p>}
+                {roundsAsk && !task.decision && (
+                  <>
+                    <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">
+                      Older rounds stay in the round list above the media.
+                    </p>
+                    <div
+                      data-testid="task-staged"
+                      className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5"
+                    >
+                      <span className="text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
+                        Already staged
+                      </span>
+                      <span className="flex gap-2.5 text-caption leading-[1.5] text-[var(--eh-text)]">
+                        <Icon name="check" className="mt-0.5 h-[15px] w-[15px] shrink-0" aria-hidden="true" />
+                        {latestRound!.frames.length} {latestRound!.frames.length === 1 ? "screen" : "screens"} ready:{" "}
+                        {latestRound!.frames.map((f) => f.title).join(", ")}.
+                      </span>
+                    </div>
+                  </>
+                )}
                 {(Boolean(task.decision?.brief?.length) || task.decision?.kind === "do") && (
                   <div
                     data-testid="task-staged"
@@ -1049,28 +1083,46 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   </div>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
-                  {isPreview && (
-                    <Button
-                      size="lg"
-                      variant="secondary"
-                      data-testid="task-block-time"
-                      onClick={() =>
-                        pushToast({
-                          tone: "info",
-                          title: "Block time",
-                          description: "Putting it in your calendar comes with the server work.",
-                        })
-                      }
-                    >
-                      Block time
-                    </Button>
+                  {roundsAsk ? (
+                    <>
+                      <Button
+                        size="lg"
+                        variant="secondary"
+                        data-testid="task-ask-changes"
+                        onClick={() => composerBoxRef.current?.querySelector<HTMLElement>("textarea, [contenteditable=true]")?.focus()}
+                      >
+                        Ask for changes
+                      </Button>
+                      <Button size="lg" variant="primary" data-testid="task-keep-round" onClick={() => fireAndForget(handleToggleDone())}>
+                        Keep Round {latestRound!.n}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {isPreview && (
+                        <Button
+                          size="lg"
+                          variant="secondary"
+                          data-testid="task-block-time"
+                          onClick={() =>
+                            pushToast({
+                              tone: "info",
+                              title: "Block time",
+                              description: "Putting it in your calendar comes with the server work.",
+                            })
+                          }
+                        >
+                          Block time
+                        </Button>
+                      )}
+                      <Button size="lg" variant="secondary" data-testid="task-later" onClick={() => fireAndForget(handlePark())}>
+                        Later
+                      </Button>
+                      <Button size="lg" variant="primary" data-testid="task-needs-done" onClick={() => fireAndForget(handleToggleDone())}>
+                        Done
+                      </Button>
+                    </>
                   )}
-                  <Button size="lg" variant="secondary" data-testid="task-later" onClick={() => fireAndForget(handlePark())}>
-                    Later
-                  </Button>
-                  <Button size="lg" variant="primary" data-testid="task-needs-done" onClick={() => fireAndForget(handleToggleDone())}>
-                    Done
-                  </Button>
                 </div>
                 <div className="flex justify-between text-caption text-[var(--eh-text-faint)]">
                   <span>Or reply in the conversation</span>
@@ -1112,7 +1164,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 )}
               </div>
               {status.state === "done" && (
-                <span className="text-caption text-[var(--eh-text-faint)]">Finished {formatRelativeTime(finishedAt)}</span>
+                <span className="text-caption text-[var(--eh-text-faint)]">Finished {clockWhen(finishedAt)}</span>
               )}
             </section>
           )}
@@ -1172,7 +1224,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           summary={task.plan ?? task.fullPlan?.summary}
           isRunning={isLiveRunning}
           waiting={waitingNow}
-          defaultOpen={isLiveRunning || waitingNow}
+          defaultOpen={isLiveRunning || waitingNow || status.state === "done"}
           onOpenExternal={onOpenExternal}
         />
       )}
@@ -1446,7 +1498,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           )}
 
           {/* One action, the one this state calls for; a decision is answered in the rail. */}
-          {status.state === "running" || finishedNow ? null : primary ? (
+          {status.state === "running" || finishedNow || roundsAsk ? null : primary ? (
             <Button
               size="sm"
               variant={primary.variant}
@@ -1557,7 +1609,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               {conversation}
             </div>
           </div>
-          <div className="max-w-[840px] px-6">
+          <div ref={composerBoxRef} className="max-w-[840px] px-6">
             <Composer
               roomId={threadRoomId}
               roomName={task.title}

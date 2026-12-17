@@ -487,6 +487,27 @@ export const PREVIEW_ISSUES: Issue[] = [
     today: false,
     updated: new Date(Date.now() - 6 * 3600_000).toISOString(),
     doneAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+    history: [
+      { at: new Date(Date.now() - 5 * 3600_000 - 18 * 60_000).toISOString(), who: "assistant", text: "Started on the contrast checks." },
+      {
+        at: new Date(Date.now() - 5 * 3600_000).toISOString(),
+        who: "assistant",
+        text: "Every pair passes 4.5:1 in both themes. Two muted labels were raised a step to get there.",
+      },
+    ],
+    plan: { done: 4, total: 4 },
+    // The page reads a sample plan off the issue (resolvePreviewTaskPage); Issue itself has no plan.
+    ...{
+      fullPlan: {
+        summary: { done: 4, total: 4 },
+        steps: [
+          { id: 1, title: "List every text and surface pair", state: "done" },
+          { id: 2, title: "Measure contrast in Paper Light", state: "done" },
+          { id: 3, title: "Measure contrast in Dark", state: "done" },
+          { id: 4, title: "Raise the pairs below 4.5:1", state: "done" },
+        ],
+      },
+    },
   },
   {
     id: 212,
