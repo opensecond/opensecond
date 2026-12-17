@@ -315,7 +315,7 @@ function RoundPicker({ rounds, shown, onPick }: { rounds: readonly ResultRound[]
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-caption font-medium text-[var(--eh-text)]">{roundName(r)}</span>
                 <span className="block truncate text-micro text-[var(--eh-text-faint)]">
-                  {r.frames.length} {r.frames.length === 1 ? "screen" : "screens"} · {formatRelativeTime(r.at)}
+                  {r.frames.length} {r.frames.length === 1 ? "screen" : "screens"} · {roundDay(r.at)}
                 </span>
               </span>
               <span className="shrink-0 text-micro text-[var(--eh-text-faint)]">{roundState(r)}</span>
@@ -803,4 +803,14 @@ export function MediaGallery({
       )}
     </section>
   );
+}
+
+/** "today 08:40", "yesterday", else "Dec 15": when a round was published. */
+function roundDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return formatRelativeTime(iso);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0) return `today ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  if (days === 1) return "yesterday";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
