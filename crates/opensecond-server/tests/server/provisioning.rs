@@ -516,10 +516,11 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 async fn assert_secrets_absent_from_db(app: &TestApp, secrets: &[&str]) {
     let db_bytes = std::fs::read(app.dir().join("opensecond.db")).unwrap();
     let wal_path = app.dir().join("opensecond.db-wal");
-    let wal_bytes = wal_path
-        .exists()
-        .then(|| std::fs::read(&wal_path).unwrap())
-        .unwrap_or_default();
+    let wal_bytes = if wal_path.exists() {
+        std::fs::read(&wal_path).unwrap()
+    } else {
+        Vec::new()
+    };
     let db = Database::connect(&app.url).await.unwrap();
     let stored: Option<Value> = db
         .settings()
@@ -527,9 +528,7 @@ async fn assert_secrets_absent_from_db(app: &TestApp, secrets: &[&str]) {
         .await
         .unwrap();
     db.close().await.unwrap();
-    let stored_json = stored
-        .map(|val| serde_json::to_string(&val).unwrap())
-        .unwrap_or_default();
+    let stored_json = stored.map_or_default(|val| serde_json::to_string(&val).unwrap());
 
     for secret in secrets {
         assert!(
@@ -733,12 +732,15 @@ async fn create_happy_run(
     app: &TestApp,
     bearer: &str,
     provider: ProvisionProvider,
-    api_token: &str,
-    region: &str,
-    size: &str,
     hostname: &str,
     join_primary: bool,
 ) -> ProvisionRunSnapshot {
+    let (api_token, region, size) = match provider {
+        ProvisionProvider::DigitalOcean => Some((FAKE_DO_TOKEN, "nyc3", "s-2vcpu-4gb")),
+        ProvisionProvider::Hetzner => Some((FAKE_HETZNER_TOKEN, "ash", "cpx21")),
+        ProvisionProvider::GenericLinux => None,
+    }
+    .unwrap();
     let ans = app
         .call(
             Call::post(paths::PROVISIONING_RUNS)
@@ -836,9 +838,6 @@ pub(crate) async fn digitalocean_and_hetzner_happy_paths_stream_sse_and_persist_
         &app,
         bearer,
         ProvisionProvider::DigitalOcean,
-        FAKE_DO_TOKEN,
-        "nyc3",
-        "s-2vcpu-4gb",
         "do-node.example.com",
         true,
     )
@@ -864,9 +863,6 @@ pub(crate) async fn digitalocean_and_hetzner_happy_paths_stream_sse_and_persist_
         &app,
         bearer,
         ProvisionProvider::Hetzner,
-        FAKE_HETZNER_TOKEN,
-        "ash",
-        "cpx21",
         "hetz-node.example.com",
         false,
     )
@@ -904,9 +900,6 @@ pub(crate) async fn bootstrap_timeout_triggers_rollback_destruction_and_scrubs_u
         &app,
         bearer,
         ProvisionProvider::DigitalOcean,
-        FAKE_DO_TOKEN,
-        "nyc3",
-        "s-2vcpu-4gb",
         "timeout.example.com",
         false,
     )
@@ -1013,9 +1006,6 @@ async fn assert_destroy_and_cancel_paths(
         app,
         session.tokens.access.as_str(),
         ProvisionProvider::DigitalOcean,
-        FAKE_DO_TOKEN,
-        "nyc3",
-        "s-2vcpu-4gb",
         "cancel.example.com",
         false,
     )
@@ -1143,9 +1133,6 @@ pub(crate) async fn explicit_destroy_cancel_and_delete_cover_all_statuses() {
         &app,
         bearer,
         ProvisionProvider::DigitalOcean,
-        FAKE_DO_TOKEN,
-        "nyc3",
-        "s-2vcpu-4gb",
         "ready-do.example.com",
         false,
     )
@@ -1161,9 +1148,6 @@ pub(crate) async fn explicit_destroy_cancel_and_delete_cover_all_statuses() {
         &app,
         bearer,
         ProvisionProvider::Hetzner,
-        FAKE_HETZNER_TOKEN,
-        "ash",
-        "cpx21",
         "live-hetz.example.com",
         false,
     )

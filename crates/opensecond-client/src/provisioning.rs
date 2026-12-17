@@ -245,109 +245,99 @@ mod tests {
         )
     }
 
+    fn json_reply<T: serde::Serialize>(status: u16, body: &T) -> (u16, &'static str, String) {
+        (
+            status,
+            "application/json",
+            serde_json::to_string(body).unwrap(),
+        )
+    }
+
+    fn mock_providers_reply() -> (u16, &'static str, String) {
+        let resp = ProvisionProvidersResponse {
+            providers: vec![ProvisionProviderCatalog {
+                provider: ProvisionProvider::Hetzner,
+                display_name: "Hetzner Cloud".to_owned(),
+                has_api: true,
+                default_image: Some("ubuntu-24.04".to_owned()),
+                token_env_var: Some("HCLOUD_TOKEN".to_owned()),
+                regions: Vec::new(),
+                sizes: Vec::new(),
+            }],
+            open_tcp_ports: vec![22, 80, 443],
+            max_user_data_bytes: 32 * 1024,
+            supported_ssh_key_types: vec!["ssh-ed25519".to_owned()],
+        };
+        json_reply(200, &resp)
+    }
+
+    fn mock_render_reply() -> (u16, &'static str, String) {
+        let resp = RenderProvisionResponse {
+            provider: ProvisionProvider::GenericLinux,
+            cloud_init: None,
+            cloud_init_bytes: None,
+            install_command: Some(
+                "curl -fsSL --proto '=https' --tlsv1.2 'https://github.com/opensecond/opensecond/releases/latest/download/install-server.sh' | sudo sh".to_owned(),
+            ),
+            open_tcp_ports: vec![22, 80, 443],
+            join_transfer: None,
+        };
+        json_reply(200, &resp)
+    }
+
+    fn mock_delete_reply(req: &tiny_http::Request) -> (u16, &'static str, String) {
+        let header_val = req
+            .headers()
+            .iter()
+            .find(|h| {
+                h.field
+                    .as_str()
+                    .as_str()
+                    .eq_ignore_ascii_case(PROVIDER_API_TOKEN_HEADER)
+            })
+            .map(|h| h.value.as_str().to_owned());
+        assert_eq!(header_val.as_deref(), Some("hcloud-test-token-placeholder"));
+        let resp = DeleteProvisionRunResponse {
+            id: "prov_test_1".to_owned(),
+            deleted: true,
+            destroyed_server_id: Some("42".to_owned()),
+        };
+        json_reply(200, &resp)
+    }
+
     fn route_mock_request(req: &mut tiny_http::Request) -> (u16, &'static str, String) {
         let mut raw_body = String::new();
         req.as_reader().read_to_string(&mut raw_body).unwrap();
 
         match (req.method(), req.url()) {
-            (&Method::Get, paths::PROVISIONING_PROVIDERS) => {
-                let resp = ProvisionProvidersResponse {
-                    providers: vec![ProvisionProviderCatalog {
-                        provider: ProvisionProvider::Hetzner,
-                        display_name: "Hetzner Cloud".to_owned(),
-                        has_api: true,
-                        default_image: Some("ubuntu-24.04".to_owned()),
-                        token_env_var: Some("HCLOUD_TOKEN".to_owned()),
-                        regions: Vec::new(),
-                        sizes: Vec::new(),
-                    }],
-                    open_tcp_ports: vec![22, 80, 443],
-                    max_user_data_bytes: 32 * 1024,
-                    supported_ssh_key_types: vec!["ssh-ed25519".to_owned()],
-                };
-                (
-                    200,
-                    "application/json",
-                    serde_json::to_string(&resp).unwrap(),
-                )
+            (&Method::Get, paths::PROVISIONING_PROVIDERS) => mock_providers_reply(),
+            (&Method::Post, paths::PROVISIONING_RENDER) => mock_render_reply(),
+            (&Method::Post, paths::PROVISIONING_RUNS) => {
+                json_reply(202, &sample_snapshot(ProvisionStage::Validating, false))
             }
-            (&Method::Post, paths::PROVISIONING_RENDER) => {
-                let resp = RenderProvisionResponse {
-                    provider: ProvisionProvider::GenericLinux,
-                    cloud_init: None,
-                    cloud_init_bytes: None,
-                    install_command: Some(
-                        "curl -fsSL --proto '=https' --tlsv1.2 'https://github.com/opensecond/opensecond/releases/latest/download/install-server.sh' | sudo sh".to_owned(),
-                    ),
-                    open_tcp_ports: vec![22, 80, 443],
-                    join_transfer: None,
-                };
-                (
-                    200,
-                    "application/json",
-                    serde_json::to_string(&resp).unwrap(),
-                )
-            }
-            (&Method::Post, paths::PROVISIONING_RUNS) => (
-                202,
-                "application/json",
-                serde_json::to_string(&sample_snapshot(ProvisionStage::Validating, false)).unwrap(),
-            ),
-            (&Method::Get, paths::PROVISIONING_RUNS) => {
-                let page = ProvisionRunsPage {
-                    runs: vec![sample_snapshot(ProvisionStage::Ready, false)],
-                };
-                (
-                    200,
-                    "application/json",
-                    serde_json::to_string(&page).unwrap(),
-                )
-            }
-            (&Method::Get, "/api/provisioning/runs/prov_test_1") => (
+            (&Method::Get, paths::PROVISIONING_RUNS) => json_reply(
                 200,
-                "application/json",
-                serde_json::to_string(&sample_snapshot(ProvisionStage::Ready, false)).unwrap(),
+                &ProvisionRunsPage {
+                    runs: vec![sample_snapshot(ProvisionStage::Ready, false)],
+                },
             ),
+            (&Method::Get, "/api/provisioning/runs/prov_test_1") => {
+                json_reply(200, &sample_snapshot(ProvisionStage::Ready, false))
+            }
             (&Method::Get, "/api/provisioning/runs/prov_test_1/events") => {
                 (200, "text/event-stream", mock_sse_body())
             }
-            (&Method::Post, "/api/provisioning/runs/prov_test_1/destroy") => {
-                let resp = DestroyProvisionRunResponse {
+            (&Method::Post, "/api/provisioning/runs/prov_test_1/destroy") => json_reply(
+                200,
+                &DestroyProvisionRunResponse {
                     id: "prov_test_1".to_owned(),
                     destroyed: true,
                     canceled: false,
                     server_id: Some("42".to_owned()),
                     run: sample_snapshot(ProvisionStage::Ready, true),
-                };
-                (
-                    200,
-                    "application/json",
-                    serde_json::to_string(&resp).unwrap(),
-                )
-            }
-            (&Method::Delete, "/api/provisioning/runs/prov_test_1") => {
-                let header_val = req
-                    .headers()
-                    .iter()
-                    .find(|h| {
-                        h.field
-                            .as_str()
-                            .as_str()
-                            .eq_ignore_ascii_case(PROVIDER_API_TOKEN_HEADER)
-                    })
-                    .map(|h| h.value.as_str().to_owned());
-                assert_eq!(header_val.as_deref(), Some("hcloud-test-token-placeholder"));
-                let resp = DeleteProvisionRunResponse {
-                    id: "prov_test_1".to_owned(),
-                    deleted: true,
-                    destroyed_server_id: Some("42".to_owned()),
-                };
-                (
-                    200,
-                    "application/json",
-                    serde_json::to_string(&resp).unwrap(),
-                )
-            }
+                },
+            ),
+            (&Method::Delete, "/api/provisioning/runs/prov_test_1") => mock_delete_reply(req),
             other => panic!("unexpected request: {other:?}"),
         }
     }
