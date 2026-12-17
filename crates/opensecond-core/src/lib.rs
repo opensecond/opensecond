@@ -65,6 +65,7 @@ pub mod upload;
 pub mod vault;
 pub mod wake;
 mod wire;
+pub mod workspace_transfer;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use device::DeviceDetails;

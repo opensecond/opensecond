@@ -6,8 +6,8 @@
 //! [`SignedLink`](crate::connect::SignedLink) as it is.
 
 use opensecond_identity::{
-    MachineId, MachineName, PublicKey, RelayDomain, SecretKey, Signature, SignatureError,
-    UnixMillis, UnlinkStatement, WrongKey,
+    KeyHandoverStatement, MachineId, MachineName, PublicKey, RelayDomain, Role, SecretKey,
+    Signature, SignatureError, UnixMillis, UnlinkStatement, WrongKey,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,10 @@ use crate::serde_util::is_false;
 /// `GET`: the account's machines ([`MachineList`]); `POST`: link one
 /// ([`SignedLink`](crate::connect::SignedLink) as the body, a [`LinkedMachine`] back).
 pub const MACHINES: &str = "/v1/machines";
+
+/// `POST`: promote a new primary and demote the previous primary in one atomic handover
+/// ([`PromoteRequest`] as the body, [`PromoteResponse`] back).
+pub const PROMOTE: &str = "/v1/machines/promote";
 
 /// The only origin answers allow in CORS: the web app's (ADR 0008, section 6).
 pub const ALLOWED_ORIGIN: &str = "https://app.opensecond.ai";
@@ -34,6 +38,12 @@ pub fn unlink_path(id: &MachineId) -> String {
     format!("{MACHINES}/{id}/unlink")
 }
 
+/// `GET`: read the signed handover record for a demoted primary machine `id`.
+#[must_use]
+pub fn handover_path(id: &MachineId) -> String {
+    format!("{MACHINES}/{id}/handover")
+}
+
 /// `GET /v1/machines`: the account's machines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -43,16 +53,34 @@ pub struct MachineList {
 }
 
 open_enum! {
-    /// A linked machine's role in its account: a **Home** keeps the account's chats and tasks,
-    /// and a **Device** is another computer of the same account that joined one Home. A
-    /// machine linked before roles existed is a Home.
+    /// A linked machine's role in its account: a **Home** (or **Primary**) keeps the account's
+    /// chats and tasks, and a **Device** (or **Runner**) is another computer of the same account
+    /// that joined one primary. A machine linked before roles existed is a Home.
     #[derive(Default)]
     pub enum MachineRole {
-        /// A Home: a hut of its own.
+        /// A Home: a standalone primary machine.
         #[default]
         Home = "home",
-        /// A Device: works for the Home it joined.
+        /// A promoted primary server.
+        Primary = "primary",
+        /// A Device: works for the primary it joined.
         Device = "device",
+        /// A Runner: a demoted or secondary worker attached to the active primary.
+        Runner = "runner",
+    }
+}
+
+impl MachineRole {
+    /// Whether this role acts as an account primary (`home` or `primary`).
+    #[must_use]
+    pub fn is_primary(&self) -> bool {
+        matches!(self, Self::Home | Self::Primary)
+    }
+
+    /// Whether this role acts as a secondary worker (`device` or `runner`).
+    #[must_use]
+    pub fn is_secondary(&self) -> bool {
+        matches!(self, Self::Device | Self::Runner)
     }
 }
 
@@ -264,6 +292,8 @@ open_enum! {
         AccountFull = "account-full",
         /// 409: the machine is linked to another account.
         LinkedElsewhere = "linked-elsewhere",
+        /// 409: primary conflict (dual-primary split-brain prevented or source ineligible).
+        PrimaryConflict = "primary-conflict",
         /// 429: too many requests; `Retry-After` says when to try again.
         Limit = "limit",
         /// 503: the account provider's keys can't be had right now; `Retry-After` says when.
@@ -285,6 +315,233 @@ pub struct DirectoryError {
     /// The token is missing or failed a check: sign in to the account again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sign_in: bool,
+}
+
+/// `POST /v1/machines/promote`: signed primary cutover and old-primary demotion.
+///
+/// Both the retiring primary and the newly promoted primary sign `opensecond key handover v1`
+/// with role `machine`, old public key, new public key, and `time`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct PromoteRequest {
+    /// The relay's domain.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub relay_domain: RelayDomain,
+    /// The current primary's Ed25519 public key.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub old_public_key: PublicKey,
+    /// The promoted target's Ed25519 public key.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub new_public_key: PublicKey,
+    /// The promoted target's machine name.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub new_name: MachineName,
+    /// Timestamp covered by both signatures, in milliseconds since the Unix epoch.
+    #[cfg_attr(feature = "openapi", schema(value_type = u64))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub time: UnixMillis,
+    /// The current primary's signature over `opensecond key handover v1`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub old_signature: Signature,
+    /// The promoted target's counter-signature over `opensecond key handover v1`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub new_signature: Signature,
+}
+
+/// Why the directory refuses a primary promotion request before its own store checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PromoteError {
+    /// The request is for another relay than the directory's own.
+    #[error("the promotion request is for another relay")]
+    OtherRelay,
+    /// The old and new keys are identical.
+    #[error("the promoted primary must use a distinct machine key")]
+    SameMachine,
+    /// One of the handover signatures failed verification.
+    #[error("a handover signature does not verify")]
+    Signature(#[from] SignatureError),
+}
+
+impl PromoteError {
+    /// The directory's error code for this refusal.
+    #[must_use]
+    pub fn code(&self) -> DirectoryErrorCode {
+        match self {
+            Self::OtherRelay | Self::SameMachine => DirectoryErrorCode::BadRequest,
+            Self::Signature(_) => DirectoryErrorCode::BadSignature,
+        }
+    }
+}
+
+impl PromoteRequest {
+    /// Builds a signed primary-promotion request from both machine keys.
+    #[must_use]
+    pub fn sign(
+        old_key: &SecretKey,
+        new_key: &SecretKey,
+        new_name: MachineName,
+        relay_domain: RelayDomain,
+        time: UnixMillis,
+    ) -> Self {
+        let statement = KeyHandoverStatement::new(
+            Role::Machine,
+            old_key.public_key(),
+            new_key.public_key(),
+            time,
+        );
+        Self {
+            relay_domain,
+            old_public_key: old_key.public_key(),
+            new_public_key: new_key.public_key(),
+            new_name,
+            time,
+            old_signature: old_key.sign(&statement),
+            new_signature: new_key.sign(&statement),
+        }
+    }
+
+    /// Counter-signs a handover already signed by the outgoing primary.
+    #[must_use]
+    pub fn from_old_signature(
+        old_public_key: PublicKey,
+        old_signature: Signature,
+        new_key: &SecretKey,
+        new_name: MachineName,
+        relay_domain: RelayDomain,
+        time: UnixMillis,
+    ) -> Self {
+        let statement =
+            KeyHandoverStatement::new(Role::Machine, old_public_key, new_key.public_key(), time);
+        Self {
+            relay_domain,
+            old_public_key,
+            new_public_key: new_key.public_key(),
+            new_name,
+            time,
+            old_signature,
+            new_signature: new_key.sign(&statement),
+        }
+    }
+
+    /// The `opensecond key handover v1` statement signed by both keys.
+    #[must_use]
+    pub fn statement(&self) -> KeyHandoverStatement {
+        KeyHandoverStatement::new(
+            Role::Machine,
+            self.old_public_key,
+            self.new_public_key,
+            self.time,
+        )
+    }
+
+    /// Checks relay domain, key distinctness, and both handover signatures, returning
+    /// `(old_machine_id, new_machine_id)`.
+    ///
+    /// # Errors
+    ///
+    /// A [`PromoteError`] explaining which verification step failed.
+    pub fn verify(
+        &self,
+        own_relay_domain: &RelayDomain,
+    ) -> Result<(MachineId, MachineId), PromoteError> {
+        if &self.relay_domain != own_relay_domain {
+            return Err(PromoteError::OtherRelay);
+        }
+        if self.old_public_key == self.new_public_key {
+            return Err(PromoteError::SameMachine);
+        }
+        let statement = self.statement();
+        self.old_public_key
+            .verify(&statement, &self.old_signature)?;
+        self.new_public_key
+            .verify(&statement, &self.new_signature)?;
+        Ok((
+            self.old_public_key.machine_id(),
+            self.new_public_key.machine_id(),
+        ))
+    }
+}
+
+/// Signed identity handover record published by the directory (`GET /v1/machines/{id}/handover`)
+/// so paired mobile and desktop clients follow the account's new primary without re-pairing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PrimaryHandoverRecord {
+    /// Machine id of the demoted previous primary.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub old_machine_id: MachineId,
+    /// Public key of the demoted previous primary.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub old_public_key: PublicKey,
+    /// Machine id of the newly promoted primary.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub new_machine_id: MachineId,
+    /// Public key of the newly promoted primary.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub new_public_key: PublicKey,
+    /// Relay endpoint URL for the new primary (`wss://<relay domain>/v1/sealed/<new id>`).
+    pub new_relay_url: String,
+    /// Timestamp covered by both handover signatures.
+    #[cfg_attr(feature = "openapi", schema(value_type = u64))]
+    pub time: UnixMillis,
+    /// Old primary's signature over `opensecond key handover v1`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub old_signature: Signature,
+    /// New primary's counter-signature over `opensecond key handover v1`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub new_signature: Signature,
+}
+
+impl PrimaryHandoverRecord {
+    /// Verifies that both machine ids match their keys and both signatures verify against
+    /// `opensecond key handover v1`.
+    ///
+    /// # Errors
+    ///
+    /// [`SignatureError`] when either id mismatch or signature failure occurs.
+    pub fn verify(&self) -> Result<(), SignatureError> {
+        if self.old_machine_id != self.old_public_key.machine_id()
+            || self.new_machine_id != self.new_public_key.machine_id()
+        {
+            return Err(SignatureError);
+        }
+        let statement = KeyHandoverStatement::new(
+            Role::Machine,
+            self.old_public_key,
+            self.new_public_key,
+            self.time,
+        );
+        self.old_public_key
+            .verify(&statement, &self.old_signature)?;
+        self.new_public_key
+            .verify(&statement, &self.new_signature)?;
+        Ok(())
+    }
+}
+
+/// `POST /v1/machines/promote`: updated directory state after atomic primary cutover.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PromoteResponse {
+    /// Newly promoted primary machine.
+    pub primary: LinkedMachine,
+    /// Previous primary, now demoted to `runner` pointing at `primary`.
+    pub demoted: LinkedMachine,
+    /// Number of linked devices/runners reassigned to follow `primary`.
+    pub reassigned_devices: u64,
+    /// Signed identity handover record for seamless client migration.
+    pub handover: PrimaryHandoverRecord,
 }
 
 #[cfg(test)]
@@ -322,5 +579,58 @@ mod tests {
             UnlinkError::OtherRelay.code(),
             DirectoryErrorCode::BadRequest
         );
+    }
+
+    #[test]
+    fn promote_request_and_handover_record_verify_dual_signatures() {
+        let old_key = SecretKey::from_bytes(&[10; 32]);
+        let new_key = SecretKey::from_bytes(&[11; 32]);
+        let domain: RelayDomain = "relay.example".parse().unwrap();
+        let time = UnixMillis::new(1_795_561_073_000).unwrap();
+        let name: MachineName = "Cloud primary".parse().unwrap();
+        let req = PromoteRequest::sign(&old_key, &new_key, name, domain.clone(), time);
+        assert_eq!(
+            req.verify(&domain),
+            Ok((old_key.machine_id(), new_key.machine_id()))
+        );
+        assert_eq!(
+            handover_path(&old_key.machine_id()),
+            format!("/v1/machines/{}/handover", old_key.machine_id())
+        );
+
+        let elsewhere: RelayDomain = "other.example".parse().unwrap();
+        assert_eq!(req.verify(&elsewhere), Err(PromoteError::OtherRelay));
+
+        let same = PromoteRequest::sign(
+            &old_key,
+            &old_key,
+            "Same".parse().unwrap(),
+            domain.clone(),
+            time,
+        );
+        assert_eq!(same.verify(&domain), Err(PromoteError::SameMachine));
+
+        let mut forged = req.clone();
+        forged.new_signature = old_key.sign(&req.statement());
+        assert!(matches!(
+            forged.verify(&domain),
+            Err(PromoteError::Signature(_))
+        ));
+
+        let record = PrimaryHandoverRecord {
+            old_machine_id: old_key.machine_id(),
+            old_public_key: old_key.public_key(),
+            new_machine_id: new_key.machine_id(),
+            new_public_key: new_key.public_key(),
+            new_relay_url: format!("wss://relay.example/v1/sealed/{}", new_key.machine_id()),
+            time,
+            old_signature: req.old_signature,
+            new_signature: req.new_signature,
+        };
+        assert_eq!(record.verify(), Ok(()));
+        assert!(MachineRole::Primary.is_primary());
+        assert!(MachineRole::Home.is_primary());
+        assert!(MachineRole::Runner.is_secondary());
+        assert!(MachineRole::Device.is_secondary());
     }
 }

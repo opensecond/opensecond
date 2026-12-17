@@ -134,6 +134,7 @@ pub mod wake;
 pub mod whatsapp;
 pub mod wire;
 pub mod work;
+pub mod workspace;
 pub mod x_reply;
 
 pub mod query;

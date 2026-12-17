@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use opensecond_api::directory::{self, MachineList, MachineRole};
+use opensecond_api::directory::{self, MachineList};
 use opensecond_identity::MachineId;
 use reqwest::{Client, StatusCode};
 use url::Url;
@@ -127,7 +127,7 @@ fn verdict(
             .find(|machine| machine.machine.id() == id)
     };
     match listed(home) {
-        Some(machine) if machine.role == MachineRole::Home => {}
+        Some(machine) if machine.role.is_primary() => {}
         _ => return Err(JoinRefusal::NotThisAccount),
     }
     let Some(device) = device else {
@@ -135,8 +135,7 @@ fn verdict(
     };
     match listed(device) {
         Some(machine)
-            if machine.role == MachineRole::Device
-                && machine.home_machine_id.as_ref() == Some(home) =>
+            if machine.role.is_secondary() && machine.home_machine_id.as_ref() == Some(home) =>
         {
             Ok(())
         }
@@ -147,7 +146,7 @@ fn verdict(
 #[cfg(test)]
 mod tests {
     use opensecond_api::connect::MachineIdentity;
-    use opensecond_api::directory::LinkedMachine;
+    use opensecond_api::directory::{LinkedMachine, MachineRole};
     use opensecond_identity::{SecretKey, UnixMillis};
 
     use super::*;
@@ -221,6 +220,24 @@ mod tests {
         );
         assert_eq!(
             verdict(&MachineList { machines: vec![] }, &id(1), None),
+            Err(JoinRefusal::NotThisAccount)
+        );
+    }
+
+    #[test]
+    fn promoted_primary_and_demoted_runner_pass_directory_verdict() {
+        let list = MachineList {
+            machines: vec![
+                listed(1, MachineRole::Runner, Some(3)),
+                listed(2, MachineRole::Device, Some(3)),
+                listed(3, MachineRole::Primary, None),
+            ],
+        };
+        assert_eq!(verdict(&list, &id(3), None), Ok(()));
+        assert_eq!(verdict(&list, &id(3), Some(&id(2))), Ok(()));
+        assert_eq!(verdict(&list, &id(3), Some(&id(1))), Ok(()));
+        assert_eq!(
+            verdict(&list, &id(1), Some(&id(2))),
             Err(JoinRefusal::NotThisAccount)
         );
     }

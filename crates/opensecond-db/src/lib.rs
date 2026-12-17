@@ -98,7 +98,7 @@ pub use approvals::{
 };
 pub use areas::{AreaChange, AreaStore, AreaStoreError};
 pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
-pub use backup::BackupStore;
+pub use backup::{BackupStore, verify_sqlite_integrity};
 pub use builds::BuildStore;
 pub use calendar::{CalendarStore, DayEvent};
 pub use calls::{CallStore, LiveCall};
@@ -165,7 +165,8 @@ pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
 pub use settings::{
-    MACHINE_ID, SettingKey, SettingStore, agent_session_key, hut_unattended_key, room_target_key,
+    MACHINE_ID, PRIMARY_MACHINE_ID, SettingKey, SettingStore, WORKSPACE_ROLE, agent_session_key,
+    hut_unattended_key, room_target_key,
 };
 pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
 pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};

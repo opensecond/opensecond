@@ -116,6 +116,9 @@ pub enum ApiError {
     /// Out-of-process external plugin validation, lifecycle, SSRF guard, or proxy failure.
     #[error(transparent)]
     ExternalPlugin(#[from] ExternalPluginError),
+    /// Sealed workspace transfer, atomic restore, or primary promotion failure.
+    #[error(transparent)]
+    WorkspaceTransfer(#[from] crate::services::workspace_transfer::WorkspaceTransferError),
 }
 
 impl ApiError {
@@ -125,7 +128,12 @@ impl ApiError {
         match self {
             Self::SignInRequired
             | Self::DeviceRequired
-            | Self::Auth(AuthError::RefreshRejected) => StatusCode::UNAUTHORIZED,
+            | Self::Auth(AuthError::RefreshRejected)
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::InvalidTicket
+                | crate::services::workspace_transfer::WorkspaceTransferError::ExpiredTicket
+                | crate::services::workspace_transfer::WorkspaceTransferError::Unauthorized,
+            ) => StatusCode::UNAUTHORIZED,
             Self::Invalid(Invalid::TooLarge) | Self::InvalidSignIn(Invalid::TooLarge) => {
                 StatusCode::PAYLOAD_TOO_LARGE
             }
@@ -139,6 +147,10 @@ impl ApiError {
             | Self::TaskThread(TaskThreadError::Refused(_))
             | Self::Node(NodeError::Refused(_))
             | Self::Pin(opensecond_db::PinError::EventNotPinnable)
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::BadRequest(_)
+                | crate::services::workspace_transfer::WorkspaceTransferError::CorruptArchive(_),
+            )
             | Self::ExternalPlugin(
                 ExternalPluginError::InvalidUrl(_)
                 | ExternalPluginError::SsrfBlocked(_)
@@ -152,9 +164,18 @@ impl ApiError {
                 | ExternalPluginError::Disabled(_)
                 | ExternalPluginError::CapabilityDenied { .. },
             ) => StatusCode::FORBIDDEN,
-            Self::ExternalPlugin(ExternalPluginError::AlreadyInstalled(_)) => StatusCode::CONFLICT,
+            Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::TicketAlreadyUsed
+                | crate::services::workspace_transfer::WorkspaceTransferError::PrimaryConflict(_),
+            )
+            | Self::ExternalPlugin(ExternalPluginError::AlreadyInstalled(_)) => {
+                StatusCode::CONFLICT
+            }
             Self::Provider(ProviderError::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::Provider(ProviderError::Unreachable { .. })
+            Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::Upstream(_),
+            )
+            | Self::Provider(ProviderError::Unreachable { .. })
             | Self::ExternalPlugin(
                 ExternalPluginError::RedirectBlocked(_)
                 | ExternalPluginError::ResponseTooLarge { .. }
@@ -163,6 +184,9 @@ impl ApiError {
             ) => StatusCode::BAD_GATEWAY,
             Self::Talk(TalkError::Busy) => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::NotFound,
+            )
             | Self::TaskThread(TaskThreadError::NotFound)
             | Self::Node(NodeError::NotFound)
             | Self::Pin(opensecond_db::PinError::NotFound)
@@ -170,6 +194,9 @@ impl ApiError {
             Self::Timeout
             | Self::ShuttingDown
             | Self::Talk(TalkError::ShuttingDown)
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::Busy,
+            )
             | Self::Backup(BackupError::Busy) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Pairing(PairingError::Refused(refusal)) => match refusal {
                 PairingRefusal::TooManyWrongCodes { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -187,6 +214,9 @@ impl ApiError {
             | Self::TaskThread(TaskThreadError::Database(_))
             | Self::Node(NodeError::Database(_))
             | Self::Pin(_)
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::Internal(_),
+            )
             | Self::ExternalPlugin(ExternalPluginError::Storage(_)) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
@@ -216,7 +246,10 @@ impl ApiError {
                 "The file did not arrive whole. Try again."
             }
             Self::Upload(UploadError::Database(_))
-            | Self::ExternalPlugin(ExternalPluginError::Storage(_)) => FAULT,
+            | Self::ExternalPlugin(ExternalPluginError::Storage(_))
+            | Self::WorkspaceTransfer(
+                crate::services::workspace_transfer::WorkspaceTransferError::Internal(_),
+            ) => FAULT,
             Self::Upload(_) => "The file could not be stored.",
             Self::Talk(TalkError::Blank) => "Say something.",
             Self::Talk(TalkError::Busy) => {
@@ -246,6 +279,7 @@ impl ApiError {
                 return why.clone().into();
             }
             Self::ExternalPlugin(other) => return other.to_string().into(),
+            Self::WorkspaceTransfer(other) => return other.to_string().into(),
             Self::Provider(ProviderError::Unreachable { provider, .. }) => {
                 return format!(
                     "{provider} couldn't be reached to check it, so nothing was saved. Check \

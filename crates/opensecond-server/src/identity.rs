@@ -322,6 +322,19 @@ fn create(path: &Path) -> Result<SecretKey, KeyFileError> {
     }
 }
 
+/// Loads an existing machine key at `path` or creates a fresh `0600` key when bootstrapping
+/// via `--join-primary`.
+///
+/// # Errors
+///
+/// [`KeyFileError`] if an existing key is malformed/unreadable or a new key cannot be written.
+pub fn load_or_create_for_join(path: &Path) -> Result<SecretKey, KeyFileError> {
+    match load(path)? {
+        Some(key) => Ok(key),
+        None => create(path),
+    }
+}
+
 /// What [`write_new`] found.
 enum Written {
     /// The key was written.

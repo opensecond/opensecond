@@ -18,6 +18,10 @@ use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
 use opensecond_api::task_page::TaskPage;
 use opensecond_api::task_search::{FoundTasks, TaskQuery};
+use opensecond_api::workspace::{
+    StartMigrationRequest, TransferCodeRequest, TransferCodeResponse, WorkspaceMigrationEvent,
+    WorkspaceMigrationJob,
+};
 use opensecond_client::{Client, Error, LiveEnd, StatePoll, StateReply};
 use opensecond_identity::MachineId;
 
@@ -79,6 +83,24 @@ pub(crate) trait Hut: Send + Sync {
     fn revoke_device(&self, device: DeviceId) -> Result<(), Error>;
     /// Forgets this device's session here.
     fn sign_out_here(&self) -> Result<(), Error>;
+    /// Mints a single-use workspace transfer code for promoting another machine.
+    fn create_workspace_transfer_code(
+        &self,
+        request: &TransferCodeRequest,
+    ) -> Result<TransferCodeResponse, Error>;
+    /// Starts an asynchronous workspace pull, restore, and primary-promotion job.
+    fn start_workspace_migration(
+        &self,
+        request: &StartMigrationRequest,
+    ) -> Result<WorkspaceMigrationJob, Error>;
+    /// Reads a workspace migration job snapshot.
+    fn workspace_migration(&self, id: &str) -> Result<WorkspaceMigrationJob, Error>;
+    /// Follows SSE progress events for migration job `id`.
+    fn follow_workspace_migration(
+        &self,
+        id: &str,
+        on_event: &mut dyn FnMut(WorkspaceMigrationEvent),
+    ) -> Result<Option<WorkspaceMigrationEvent>, Error>;
 }
 
 impl Hut for Client {
@@ -192,5 +214,31 @@ impl Hut for Client {
 
     fn sign_out_here(&self) -> Result<(), Error> {
         Client::sign_out_here(self)
+    }
+
+    fn create_workspace_transfer_code(
+        &self,
+        request: &TransferCodeRequest,
+    ) -> Result<TransferCodeResponse, Error> {
+        Client::create_workspace_transfer_code(self, request)
+    }
+
+    fn start_workspace_migration(
+        &self,
+        request: &StartMigrationRequest,
+    ) -> Result<WorkspaceMigrationJob, Error> {
+        Client::start_workspace_migration(self, request)
+    }
+
+    fn workspace_migration(&self, id: &str) -> Result<WorkspaceMigrationJob, Error> {
+        Client::workspace_migration(self, id)
+    }
+
+    fn follow_workspace_migration(
+        &self,
+        id: &str,
+        on_event: &mut dyn FnMut(WorkspaceMigrationEvent),
+    ) -> Result<Option<WorkspaceMigrationEvent>, Error> {
+        Client::follow_workspace_migration(self, id, on_event)
     }
 }

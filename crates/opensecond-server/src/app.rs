@@ -181,6 +181,7 @@ struct Inner {
     stopping: CancellationToken,
     mac: MacService,
     backups: BackupService,
+    workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
     builds: BuildService,
     activity: ActivityLog,
     plan: PlanService,
@@ -377,6 +378,12 @@ pub struct Dependencies {
     /// The built-in AI setting the plugins were built around (none: a default one over
     /// `ember_lite`); its choices are kept in the settings.
     pub builtin_ai: Option<crate::services::builtin_ai::BuiltinAi>,
+    /// Optional explicit path to `machine.key` (default: sibling to SQLite database).
+    pub machine_key_path: Option<PathBuf>,
+    /// Optional relay domain for primary-role handover verification.
+    pub relay_domain: Option<opensecond_identity::RelayDomain>,
+    /// Optional relay account directory HTTP/HTTPS base URL for primary cutover.
+    pub directory_url: Option<String>,
 }
 
 /// How the server runs the assistant's workers: the CLI (none: no workers, and the
@@ -479,6 +486,9 @@ impl Default for Dependencies {
             plugins: Vec::new(),
             ember_lite: crate::services::ember_lite::EmberLite::default(),
             builtin_ai: None,
+            machine_key_path: None,
+            relay_domain: None,
+            directory_url: None,
         }
     }
 }
@@ -545,7 +555,12 @@ impl AppState {
             plugins: registered_plugins,
             ember_lite,
             builtin_ai,
+            machine_key_path,
+            relay_domain,
+            directory_url,
         } = dependencies;
+        let workspace_secrets_dir = secrets_dir.clone();
+        let workspace_public_url = public_url.clone();
         let builtin_ai = builtin_ai.unwrap_or_else(|| {
             crate::services::builtin_ai::BuiltinAi::new(
                 &crate::config::FocusExtractorConfig::default(),
@@ -1116,6 +1131,25 @@ impl AppState {
         )
         .with_push(push.clone());
         let backups = BackupService::new(db.backups(), Arc::clone(&clock), stopping.clone());
+        let workspace_transfer = crate::services::workspace_transfer::WorkspaceTransferService::new(
+            crate::services::workspace_transfer::WorkspaceTransferDeps {
+                backups: db.backups(),
+                settings: db.settings(),
+                paths: crate::services::workspace_transfer::archive::WorkspacePaths::from_locations(
+                    db.backups().file().to_path_buf(),
+                    workspace_secrets_dir,
+                    machine_key_path,
+                ),
+                public_url: workspace_public_url,
+                machine: machine.clone(),
+                clock: Arc::clone(&clock),
+                random: Arc::clone(&random),
+                http: crate::http::shared_client().unwrap_or_default(),
+                stopping: stopping.clone(),
+                relay_domain,
+                directory_url,
+            },
+        );
         let connections = crate::services::connections::ConnectionService::new(
             db,
             crate::services::connections::ConnectionParts {
@@ -1326,6 +1360,7 @@ impl AppState {
                 stopping,
                 mac: MacService::new(mac),
                 backups,
+                workspace_transfer,
                 builds,
                 activity,
                 plan,
@@ -1756,6 +1791,14 @@ impl AppState {
     #[must_use]
     pub fn backups(&self) -> &BackupService {
         &self.inner.backups
+    }
+
+    /// Sealed workspace export, atomic restore, primary handover, and migration jobs.
+    #[must_use]
+    pub fn workspace_transfer(
+        &self,
+    ) -> &crate::services::workspace_transfer::WorkspaceTransferService {
+        &self.inner.workspace_transfer
     }
 
     /// The newest builds of the app.
@@ -2344,6 +2387,7 @@ fn compress_when() -> impl Predicate {
     DefaultPredicate::new()
         .and(SizeAbove::new(COMPRESS_FROM))
         .and(NotForContentType::const_new("application/gzip"))
+        .and(NotForContentType::const_new("application/octet-stream"))
 }
 
 /// Drops a client's request id that is too long or not plain visible ASCII, so the server
@@ -2413,7 +2457,14 @@ async fn time_limit(State(limit): State<Duration>, request: Request<Body>, next:
     // and the gate asks the owner before it answers; each bounds its own wait.
     let path = request.uri().path();
     let unlimited = (request.method() == Method::POST
-        && [paths::UPLOADS, paths::MCP_WORKER, paths::ULTRA_GATE].contains(&path))
+        && [
+            paths::UPLOADS,
+            paths::MCP_WORKER,
+            paths::ULTRA_GATE,
+            paths::WORKSPACE_EXPORT,
+            paths::WORKSPACE_RESTORE,
+        ]
+        .contains(&path))
         || (request.method() == Method::GET && path == paths::BACKUP);
     if unlimited {
         return next.run(request).await;

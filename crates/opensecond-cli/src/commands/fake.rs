@@ -17,6 +17,10 @@ use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
 use opensecond_api::task_page::TaskPage;
 use opensecond_api::task_search::{FoundTasks, TaskQuery};
+use opensecond_api::workspace::{
+    MigrationPhase, StartMigrationRequest, TransferCodeRequest, TransferCodeResponse,
+    WorkspaceMigrationEvent, WorkspaceMigrationJob,
+};
 use opensecond_client::{Error, LiveEnd};
 use opensecond_identity::MachineId;
 use serde::de::DeserializeOwned;
@@ -60,6 +64,10 @@ pub(crate) struct Inner {
     pub(crate) answer: Vec<ChatMessage>,
     /// The live stream's events while it is followed.
     pub(crate) live: Vec<LiveEvent>,
+    /// Workspace migrations started against this fake server.
+    pub(crate) started_migrations: Vec<StartMigrationRequest>,
+    /// Streamed workspace migration events returned by `follow_workspace_migration`.
+    pub(crate) migration_events: Vec<WorkspaceMigrationEvent>,
 }
 
 /// The fake hut; its clones share one [`Inner`].
@@ -91,6 +99,8 @@ impl FakeHut {
             queries: Vec::new(),
             answer: Vec::new(),
             live: Vec::new(),
+            started_migrations: Vec::new(),
+            migration_events: default_migration_events(),
         })))
     }
 
@@ -335,6 +345,114 @@ impl Hut for FakeHut {
         self.inner().signed_in = false;
         Ok(())
     }
+
+    fn create_workspace_transfer_code(
+        &self,
+        request: &TransferCodeRequest,
+    ) -> Result<TransferCodeResponse, Error> {
+        Ok(TransferCodeResponse {
+            code: "oswt_fake_code_123456".to_owned(),
+            expires_at: "2099-01-01T00:00:00Z".to_owned(),
+            source_url: request
+                .source_url
+                .clone()
+                .unwrap_or_else(|| "https://hut.example.com".to_owned()),
+            source_machine_id: None,
+            fingerprint: "0123456789abcdef".to_owned(),
+            include_machine_key: request.include_machine_key.unwrap_or(false),
+        })
+    }
+
+    fn start_workspace_migration(
+        &self,
+        request: &StartMigrationRequest,
+    ) -> Result<WorkspaceMigrationJob, Error> {
+        self.inner().started_migrations.push(request.clone());
+        Ok(WorkspaceMigrationJob {
+            id: "mig_fake_1".to_owned(),
+            phase: MigrationPhase::Preparing,
+            bytes_transferred: 0,
+            total_bytes: None,
+            message: "Validating transfer ticket".to_owned(),
+            source_url: request.source_url.clone(),
+            source_machine_id: None,
+            target_machine_id: None,
+            promote_primary: request.promote_primary,
+            started_at: "2026-12-17T12:00:00Z".to_owned(),
+            updated_at: "2026-12-17T12:00:00Z".to_owned(),
+            finished_at: None,
+            error: None,
+            manifest: None,
+        })
+    }
+
+    fn workspace_migration(&self, id: &str) -> Result<WorkspaceMigrationJob, Error> {
+        Ok(WorkspaceMigrationJob {
+            id: id.to_owned(),
+            phase: MigrationPhase::Completed,
+            bytes_transferred: 2048,
+            total_bytes: Some(2048),
+            message: "Completed".to_owned(),
+            source_url: "https://hut.example.com".to_owned(),
+            source_machine_id: None,
+            target_machine_id: None,
+            promote_primary: true,
+            started_at: "2026-12-17T12:00:00Z".to_owned(),
+            updated_at: "2026-12-17T12:00:03Z".to_owned(),
+            finished_at: Some("2026-12-17T12:00:03Z".to_owned()),
+            error: None,
+            manifest: None,
+        })
+    }
+
+    fn follow_workspace_migration(
+        &self,
+        _id: &str,
+        on_event: &mut dyn FnMut(WorkspaceMigrationEvent),
+    ) -> Result<Option<WorkspaceMigrationEvent>, Error> {
+        let events = self.inner().migration_events.clone();
+        let mut last = None;
+        for ev in events {
+            last = Some(ev.clone());
+            on_event(ev);
+        }
+        Ok(last)
+    }
+}
+
+fn default_migration_events() -> Vec<WorkspaceMigrationEvent> {
+    vec![
+        WorkspaceMigrationEvent {
+            id: "mig_fake_1".to_owned(),
+            seq: 1,
+            phase: MigrationPhase::Preparing,
+            bytes_transferred: 0,
+            total_bytes: None,
+            message: "Preparing".to_owned(),
+            timestamp: "2026-12-17T12:00:00Z".to_owned(),
+            error: None,
+        },
+        WorkspaceMigrationEvent {
+            id: "mig_fake_1".to_owned(),
+            seq: 2,
+            phase: MigrationPhase::Promoting,
+            bytes_transferred: 2048,
+            total_bytes: Some(2048),
+            message: "Promoting primary".to_owned(),
+            timestamp: "2026-12-17T12:00:02Z".to_owned(),
+            error: None,
+        },
+        WorkspaceMigrationEvent {
+            id: "mig_fake_1".to_owned(),
+            seq: 3,
+            phase: MigrationPhase::Completed,
+            bytes_transferred: 2048,
+            total_bytes: Some(2048),
+            message: "Completed".to_owned(),
+            timestamp: "2026-12-17T12:00:03Z".to_owned(),
+            error: None,
+        },
+    ]
 }
 
 fn sample_preferences() -> opensecond_api::providers::picker::ProviderPreferences {

@@ -67,8 +67,12 @@ pub(crate) enum Command {
     Install(InstallArgs),
     /// Uninstall managed `opensecond` binaries and OS hooks while keeping user data by default.
     Uninstall(UninstallArgs),
-    /// Migrate user state atomically from a legacy directory into OpenSecond's three-plane layout.
+    /// Migrate user state atomically from a legacy directory or join/promote from a primary
+    /// server (`--join-primary`).
     Migrate(MigrateArgs),
+    /// Sealed workspace transfer and primary-role promotion (`code`, `join`, `status`).
+    #[command(subcommand)]
+    Promote(PromoteCommand),
     /// The huts: the computers your ember works on.
     #[command(subcommand)]
     Huts(HutsCommand),
@@ -441,10 +445,44 @@ pub(crate) struct UninstallArgs {
 
 /// `opensecond migrate`.
 #[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line switches, one flag each"
+)]
 pub(crate) struct MigrateArgs {
     /// Existing legacy data or application directory to migrate from.
-    #[arg(long, value_name = "LEGACY_DIR")]
-    pub(crate) from: PathBuf,
+    #[arg(
+        long,
+        value_name = "LEGACY_DIR",
+        required_unless_present = "join_primary",
+        conflicts_with = "join_primary"
+    )]
+    pub(crate) from: Option<PathBuf>,
+    /// Sealed workspace transfer code (`oswt_...` or `<url>#oswt_...`) for server-to-server
+    /// workspace hydration and primary promotion.
+    #[arg(long = "join-primary", value_name = "CODE")]
+    pub(crate) join_primary: Option<String>,
+    /// Source primary URL when `--join-primary` passes a bare transfer code.
+    #[arg(long = "primary-url", value_name = "URL")]
+    pub(crate) primary_url: Option<String>,
+    /// Optional relay directory base URL for primary promotion cutover.
+    #[arg(long = "directory-url", value_name = "URL")]
+    pub(crate) directory_url: Option<String>,
+    /// Optional relay domain for signed identity handover verification.
+    #[arg(long = "relay-domain", value_name = "DOMAIN")]
+    pub(crate) relay_domain: Option<String>,
+    /// Optional account bearer token for relay directory cutover calls.
+    #[arg(long = "account-token", value_name = "TOKEN")]
+    pub(crate) account_token: Option<String>,
+    /// Hydrate workspace data without promoting this server to primary.
+    #[arg(long = "no-promote")]
+    pub(crate) no_promote: bool,
+    /// Replace target `machine.key` if included in the sealed bundle.
+    #[arg(long = "restore-machine-key")]
+    pub(crate) restore_machine_key: bool,
+    /// Start the migration job and return immediately without following SSE progress.
+    #[arg(long = "no-follow")]
+    pub(crate) no_follow: bool,
     /// Preview migration steps and rollback plan without mutating the host.
     #[arg(long)]
     pub(crate) dry_run: bool,
@@ -469,6 +507,69 @@ pub(crate) struct MigrateArgs {
     /// Legacy service unit name to stop, disable, and retire (repeatable).
     #[arg(long = "retire-unit", value_name = "UNIT")]
     pub(crate) retire_units: Vec<String>,
+}
+
+/// `opensecond promote …`.
+#[derive(Debug, Subcommand)]
+pub(crate) enum PromoteCommand {
+    /// Mint a single-use sealed workspace transfer code on the signed-in primary.
+    Code(PromoteCodeArgs),
+    /// Pull, verify, restore, and promote this server from a single-use transfer code.
+    Join(JoinPrimaryArgs),
+    /// Check or follow the progress of a running workspace migration job.
+    Status(PromoteStatusArgs),
+}
+
+/// `opensecond promote code`.
+#[derive(Debug, Args)]
+pub(crate) struct PromoteCodeArgs {
+    /// Lifetime of the single-use code in seconds (`60..=3600`).
+    #[arg(long, value_name = "SECONDS")]
+    pub(crate) ttl: Option<u64>,
+    /// Bundle the server's `machine.key` identity continuity envelope into the sealed export.
+    #[arg(long)]
+    pub(crate) include_machine_key: bool,
+    /// Explicit reachable URL advertised for the target to pull from.
+    #[arg(long, value_name = "URL")]
+    pub(crate) source_url: Option<String>,
+}
+
+/// `opensecond promote join`.
+#[derive(Debug, Args)]
+pub(crate) struct JoinPrimaryArgs {
+    /// Single-use transfer code (`oswt_...` or `<url>#oswt_...`).
+    pub(crate) code: String,
+    /// Source primary URL when `CODE` has no `<url>#` prefix.
+    #[arg(long = "primary-url", value_name = "URL")]
+    pub(crate) primary_url: Option<String>,
+    /// Optional relay directory HTTP/HTTPS base URL for primary promotion cutover.
+    #[arg(long = "directory-url", value_name = "URL")]
+    pub(crate) directory_url: Option<String>,
+    /// Optional relay domain for signed identity handover verification.
+    #[arg(long = "relay-domain", value_name = "DOMAIN")]
+    pub(crate) relay_domain: Option<String>,
+    /// Optional account bearer token for relay directory cutover calls.
+    #[arg(long = "account-token", value_name = "TOKEN")]
+    pub(crate) account_token: Option<String>,
+    /// Hydrate workspace data without promoting this server to primary.
+    #[arg(long = "no-promote")]
+    pub(crate) no_promote: bool,
+    /// Replace target `machine.key` if included in the sealed bundle.
+    #[arg(long = "restore-machine-key")]
+    pub(crate) restore_machine_key: bool,
+    /// Return after starting the job without streaming SSE progress events.
+    #[arg(long = "no-follow")]
+    pub(crate) no_follow: bool,
+}
+
+/// `opensecond promote status`.
+#[derive(Debug, Args)]
+pub(crate) struct PromoteStatusArgs {
+    /// Migration job id (`mig_...`).
+    pub(crate) id: String,
+    /// Follow live SSE events until completion if the job is still running.
+    #[arg(long)]
+    pub(crate) follow: bool,
 }
 
 #[cfg(test)]
@@ -590,7 +691,7 @@ mod tests {
         let Command::Migrate(migrate_args) = migrate.command else {
             panic!("migrate")
         };
-        assert_eq!(migrate_args.from, PathBuf::from("/srv/legacy"));
+        assert_eq!(migrate_args.from, Some(PathBuf::from("/srv/legacy")));
         assert_eq!(migrate_args.retire_units, ["legacy.service"]);
 
         let doctor_host = Cli::try_parse_from([
@@ -609,5 +710,33 @@ mod tests {
         assert!(doctor_args.host);
         assert_eq!(doctor_args.state_dir, Some(PathBuf::from("/srv/s")));
         assert_eq!(doctor_args.secrets_dir, Some(PathBuf::from("/srv/sec")));
+    }
+
+    #[test]
+    fn promote_and_migrate_join_commands_parse_cleanly() {
+        let promote_code =
+            Cli::try_parse_from(["opensecond", "promote", "code", "--ttl", "600"]).unwrap();
+        assert!(matches!(
+            promote_code.command,
+            Command::Promote(PromoteCommand::Code(_))
+        ));
+
+        let migrate_join = Cli::try_parse_from([
+            "opensecond",
+            "migrate",
+            "--join-primary",
+            "https://primary.example.com#oswt_1234567890",
+            "--directory-url",
+            "https://relay.example.com",
+        ])
+        .unwrap();
+        let Command::Migrate(join_args) = migrate_join.command else {
+            panic!("migrate join")
+        };
+        assert_eq!(
+            join_args.join_primary.as_deref(),
+            Some("https://primary.example.com#oswt_1234567890")
+        );
+        assert!(join_args.from.is_none());
     }
 }

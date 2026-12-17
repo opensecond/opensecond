@@ -49,6 +49,7 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 subtle = { workspace = true }
 tar = { workspace = true }
 # The memory export's zip (GET /api/memory/export), deflated with the pure-Rust backend.
@@ -125,6 +126,7 @@ tower = { workspace = true, features = ["util"] }
 opensecond-client = { workspace = true }
 # A runner joining through the relay, end to end (tests/server_sealed/join.rs).
 opensecond-runner = { path = "../opensecond-runner" }
+opensecond-relay = { path = "../opensecond-relay" }
 
 [lints]
 workspace = true
