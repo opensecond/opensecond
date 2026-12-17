@@ -46,10 +46,10 @@ const space = () => screen.getByTestId("workspace-shell").getAttribute("data-spa
 const before = (a: HTMLElement, b: HTMLElement) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("One Space", () => {
-  it("has no Spaces rail: a 228px sidebar that folds to its own 52px icon rail and back, remembering the choice", async () => {
+  it("has no Spaces rail: a 248px sidebar that folds to its own 52px icon rail and back, remembering the choice", async () => {
     const store = renderShell({ agents: [MAIN] });
     expect(screen.queryByTestId("spaces-rail")).not.toBeInTheDocument();
-    expect(frame().style.width).toBe("228px");
+    expect(frame().style.width).toBe("248px");
     expect(screen.getByRole("separator", { name: "Resize workspace sidebar" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
@@ -72,34 +72,34 @@ describe("One Space", () => {
 });
 
 describe("Two or more Spaces", () => {
-  it("shows the 46px rail beside a 204px sidebar, and drops it again when the last external agent goes", () => {
+  it("shows the 46px rail beside a 248px sidebar, and drops it again when the last external agent goes", () => {
     const store = renderShell();
     expect(screen.getByTestId("spaces-rail").style.width).toBe("46px");
-    expect(frame().style.width).toBe("204px");
+    expect(frame().style.width).toBe("248px");
     expect(screen.getByTestId("space-personal")).toHaveAttribute("aria-current", "true");
     expect(screen.getByTestId("space-proof")).toHaveTextContent("P");
 
     act(() => store.setState((s) => ({ state: { ...s.state!, agents: [MAIN] } })));
     expect(screen.queryByTestId("spaces-rail")).not.toBeInTheDocument();
-    expect(frame().style.width).toBe("228px");
+    expect(frame().style.width).toBe("248px");
   });
 
   it("keeps a width you dragged, and a double-click on the handle goes back to the layout's own", () => {
     renderShell();
     const handle = screen.getByRole("separator", { name: "Resize workspace sidebar" });
     fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(frame().style.width).toBe("220px");
+    expect(frame().style.width).toBe("264px");
     fireEvent.doubleClick(handle);
-    expect(frame().style.width).toBe("204px");
+    expect(frame().style.width).toBe("248px");
   });
 
-  it("puts Needs You and Tasks first in Personal, then Channels, then the assistant by name under Agents, with nothing of the agents", () => {
+  it("puts Needs You and Tasks first in Personal, then the assistant by name under Agents, then Channels, with nothing of the agents", () => {
     const store = renderShell({ emberName: { name: "Cinder", custom: true, at: null } });
     const home = screen.getByTestId("sidebar-nav-home");
     expect(home).toHaveTextContent("Cinder");
     expect(before(screen.getByTestId("sidebar-nav-needs"), screen.getByTestId("sidebar-nav-tasks"))).toBe(true);
     expect(before(screen.getByTestId("sidebar-nav-tasks"), screen.getByTestId("sidebar-channels-section"))).toBe(true);
-    expect(before(screen.getByTestId("sidebar-channels-section"), home)).toBe(true);
+    expect(before(home, screen.getByTestId("sidebar-channels-section"))).toBe(true);
     expect(within(screen.getByTestId("sidebar-agents-section")).getByTestId("sidebar-nav-home")).toBe(home);
     for (const gone of ["Chat", "External Agents", "Proof", "content-review"]) {
       expect(within(sidebar()).queryByText(gone)).not.toBeInTheDocument();
@@ -116,16 +116,17 @@ describe("Two or more Spaces", () => {
     const home = screen.getByTestId("sidebar-nav-home");
     const running = store.getState().state!.issues!.find((i) => i.id === 301)!;
     const rooms = store.getState().state!.rooms!;
-    expect(home).toHaveTextContent("Working…");
+    expect(home).toHaveAttribute("data-working", "true");
 
     patch({ issues: [], sessions: [], mySessions: [], executions: null });
-    expect(home).not.toHaveTextContent("Working…");
+    expect(home).not.toHaveAttribute("data-working");
     patch({ issues: [{ ...running, threadRoom: 8 }] });
-    expect(home).not.toHaveTextContent("Working…");
+    expect(home).not.toHaveAttribute("data-working");
     patch({ issues: [{ ...running, threadRoom: 3 }] });
-    expect(home).toHaveTextContent("Working…");
+    expect(home).toHaveAttribute("data-working", "true");
     patch({ issues: [], rooms: rooms.map((r) => (r.id === 1 ? { ...r, busy: true, doing: "Reading the plan" } : r)) });
-    expect(home).toHaveTextContent("Reading the plan");
+    expect(home).toHaveAttribute("title", "Reading the plan");
+    expect(home).toHaveTextContent("working");
   });
 
   it("marks an agent with one dot only when it needs you or is blocked, never for unread messages", () => {
@@ -241,7 +242,7 @@ describe("Two or more Spaces", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     fireEvent.click(screen.getByTestId("strip-open-sidebar"));
-    expect(frame().style.width).toBe("204px");
+    expect(frame().style.width).toBe("248px");
   });
 
   it("folds and opens with the keyboard shortcut in the whole app, on the sample workspace", () => {
@@ -251,6 +252,6 @@ describe("Two or more Spaces", () => {
     expect(frame().style.width).toBe("0px");
     expect(screen.getByTestId("spaces-rail")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(frame().style.width).toBe("204px");
+    expect(frame().style.width).toBe("248px");
   });
 });

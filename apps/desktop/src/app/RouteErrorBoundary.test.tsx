@@ -106,7 +106,7 @@ describe("RouteErrorBoundary", () => {
     expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
 
     // Clicking another sidebar item immediately resets the keyed boundary.
-    fireEvent.click(screen.getByText("Needs You"));
+    fireEvent.click(screen.getByTestId("sidebar-nav-needs"));
     expect(store.getState().route).toEqual({ kind: "needs" });
     expect(await screen.findByTestId("needs-you-page")).toBeInTheDocument();
     expect(screen.queryByTestId("route-error-boundary")).not.toBeInTheDocument();

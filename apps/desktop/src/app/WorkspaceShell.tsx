@@ -30,8 +30,8 @@ const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").th
  * Shell geometry. Beside the 46px Spaces rail the sidebar is 204px and folds away; with Personal alone there is no rail,
  * and the sidebar is 228px and folds to its own 52px icon rail.
  */
-export const SHELL_SIDEBAR_PX = 204;
-export const SHELL_SIDEBAR_ALONE_PX = 228;
+export const SHELL_SIDEBAR_PX = 248;
+export const SHELL_SIDEBAR_ALONE_PX = 248;
 export const SHELL_RAIL_PX = 52;
 const SIDEBAR_BOUNDS = { minPx: 200, maxPx: 420, minOtherPx: 420 } as const;
 
