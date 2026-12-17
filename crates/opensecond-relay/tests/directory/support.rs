@@ -542,6 +542,10 @@ pub(crate) fn unlink(seed: u8, time: u64) -> Value {
 
 /// A plain-HTTP client for the directory on loopback (reqwest still wants a TLS setup made).
 fn http_client() -> reqwest::Client {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

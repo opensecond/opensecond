@@ -198,13 +198,19 @@ jobs:
         run: cargo doc --workspace --exclude opensecond-hands --all-features --no-deps --locked
 
   test:
-    name: tests (${{ matrix.os }})
+    name: tests (${{ matrix.os == 'linux' && format('linux, shard {0}/2', matrix.shard) || matrix.os }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
+        shard: [1, 2]
+        exclude:
+          - os: macos
+            shard: 2
+          - os: windows
+            shard: 2
     runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || fromJSON(needs.changes.outputs.linux_runner) }}
     timeout-minutes: ${{ matrix.os == 'windows' && 75 || matrix.os == 'macos' && 60 || 40 }}
     env:
@@ -223,16 +229,24 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.152
-      - run: cargo nextest run --workspace --all-features --locked --profile ci
+      - name: run tests (Linux shard ${{ matrix.shard }}/2)
+        if: matrix.os == 'linux'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: cargo nextest run --workspace --all-features --locked --profile ci --partition "count:${SHARD}/2"
+      - name: run tests (${{ matrix.os }})
+        if: matrix.os != 'linux'
+        run: cargo nextest run --workspace --all-features --locked --profile ci
       # The memory eval's recall@8 tables (crates/opensecond-server/tests/memory_eval), on the run's page.
       - if: always()
         run: cat "${CARGO_TARGET_DIR:-target}"/tmp/memory-eval/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-      - run: cargo test --workspace --all-features --doc --locked
+      - if: matrix.shard == 1
+        run: cargo test --workspace --all-features --doc --locked
       # The command line end to end (crates/opensecond-cli/tests/end_to_end.rs): the built
       # `opensecond` against a real opensecond-server on a throwaway database, a scripted agent
       # answering. Linux only: the scripted agent is a shell script.
       - name: the CLI against a real server (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.shard == 1
         run: |
           cargo build -p opensecond-server --all-features --locked
           OPENSECOND_SERVER_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/opensecond-server" cargo nextest run -p opensecond-cli --all-features --locked --profile ci --run-ignored only

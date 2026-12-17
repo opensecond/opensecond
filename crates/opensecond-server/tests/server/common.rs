@@ -64,6 +64,10 @@ pub(crate) fn note_status(method: &str, path: &str, status: u16) {
 /// A reqwest client for plain `http://` on loopback. The server's reqwest has no default
 /// crypto provider (it is given ring's, ready-made), so the tests give theirs the same way.
 pub(crate) fn http_client() -> reqwest::Client {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

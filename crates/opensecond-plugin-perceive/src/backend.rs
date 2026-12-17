@@ -515,6 +515,10 @@ fn resolve_health_url(base: &Url) -> Url {
 }
 
 fn build_http_client(timeout: Duration) -> Result<reqwest::Client, BackendError> {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

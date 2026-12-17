@@ -781,7 +781,7 @@ async fn codex_signed_in(path: &Path) -> bool {
 /// How one `codex login` try went.
 enum CodexTry {
     /// The page (and code) were handed back; the command still waits for the owner.
-    Started(tokio::process::Child, tokio::task::JoinHandle<()>),
+    Started(Box<tokio::process::Child>, tokio::task::JoinHandle<()>),
     /// This way of signing in isn't there: try the next.
     Unsupported,
     /// It failed.
@@ -889,7 +889,7 @@ async fn start_codex_login(path: &Path, args: &[&str], device: bool, job: &Mutex
         j.phase = Phase::SigningIn;
         j.signed_in = Some(false);
     });
-    CodexTry::Started(child, readers)
+    CodexTry::Started(Box::new(child), readers)
 }
 
 /// Signs the Codex CLI in when it isn't: `codex login --device-auth` (its page and one-time
@@ -1147,6 +1147,7 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
     fn codex_job() -> Arc<Mutex<Job>> {
         Arc::new(Mutex::new(Job {
             id: "s-1".to_owned(),

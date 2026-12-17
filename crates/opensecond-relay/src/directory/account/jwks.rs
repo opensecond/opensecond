@@ -328,6 +328,10 @@ fn read_set(body: &[u8]) -> Result<HashMap<String, Arc<DecodingKey>>, serde_json
 /// store, so a container needs no system certificates. Redirects are never followed and no
 /// proxy is read from the environment.
 fn client() -> Result<reqwest::Client, ClientError> {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

@@ -66,6 +66,10 @@ impl Recorded {
             .filter(|url| !url.is_empty())
             .map(|url| {
                 // Whichever provider is installed first serves; the eval needs no other.
+                #[expect(
+                    deprecated,
+                    reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+                )]
                 let _installed = rustls::crypto::ring::default_provider().install_default();
                 HttpEmbedder::new(reqwest::Client::new(), &url, None)
             });

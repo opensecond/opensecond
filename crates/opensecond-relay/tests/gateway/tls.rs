@@ -40,6 +40,10 @@ impl Ca {
     fn client(&self) -> Arc<rustls::ClientConfig> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(self.issuer.der().clone()).unwrap();
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

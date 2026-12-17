@@ -162,6 +162,10 @@ impl JisrService {
     }
 
     pub(crate) async fn init(&self, ctx: &PluginContext) -> Result<(), PluginError> {
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
         drop(rustls::crypto::ring::default_provider().install_default());
 
         let store_handle = ctx.plugin_store()?.clone();

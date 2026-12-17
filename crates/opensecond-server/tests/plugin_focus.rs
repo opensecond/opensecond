@@ -1874,6 +1874,7 @@ async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
     let t1 = create_working("Completed step task").await;
     let t2 = create_working("Canceled task").await;
     let t3 = create_working("Active task").await;
+    state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
     // t1 has 100% done plan steps (ready=0) and sits suspended on return_stack beneath t3.
     for (task_id, step_title, step_state) in [
