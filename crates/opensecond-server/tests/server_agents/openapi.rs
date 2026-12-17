@@ -309,6 +309,20 @@ const COVERED: &[Covered] = &[
         test: crate::ultra::the_gate_takes_a_hook_s_input_only,
     },
     Covered {
+        method: "POST",
+        path: paths::ULTRA_GATE,
+        status: 409,
+        name: "ultra_gate_enforces_fence_tokens_and_swarm_budget",
+        test: crate::ultra::ultra_gate_enforces_fence_tokens_and_swarm_budget,
+    },
+    Covered {
+        method: "POST",
+        path: paths::ULTRA_GATE,
+        status: 429,
+        name: "ultra_gate_enforces_fence_tokens_and_swarm_budget",
+        test: crate::ultra::ultra_gate_enforces_fence_tokens_and_swarm_budget,
+    },
+    Covered {
         method: "GET",
         path: paths::BROWSER_SESSION,
         status: 200,

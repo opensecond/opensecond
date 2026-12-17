@@ -16,7 +16,7 @@ use opensecond_api::task_thread::{
 use opensecond_api::tasks::{Issue, TaskStatus};
 use opensecond_core::message::{Author, NewMessage, ReplyQuote, preview};
 use opensecond_core::room::Room;
-use opensecond_core::task::{Owner, Task, TaskId, Who};
+use opensecond_core::task::{Owner, Task, TaskChange, TaskId, Who};
 use opensecond_core::tree::{RoomTree, TreeRefusal};
 use opensecond_core::{Clock, FileId, MessageId, RoomId};
 use opensecond_db::{
@@ -312,9 +312,13 @@ impl TaskThreadService {
             ));
         };
         if let Some(choice) = model_override {
+            let change = TaskChange {
+                model: Some(Some(choice.model)),
+                ..TaskChange::default()
+            };
             self.inner
-                .ember_models
-                .set_room_choice(thread_room.id, Some(&choice))
+                .tasks_store
+                .update(task.id, change, Who::Person, None, self.now())
                 .await?;
         }
         if let Some(target) = req.target {

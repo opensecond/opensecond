@@ -4,6 +4,14 @@ use opensecond_api::agent_permissions::{AgentPermissions, AgentPermissionsReques
 use opensecond_api::agent_provider::{ClaudeCliStatus, ClaudeStatusQuery};
 use opensecond_api::chat::{ChatMessage, HistoryQuery, MessageBlock};
 use opensecond_api::chrome::{ChromeAction, ChromeReply};
+use opensecond_api::compute::{
+    ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePoliciesPage,
+    ComputePolicyView, ComputePolicyWrite, ComputePreviewRequest, ComputePreviewResponse,
+    ComputeTargetDto, CostClassDto, DowngradeReasonDto, DriverKindDto, GitWorktreeSnapshotDto,
+    HandoffPayloadDto, PolicyTierDto, QuotaHitDto, SpaceComputeGrantDto, SpaceComputeView,
+    SpaceComputeWrite, SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto, SwarmModeDto,
+    WorkerProfileDto,
+};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::facts::FactsPage;
 use opensecond_api::health::{Health, LoopReport};
@@ -155,6 +163,7 @@ fn document() -> Value {
     components = with::<OnboardingStepActionRequest>(components);
     components = with::<OnboardingChangedEvent>(components);
     components = add_provisioning_schemas(components);
+    components = add_compute_schemas(components);
     let json = OpenApiBuilder::new()
         .components(Some(components.build()))
         .build()
@@ -206,6 +215,41 @@ fn add_provisioning_schemas(mut components: ComponentsBuilder) -> ComponentsBuil
     components = with::<DestroyProvisionRunRequest>(components);
     components = with::<DestroyProvisionRunResponse>(components);
     with::<DeleteProvisionRunResponse>(components)
+}
+
+fn add_compute_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
+    fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
+        let mut used = Vec::new();
+        T::schemas(&mut used);
+        components
+            .schema(T::name(), T::schema())
+            .schemas_from_iter(used)
+    }
+    components = with::<WorkerProfileDto>(components);
+    components = with::<DriverKindDto>(components);
+    components = with::<CostClassDto>(components);
+    components = with::<DowngradeReasonDto>(components);
+    components = with::<ComputeTargetDto>(components);
+    components = with::<PolicyTierDto>(components);
+    components = with::<ComputePolicyView>(components);
+    components = with::<ComputePolicyWrite>(components);
+    components = with::<ComputePoliciesPage>(components);
+    components = with::<SpaceComputeGrantDto>(components);
+    components = with::<SpaceComputeView>(components);
+    components = with::<SpaceComputeWrite>(components);
+    components = with::<AgentBrainView>(components);
+    components = with::<AgentBrainWrite>(components);
+    components = with::<ActorKindDto>(components);
+    components = with::<SwarmDemandDto>(components);
+    components = with::<SwarmModeDto>(components);
+    components = with::<SwarmDecisionDto>(components);
+    components = with::<SwarmBudgetDto>(components);
+    components = with::<GitWorktreeSnapshotDto>(components);
+    components = with::<QuotaHitDto>(components);
+    components = with::<HandoffPayloadDto>(components);
+    components = with::<ComputeDirectiveDto>(components);
+    components = with::<ComputePreviewRequest>(components);
+    with::<ComputePreviewResponse>(components)
 }
 
 fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<String, Value> {
@@ -635,4 +679,51 @@ fn provisioning_schemas_use_the_wire_names() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn compute_schemas_use_the_wire_names() {
+    let document = document();
+    for key in [
+        "directiveId",
+        "spaceId",
+        "actor",
+        "target",
+        "fenceToken",
+        "swarmBudget",
+        "handoff",
+        "strictDirective",
+    ] {
+        assert!(
+            properties(&document, "ComputeDirectiveDto").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "spaceId",
+        "grants",
+        "explicitGrants",
+        "defaultChatPolicyId",
+        "workerPolicies",
+        "updatedAt",
+    ] {
+        assert!(
+            properties(&document, "SpaceComputeView").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "agentId",
+        "primary",
+        "policyId",
+        "options",
+        "mode",
+        "updatedAt",
+    ] {
+        assert!(
+            properties(&document, "AgentBrainView").contains_key(key),
+            "{key}"
+        );
+    }
+    assert!(properties(&document, "ErrorBody").contains_key("code"));
 }

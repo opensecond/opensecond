@@ -73,6 +73,7 @@ impl Refusal {
             body: Some(ErrorBody {
                 ok: Some(false),
                 error: error.into(),
+                code: None,
                 sign_in: false,
             }),
         }

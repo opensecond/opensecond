@@ -306,6 +306,13 @@ impl TryFrom<&Account> for ProviderRecord {
     }
 }
 
+/// Converts a [`ProviderRecord`] into an [`Account`] only when it is an account-backed driver
+/// (`claude` or `http`), preserving non-Claude drivers without coercing them into Claude.
+#[must_use]
+pub fn account_from_account_record(record: &ProviderRecord) -> Option<Account> {
+    record.driver.is_account().then(|| Account::from(record))
+}
+
 /// The account an account instance (driver `claude` or `http`) is. Another driver's instance
 /// reads as a `claude` account; the runner only asks this of account instances.
 impl From<&ProviderRecord> for Account {

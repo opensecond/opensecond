@@ -18,6 +18,9 @@ pub struct ErrorBody {
     pub ok: Option<bool>,
     /// What went wrong, in words meant for a person.
     pub error: String,
+    /// Optional machine-readable error code (`stale_fence`, `policy_in_use`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// The server enforces sign-in and this request had no valid session: sign in (or pair)
     /// first. Only on a 401.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -31,6 +34,7 @@ impl ErrorBody {
         Self {
             ok: None,
             error: "Sign in first.".to_owned(),
+            code: None,
             sign_in: true,
         }
     }
@@ -41,6 +45,18 @@ impl ErrorBody {
         Self {
             ok: None,
             error: error.into(),
+            code: None,
+            sign_in: false,
+        }
+    }
+
+    /// A refusal with this message and machine-readable error code.
+    #[must_use]
+    pub fn with_code(error: impl Into<String>, code: impl Into<String>) -> Self {
+        Self {
+            ok: None,
+            error: error.into(),
+            code: Some(code.into()),
             sign_in: false,
         }
     }

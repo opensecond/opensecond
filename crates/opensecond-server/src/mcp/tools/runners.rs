@@ -131,9 +131,7 @@ impl Tool for AssistantAccount {
         };
         match accounts.use_account(Some(&account)).await {
             Ok(mine) => ToolOutput::json(&mine),
-            Err(crate::services::accounts::AccountError::Refused(why)) => {
-                Ok(ToolOutput::text(why.to_string()))
-            }
+            Err(crate::services::accounts::AccountError::Refused(why)) => Ok(ToolOutput::text(why)),
             Err(error) => Err(ToolError::failed(error)),
         }
     }
@@ -615,6 +613,7 @@ impl Tool for ThreadStart {
                     worktree,
                     meta,
                     parent,
+                    compute_directive: None,
                 },
                 &why,
             )

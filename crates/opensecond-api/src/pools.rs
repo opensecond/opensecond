@@ -22,6 +22,8 @@ open_enum! {
         Exhausted = "exhausted",
         /// The owner explicitly clicked "Start afresh".
         ManualReset = "manual_reset",
+        /// A task worker crossed an incompatible engine family boundary with a lossless handoff.
+        CrossEngineHandoff = "cross_engine_handoff",
     }
 }
 

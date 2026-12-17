@@ -70,6 +70,7 @@ impl IntoResponse for Refused {
                 Json(ErrorBody {
                     ok: Some(false),
                     error,
+                    code: None,
                     sign_in: false,
                 }),
             )

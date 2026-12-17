@@ -150,10 +150,6 @@ fn from_row(row: usage::Model) -> Result<AccountUse, DbError> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PrefKey {
-    /// The account the person pinned the assistant to (none: automatic).
-    Pin,
-    /// The account the assistant's main room runs on now, as its runtime last said.
-    On,
     /// The MCP servers the person turned off (a JSON list of names).
     McpOff,
     /// The skills the person turned off (a JSON list of names).
@@ -172,10 +168,6 @@ pub enum PrefKey {
     ModelOrder,
     /// Models hidden from the composer's picker (JSON list of `{ instanceId, model }`).
     HiddenModels,
-    /// Default chat model selection (JSON `ModelSelection`).
-    DefaultChatModel,
-    /// Default coding/task worker model selection (JSON `ModelSelection`).
-    DefaultTasksModel,
     /// The owner's ceilings on access modes (JSON, rooms' and agents').
     ModePolicy,
 }
@@ -185,8 +177,6 @@ impl PrefKey {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Pin => "assistant-pin",
-            Self::On => "assistant-on",
             Self::McpOff => "mcpOff",
             Self::SkillsOff => "skillsOff",
             Self::McpSeen => "mcpSeen",
@@ -195,8 +185,6 @@ impl PrefKey {
             Self::Favorites => "picker-favorites",
             Self::ModelOrder => "picker-model-order",
             Self::HiddenModels => "picker-hidden-models",
-            Self::DefaultChatModel => "picker-default-chat",
-            Self::DefaultTasksModel => "picker-default-tasks",
             Self::ModePolicy => "mode-policy",
         }
     }
@@ -219,10 +207,7 @@ impl PrefStore {
     ///
     /// [`DbError::Query`].
     pub async fn get(&self, key: PrefKey) -> Result<Option<String>, DbError> {
-        Ok(pref::Entity::find_by_id(key.as_str().to_owned())
-            .one(&self.conn)
-            .await?
-            .map(|row| row.value))
+        self.get_raw(key.as_str()).await
     }
 
     /// Sets `key` to `value`, or clears it with `None`.
@@ -231,15 +216,36 @@ impl PrefStore {
     ///
     /// [`DbError::Query`].
     pub async fn set(&self, key: PrefKey, value: Option<&str>) -> Result<(), DbError> {
+        self.set_raw(key.as_str(), value).await
+    }
+
+    /// Reads an arbitrary preference key (used for one-time legacy migrations).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn get_raw(&self, key: &str) -> Result<Option<String>, DbError> {
+        Ok(pref::Entity::find_by_id(key.to_owned())
+            .one(&self.conn)
+            .await?
+            .map(|row| row.value))
+    }
+
+    /// Writes or clears an arbitrary preference key (used for one-time legacy migrations and tests).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_raw(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
         match value {
             None => {
-                pref::Entity::delete_by_id(key.as_str().to_owned())
+                pref::Entity::delete_by_id(key.to_owned())
                     .exec(&self.conn)
                     .await?;
             }
             Some(value) => {
                 pref::Entity::insert(pref::ActiveModel {
-                    key: Set(key.as_str().to_owned()),
+                    key: Set(key.to_owned()),
                     value: Set(value.to_owned()),
                 })
                 .on_conflict(
@@ -252,5 +258,17 @@ impl PrefStore {
             }
         }
         Ok(())
+    }
+
+    /// Deletes an arbitrary preference key. Returns `true` if a row existed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn delete_raw(&self, key: &str) -> Result<bool, DbError> {
+        let res = pref::Entity::delete_by_id(key.to_owned())
+            .exec(&self.conn)
+            .await?;
+        Ok(res.rows_affected > 0)
     }
 }

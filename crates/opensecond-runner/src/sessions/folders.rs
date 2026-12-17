@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use opensecond_compute::GitWorktreeSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -439,6 +440,57 @@ pub async fn make_worktree(
     Ok(Worktree { dir, branch, top })
 }
 
+/// Captures a best-effort [`GitWorktreeSnapshot`] of `cwd` (branch, HEAD SHA, staged/dirty
+/// files, untracked files, and unstaged diff stat) without failing on non-git directories.
+pub async fn capture_worktree_snapshot(
+    cwd: &Path,
+    branch_hint: Option<&str>,
+) -> GitWorktreeSnapshot {
+    let is_git = git(cwd, ["rev-parse", "--is-inside-work-tree"])
+        .await
+        .is_ok_and(|out| out == "true");
+    if !is_git {
+        return GitWorktreeSnapshot {
+            worktree_path: cwd.display().to_string(),
+            branch: branch_hint.unwrap_or_default().to_owned(),
+            base_sha: String::new(),
+            head_sha: String::new(),
+            staged_files: Vec::new(),
+            unstaged_diff_stat: String::new(),
+            untracked_files: Vec::new(),
+        };
+    }
+    let branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .unwrap_or_else(|_| branch_hint.unwrap_or("HEAD").to_owned());
+    let head_sha = git(cwd, ["rev-parse", "HEAD"]).await.unwrap_or_default();
+    let status = git(cwd, ["status", "--porcelain"])
+        .await
+        .unwrap_or_default();
+    let mut staged_files = Vec::new();
+    let mut untracked_files = Vec::new();
+    for line in status.lines().filter(|line| line.len() >= 4) {
+        let code = &line[..2];
+        let path = line[3..].trim().to_owned();
+        if code == "??" {
+            untracked_files.push(path);
+        } else {
+            staged_files.push(path);
+        }
+    }
+    let diff_stat = git(cwd, ["diff", "--stat"]).await.unwrap_or_default();
+    let unstaged_diff_stat: String = diff_stat.chars().take(4_000).collect();
+    GitWorktreeSnapshot {
+        worktree_path: cwd.display().to_string(),
+        branch,
+        base_sha: head_sha.clone(),
+        head_sha,
+        staged_files,
+        unstaged_diff_stat,
+        untracked_files,
+    }
+}
+
 /// The instruction files the agent loads for a folder: its own and those of the folders above
 /// it, inside the user's home folder, outermost first.
 #[must_use]
@@ -829,5 +881,47 @@ mod tests {
             resolve(Path::new("/a"), Path::new("/x/..")),
             PathBuf::from("/")
         );
+    }
+
+    #[tokio::test]
+    async fn capture_worktree_snapshot_captures_branch_sha_dirty_and_untracked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        a_repo(&repo);
+        std::fs::write(repo.join("README.md"), "initial content\n").unwrap();
+        git_out(&repo, &["add", "README.md"]);
+        git_out(&repo, &["commit", "-q", "-m", "add readme"]);
+        std::fs::write(repo.join("README.md"), "modified content\n").unwrap();
+        std::fs::write(repo.join("untracked.txt"), "new file\n").unwrap();
+        std::fs::write(repo.join("staged.txt"), "staged\n").unwrap();
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["add", "staged.txt"])
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let snap = capture_worktree_snapshot(&repo, None).await;
+        assert_eq!(snap.branch, "main");
+        assert_ne!(snap.head_sha, "");
+        assert_eq!(snap.base_sha, snap.head_sha);
+        assert!(
+            snap.staged_files.iter().any(|f| f == "staged.txt"),
+            "{snap:?}"
+        );
+        assert!(
+            snap.untracked_files.iter().any(|f| f == "untracked.txt"),
+            "{snap:?}"
+        );
+        assert!(snap.unstaged_diff_stat.contains("README.md"), "{snap:?}");
+
+        let non_repo = dir.path().join("plain");
+        std::fs::create_dir_all(&non_repo).unwrap();
+        let plain = capture_worktree_snapshot(&non_repo, Some("hint-branch")).await;
+        assert_eq!(plain.branch, "hint-branch");
+        assert_eq!(plain.head_sha, "");
     }
 }

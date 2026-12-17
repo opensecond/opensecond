@@ -398,6 +398,10 @@ pub trait Assistant: fmt::Debug + Send + Sync {
     /// failover event recording.
     fn use_pools(&self, _pools: crate::services::pools::PoolService) {}
 
+    /// Binds [`ComputeService`](crate::services::compute::ComputeService) for Team Lead target,
+    /// option, mode, and active-instance resolution.
+    fn use_compute(&self, _compute: crate::services::compute::ComputeService) {}
+
     /// Drops any cached in-memory runtime session for `room` on manual "Start afresh".
     fn reset_room_session(&self, _room: RoomId) {}
 

@@ -174,9 +174,14 @@ async fn say(app: &TestApp, session: &Session, text: &str) {
 }
 
 async fn choose(app: &TestApp, room: RoomId, choice: Option<ModelChoice>) {
+    let resolved = choice.unwrap_or_else(|| ModelChoice {
+        provider: Provider::Claude,
+        model: "a-model".to_owned(),
+        account: None,
+    });
     app.state
         .ember_models()
-        .set_room_choice(room, choice.as_ref())
+        .set_room_target(room, &resolved)
         .await
         .unwrap();
 }
@@ -360,7 +365,7 @@ pub(crate) async fn a_model_that_can_t_be_chosen_is_refused() {
         assert!(
             app.state
                 .ember_models()
-                .set_room_choice(RoomId::MAIN, Some(&choice))
+                .set_room_target(RoomId::MAIN, &choice)
                 .await
                 .is_err(),
             "{choice:?}"

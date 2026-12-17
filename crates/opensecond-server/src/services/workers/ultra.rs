@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use opensecond_api as api;
+use opensecond_core::compute::{SwarmBudget, SwarmMode};
 use opensecond_core::guard::go;
 use opensecond_core::task::ask::OptionIn;
 use opensecond_core::task::{TaskId, Who};
@@ -102,6 +103,23 @@ pub struct RunState {
     /// The outward command the owner was asked about for the lead, while that card is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outward_ask: Option<String>,
+    /// Compute-resolved swarm concurrency and token budget gating this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_budget: Option<SwarmBudget>,
+    /// Human-readable swarm topology rationale stored with this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_reason: Option<String>,
+}
+
+/// Outcome of evaluating the worker/ultra execution gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GateDecision {
+    /// Tool call is allowed.
+    Allow,
+    /// Tool call is held by hook refusal (HTTP 200 `{}` denial).
+    Deny(String),
+    /// Swarm topology or quota headroom budget exceeded (HTTP 429 `swarm_budget_exceeded`).
+    SwarmBudgetExceeded(String),
 }
 
 /// `ultra_plan`'s input.
@@ -226,6 +244,8 @@ impl WorkerService {
             ok: None,
             cleared: None,
             outward_ask: None,
+            swarm_budget: None,
+            swarm_reason: None,
         })
     }
 
@@ -264,6 +284,37 @@ impl WorkerService {
             self.save_run(task, &run).await?;
         }
         Ok(())
+    }
+
+    /// Persists the compute-resolved swarm budget and rationale on `task`'s ultra run.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn set_run_swarm_budget(
+        &self,
+        task: TaskId,
+        budget: Option<SwarmBudget>,
+        reason: Option<String>,
+    ) -> Result<(), DbError> {
+        let mut run = match self.run_of(task).await? {
+            Some(run) => run,
+            None => self.fresh(task, None, None).await?,
+        };
+        if let Some(b) = &budget {
+            run.parallel = b.max_parallel.max(1);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "swarm token budgets fit well within f64 exact integer range"
+            )]
+            let cap = b.token_budget as f64;
+            if cap > 0.0 {
+                run.budget = cap;
+            }
+        }
+        run.swarm_budget = budget;
+        run.swarm_reason = reason;
+        self.save_run(task, &run).await
     }
 
     /// What already OKs the task's ultra run in the owner's own words: their OK relayed by the
@@ -635,6 +686,27 @@ impl WorkerService {
     ///
     /// [`WorkerError`].
     pub async fn gate(&self, task: TaskId, hook: &Value) -> Result<Option<String>, WorkerError> {
+        match self.gate_checked(task, hook).await? {
+            GateDecision::Allow => Ok(None),
+            GateDecision::Deny(why) | GateDecision::SwarmBudgetExceeded(why) => Ok(Some(why)),
+        }
+    }
+
+    /// Evaluates the worker/ultra execution gate, distinguishing normal hook holds from
+    /// compute-resolved swarm budget denials (`429 swarm_budget_exceeded`).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkerError`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "evaluates guard rules, plan state, token cap, and swarm budget in one place"
+    )]
+    pub(crate) async fn gate_checked(
+        &self,
+        task: TaskId,
+        hook: &Value,
+    ) -> Result<GateDecision, WorkerError> {
         let t = self.task(task).await?;
         let tool = hook
             .get("tool_name")
@@ -644,8 +716,8 @@ impl WorkerService {
         let at = hook.get("cwd").and_then(Value::as_str).unwrap_or("/");
         match self.guard().agent_tool(task, tool, &input, at).await? {
             AgentCheck::Owner => {}
-            AgentCheck::Through(_) => return Ok(None),
-            AgentCheck::Held(why) => return Ok(Some(why)),
+            AgentCheck::Through(_) => return Ok(GateDecision::Allow),
+            AgentCheck::Held(why) => return Ok(GateDecision::Deny(why)),
         }
         if tool == "Bash" {
             let command = hook
@@ -667,42 +739,61 @@ impl WorkerService {
                 .await?
             {
                 AgentCheck::Owner => {}
-                AgentCheck::Through(_) => return Ok(None),
-                AgentCheck::Held(why) => return Ok(Some(why)),
+                AgentCheck::Through(_) => return Ok(GateDecision::Allow),
+                AgentCheck::Held(why) => return Ok(GateDecision::Deny(why)),
             }
             let Some(waits) = self.guard().hold_outward(task, command, &cwd).await? else {
-                return Ok(None);
+                return Ok(GateDecision::Allow);
             };
             self.outward_card(task, command).await?;
-            return Ok(Some(waits.to_owned()));
+            return Ok(GateDecision::Deny(waits.to_owned()));
         }
         if !t.ultra || !matches!(tool, "Agent" | "Task" | "Workflow") {
-            return Ok(None);
+            return Ok(GateDecision::Allow);
         }
         let Some(mut run) = self.run_of(task).await? else {
-            return Ok(Some(
+            return Ok(GateDecision::Deny(
                 "Post your plan first with ultra_plan (parts with sizes, agents, tokens, accounts); no sub-agent starts before it.".to_owned(),
             ));
         };
         match run.state.as_str() {
             "planning" => {
-                return Ok(Some(
+                return Ok(GateDecision::Deny(
                     "Post your plan first with ultra_plan (parts with sizes, agents, tokens, accounts); no sub-agent starts before it.".to_owned(),
                 ));
             }
             "asking" => {
-                return Ok(Some(
+                return Ok(GateDecision::Deny(
                     "The owner hasn't OKed this run's plan yet. Don't start sub-agents: stop now (no task_done); you're resumed with their answer.".to_owned(),
                 ));
             }
             _ => {}
         }
         let used = self.store().spent(task).await?;
+        if let Some(swarm) = run.swarm_budget.as_ref() {
+            if matches!(swarm.mode, SwarmMode::Single { .. }) || swarm.max_parallel == 0 {
+                return Ok(GateDecision::SwarmBudgetExceeded(
+                    "Swarm gating downgraded this run to single-session mode; spawning sub-agents is disabled.".to_owned(),
+                ));
+            }
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "swarm token budgets fit cleanly below 2^52"
+            )]
+            let swarm_cap = swarm.token_budget as f64;
+            if swarm.token_budget > 0 && used >= swarm_cap {
+                return Ok(GateDecision::SwarmBudgetExceeded(format!(
+                    "Swarm token budget exceeded ({} of {} tokens).",
+                    fmt(used),
+                    fmt(swarm_cap)
+                )));
+            }
+        }
         if run.state == "capped" || used >= run.budget {
             if run.state != "capped" {
                 self.capped(task, &mut run, used).await?;
             }
-            return Ok(Some(format!(
+            return Ok(GateDecision::Deny(format!(
                 "This run's spending cap is reached ({} of {} tokens); the owner was asked. Start no more sub-agents. Let the running ones finish, note what's done and what's left (task_note), then stop without task_done: you're resumed with their answer.",
                 fmt(used),
                 fmt(run.budget)
@@ -719,8 +810,17 @@ impl WorkerService {
                 pending += 1;
             }
         }
-        if now + pending >= usize::try_from(run.parallel).unwrap_or(usize::MAX) {
-            return Ok(Some(format!(
+        if let Some(swarm) = run.swarm_budget.as_ref() {
+            let max_parallel = swarm.max_parallel.min(run.parallel);
+            if now + pending >= usize::try_from(max_parallel).unwrap_or(usize::MAX) {
+                return Ok(GateDecision::SwarmBudgetExceeded(format!(
+                    "{} sub-agents are active/pending and the resolved swarm budget permits {} at a time.",
+                    now + pending,
+                    max_parallel
+                )));
+            }
+        } else if now + pending >= usize::try_from(run.parallel).unwrap_or(usize::MAX) {
+            return Ok(GateDecision::Deny(format!(
                 "{} sub-agents are running and this run takes {} at a time: this one didn't start. Wait until one finishes (you're told when it does), then start it again.",
                 now + pending,
                 run.parallel
@@ -732,7 +832,7 @@ impl WorkerService {
             run.admitted.drain(..extra);
             self.save_run(task, &run).await?;
         }
-        Ok(None)
+        Ok(GateDecision::Allow)
     }
 
     /// Puts the owner's outward card up for `command` ([`Self::ask_outward`]), in the
@@ -1553,6 +1653,7 @@ impl WorkerService {
             meta,
             // A lane is the lead's part of the task its meta names.
             parent: None,
+            compute_directive: None,
         };
         let opened = match self
             .inner

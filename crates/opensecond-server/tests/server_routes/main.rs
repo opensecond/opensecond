@@ -72,6 +72,7 @@ mod worker_common;
 
 mod calendar_routes;
 mod calls_routes;
+mod compute;
 mod follow_wakes;
 mod health_data_routes;
 mod jobs;

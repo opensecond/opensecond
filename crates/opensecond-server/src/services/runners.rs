@@ -32,8 +32,8 @@ use opensecond_core::task::{Owner, TaskId, Who};
 use opensecond_core::thread::{CodingThread, ThreadStatus};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    DbError, MessageStore, MessageTraceStore, PrefKey, PrefStore, RoomStore, SettingKey,
-    SettingStore, ThreadStore, UsageStore,
+    DbError, MessageStore, MessageTraceStore, PrefStore, RoomStore, SettingKey, SettingStore,
+    ThreadStore, UsageStore,
 };
 use serde_json::{Map, Value, json};
 use subtle::ConstantTimeEq as _;
@@ -187,6 +187,8 @@ pub struct WorkSession {
     /// The session that starts it, when one does: its meta's `parent`
     /// ([`session_meta::PARENT`]), whose tasks a session with none of its own works for.
     pub parent: Option<String>,
+    /// Authoritative compute directive sent to a thin runner when present.
+    pub compute_directive: Option<api::compute::ComputeDirectiveDto>,
 }
 
 /// What a runner answered when it opened a session.
@@ -246,7 +248,7 @@ pub struct RunnerParts {
     pub clock: Arc<dyn Clock>,
     /// The tasks the sessions work on: their links and runs.
     pub tasks: TaskService,
-    /// Preferences store (`DefaultTasksModel`) for the model a session opens on when it names none.
+    /// Legacy preferences store kept in `RunnerParts` for test/caller compatibility.
     pub prefs: PrefStore,
 }
 
@@ -298,6 +300,7 @@ pub struct RunnerService {
     starting: Arc<Mutex<BTreeSet<i64>>>,
     threads: OnceLock<RunnerThreads>,
     pools: OnceLock<crate::services::pools::PoolService>,
+    compute: OnceLock<crate::services::compute::ComputeService>,
     mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
 }
@@ -331,6 +334,7 @@ impl RunnerService {
             starting: Arc::default(),
             threads: OnceLock::new(),
             pools: OnceLock::new(),
+            compute: OnceLock::new(),
             mirrored_turns: Arc::default(),
             mirrored_prompts: Arc::default(),
         }
@@ -340,6 +344,12 @@ impl RunnerService {
     /// events are recorded into structured failover history.
     pub fn use_pools(&self, pools: crate::services::pools::PoolService) {
         drop(self.pools.set(pools));
+    }
+
+    /// Binds [`ComputeService`](crate::services::compute::ComputeService) for authoritative
+    /// default coding target resolution and `quota_hit` hysteresis ingestion.
+    pub fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// Binds task-thread stores and live hub for mirroring runner turns into task threads.
@@ -868,6 +878,10 @@ impl RunnerService {
                 self.note(format!("Runner session \"{title}\": {line}"))
                     .await;
             }
+            "quota_hit" => {
+                self.record_runner_quota_hit(machine, &id, &title, event)
+                    .await;
+            }
             _ => {}
         }
         Ok(())
@@ -1326,6 +1340,59 @@ impl RunnerService {
         if let Err(error) = pools.record_failover(failover).await {
             tracing::warn!(%machine, %session_id, %error, "could not record runner failover event");
         }
+    }
+
+    /// Records a structured `"quota_hit"` event reported by a thin runner into [`ComputeService`].
+    async fn record_runner_quota_hit(
+        &self,
+        machine: &str,
+        session_id: &str,
+        title: &str,
+        event: &Value,
+    ) {
+        let target = event.get("target");
+        let device = target
+            .and_then(|t| text(t, "device"))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| machine.to_owned());
+        let instance_id = target
+            .and_then(|t| text(t, "instanceId"))
+            .or_else(|| text(event, "from"))
+            .unwrap_or_default();
+        let hit = event
+            .get("quotaHit")
+            .and_then(|raw| serde_json::from_value::<api::compute::QuotaHitDto>(raw.clone()).ok())
+            .map_or_else(
+                || opensecond_core::compute::QuotaHit {
+                    kind: text(event, "why").unwrap_or_else(|| "rate_limit".to_owned()),
+                    retry_after_ms: None,
+                    reset_at_ms: None,
+                    message: text(event, "why").unwrap_or_default(),
+                },
+                |dto| crate::services::compute::convert::quota_hit_from_api(&dto),
+            );
+        if !instance_id.is_empty()
+            && let Some(compute) = self.compute.get()
+            && let Err(error) = compute
+                .record_quota_hit(
+                    &device,
+                    &instance_id,
+                    &hit,
+                    opensecond_core::compute::DEFAULT_MAX_COOLDOWN_MS,
+                )
+                .await
+        {
+            tracing::warn!(%machine, %session_id, %error, "could not record runner quota hit");
+        }
+        let target_label = if instance_id.is_empty() {
+            "active target"
+        } else {
+            instance_id.as_str()
+        };
+        self.note(format!(
+            "Runner session \"{title}\": hit quota limit on {target_label}"
+        ))
+        .await;
     }
 
     /// An account move's line: to which account and why, or that none was left.
@@ -1875,6 +1942,11 @@ impl RunnerService {
         if let Some(worktree) = &ask.worktree {
             body.insert("worktree".to_owned(), worktree.clone());
         }
+        if let Some(directive) = &ask.compute_directive
+            && let Ok(val) = serde_json::to_value(directive)
+        {
+            body.insert("computeDirective".to_owned(), val);
+        }
         let mut meta = ask.meta.clone();
         if let Some(parent) = ask.parent.as_ref().filter(|parent| !parent.is_empty()) {
             meta.insert(
@@ -1926,16 +1998,16 @@ impl RunnerService {
         let asked = asked.filter(|asked| !asked.is_empty());
         let default_model = match asked {
             Some(explicit) => Some(explicit.to_owned()),
-            None => self
-                .parts
-                .prefs
-                .get(PrefKey::DefaultTasksModel)
-                .await?
-                .and_then(|json| {
-                    serde_json::from_str::<api::providers::picker::ModelSelection>(&json).ok()
-                })
-                .map(|sel| sel.model)
-                .filter(|m| !m.is_empty()),
+            None => match self.compute.get() {
+                Some(compute) => compute
+                    .personal_coding_primary()
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|t| t.model)
+                    .filter(|m| !m.is_empty()),
+                None => None,
+            },
         };
         let Some(model) = default_model else {
             return Ok(None);
@@ -1952,6 +2024,42 @@ impl RunnerService {
         }
         tracing::info!(%machine, %model, "the tasks' default needs an ACP agent this runner hasn't: its own default instead");
         Ok(None)
+    }
+
+    /// Sends a turn to `session` on `machine`, optionally attaching a new authoritative
+    /// `ComputeDirective` for cross-provider or account re-pinning.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Runner`] if the runner call fails or rejects the directive.
+    pub async fn send_turn_with_directive(
+        &self,
+        machine: &str,
+        id: &str,
+        prompt: &str,
+        by: &str,
+        directive: Option<&api::compute::ComputeDirectiveDto>,
+    ) -> Result<Value, SessionError> {
+        let mut body = Map::new();
+        body.insert("prompt".to_owned(), Value::String(prompt.to_owned()));
+        if !by.is_empty() {
+            body.insert("by".to_owned(), Value::String(by.to_owned()));
+        }
+        if let Some(dir) = directive
+            && let Ok(val) = serde_json::to_value(dir)
+        {
+            body.insert("computeDirective".to_owned(), val);
+        }
+        Ok(self
+            .parts
+            .api
+            .call(
+                machine,
+                Verb::Post,
+                &format!("/sessions/{id}/turns"),
+                Some(Value::Object(body)),
+            )
+            .await?)
     }
 
     /// One request to `machine`'s runner, for guided engine setup.

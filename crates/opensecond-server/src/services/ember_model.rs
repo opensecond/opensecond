@@ -1,25 +1,22 @@
-//! Internal model catalog, engine availability tracking, and room/default model resolution.
+//! Internal model catalog, engine availability tracking, and Space/Agent compute adapter.
 //!
-//! Rooms resolve their effective model from per-room [`crate::services::picker::RoomPick`]
-//! settings (walking ancestor rooms) and fall back to the synced owner preference
-//! [`PrefKey::DefaultChatModel`] or the configured startup [`Catalog`]. Engine health tracking
-//! (`mark_down` / `mark_up` / `why_down`) lets [`crate::services::acp::engine::EngineSwitch`]
-//! fall back across local runtimes when an engine fails mid-turn.
+//! Rooms resolve their effective compute target from [`ComputeService`] (Agent Brain + Space
+//! `ComputePolicy`), falling back to the startup [`Catalog`] in minimal harnesses without
+//! configured compute policies.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use opensecond_api::providers::picker::ModelSelection;
+use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind as ComputeDriverKind};
 use opensecond_core::message::{Author, NewMessage};
-use opensecond_core::providers::DriverKind;
-use opensecond_core::tree::RoomTree;
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, MessageStore, PrefKey, PrefStore, RoomStore, SettingStore};
+use opensecond_db::{DbError, MessageStore, PrefStore, RoomStore, SettingStore};
 use serde::{Deserialize, Serialize};
 
 use crate::services::claude::ClaudeAssistant;
-use crate::services::picker::{RoomPick, pick_key};
+use crate::services::compute::{ComputeError, ComputeService};
+use crate::services::providers::SERVER_DEVICE;
 
 /// Internal execution engine behind a chat turn (`claude` CLI or `gemini` ACP).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -218,13 +215,13 @@ pub struct EmberModels {
 
 struct Inner {
     settings: SettingStore,
-    prefs: Option<PrefStore>,
     rooms: RoomStore,
     messages: MessageStore,
     clock: Arc<dyn Clock>,
     catalog: Catalog,
     claude: Option<Arc<ClaudeAssistant>>,
     health: Arc<Mutex<Health>>,
+    compute: OnceLock<ComputeService>,
 }
 
 impl fmt::Debug for EmberModels {
@@ -250,32 +247,27 @@ impl EmberModels {
         Self {
             inner: Arc::new(Inner {
                 settings,
-                prefs: None,
                 rooms,
                 messages,
                 clock,
                 catalog,
                 claude,
                 health: Arc::default(),
+                compute: OnceLock::new(),
             }),
         }
     }
 
-    /// Attaches [`PrefStore`] so `PrefKey::DefaultChatModel` is read and written for defaults.
+    /// Retains constructor signature compatibility; compute defaults live in [`ComputeService`].
     #[must_use]
-    pub fn with_prefs(self, prefs: PrefStore) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                settings: self.inner.settings.clone(),
-                prefs: Some(prefs),
-                rooms: self.inner.rooms.clone(),
-                messages: self.inner.messages.clone(),
-                clock: Arc::clone(&self.inner.clock),
-                catalog: self.inner.catalog.clone(),
-                claude: self.inner.claude.clone(),
-                health: Arc::clone(&self.inner.health),
-            }),
-        }
+    pub fn with_prefs(self, _prefs: PrefStore) -> Self {
+        self
+    }
+
+    /// Binds [`ComputeService`] so room and default chat model lookups use Agent Brains and
+    /// Space compute policies.
+    pub fn use_compute(&self, compute: ComputeService) {
+        drop(self.inner.compute.set(compute));
     }
 
     fn health(&self) -> MutexGuard<'_, Health> {
@@ -362,53 +354,76 @@ impl EmberModels {
             .map_or_else(|| label_of(&choice.model), |known| known.label.clone())
     }
 
-    /// The default chat model: `PrefKey::DefaultChatModel` when set, else the catalog's first.
+    /// The default chat model resolved from Main Team Lead's [`ComputeService`] target, else
+    /// the startup catalog's first model.
     ///
     /// # Errors
     ///
-    /// [`DbError`] when reading preferences fails.
+    /// [`DbError`] when reading compute state fails.
     pub async fn default(&self) -> Result<Option<ModelChoice>, DbError> {
-        if let Some(prefs) = &self.inner.prefs
-            && let Some(json) = prefs.get(PrefKey::DefaultChatModel).await?
-            && let Ok(sel) = serde_json::from_str::<ModelSelection>(&json)
-        {
-            return Ok(Some(self.choice_from_selection(&sel)));
+        let _ = &self.inner.settings;
+        if let Some(compute) = self.inner.compute.get() {
+            match compute.resolve_room_chat(RoomId::MAIN).await {
+                Ok(Some(resolved)) => {
+                    return Ok(Some(self.choice_from_resolved(&resolved)));
+                }
+                Err(ComputeError::Database(db)) => return Err(db),
+                Ok(None) | Err(_) => {}
+            }
         }
         Ok(self.inner.catalog.fallback())
     }
 
-    /// `room`'s effective model now and whether it came from the room's own [`RoomPick`].
+    /// `room`'s effective model resolved via [`ComputeService`] (Agent Brain / Space policy),
+    /// falling back to the catalog default when no compute policy applies.
     ///
     /// # Errors
     ///
-    /// [`DbError`] when reading settings, prefs, or rooms fails.
+    /// [`DbError`] when reading compute state or rooms fails.
     pub async fn of(&self, room: RoomId) -> Result<Option<(ModelChoice, bool)>, DbError> {
-        if let Some(pick) = self.inner.settings.get(&pick_key(room)).await? {
-            return Ok(Some((choice_from_pick(&pick), true)));
-        }
-        let rooms = self.inner.rooms.list().await?;
-        let tree = RoomTree::from_rooms(&rooms);
-        for ancestor in tree.inheritance_chain(room, false) {
-            if ancestor == room {
-                continue;
-            }
-            if let Some(pick) = self.inner.settings.get(&pick_key(ancestor)).await? {
-                return Ok(Some((choice_from_pick(&pick), false)));
+        if let Some(compute) = self.inner.compute.get() {
+            match compute.resolve_room_chat(room).await {
+                Ok(Some(resolved)) => {
+                    return Ok(Some((
+                        self.choice_from_resolved(&resolved),
+                        resolved.has_own_target,
+                    )));
+                }
+                Err(ComputeError::Database(db)) => return Err(db),
+                Ok(None) | Err(_) => {}
             }
         }
         Ok(self.default().await?.map(|choice| (choice, false)))
     }
 
-    /// Updates the room's own [`RoomPick`] and announces when the effective model changed (for
-    /// internal callers like `task_threads` and `opensecond-server model` CLI).
+    fn choice_from_resolved(
+        &self,
+        resolved: &crate::services::compute::ResolvedChat,
+    ) -> ModelChoice {
+        let mut choice = choice_from_target(&resolved.decision.selected);
+        if !resolved.has_own_target
+            && !self.known(&choice)
+            && let Some(cat) = self.inner.catalog.fallback()
+            && choice.provider == cat.provider
+        {
+            choice.model = cat.model;
+            if choice.account.is_none() {
+                choice.account = cat.account;
+            }
+        }
+        choice
+    }
+
+    /// Binds `room`'s owning Agent Brain / Space chat policy to `choice` via [`ComputeService`],
+    /// announcing when the effective model changes (used by `opensecond-server model` CLI).
     ///
     /// # Errors
     ///
     /// [`ModelError::NoRoom`] when `room` does not exist; [`ModelError::Database`] on storage error.
-    pub async fn set_room_choice(
+    pub async fn set_room_target(
         &self,
         room: RoomId,
-        choice: Option<&ModelChoice>,
+        choice: &ModelChoice,
     ) -> Result<(), ModelError> {
         if !self
             .inner
@@ -420,18 +435,17 @@ impl EmberModels {
         {
             return Err(ModelError::NoRoom);
         }
-        if let Some(choice) = choice {
-            self.check(choice)?;
-        }
+        self.check(choice)?;
         let before = self.of(room).await?.map(|(c, _)| c);
-        match choice {
-            Some(choice) => {
-                let pick = pick_from_choice(choice);
-                self.inner.settings.set(&pick_key(room), &pick).await?;
-            }
-            None => {
-                self.inner.settings.remove(&pick_key(room)).await?;
-            }
+        if let Some(compute) = self.inner.compute.get() {
+            let target = target_from_choice(choice);
+            compute
+                .set_room_chat_target(room, target, BTreeMap::new(), None)
+                .await
+                .map_err(|err| match err {
+                    ComputeError::Database(db) => ModelError::Database(db),
+                    other => ModelError::Unknown(other.to_string()),
+                })?;
         }
         let after = self.of(room).await?.map(|(c, _)| c);
         if let Some(now) = after
@@ -445,7 +459,7 @@ impl EmberModels {
         Ok(())
     }
 
-    /// Sets `PrefKey::DefaultChatModel` to `choice`.
+    /// Updates Main Team Lead's default chat target to `choice` via [`ComputeService`].
     ///
     /// # Errors
     ///
@@ -453,25 +467,31 @@ impl EmberModels {
     pub async fn set_default(&self, choice: &ModelChoice) -> Result<(), ModelError> {
         self.check(choice)?;
         let before = self.room_statuses().await?;
-        self.write_default_pref(choice).await?;
+        if let Some(compute) = self.inner.compute.get() {
+            compute
+                .set_room_chat_target(
+                    RoomId::MAIN,
+                    target_from_choice(choice),
+                    BTreeMap::new(),
+                    None,
+                )
+                .await
+                .map_err(|err| match err {
+                    ComputeError::Database(db) => ModelError::Database(db),
+                    other => ModelError::Unknown(other.to_string()),
+                })?;
+        }
         self.announce_changes(&before).await?;
         Ok(())
     }
 
-    /// Sets `PrefKey::DefaultChatModel` to `choice` and clears every room's own override.
+    /// Updates Main Team Lead's default chat target to `choice` and synchronizes rooms.
     ///
     /// # Errors
     ///
     /// [`ModelError`] when `choice` is invalid or writing fails.
     pub async fn set_all(&self, choice: &ModelChoice) -> Result<(), ModelError> {
-        self.check(choice)?;
-        let before = self.room_statuses().await?;
-        self.write_default_pref(choice).await?;
-        for room in &before {
-            self.inner.settings.remove(&pick_key(room.room)).await?;
-        }
-        self.announce_changes(&before).await?;
-        Ok(())
+        self.set_default(choice).await
     }
 
     /// Returns per-room model status (for `opensecond-server model` CLI).
@@ -480,24 +500,21 @@ impl EmberModels {
     ///
     /// [`ModelError::Nothing`] when no model is configured; [`ModelError::Database`] on storage error.
     pub async fn room_statuses(&self) -> Result<Vec<RoomModelStatus>, ModelError> {
-        let default = self.default().await?.ok_or(ModelError::Nothing)?;
+        let fallback = self.default().await?.ok_or(ModelError::Nothing)?;
         let mut out = Vec::new();
         for room in self.inner.rooms.list().await? {
             if room.task.is_some() {
                 continue;
             }
-            let own = self
-                .inner
-                .settings
-                .get(&pick_key(room.id))
+            let (current, own) = self
+                .of(room.id)
                 .await?
-                .map(|pick| choice_from_pick(&pick));
-            let current = own.clone().unwrap_or_else(|| default.clone());
+                .unwrap_or_else(|| (fallback.clone(), false));
             out.push(RoomModelStatus {
                 room: room.id,
                 name: room.name,
                 label: self.label(&current),
-                own,
+                own: own.then(|| current.clone()),
                 current,
             });
         }
@@ -593,58 +610,6 @@ impl EmberModels {
             }))
     }
 
-    fn choice_from_selection(&self, sel: &ModelSelection) -> ModelChoice {
-        let is_acp = sel.instance_id == "acp"
-            || self
-                .inner
-                .catalog
-                .models
-                .iter()
-                .any(|m| m.provider == Provider::Gemini && m.model == sel.model)
-            || crate::services::providers::runs_on_acp(&sel.model, &[]);
-        if is_acp {
-            ModelChoice {
-                provider: Provider::Gemini,
-                model: sel.model.clone(),
-                account: None,
-            }
-        } else {
-            ModelChoice {
-                provider: Provider::Claude,
-                model: sel.model.clone(),
-                account: Some(sel.instance_id.clone()),
-            }
-        }
-    }
-
-    async fn write_default_pref(&self, choice: &ModelChoice) -> Result<(), DbError> {
-        let Some(prefs) = &self.inner.prefs else {
-            return Ok(());
-        };
-        let instance_id = match choice.provider {
-            Provider::Gemini => "acp".to_owned(),
-            Provider::Claude => choice
-                .account
-                .clone()
-                .or_else(|| {
-                    self.inner
-                        .catalog
-                        .accounts
-                        .get(&Provider::Claude)
-                        .and_then(|a| a.first().cloned())
-                })
-                .unwrap_or_else(|| "default".to_owned()),
-        };
-        let sel = ModelSelection {
-            instance_id,
-            model: choice.model.clone(),
-            options: Vec::new(),
-            mode: None,
-        };
-        let text = serde_json::to_string(&sel).unwrap_or_default();
-        prefs.set(PrefKey::DefaultChatModel, Some(&text)).await
-    }
-
     async fn announce_changes(&self, before: &[RoomModelStatus]) -> Result<(), ModelError> {
         let after = self.room_statuses().await?;
         for (was, now) in before.iter().zip(&after) {
@@ -657,44 +622,47 @@ impl EmberModels {
     }
 }
 
-fn choice_from_pick(pick: &RoomPick) -> ModelChoice {
-    let driver = DriverKind::from(pick.driver.as_str());
-    match driver {
-        DriverKind::Acp => ModelChoice {
+fn choice_from_target(target: &ComputeTarget) -> ModelChoice {
+    match target.driver {
+        ComputeDriverKind::Acp => ModelChoice {
             provider: Provider::Gemini,
-            model: pick.applied.clone(),
+            model: target.model.clone(),
             account: None,
         },
         _ => ModelChoice {
             provider: Provider::Claude,
-            model: pick.applied.clone(),
-            account: Some(pick.instance_id.clone()),
+            model: target.model.clone(),
+            account: Some(target.instance_id.clone()),
         },
     }
 }
 
-fn pick_from_choice(choice: &ModelChoice) -> RoomPick {
+fn target_from_choice(choice: &ModelChoice) -> ComputeTarget {
     match choice.provider {
-        Provider::Gemini => RoomPick {
+        Provider::Gemini => ComputeTarget {
+            device: SERVER_DEVICE.to_owned(),
             instance_id: "acp".to_owned(),
-            device: crate::services::providers::SERVER_DEVICE.to_owned(),
-            driver: DriverKind::Acp.as_str().to_owned(),
+            driver: ComputeDriverKind::Acp,
+            continuation_family: "acp:acp".to_owned(),
             model: choice.model.clone(),
-            options: Vec::new(),
-            mode: None,
-            applied: choice.model.clone(),
+            options: BTreeMap::new(),
+            cost_class: CostClass::IncludedQuota,
+            supports_native_swarm: false,
+            supports_guarded_gate: true,
         },
-        Provider::Claude => RoomPick {
+        Provider::Claude => ComputeTarget {
+            device: SERVER_DEVICE.to_owned(),
             instance_id: choice
                 .account
                 .clone()
                 .unwrap_or_else(|| "default".to_owned()),
-            device: crate::services::providers::SERVER_DEVICE.to_owned(),
-            driver: DriverKind::Claude.as_str().to_owned(),
+            driver: ComputeDriverKind::Claude,
+            continuation_family: "claude".to_owned(),
             model: choice.model.clone(),
-            options: Vec::new(),
-            mode: None,
-            applied: choice.model.clone(),
+            options: BTreeMap::new(),
+            cost_class: CostClass::IncludedQuota,
+            supports_native_swarm: true,
+            supports_guarded_gate: true,
         },
     }
 }

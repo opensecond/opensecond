@@ -588,7 +588,7 @@ async fn run(mut c: Config, stop: service::Stop) -> Result<(), CliError> {
         }
         None => None,
     };
-    let r = Runner::start(c, Options::default())
+    let r = Box::pin(Runner::start(c, Options::default()))
         .await
         .map_err(CliError::of)?;
     tokio::select! {

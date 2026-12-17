@@ -29,10 +29,15 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
+use opensecond_core::compute::{
+    DriverKind as ComputeDriverKind, QuotaHit, SwarmDemand, infer_worker_profile,
+    render_swarm_budget_block,
+};
 use opensecond_core::durable::{FencedTaskClaim, TaskClaimRegistry, worker_reclaim_policy};
 use opensecond_core::event::NewEvent;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::providers::DriverKind as CoreDriverKind;
 use opensecond_core::room_target::ResolvedTarget;
 use opensecond_core::task::ask::OptionIn;
 use opensecond_core::task::{Owner, Status, Task, TaskChange, TaskId, Who};
@@ -47,12 +52,15 @@ use tokio::io::AsyncWriteExt as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::mcp::worker_tokens::WorkerTokens;
-use crate::services::acp::worker::{AcpPolicy, AcpRun, AcpWorkerSession, AcpWorkers};
+use crate::services::acp::worker::AcpWorkers;
 use crate::services::activity::ActivityLog;
 use crate::services::agent_provider::{AgentLogin, ThinksWith};
 use crate::services::agents::scope::TaskOwner;
-use crate::services::claude::worker::{AgentWorker, WorkerConfig, WorkerLaunch, WorkerSession};
+use crate::services::claude::worker::{AgentWorker, WorkerConfig};
 use crate::services::claude::{CliSpawner, Said};
+use crate::services::compute::{
+    ComputeError, ComputeService, WorkerComputeAsk, handoff::MAX_HANDOFFS_PER_TURN,
+};
 use crate::services::ember_model::EmberModels;
 use crate::services::guard::Guard;
 use crate::services::hut_turns::{HutAssistant, HutWorkerTurn};
@@ -69,8 +77,12 @@ use opensecond_api::task_live::{IdleCode, LiveState, TaskIdle};
 use opensecond_api::tasks::TaskStatus;
 
 use self::engine::{Route, WorkerRun, hut_session};
+use self::handoff::{
+    ActiveRunCtx, HandoffOutcome, SpawnRunAsk, detect_quota_hit, route_for_target,
+};
 
 pub mod engine;
+mod handoff;
 pub mod steps;
 pub mod ultra;
 pub mod working;
@@ -201,6 +213,7 @@ struct Inner {
     threads: OnceLock<ThreadRuntime>,
     nodes: OnceLock<crate::services::nodes::NodeService>,
     browser: OnceLock<crate::services::browser::BrowserService>,
+    compute: OnceLock<ComputeService>,
 }
 
 /// Why a worker didn't start or could not apply a fenced state update.
@@ -253,7 +266,34 @@ impl WorkerService {
                 threads: OnceLock::new(),
                 nodes: OnceLock::new(),
                 browser: OnceLock::new(),
+                compute: OnceLock::new(),
             }),
+        }
+    }
+
+    /// Binds [`ComputeService`] for unified worker routing, quota-aware swarm gating,
+    /// and lossless cross-engine handoff.
+    pub fn use_compute(&self, compute: ComputeService) {
+        drop(self.inner.compute.set(compute));
+    }
+
+    /// Validates an HTTP `X-Opensecond-Fence` token presented on `/mcp/worker` or `/ultra/gate`.
+    pub(crate) fn verify_fence(&self, task: TaskId, presented: &str) -> Result<(), String> {
+        let parsed = presented
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| format!("invalid worker fence token `{}`", presented.trim()))?;
+        let live = self.live();
+        match live.claims.current_fence(task) {
+            Some(current) if current.get() == parsed => Ok(()),
+            Some(current) => Err(format!(
+                "stale worker fence {parsed} (current claim is {})",
+                current.get()
+            )),
+            None => Err(format!(
+                "stale worker fence {parsed} (task {} has no active claim)",
+                task.get()
+            )),
         }
     }
 
@@ -349,6 +389,20 @@ impl WorkerService {
     pub fn claim_fence(&self, task: TaskId, unit: &str) -> Result<FencedTaskClaim, DurableError> {
         let now = self.now();
         self.live().claims.claim(task, unit, now)
+    }
+
+    /// Atomically supersedes any prior lease on `task`, issuing a strictly monotonic fence token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DurableError`] if lease issuance fails.
+    pub fn supersede_fence(
+        &self,
+        task: TaskId,
+        unit: &str,
+    ) -> Result<FencedTaskClaim, DurableError> {
+        let now = self.now();
+        self.live().claims.supersede_claim(task, unit, now)
     }
 
     /// Renews an active [`FencedTaskClaim`] at the server clock's current timestamp.
@@ -1092,17 +1146,68 @@ How you work:
                 .and_then(|(c, _)| c.account);
             match pick_acc {
                 Some(acc) => Some(acc),
-                None => {
-                    self.inner
-                        .parts
-                        .db
-                        .prefs()
-                        .get(opensecond_db::PrefKey::Pin)
-                        .await?
-                }
+                None => self.compute_fallback_account(t).await,
             }
         };
         Ok((model, account))
+    }
+
+    async fn compute_fallback_account(&self, t: &Task) -> Option<String> {
+        let compute = self.inner.compute.get()?;
+        let profile = infer_worker_profile(&t.title, t.body.as_deref(), t.ultra);
+        let ask = WorkerComputeAsk {
+            task: t,
+            profile,
+            swarm_demand: None,
+            swarm_caps: self.inner.parts.limits.to_swarm_caps(),
+            fence_token: None,
+            exclude_targets: Vec::new(),
+        };
+        match compute.resolve_task_worker(ask).await {
+            Ok(Some(resolved))
+                if !matches!(resolved.decision.selected.driver, ComputeDriverKind::Acp) =>
+            {
+                Some(resolved.decision.selected.instance_id)
+            }
+            _ => None,
+        }
+    }
+
+    async fn ultra_swarm_demand(&self, t: &Task) -> Result<Option<SwarmDemand>, DbError> {
+        if !t.ultra {
+            return Ok(None);
+        }
+        let caps = self.inner.parts.limits.to_swarm_caps();
+        let existing = self.run_of(t.id).await?;
+        let demand = match existing.and_then(|r| r.plan) {
+            Some(plan) => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "plan token estimate fits cleanly in u64"
+                )]
+                let tokens = if plan.tokens.is_finite() && plan.tokens > 0.0 {
+                    plan.tokens.round() as u64
+                } else {
+                    caps.max_run_tokens
+                };
+                SwarmDemand {
+                    decomposable: true,
+                    ultra_requested: true,
+                    estimated_parts: u32::try_from(plan.parts.len()).unwrap_or(u32::MAX).max(1),
+                    estimated_tokens: tokens,
+                    requires_heterogeneous_profiles: false,
+                }
+            }
+            None => SwarmDemand {
+                decomposable: true,
+                ultra_requested: true,
+                estimated_parts: 2,
+                estimated_tokens: caps.max_run_tokens,
+                requires_heterogeneous_profiles: false,
+            },
+        };
+        Ok(Some(demand))
     }
 
     async fn run_hut_turn(
@@ -1179,13 +1284,55 @@ How you work:
             }
         };
         let models = self.inner.threads.get().map(|rt| &rt.models);
-        let route = engine::route(
-            self.wanted_for(t, thread_room, models).await?,
+        let swarm_demand = self.ultra_swarm_demand(t).await?;
+        let resolved_worker = if let Some(compute) = self.inner.compute.get() {
+            let ask = WorkerComputeAsk {
+                task: t,
+                profile: infer_worker_profile(&t.title, t.body.as_deref(), t.ultra),
+                swarm_demand: swarm_demand.clone(),
+                swarm_caps: self.inner.parts.limits.to_swarm_caps(),
+                fence_token: None,
+                exclude_targets: Vec::new(),
+            };
+            match compute.resolve_task_worker(ask).await {
+                Ok(rw) => rw,
+                Err(ComputeError::Database(db_err)) => return Err(WorkerError::Db(db_err)),
+                Err(other) => return Err(WorkerError::Refused(other.to_string())),
+            }
+        } else {
+            None
+        };
+        let has_explicit_model = t
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|m| !m.is_empty());
+        let selected_target = (!has_explicit_model)
+            .then(|| {
+                resolved_worker
+                    .as_ref()
+                    .map(|rw| rw.decision.selected.clone())
+            })
+            .flatten();
+        let wanted = self.wanted_for(t, thread_room, models).await?;
+        let route = route_for_target(
+            selected_target.as_ref(),
+            wanted,
             self.inner.parts.acp.as_ref(),
             agent,
             t.ultra,
-        )
-        .map_err(WorkerError::Refused)?;
+        )?;
+        let swarm_budget = resolved_worker
+            .as_ref()
+            .and_then(|rw| rw.swarm_budget.clone());
+        let swarm_decision = resolved_worker
+            .as_ref()
+            .and_then(|rw| rw.decision.swarm.clone());
+        let swarm_reason = resolved_worker
+            .as_ref()
+            .and_then(|rw| rw.swarm_reason.clone());
+        let resolved_policy = resolved_worker.as_ref().map(|rw| rw.policy.clone());
+        let handoff_target = resolved_worker.map(|rw| rw.decision.selected);
         // Read before anything is reserved or begun: a failure here changes nothing. A worker
         // on the ACP agent runs on none of the CLI's providers or accounts.
         let provider = match route {
@@ -1210,9 +1357,16 @@ How you work:
         let resume_with = resume_with.filter(|r| !r.trim().is_empty());
         let resume =
             resume_with.is_some() && t.session.as_deref().is_some_and(|s| route.resumes(s));
-        let brief = self
+        let mut brief = self
             .brief(t, resume_with.as_deref(), resume, agent.is_none())
             .await?;
+        if !resume
+            && let (Some(sw_decision), Some(budget)) =
+                (swarm_decision.as_ref(), swarm_budget.as_ref())
+        {
+            brief.push_str("\n\n");
+            brief.push_str(&render_swarm_budget_block(sw_decision, budget));
+        }
         let token = self
             .inner
             .parts
@@ -1234,80 +1388,62 @@ How you work:
         let file = folder.join(format!("turn-{ms}.json"));
         let unit = format!("worker-{}-{ms}", id.get());
         let session = if resume { t.session.clone() } else { None };
-        let (cli, kept_account) = match &route {
+        let launch_route = match &route {
             Route::Cli { model, account } => {
                 let mut resolved_account = account.clone();
                 if resolved_account.is_none()
                     && let Some(room) = thread_room
                     && let Some(rt) = self.inner.threads.get()
                 {
-                    resolved_account = match rt.models.of(room).await?.and_then(|(c, _)| c.account)
-                    {
-                        Some(acc) => Some(acc),
-                        None => {
-                            self.inner
-                                .parts
-                                .db
-                                .prefs()
-                                .get(opensecond_db::PrefKey::Pin)
-                                .await?
-                        }
-                    };
+                    resolved_account = rt.models.of(room).await?.and_then(|(c, _)| c.account);
                 }
-                let account = resolved_account
-                    .filter(|wanted| runtime.config.accounts.iter().any(|a| &a.id == wanted))
-                    .or_else(|| runtime.config.accounts.first().map(|a| a.id.clone()));
+                if resolved_account.is_none()
+                    && let Some(target) = handoff_target.as_ref()
+                    && !matches!(target.driver, ComputeDriverKind::Acp)
+                {
+                    resolved_account = Some(target.instance_id.clone());
+                }
                 if t.ultra {
-                    self.begin_run(id, session.clone(), account.clone(), resume)
+                    self.begin_run(id, session.clone(), resolved_account.clone(), resume)
                         .await?;
+                    if swarm_budget.is_some() {
+                        self.set_run_swarm_budget(id, swarm_budget.clone(), swarm_reason.clone())
+                            .await?;
+                    }
                 }
-                let launch = runtime.config.launch_with_permissions(
-                    &WorkerLaunch {
-                        brief: brief.clone(),
-                        resume: session.clone(),
-                        ultra: t.ultra,
-                        deny_outward,
-                        model: model.clone(),
-                        folder: folder.clone(),
-                        account: account.clone(),
-                        agent,
-                    },
-                    token.as_str(),
-                    provider.as_ref(),
-                    Some(persisted_mode.clone()),
-                );
-                let cli = WorkerSession::start(runtime.spawner.as_ref(), &launch, &brief)
-                    .map_err(|error| WorkerError::Refused(error.to_string()))?;
-                (WorkerRun::Cli(cli), account)
+                Route::Cli {
+                    model: model.clone(),
+                    account: resolved_account,
+                }
             }
-            Route::Acp { model } => {
-                let Some(acp) = self.inner.parts.acp.clone() else {
-                    return Err(WorkerError::Refused(
-                        "the ACP agent isn't set up on this server".to_owned(),
-                    ));
-                };
-                let run = AcpRun {
-                    brief: brief.clone(),
-                    resume: session
-                        .as_deref()
-                        .and_then(crate::services::acp::worker::acp_session)
-                        .map(str::to_owned),
-                    model: model.clone().or_else(|| acp.config.models.first().cloned()),
-                    folder: folder.clone(),
-                    token: token.as_str().to_owned(),
-                    policy: AcpPolicy {
-                        deny_outward,
-                        agent,
-                        open: crate::services::agent_permissions::resolve(
-                            &persisted_mode,
-                            acp.config.permission_mode.as_deref(),
-                        )
-                        .allows_all(),
-                    },
-                };
-                let acp = AcpWorkerSession::start(&acp, run, self.gate_for(id))
-                    .map_err(|error| WorkerError::Refused(error.to_string()))?;
-                (WorkerRun::Acp(Box::new(acp)), None)
+            Route::Acp { model } => Route::Acp {
+                model: model.clone(),
+            },
+        };
+        let claim = self.claim_for_start(id, &unit)?;
+        let spawn_ask = SpawnRunAsk {
+            task_id: id,
+            route: &launch_route,
+            brief: &brief,
+            session: session.clone(),
+            folder: &folder,
+            ultra: t.ultra,
+            deny_outward,
+            agent,
+            fence_token: claim.fence.get().to_string(),
+            swarm_budget: swarm_budget.clone(),
+            persisted_mode: &persisted_mode,
+            runtime: Some(&runtime),
+            provider: provider.as_ref(),
+            acp: self.inner.parts.acp.as_ref(),
+            token: token.as_str(),
+        };
+        let (cli, kept_account) = match self.spawn_worker_run(&spawn_ask) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                let release_res = self.live().claims.release(&claim, self.now());
+                drop(release_res);
+                return Err(error);
             }
         };
         let asked = resume_with
@@ -1315,7 +1451,7 @@ How you work:
             .or_else(|| t.body.clone())
             .unwrap_or_else(|| t.title.clone());
         let line = Self::resume_note(resume_with.as_deref());
-        let line = match &route {
+        let line = match &launch_route {
             Route::Acp { model } => format!(
                 "{line}, on {}",
                 model.as_deref().map_or_else(
@@ -1325,13 +1461,29 @@ How you work:
             ),
             Route::Cli { .. } => line.to_owned(),
         };
-        self.record_started(t, &unit, session.clone(), &asked, &line)
-            .await?;
-        self.inner
+        if let Err(error) = self
+            .record_started(t, &unit, session.clone(), &asked, &line)
+            .await
+        {
+            let release_res = self.live().claims.release(&claim, self.now());
+            drop(release_res);
+            cli.close().await;
+            return Err(error);
+        }
+        if let Err(error) = self
+            .inner
             .db
             .set_turn_file(id, Some(&file.display().to_string()))
-            .await?;
-        let claim = self.claim_for_start(id, &unit)?;
+            .await
+        {
+            let release_res = self.live().claims.release(&claim, self.now());
+            drop(release_res);
+            cli.close().await;
+            return Err(WorkerError::Db(error));
+        }
+        if let (Some(compute), Some(target)) = (self.inner.compute.get(), handoff_target.as_ref()) {
+            compute.acquire_session(&target.device, &target.instance_id);
+        }
         let stop = CancellationToken::new();
         slot.run(Running {
             stop: stop.clone(),
@@ -1342,13 +1494,32 @@ How you work:
             claim: claim.clone(),
         });
         self.emit_starting(id);
+        let run_ctx = ActiveRunCtx {
+            task: t.clone(),
+            agent,
+            thread_room,
+            folder,
+            runtime: Some(runtime),
+            provider,
+            acp: self.inner.parts.acp.clone(),
+            token: token.as_str().to_owned(),
+            persisted_mode,
+            deny_outward,
+            target: handoff_target,
+            policy: resolved_policy,
+            swarm_demand,
+        };
         let me = self.clone();
         tokio::spawn(async move {
-            let (said, trace, cancelled) = me.run(id, cli, file, stop, thread_room, &claim).await;
-            if !cancelled && me.claim_is_current(&claim) {
+            let (said, trace, cancelled, final_unit, final_claim) =
+                Box::pin(me.run(run_ctx, cli, file, stop, unit, claim)).await;
+            if !cancelled && me.claim_is_current(&final_claim) {
                 me.mirror_answer(thread_room, &said, trace).await;
             }
-            if let Err(error) = me.ended_with(id, &unit, &claim, &said, cancelled).await {
+            if let Err(error) = me
+                .ended_with(id, &final_unit, &final_claim, &said, cancelled)
+                .await
+            {
                 tracing::warn!(%error, task = id.get(), "the worker's end wasn't wrapped up");
             }
         });
@@ -1356,21 +1527,24 @@ How you work:
     }
 
     /// Reads a worker's stream until its result (or its stop): each line goes to its turn
-    /// file, its session's id is kept, an ultra run's sub-agents are seen, and live activity /
-    /// trace are streamed to `thread_room` if present.
+    /// file, its session's id is kept, an ultra run's sub-agents are seen, live activity /
+    /// trace are streamed to `thread_room` if present, and quota limits trigger seamless
+    /// same-family or cross-engine handoffs under monotonic fencing.
     #[expect(
         clippy::too_many_lines,
-        reason = "stream loop handles CLI events, trace recording, and fenced lease renewals together"
+        reason = "stream loop handles CLI events, trace recording, fenced lease renewals, and compute handoffs"
     )]
     async fn run(
         &self,
-        id: TaskId,
+        ctx: ActiveRunCtx,
         mut cli: WorkerRun,
         file: PathBuf,
         stop: CancellationToken,
-        thread_room: Option<RoomId>,
-        claim: &FencedTaskClaim,
-    ) -> (String, Option<RecordedTrace>, bool) {
+        mut unit: String,
+        mut claim: FencedTaskClaim,
+    ) -> (String, Option<RecordedTrace>, bool, String, FencedTaskClaim) {
+        let id = ctx.task.id;
+        let thread_room = ctx.thread_room;
         let mut out = match tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -1390,76 +1564,175 @@ How you work:
                 .map(|rt| LiveSink::new(rt.live.clone(), room).with_private(rt.private.clone()))
         });
         let mut activity = sink.as_ref().map(|s| Activity::new(s.clone()));
-        let mut said = String::new();
-        let mut last_words = String::new();
+        let mut current_target = ctx.target.clone();
+        let mut session_seen = ctx.task.session.clone();
+        let mut failed_targets = Vec::new();
+        let mut handoffs = 0_usize;
+        let said;
         let mut cancelled = false;
+
         loop {
-            let line = tokio::select! {
-                () = stop.cancelled() => {
+            let mut turn_said = String::new();
+            let mut last_words = String::new();
+            let mut rate_hit: Option<QuotaHit> = None;
+            let mut is_error_result = false;
+            loop {
+                let line = tokio::select! {
+                    () = stop.cancelled() => {
+                        cancelled = true;
+                        break;
+                    }
+                    line = cli.line() => line,
+                };
+                let Some(line) = line else { break };
+                if !self.renew_or_detect_superseded(&claim) {
+                    tracing::warn!(task = id.get(), fence = %claim.fence, "worker lease superseded mid-run; aborting stale stream");
                     cancelled = true;
                     break;
                 }
-                line = cli.line() => line,
-            };
-            let Some(line) = line else { break };
-            if !self.renew_or_detect_superseded(claim) {
-                tracing::warn!(task = id.get(), fence = %claim.fence, "worker lease superseded mid-run; aborting stale stream");
-                cancelled = true;
-                break;
+                if let Some(out) = out.as_mut()
+                    && let Err(error) = out.write_all(format!("{line}\n").as_bytes()).await
+                {
+                    tracing::warn!(%error, "a worker's line wasn't kept");
+                }
+                if let Err(error) = self.scan_line(id, &line).await {
+                    tracing::debug!(%error, "a worker's line wasn't read");
+                }
+                let parsed = Said::read(&line);
+                if let Some(act) = activity.as_mut() {
+                    crate::services::claude::show(act, &parsed);
+                }
+                match parsed {
+                    Said::Init { session_id, .. } if !session_id.is_empty() => {
+                        session_seen = Some(session_id.clone());
+                        let held_unit = if self.claim_is_current(&claim) {
+                            let mut held = self.live();
+                            held.running.get_mut(&id.get()).and_then(|r| {
+                                if r.claim.fence == claim.fence {
+                                    r.session = Some(session_id.clone());
+                                    Some(r.unit.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some(held_unit) = held_unit
+                            && let Err(error) = self
+                                .inner
+                                .store
+                                .set_worker(id, Some(held_unit), Some(session_id.clone()))
+                                .await
+                        {
+                            tracing::warn!(%error, "a worker's session wasn't kept");
+                        }
+                        if self.claim_is_current(&claim)
+                            && let Err(error) = self.lead_session(id, &session_id).await
+                        {
+                            tracing::debug!(%error, "an ultra run's session wasn't kept");
+                        }
+                    }
+                    Said::RateLimit {
+                        rejected: true,
+                        kind,
+                        resets_at,
+                    } => {
+                        rate_hit = Some(QuotaHit {
+                            kind: kind.unwrap_or_else(|| "rate_limit".to_owned()),
+                            retry_after_ms: None,
+                            reset_at_ms: resets_at.map(Timestamp::as_millisecond),
+                            message: "rate limit rejected turn".to_owned(),
+                        });
+                    }
+                    Said::Assistant {
+                        text, rate_limited, ..
+                    } => {
+                        if rate_limited && rate_hit.is_none() {
+                            rate_hit = Some(QuotaHit {
+                                kind: "rate_limit".to_owned(),
+                                retry_after_ms: None,
+                                reset_at_ms: None,
+                                message: "assistant reported rate limit".to_owned(),
+                            });
+                        }
+                        if !text.trim().is_empty() {
+                            last_words = text;
+                        }
+                    }
+                    Said::Result { is_error, text, .. } => {
+                        is_error_result = is_error;
+                        turn_said = text;
+                        break;
+                    }
+                    _ => {}
+                }
             }
-            if let Some(out) = out.as_mut()
-                && let Err(error) = out.write_all(format!("{line}\n").as_bytes()).await
+
+            if !cancelled && turn_said.trim().is_empty() && !last_words.trim().is_empty() {
+                turn_said = last_words;
+            }
+            cli.close().await;
+
+            let active_driver = current_target.as_ref().map_or(CoreDriverKind::Claude, |t| {
+                opensecond_core::compute::compute_to_driver(t.driver)
+            });
+            if !cancelled
+                && handoffs < MAX_HANDOFFS_PER_TURN
+                && let Some(hit) = detect_quota_hit(
+                    &active_driver,
+                    rate_hit.as_ref(),
+                    is_error_result,
+                    &turn_said,
+                )
+                && let (Some(from_target), Some(policy)) =
+                    (current_target.as_ref(), ctx.policy.as_ref())
             {
-                tracing::warn!(%error, "a worker's line wasn't kept");
-            }
-            if let Err(error) = self.scan_line(id, &line).await {
-                tracing::debug!(%error, "a worker's line wasn't read");
-            }
-            let parsed = Said::read(&line);
-            if let Some(act) = activity.as_mut() {
-                crate::services::claude::show(act, &parsed);
-            }
-            match parsed {
-                Said::Init { session_id, .. } if !session_id.is_empty() => {
-                    let unit = if self.claim_is_current(claim) {
-                        let mut held = self.live();
-                        held.running.get_mut(&id.get()).and_then(|r| {
-                            if r.claim.fence == claim.fence {
-                                r.session = Some(session_id.clone());
-                                Some(r.unit.clone())
-                            } else {
-                                None
-                            }
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(unit) = unit
-                        && let Err(error) = self
-                            .inner
-                            .store
-                            .set_worker(id, Some(unit), Some(session_id.clone()))
-                            .await
-                    {
-                        tracing::warn!(%error, "a worker's session wasn't kept");
+                match self
+                    .attempt_handoff(
+                        &ctx,
+                        from_target,
+                        policy,
+                        &hit,
+                        &mut failed_targets,
+                        &claim,
+                        session_seen.as_deref(),
+                    )
+                    .await
+                {
+                    Ok(HandoffOutcome::Continued {
+                        cli: next_cli,
+                        unit: next_unit,
+                        claim: next_claim,
+                        target: next_target,
+                        session: next_session,
+                    }) => {
+                        cli = next_cli;
+                        unit = next_unit;
+                        claim = next_claim;
+                        current_target = Some(*next_target);
+                        session_seen = next_session;
+                        handoffs += 1;
+                        continue;
                     }
-                    if self.claim_is_current(claim)
-                        && let Err(error) = self.lead_session(id, &session_id).await
-                    {
-                        tracing::debug!(%error, "an ultra run's session wasn't kept");
+                    Ok(HandoffOutcome::Exhausted(reason)) => {
+                        current_target = None;
+                        said = reason;
+                        break;
                     }
-                }
-                Said::Assistant { text, .. } => {
-                    if !text.trim().is_empty() {
-                        last_words = text;
+                    Err(error) => {
+                        tracing::warn!(%error, task = id.get(), "worker handoff failed");
+                        said = turn_said;
+                        break;
                     }
                 }
-                Said::Result { text, .. } => {
-                    said = text;
-                    break;
-                }
-                _ => {}
             }
+            said = turn_said;
+            break;
+        }
+
+        if let (Some(compute), Some(target)) = (self.inner.compute.get(), current_target.as_ref()) {
+            compute.release_session(&target.device, &target.instance_id);
         }
         if let Some(mut act) = activity {
             act.finish();
@@ -1467,21 +1740,17 @@ How you work:
         if let (Some(room), Some(rt)) = (thread_room, self.inner.threads.get()) {
             rt.live.set(room, None);
         }
-        if !cancelled && said.trim().is_empty() && !last_words.trim().is_empty() {
-            said = last_words;
-        }
         if let Some(mut out) = out
             && let Err(error) = out.flush().await
         {
             tracing::debug!(%error, "a worker's turn file wasn't flushed");
         }
-        cli.close().await;
         let trace = if cancelled {
             None
         } else {
             sink.and_then(|s| s.take_trace())
         };
-        (said, trace, cancelled)
+        (said, trace, cancelled, unit, claim)
     }
 
     /// A worker ended: verifies its monotonic [`FenceToken`], closes its run, cleans up its

@@ -91,6 +91,31 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// Converts these ultra caps into [`crate::compute::SwarmCaps`].
+    #[must_use]
+    pub fn to_swarm_caps(&self) -> crate::compute::SwarmCaps {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "configured token caps are positive finite counts well within u64"
+        )]
+        let to_u64 = |v: f64| -> u64 {
+            if v.is_finite() && v >= 0.0 {
+                v.round() as u64
+            } else {
+                0
+            }
+        };
+        crate::compute::SwarmCaps {
+            max_parallel: self.parallel,
+            max_run_tokens: to_u64(self.budget),
+            ask_owner_token_threshold: to_u64(self.ask_tokens),
+            ask_owner_agent_threshold: self.ask_agents,
+        }
+    }
+}
+
 /// What a plan comes to: sub-agents (the parts and their verify agents) and tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Estimate {

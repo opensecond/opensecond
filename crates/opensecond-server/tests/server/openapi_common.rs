@@ -188,6 +188,11 @@ const ROUTES_SHARD_PATHS: &[&str] = &[
     paths::MCP_HUT,
     paths::ROOM_NOTIFICATIONS,
     paths::ROOM_PICKER,
+    paths::COMPUTE_POLICIES,
+    paths::COMPUTE_POLICY,
+    paths::SPACE_COMPUTE,
+    paths::AGENT_BRAIN,
+    paths::COMPUTE_PREVIEW,
 ];
 
 /// Which `OpenAPI` integration test binary owns a given route path.

@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use opensecond_api::mcp::RpcResponse;
-use opensecond_api::providers::picker::ModelSelection;
+use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind};
 use opensecond_core::task::{TaskChange, TaskId, Who};
-use opensecond_db::{Database, PrefKey};
+use opensecond_db::Database;
 use opensecond_server::app::{Dependencies, WorkerSetup};
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::acp::worker::{AcpWorkerConfig, AcpWorkers, SKIP_PERMISSIONS};
@@ -520,16 +520,20 @@ async fn the_default_tasks_model_puts_a_task_with_none_on_the_acp_agent() {
     let cli = answering_cli("Claude did it.");
     let (driven, mut wires) = Driven::new();
     let app = app_on(&cli, Some(&driven)).await;
-    let db = Database::connect(&app.url).await.unwrap();
-    let gemini = serde_json::to_string(&ModelSelection {
+    let gemini = ComputeTarget {
+        device: "server".to_owned(),
         instance_id: "server-acp".to_owned(),
+        driver: DriverKind::Acp,
+        continuation_family: "acp:server-acp".to_owned(),
         model: NEON.to_owned(),
-        options: Vec::new(),
-        mode: None,
-    })
-    .unwrap();
-    db.prefs()
-        .set(PrefKey::DefaultTasksModel, Some(&gemini))
+        options: std::collections::BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: false,
+        supports_guarded_gate: true,
+    };
+    app.state
+        .compute()
+        .set_personal_coding_default(Some(gemini))
         .await
         .unwrap();
     let task = task_on(&app, "the inbox sweep", None, false).await;
@@ -541,15 +545,20 @@ async fn the_default_tasks_model_puts_a_task_with_none_on_the_acp_agent() {
     assert_eq!(cli.launches().len(), 0);
 
     // Set back to Claude, the next task runs on the CLI.
-    let claude = serde_json::to_string(&ModelSelection {
+    let claude = ComputeTarget {
+        device: "server".to_owned(),
         instance_id: "server-claude".to_owned(),
+        driver: DriverKind::Claude,
+        continuation_family: "claude".to_owned(),
         model: "claude-sonnet-5-5".to_owned(),
-        options: Vec::new(),
-        mode: None,
-    })
-    .unwrap();
-    db.prefs()
-        .set(PrefKey::DefaultTasksModel, Some(&claude))
+        options: std::collections::BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: true,
+        supports_guarded_gate: true,
+    };
+    app.state
+        .compute()
+        .set_personal_coding_default(Some(claude))
         .await
         .unwrap();
     let other = task_on(&app, "the calendar sweep", None, false).await;

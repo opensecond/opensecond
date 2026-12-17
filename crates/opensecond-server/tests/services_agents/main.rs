@@ -74,10 +74,6 @@ mod fake_runner;
 )]
 #[path = "../server/fake_workers.rs"]
 mod fake_workers;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and services_agents test binaries"
-)]
 #[path = "../server/worker_common.rs"]
 mod worker_common;
 
@@ -89,6 +85,7 @@ mod agent_workers;
 mod ask_guard;
 mod chat_ok;
 mod coding_app;
+mod compute_cutover;
 mod gate_card;
 mod go_ahead;
 mod grants;

@@ -359,8 +359,7 @@ impl Accounts {
         let records = self.providers.read().map_err(|e| AccountsError(e.0))?;
         Ok(records
             .iter()
-            .filter(|r| r.driver.is_account())
-            .map(Account::from)
+            .filter_map(list::account_from_account_record)
             .collect())
     }
 

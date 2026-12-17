@@ -565,13 +565,13 @@ pub(crate) async fn acp_usage_update_and_prompt_usage_fallback_track_real_contex
     let session = app.sign_in().await;
     app.state
         .ember_models()
-        .set_room_choice(
+        .set_room_target(
             RoomId::MAIN,
-            Some(&ModelChoice {
+            &ModelChoice {
                 provider: Provider::Gemini,
                 model: "gemini-pro-orchestrator-neon".to_owned(),
                 account: None,
-            }),
+            },
         )
         .await
         .unwrap();

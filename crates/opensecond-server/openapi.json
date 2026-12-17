@@ -8480,6 +8480,603 @@
         ]
       }
     },
+    "/api/compute/policies": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Lists all ordered cross-provider compute policies (`GET /api/compute/policies`).",
+        "operationId": "list_policies",
+        "responses": {
+          "200": {
+            "description": "All configured compute policies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePoliciesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Creates a new compute fallback policy (`POST /api/compute/policies`).",
+        "operationId": "create_policy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid compute policy payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Compute policy id already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/compute/policies/{id}": {
+      "put": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Creates or replaces a compute fallback policy by id (`PUT /api/compute/policies/{id}`).",
+        "operationId": "upsert_policy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Compute policy id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePolicyWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid policy id or tiers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Removes a compute fallback policy when unreferenced (`DELETE /api/compute/policies/{id}`).",
+        "operationId": "delete_policy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Compute policy id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted compute policy"
+          },
+          "400": {
+            "description": "Invalid compute policy id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Compute policy is referenced (`policy_in_use`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/compute/preview": {
+      "post": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Dry-run simulation of `select_compute` and `decide_swarm_mode` (`POST /api/compute/preview`).",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Simulated routing and swarm decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputePreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid preview request or no routable target",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space or compute policy not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/spaces/{id}/compute": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Reads explicit compute grants and worker profile policies for a Space (`GET /api/spaces/{id}/compute`).",
+        "operationId": "get_space_compute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Space compute configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceComputeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Updates explicit compute grants and worker profile policies for a Space (`PUT /api/spaces/{id}/compute`).",
+        "operationId": "set_space_compute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceComputeWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Space compute configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceComputeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Space id, wildcard grant, or unknown provider instance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Provider instance is denied to this Space (`space_compute_denied`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such Space or compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/{id}/brain": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Reads an agent's persistent Brain compute binding (`GET /api/agents/{id}/brain`).",
+        "operationId": "get_agent_brain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent Brain compute binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrainView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Updates an agent's persistent Brain compute binding (`PUT /api/agents/{id}/brain`).",
+        "operationId": "set_agent_brain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBrainWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Agent Brain compute binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrainView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Brain configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Target lacks grant in agent home Space (`space_compute_denied`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent or compute policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/agent/permissions": {
       "get": {
         "tags": [
@@ -14094,6 +14691,16 @@
               }
             }
           },
+          "409": {
+            "description": "Stale or superseded worker fence token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is over the server's limit (a JSON-RPC error)",
             "content": {
@@ -14153,6 +14760,26 @@
           },
           "401": {
             "description": "No worker token, or not one the server issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or superseded worker fence token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Resolved swarm concurrency or token budget exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -21689,6 +22316,57 @@
           }
         }
       },
+      "ActorKindDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A persistent Space-scoped Team Lead answering in Channels, Threads, or owned Tasks.",
+            "required": [
+              "agentId",
+              "kind"
+            ],
+            "properties": {
+              "agentId": {
+                "type": "string",
+                "description": "Persistent agent identifier."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "team_lead"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A stateless Task Worker running a bounded Task or Subtask.",
+            "required": [
+              "profile",
+              "taskId",
+              "kind"
+            ],
+            "properties": {
+              "profile": {
+                "$ref": "#/components/schemas/WorkerProfileDto",
+                "description": "Workload profile driving policy lookup."
+              },
+              "taskId": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Bounded task identifier."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "task_worker"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who is requesting compute."
+      },
       "Agent": {
         "type": "object",
         "description": "An agent, as lists show it.",
@@ -21781,6 +22459,114 @@
           "secret": {
             "type": "string",
             "description": "The name of the secret file holding it."
+          }
+        }
+      },
+      "AgentBrainView": {
+        "type": "object",
+        "description": "`GET /api/agents/{id}/brain` and `PUT /api/agents/{id}/brain` response.",
+        "required": [
+          "agentId"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "Agent identifier (`\"main\"`, etc.)."
+          },
+          "primary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTargetDto",
+                "description": "Optional explicit primary compute target bound to this Team Lead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional fallback policy id evaluated after or instead of `primary`."
+          },
+          "options": {
+            "type": "object",
+            "description": "Driver-specific default options (`effort`, `thinking`, ...).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessMode",
+                "description": "Optional runtime access mode requested for this Team Lead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when this Brain last changed, if saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentBrainWrite": {
+        "type": "object",
+        "description": "`PUT /api/agents/{id}/brain` request body.",
+        "properties": {
+          "primary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTargetDto",
+                "description": "Optional explicit primary compute target bound to this Team Lead."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional fallback policy id evaluated after or instead of `primary`."
+          },
+          "options": {
+            "type": "object",
+            "description": "Driver-specific default options (`effort`, `thinking`, ...).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccessMode",
+                "description": "Optional runtime access mode requested for this Team Lead."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -26986,6 +27772,348 @@
           }
         }
       },
+      "ComputeDirectiveDto": {
+        "type": "object",
+        "description": "Authoritative instruction sent from the server coordinator to `opensecond-runner`.",
+        "required": [
+          "directiveId",
+          "spaceId",
+          "actor",
+          "target",
+          "strictDirective"
+        ],
+        "properties": {
+          "directiveId": {
+            "type": "string",
+            "description": "Unique identifier for audit logs and session reconciliation."
+          },
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requesting Space identifier."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActorKindDto",
+            "description": "Team Lead or stateless Task Worker requesting execution."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ComputeTargetDto",
+            "description": "Exact target selected by the server coordinator."
+          },
+          "fenceToken": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional monotonic fencing token for single-writer task safety.",
+            "minimum": 0
+          },
+          "swarmBudget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SwarmBudgetDto",
+                "description": "Optional swarm budget enforced by the runner and server gates."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandoffPayloadDto",
+                "description": "Optional lossless cross-engine handoff payload."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strictDirective": {
+            "type": "boolean",
+            "description": "When `true`, the runner executes this exact target or refuses without local fallback."
+          }
+        }
+      },
+      "ComputePoliciesPage": {
+        "type": "object",
+        "description": "`GET /api/compute/policies`.",
+        "required": [
+          "policies"
+        ],
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComputePolicyView"
+            },
+            "description": "Configured compute policies."
+          }
+        }
+      },
+      "ComputePolicyView": {
+        "type": "object",
+        "description": "Ordered cross-provider fallback policy returned by `/api/compute/policies`.",
+        "required": [
+          "id",
+          "label",
+          "tiers",
+          "maxCooldownMs",
+          "allowCrossProviderHandoff",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable policy identifier."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable policy label."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyTierDto"
+            },
+            "description": "Ordered priority tiers spanning one or more drivers."
+          },
+          "maxCooldownMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Maximum cooldown backoff ceiling in milliseconds."
+          },
+          "allowCrossProviderHandoff": {
+            "type": "boolean",
+            "description": "Whether a session may fall back across incompatible `continuationFamily` drivers."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Creation timestamp."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp."
+          }
+        }
+      },
+      "ComputePolicyWrite": {
+        "type": "object",
+        "description": "Request body for `POST /api/compute/policies` and `PUT /api/compute/policies/{id}`.",
+        "required": [
+          "label",
+          "tiers",
+          "allowCrossProviderHandoff"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Policy id (`POST` derives one from `label` when omitted; `PUT` uses the path id)."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable policy label (1 to 60 characters)."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyTierDto"
+            },
+            "description": "Ordered priority tiers (at least 1 tier, up to 32)."
+          },
+          "maxCooldownMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Maximum cooldown backoff ceiling in milliseconds (`1_000..=86_400_000`, default `3_600_000`)."
+          },
+          "allowCrossProviderHandoff": {
+            "type": "boolean",
+            "description": "Whether a session may fall back across incompatible `continuationFamily` drivers."
+          }
+        }
+      },
+      "ComputePreviewRequest": {
+        "type": "object",
+        "description": "`POST /api/compute/preview` request body: dry-run target routing and swarm gating.",
+        "required": [
+          "spaceId",
+          "actor"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requesting Space identifier."
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ActorKindDto",
+            "description": "Team Lead or stateless Task Worker requesting compute."
+          },
+          "policyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional explicit policy id overriding Space/Brain defaults."
+          },
+          "currentTarget": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Active `(device, instanceId)` target, if simulating a live session."
+          },
+          "excludeTargets": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Targets to exclude from selection."
+          },
+          "preferLowCost": {
+            "type": "boolean",
+            "description": "Increases preference for local/free or included-quota targets over metered APIs."
+          },
+          "swarmDemand": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SwarmDemandDto",
+                "description": "Optional decomposition demand for swarm topology preview."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ComputePreviewResponse": {
+        "type": "object",
+        "description": "`POST /api/compute/preview` response body.",
+        "required": [
+          "selected",
+          "score",
+          "sameFamilyAsCurrent",
+          "requiresCrossEngineHandoff",
+          "directive"
+        ],
+        "properties": {
+          "selected": {
+            "$ref": "#/components/schemas/ComputeTargetDto",
+            "description": "Selected compute target."
+          },
+          "score": {
+            "type": "number",
+            "format": "float",
+            "description": "Deterministic hysteresis routing score."
+          },
+          "sameFamilyAsCurrent": {
+            "type": "boolean",
+            "description": "Whether `selected` shares the `continuationFamily` of `currentTarget`."
+          },
+          "requiresCrossEngineHandoff": {
+            "type": "boolean",
+            "description": "Whether switching from `currentTarget` to `selected` crosses engine families."
+          },
+          "swarm": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SwarmDecisionDto",
+                "description": "Computed swarm decision when `swarmDemand` was supplied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directive": {
+            "$ref": "#/components/schemas/ComputeDirectiveDto",
+            "description": "Authoritative directive that would be dispatched."
+          }
+        }
+      },
+      "ComputeTargetDto": {
+        "type": "object",
+        "description": "A concrete routable runtime target (`device` + `instanceId` + `model`).",
+        "required": [
+          "device",
+          "instanceId",
+          "driver",
+          "continuationFamily",
+          "model"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Machine or runner device name (`\"server\"` or runner name)."
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Provider account or instance identifier on `device`."
+          },
+          "driver": {
+            "$ref": "#/components/schemas/DriverKindDto",
+            "description": "Engine driver used to run turns on this target."
+          },
+          "continuationFamily": {
+            "type": "string",
+            "description": "Shared continuation family key (`\"claude\"`, `\"codex:...\"`, `\"opencode:...\"`, `\"acp:...\"`)."
+          },
+          "model": {
+            "type": "string",
+            "description": "Model identifier passed to the driver."
+          },
+          "options": {
+            "type": "object",
+            "description": "Driver-specific key/value options (`effort`, `thinking`, ...).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "costClass": {
+            "$ref": "#/components/schemas/CostClassDto",
+            "description": "Billing class used for cost-aware scoring."
+          },
+          "supportsNativeSwarm": {
+            "type": "boolean",
+            "description": "Whether this target supports native subagent swarming inside one run."
+          },
+          "supportsGuardedGate": {
+            "type": "boolean",
+            "description": "Whether this target enforces guarded worker tool gates."
+          }
+        }
+      },
       "Concern": {
         "type": "object",
         "description": "The ultimate concern: what everything serves.",
@@ -27999,13 +29127,14 @@
       },
       "ContinuationOutcome": {
         "type": "string",
-        "description": "One of: relinked, resumed_shared, started_afresh, exhausted, manual_reset. A newer server may send another word; clients keep it as it is.",
+        "description": "One of: relinked, resumed_shared, started_afresh, exhausted, manual_reset, cross_engine_handoff. A newer server may send another word; clients keep it as it is.",
         "examples": [
           "relinked",
           "resumed_shared",
           "started_afresh",
           "exhausted",
-          "manual_reset"
+          "manual_reset",
+          "cross_engine_handoff"
         ]
       },
       "Contrast": {
@@ -28073,6 +29202,15 @@
         "examples": [
           "standard",
           "high"
+        ]
+      },
+      "CostClassDto": {
+        "type": "string",
+        "description": "Billing and quota classification for a compute target.",
+        "enum": [
+          "included_quota",
+          "metered_api",
+          "local_free"
         ]
       },
       "Cpu": {
@@ -29212,6 +30350,16 @@
           }
         }
       },
+      "DowngradeReasonDto": {
+        "type": "string",
+        "description": "Reason a requested parallel execution downgraded to single-worker topology.",
+        "enum": [
+          "not_decomposable",
+          "low_quota_headroom",
+          "concurrency_saturated",
+          "native_swarm_unsupported"
+        ]
+      },
       "DriftNudge": {
         "type": "object",
         "description": "A drift nudge: a goal that matters stands still while work goes elsewhere.",
@@ -29239,6 +30387,17 @@
             "description": "It can be snoozed (`POST /api/goals/{id}/nudge/snooze`)."
           }
         }
+      },
+      "DriverKindDto": {
+        "type": "string",
+        "description": "Execution engine driver.",
+        "enum": [
+          "claude",
+          "acp",
+          "codex",
+          "opencode",
+          "http"
+        ]
       },
       "DropNodeLinkReply": {
         "type": "object",
@@ -30067,6 +31226,13 @@
           "error": {
             "type": "string",
             "description": "What went wrong, in words meant for a person."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional machine-readable error code (`stale_fence`, `policy_in_use`, ...)."
           },
           "signIn": {
             "type": "boolean",
@@ -33505,6 +34671,65 @@
           "ask",
           "never"
         ]
+      },
+      "HandoffPayloadDto": {
+        "type": "object",
+        "description": "Lossless cross-engine handoff payload attached to a [`ComputeDirectiveDto`].",
+        "required": [
+          "userTurnEnvelope"
+        ],
+        "properties": {
+          "worktreePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preserved git worktree path, if present."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preserved git branch name, if present."
+          },
+          "userTurnEnvelope": {
+            "type": "string",
+            "description": "Scrubbed, character-bounded `[Handoff]` envelope injected as the first user turn."
+          },
+          "fromTarget": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Superseded `(device, instanceId)` target, when recorded."
+          },
+          "toTarget": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": false,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Replacement `(device, instanceId)` target, when recorded."
+          }
+        }
       },
       "HandoverAction": {
         "type": "string",
@@ -45457,6 +46682,30 @@
           }
         }
       },
+      "PolicyTierDto": {
+        "type": "object",
+        "description": "One ranked tier inside a compute policy.",
+        "required": [
+          "priority",
+          "target"
+        ],
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lower numbers represent higher preference (`0` is primary).",
+            "minimum": 0
+          },
+          "target": {
+            "$ref": "#/components/schemas/ComputeTargetDto",
+            "description": "Concrete compute target configuration for this tier."
+          },
+          "optInOnly": {
+            "type": "boolean",
+            "description": "If `true`, skip unless already pinned as the active target."
+          }
+        }
+      },
       "PoolMemberView": {
         "type": "object",
         "description": "Live view of one pool member with current availability and quota meters.",
@@ -51532,6 +52781,122 @@
           "down"
         ]
       },
+      "SpaceComputeGrantDto": {
+        "type": "object",
+        "description": "Explicit Space compute grant allowing a Space to spend quota on `(device, instanceId)`.",
+        "required": [
+          "device",
+          "instanceId"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Permitted runner or server device name."
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Permitted provider instance identifier on `device`."
+          }
+        }
+      },
+      "SpaceComputeView": {
+        "type": "object",
+        "description": "`GET /api/spaces/{id}/compute` and `PUT /api/spaces/{id}/compute` response.",
+        "required": [
+          "spaceId",
+          "explicitGrants"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Space identifier."
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceComputeGrantDto"
+            },
+            "description": "Explicit compute grants permitted for this Space."
+          },
+          "explicitGrants": {
+            "type": "boolean",
+            "description": "Whether grants for this Space are explicitly governed."
+          },
+          "defaultChatPolicyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default fallback policy id for persistent Team Leads in this Space."
+          },
+          "workerPolicies": {
+            "type": "object",
+            "description": "Mapping from stateless worker profile to compute policy id.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string",
+              "description": "Workload profile for stateless Task Workers.",
+              "enum": [
+                "coding",
+                "analysis",
+                "research",
+                "ops"
+              ]
+            }
+          },
+          "updatedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when Space compute settings last changed, if saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SpaceComputeWrite": {
+        "type": "object",
+        "description": "`PUT /api/spaces/{id}/compute` request body.",
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceComputeGrantDto"
+            },
+            "description": "Explicit compute grants for this Space (no wildcards)."
+          },
+          "defaultChatPolicyId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default fallback policy id for persistent Team Leads in this Space."
+          },
+          "workerPolicies": {
+            "type": "object",
+            "description": "Mapping from stateless worker profile to compute policy id.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string",
+              "description": "Workload profile for stateless Task Workers.",
+              "enum": [
+                "coding",
+                "analysis",
+                "research",
+                "ops"
+              ]
+            }
+          }
+        }
+      },
       "SpacePatch": {
         "type": "object",
         "description": "`PATCH /api/spaces/{id}`: each field given replaces the Space's; an empty string clears an\noptional one.",
@@ -52536,6 +53901,194 @@
             "description": "\"Try asking\" prompts for the connections usable from the Space."
           }
         }
+      },
+      "SwarmBudgetDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SwarmModeDto",
+            "description": "Selected topology and topology-specific concurrency/budget fields."
+          },
+          {
+            "type": "object",
+            "required": [
+              "requiresOwnerApproval"
+            ],
+            "properties": {
+              "requiresOwnerApproval": {
+                "type": "boolean",
+                "description": "Whether owner confirmation is required prior to fan-out."
+              }
+            }
+          }
+        ],
+        "description": "Concrete swarm budget embedded inside a [`ComputeDirectiveDto`]."
+      },
+      "SwarmDecisionDto": {
+        "type": "object",
+        "description": "Full swarm gating decision including owner approval and human-readable rationale.",
+        "required": [
+          "mode",
+          "requiresOwnerApproval",
+          "reason"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/SwarmModeDto",
+            "description": "Chosen execution topology and budget."
+          },
+          "requiresOwnerApproval": {
+            "type": "boolean",
+            "description": "Whether the coordinator must wait for owner approval before fan-out."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Deterministic explanation suitable for UI telemetry and `[Swarm Budget]` headers."
+          }
+        }
+      },
+      "SwarmDemandDto": {
+        "type": "object",
+        "description": "Decomposition and parallelism demand for quota-aware swarm gating.",
+        "required": [
+          "decomposable",
+          "ultraRequested",
+          "estimatedParts",
+          "estimatedTokens",
+          "requiresHeterogeneousProfiles"
+        ],
+        "properties": {
+          "decomposable": {
+            "type": "boolean",
+            "description": "Whether the task breaks down into independent work items."
+          },
+          "ultraRequested": {
+            "type": "boolean",
+            "description": "Whether the caller explicitly requested parallel execution."
+          },
+          "estimatedParts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Estimated number of parallel sub-tasks or lanes.",
+            "minimum": 0
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated total tokens needed across the run (`0` uses configured run cap).",
+            "minimum": 0
+          },
+          "requiresHeterogeneousProfiles": {
+            "type": "boolean",
+            "description": "Whether parts require distinct worker profile capabilities."
+          }
+        }
+      },
+      "SwarmModeDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Sequential execution in a single session.",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "downgradeReason": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DowngradeReasonDto",
+                    "description": "Reason parallel execution downgraded, if applicable."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tokenBudget": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Optional single-session token budget.",
+                "minimum": 0
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "single"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Native in-harness subagent fan-out on the selected primary target.",
+            "required": [
+              "maxParallel",
+              "tokenBudget",
+              "allowSubagentModelDowngrade",
+              "mode"
+            ],
+            "properties": {
+              "maxParallel": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Maximum simultaneous subagents.",
+                "minimum": 0
+              },
+              "tokenBudget": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total token budget scaled by remaining headroom.",
+                "minimum": 0
+              },
+              "allowSubagentModelDowngrade": {
+                "type": "boolean",
+                "description": "Whether subagents should step down to lighter models."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "native_swarm"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Cross-provider parallel worker DAG orchestrated across multiple targets.",
+            "required": [
+              "maxParallelLanes",
+              "perLaneTokenBudget",
+              "mode"
+            ],
+            "properties": {
+              "maxParallelLanes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Maximum concurrent cross-provider worker lanes.",
+                "minimum": 0
+              },
+              "perLaneTokenBudget": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Token budget allocated to each lane.",
+                "minimum": 0
+              },
+              "allowCrossProviderLanes": {
+                "type": "boolean",
+                "description": "Whether lanes may span distinct engine drivers/providers."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "macro_dag"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Selected swarm execution topology."
       },
       "SweepRequest": {
         "type": "object",
@@ -57849,6 +59402,16 @@
           "running"
         ]
       },
+      "WorkerProfileDto": {
+        "type": "string",
+        "description": "Workload profile for stateless Task Workers.",
+        "enum": [
+          "coding",
+          "analysis",
+          "research",
+          "ops"
+        ]
+      },
       "WorkspaceExportRequest": {
         "type": "object",
         "description": "`POST /api/workspace/export`: authenticate either with a domain-separated `redeemToken`\n(derived from the transfer code so the AEAD key never crosses the wire), the raw `code`, or\na signed-in owner session with an explicit `transferKey`.",
@@ -58512,6 +60075,10 @@
     {
       "name": "providers",
       "description": "Provider instances on every device, their health, and the owner's changes to them"
+    },
+    {
+      "name": "compute",
+      "description": "Compute routing policies, Space grants, Agent Brains, and routing simulation"
     },
     {
       "name": "pools",

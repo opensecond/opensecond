@@ -486,6 +486,8 @@ async fn workers_and_the_guard_s_judge_run_on_the_saved_provider_too() {
         folder: app.dir().join("task-1"),
         account: None,
         agent: None,
+        fence_token: None,
+        swarm_budget: None,
     };
     let launch = worker.launch(&run, "worker-token", provider.as_ref());
     assert_eq!(launch.var("ANTHROPIC_BASE_URL"), Some(base.as_str()));

@@ -1,0 +1,623 @@
+//! Service-level integration tests for Compute Cutover: idempotent legacy startup migration,
+//! hysteresis failover & recovery, lossless cross-engine handoff (preserving git worktree +
+//! checklist + secret scrubbing + fencing), and quota-aware swarm gating & `[Swarm Budget]` briefs.
+#![expect(
+    clippy::too_many_lines,
+    reason = "integration tests assert domain state and database side effects explicitly"
+)]
+
+use std::collections::BTreeMap;
+
+use jiff::Timestamp;
+use opensecond_core::SpaceId;
+use opensecond_core::compute::{
+    ActorKind, ComputePolicy, ComputeTarget, CostClass, DriverKind, GitWorktreeSnapshot,
+    PolicyTier, PoolHeadroomSummary, QuotaHit, SpaceComputeGrant, SwarmCaps, SwarmDecision,
+    SwarmDemand, SwarmMode, WorkerProfile, decide_swarm_mode, render_swarm_budget_block,
+};
+use opensecond_core::task::Who;
+use opensecond_core::task::plan::NewStep;
+use opensecond_db::{Database, NewTask, SettingKey};
+use opensecond_server::services::compute::handoff::{HandoffPlan, HandoffPlanRequest};
+use opensecond_server::services::compute::{
+    PERSONAL_CHAT_POLICY_ID, PERSONAL_CODING_POLICY_ID, WorkerComputeAsk,
+};
+use serde_json::json;
+
+use crate::common::TestApp;
+use crate::fake_cli::FakeCli;
+use crate::worker_common::worker_app;
+
+fn sample_claude(device: &str, id: &str) -> ComputeTarget {
+    ComputeTarget {
+        device: device.to_owned(),
+        instance_id: id.to_owned(),
+        driver: DriverKind::Claude,
+        continuation_family: "claude".to_owned(),
+        model: "claude-sonnet-4-6".to_owned(),
+        options: BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: true,
+        supports_guarded_gate: true,
+    }
+}
+
+fn sample_codex(device: &str, id: &str) -> ComputeTarget {
+    ComputeTarget {
+        device: device.to_owned(),
+        instance_id: id.to_owned(),
+        driver: DriverKind::Codex,
+        continuation_family: format!("codex:{id}"),
+        model: "gpt-5.4".to_owned(),
+        options: BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: false,
+        supports_guarded_gate: true,
+    }
+}
+
+fn setup_mixed_providers(app: &TestApp) {
+    app.runners.on(&[("build", "Build box", "token-build")]);
+    app.runners.answer(
+        "build",
+        "/providers",
+        json!({
+            "instances": [
+                {
+                    "id": "claude-a",
+                    "driver": "claude",
+                    "device": "build",
+                    "label": "Claude A",
+                    "initials": "CA",
+                    "enabled": true,
+                    "order": 1,
+                    "health": { "installed": true, "version": "2.1.341", "auth": "authenticated" },
+                    "source": "runner"
+                },
+                {
+                    "id": "codex-a",
+                    "driver": "codex",
+                    "device": "build",
+                    "label": "Codex A",
+                    "initials": "CX",
+                    "enabled": true,
+                    "order": 2,
+                    "health": { "installed": true, "version": "0.1.0", "auth": "authenticated" },
+                    "source": "runner"
+                }
+            ]
+        }),
+    );
+}
+
+#[tokio::test]
+async fn legacy_migration_is_idempotent_and_preserves_explicit_overrides() {
+    let cli = FakeCli::new(|_, _| Vec::new());
+    let app = worker_app(&cli).await;
+    setup_mixed_providers(&app);
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let migrated_key: SettingKey<bool> = SettingKey::new("compute_cutover_migrated_v1");
+    let room_account_key: SettingKey<String> = SettingKey::new("roomAccount:1");
+    let picker_1_key: SettingKey<serde_json::Value> = SettingKey::new("picker:1");
+
+    // Remove startup migration sentinel & bootstrap rows to simulate pre-cutover state.
+    db.settings().remove(&migrated_key).await.unwrap();
+    let _ = db
+        .compute()
+        .delete_policy(PERSONAL_CODING_POLICY_ID)
+        .await
+        .unwrap();
+    let _ = db
+        .compute()
+        .delete_policy(PERSONAL_CHAT_POLICY_ID)
+        .await
+        .unwrap();
+    let _ = db.compute().delete_brain("main").await.unwrap();
+
+    // Seed legacy picker/pin settings.
+    db.settings()
+        .set(&room_account_key, &"claude-a".to_owned())
+        .await
+        .unwrap();
+    db.prefs()
+        .set_raw(
+            "picker-default-tasks",
+            Some(
+                &json!({
+                    "instanceId": "codex-a",
+                    "device": "build",
+                    "driver": "codex",
+                    "model": "gpt-5.4"
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .unwrap();
+    db.prefs()
+        .set_raw(
+            "picker-default-chat",
+            Some(
+                &json!({
+                    "instanceId": "claude-a",
+                    "device": "build",
+                    "driver": "claude",
+                    "model": "claude-sonnet-4-6"
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .unwrap();
+    db.settings()
+        .set(
+            &picker_1_key,
+            &json!({
+                "instanceId": "claude-a",
+                "device": "build",
+                "driver": "claude",
+                "model": "claude-sonnet-4-6"
+            }),
+        )
+        .await
+        .unwrap();
+
+    app.state.compute().migrate_legacy().await.unwrap();
+
+    // Legacy `roomAccount:*` keys are scrubbed and Personal policies + main Brain exist.
+    assert_eq!(
+        db.settings().list_prefix("roomAccount:").await.unwrap(),
+        Vec::<(String, String)>::new()
+    );
+    let coding = db
+        .compute()
+        .get_policy(PERSONAL_CODING_POLICY_ID)
+        .await
+        .unwrap()
+        .expect("personal-coding migrated");
+    assert_eq!(coding.policy.tiers[0].target.instance_id, "codex-a");
+    let chat = db
+        .compute()
+        .get_policy(PERSONAL_CHAT_POLICY_ID)
+        .await
+        .unwrap()
+        .expect("personal-chat migrated");
+    assert_eq!(chat.policy.tiers[0].target.instance_id, "claude-a");
+    assert!(db.compute().get_brain("main").await.unwrap().is_some());
+    assert_ne!(
+        db.compute()
+            .list_space_grants(SpaceId::PERSONAL)
+            .await
+            .unwrap(),
+        Vec::new()
+    );
+
+    // Override label, re-run migration, and verify idempotence without clobbering user edit.
+    let mut customized = coding.policy.clone();
+    customized.label = "User Customized Coding".to_owned();
+    db.compute()
+        .upsert_policy(&customized, app.clock_now())
+        .await
+        .unwrap();
+
+    app.state.compute().migrate_legacy().await.unwrap();
+    let after = db
+        .compute()
+        .get_policy(PERSONAL_CODING_POLICY_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.policy.label, "User Customized Coding");
+    assert_eq!(db.compute().list_policies().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn hysteresis_failover_and_recovery_prevents_thrashing() {
+    let cli = FakeCli::new(|_, _| Vec::new());
+    let app = worker_app(&cli).await;
+    setup_mixed_providers(&app);
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let policy = ComputePolicy {
+        id: "hyst-policy".to_owned(),
+        label: "Hysteresis Policy".to_owned(),
+        tiers: vec![
+            PolicyTier {
+                priority: 1,
+                target: sample_claude("build", "claude-a"),
+                opt_in_only: false,
+            },
+            PolicyTier {
+                priority: 2,
+                target: sample_codex("build", "codex-a"),
+                opt_in_only: false,
+            },
+        ],
+        max_cooldown_ms: 120_000,
+        allow_cross_provider_handoff: true,
+    };
+    db.compute().upsert_policy(&policy, now).await.unwrap();
+    let mut worker_policies = BTreeMap::new();
+    worker_policies.insert(WorkerProfile::Coding, policy.id.clone());
+    db.compute()
+        .set_space_config(
+            SpaceId::PERSONAL,
+            Some(&policy.id),
+            &worker_policies,
+            &[
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "claude-a".to_owned(),
+                },
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "codex-a".to_owned(),
+                },
+            ],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+
+    // Healthy state selects primary tier (`claude-a`).
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Implement routing".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+            now,
+        )
+        .await
+        .unwrap();
+    let first = app
+        .state
+        .compute()
+        .resolve_task_worker(WorkerComputeAsk {
+            task: &task,
+            profile: WorkerProfile::Coding,
+            swarm_demand: None,
+            swarm_caps: SwarmCaps::default(),
+            fence_token: Some(1),
+            exclude_targets: Vec::new(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.decision.selected.instance_id, "claude-a");
+
+    // Quota hit places `claude-a` in cooldown; resolver shifts to `codex-a`.
+    let _health = app
+        .state
+        .compute()
+        .record_quota_hit(
+            "build",
+            "claude-a",
+            &QuotaHit {
+                kind: "rate_limit".to_owned(),
+                retry_after_ms: Some(60_000),
+                reset_at_ms: None,
+                message: "rate limited".to_owned(),
+            },
+            120_000,
+        )
+        .await
+        .unwrap();
+    let second = app
+        .state
+        .compute()
+        .resolve_task_worker(WorkerComputeAsk {
+            task: &task,
+            profile: WorkerProfile::Coding,
+            swarm_demand: None,
+            swarm_caps: SwarmCaps::default(),
+            fence_token: Some(2),
+            exclude_targets: Vec::new(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.decision.selected.instance_id, "codex-a");
+
+    // Advance clock past 60s cooldown + recovering window so `claude-a` recovers cleanly.
+    app.advance_minutes(30);
+    let recovered = app
+        .state
+        .compute()
+        .resolve_task_worker(WorkerComputeAsk {
+            task: &task,
+            profile: WorkerProfile::Coding,
+            swarm_demand: None,
+            swarm_caps: SwarmCaps::default(),
+            fence_token: Some(3),
+            exclude_targets: Vec::new(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.decision.selected.instance_id, "claude-a");
+}
+
+#[tokio::test]
+async fn lossless_cross_engine_handoff_preserves_worktree_plan_and_scrubs_secrets() {
+    let cli = FakeCli::new(|_, _| Vec::new());
+    let app = worker_app(&cli).await;
+    setup_mixed_providers(&app);
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Refactor auth flow".to_owned(),
+                body: Some("Complete the backend migration safely.".to_owned()),
+                ..NewTask::default()
+            },
+            Who::Assistant,
+            now,
+        )
+        .await
+        .unwrap();
+    db.tasks()
+        .set_plan(
+            task.id,
+            &[
+                NewStep {
+                    title: "Update core schema".to_owned(),
+                    state: None,
+                    note: None,
+                    link: None,
+                    steps: Vec::new(),
+                },
+                NewStep {
+                    title: "Run integration suite".to_owned(),
+                    state: None,
+                    note: None,
+                    link: None,
+                    steps: Vec::new(),
+                },
+            ],
+            None,
+            Who::Assistant,
+            now,
+        )
+        .await
+        .unwrap();
+    db.tasks()
+        .note(
+            task.id,
+            Who::Assistant,
+            "Debug note with sensitive redacted-canary-value-99421 inside trace",
+            now,
+        )
+        .await
+        .unwrap();
+
+    let policy = ComputePolicy {
+        id: "handoff-policy".to_owned(),
+        label: "Cross Engine Handoff".to_owned(),
+        tiers: vec![
+            PolicyTier {
+                priority: 1,
+                target: sample_claude("build", "claude-a"),
+                opt_in_only: false,
+            },
+            PolicyTier {
+                priority: 2,
+                target: sample_codex("build", "codex-a"),
+                opt_in_only: false,
+            },
+        ],
+        max_cooldown_ms: 900_000,
+        allow_cross_provider_handoff: true,
+    };
+    db.compute()
+        .set_space_config(
+            SpaceId::PERSONAL,
+            Some(&policy.id),
+            &BTreeMap::new(),
+            &[
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "claude-a".to_owned(),
+                },
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "codex-a".to_owned(),
+                },
+            ],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+    db.compute().upsert_policy(&policy, now).await.unwrap();
+
+    let worktree = GitWorktreeSnapshot {
+        worktree_path: "/tmp/wt-task-auth".to_owned(),
+        branch: "feat/auth-migration".to_owned(),
+        base_sha: "abc111".to_owned(),
+        head_sha: "def222".to_owned(),
+        staged_files: vec!["crates/auth/src/lib.rs".to_owned()],
+        unstaged_diff_stat: "crates/auth/src/lib.rs | 12 +++---".to_owned(),
+        untracked_files: vec!["crates/auth/tests/handoff.rs".to_owned()],
+    };
+    let canary = "redacted-canary-value-99421".to_owned();
+    let plan = app
+        .state
+        .compute()
+        .plan_handoff(HandoffPlanRequest {
+            task: &task,
+            from_target: &sample_claude("build", "claude-a"),
+            quota_hit: &QuotaHit {
+                kind: "rate_limit".to_owned(),
+                retry_after_ms: Some(120_000),
+                reset_at_ms: Some(Timestamp::now().as_millisecond() + 120_000),
+                message: "claude-a limit with redacted-canary-value-99421".to_owned(),
+            },
+            worktree: Some(worktree),
+            failed_targets: vec![("build".to_owned(), "claude-a".to_owned())],
+            fence_token: 7,
+            actor: ActorKind::TaskWorker {
+                profile: WorkerProfile::Coding,
+                task_id: task.id.get(),
+            },
+            policy: policy.clone(),
+            swarm_demand: None,
+            swarm_caps: SwarmCaps::default(),
+            room_id: None,
+            session_id: Some("w-sess-1".to_owned()),
+            extra_secrets: &[canary],
+        })
+        .await
+        .unwrap();
+
+    match plan {
+        HandoffPlan::CrossEngine {
+            decision,
+            directive,
+            handoff,
+            ..
+        } => {
+            assert_eq!(decision.selected.instance_id, "codex-a");
+            assert_eq!(directive.fence_token, Some(7));
+            assert_eq!(handoff.fence_token, 7);
+            assert_eq!(handoff.worktree_path.as_deref(), Some("/tmp/wt-task-auth"));
+            assert_eq!(handoff.branch.as_deref(), Some("feat/auth-migration"));
+            assert!(
+                handoff.user_turn_envelope.contains("Update core schema"),
+                "{}",
+                handoff.user_turn_envelope
+            );
+            assert!(
+                handoff.user_turn_envelope.contains("Run integration suite"),
+                "{}",
+                handoff.user_turn_envelope
+            );
+            assert!(
+                handoff
+                    .user_turn_envelope
+                    .contains("crates/auth/src/lib.rs"),
+                "{}",
+                handoff.user_turn_envelope
+            );
+            assert!(
+                !handoff
+                    .user_turn_envelope
+                    .contains("redacted-canary-value-99421"),
+                "canary must be scrubbed from handoff envelope: {}",
+                handoff.user_turn_envelope
+            );
+        }
+        other => panic!("expected CrossEngine handoff plan, got {other:?}"),
+    }
+
+    // When all permitted targets are exhausted, `plan_handoff` returns `Exhausted`.
+    let exhausted = app
+        .state
+        .compute()
+        .plan_handoff(HandoffPlanRequest {
+            task: &task,
+            from_target: &sample_codex("build", "codex-a"),
+            quota_hit: &QuotaHit {
+                kind: "rate_limit".to_owned(),
+                retry_after_ms: Some(120_000),
+                reset_at_ms: None,
+                message: "codex-a limit reached".to_owned(),
+            },
+            worktree: None,
+            failed_targets: vec![
+                ("build".to_owned(), "claude-a".to_owned()),
+                ("build".to_owned(), "codex-a".to_owned()),
+            ],
+            fence_token: 8,
+            actor: ActorKind::TaskWorker {
+                profile: WorkerProfile::Coding,
+                task_id: task.id.get(),
+            },
+            policy,
+            swarm_demand: None,
+            swarm_caps: SwarmCaps::default(),
+            room_id: None,
+            session_id: Some("w-sess-2".to_owned()),
+            extra_secrets: &[],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(exhausted, HandoffPlan::Exhausted { .. }));
+}
+
+#[test]
+fn swarm_gating_modes_and_brief_budget_block() {
+    let caps = SwarmCaps::default();
+    let demand = SwarmDemand {
+        decomposable: true,
+        ultra_requested: false,
+        estimated_parts: 4,
+        estimated_tokens: 400_000,
+        requires_heterogeneous_profiles: false,
+    };
+
+    // Low pool headroom downgrades to `Single`.
+    let low_headroom = decide_swarm_mode(
+        &demand,
+        &PoolHeadroomSummary {
+            primary_supports_native_swarm: true,
+            primary_headroom_5h_pct: 8.0,
+            primary_headroom_7d_pct: 12.0,
+            aggregate_headroom_5h_pct: 8.0,
+            healthy_targets: 1,
+            available_concurrency_slots: 1,
+        },
+        &caps,
+    );
+    assert!(matches!(low_headroom.mode, SwarmMode::Single { .. }));
+
+    // Healthy native-swarm primary admits `NativeSwarm`.
+    let native = decide_swarm_mode(
+        &demand,
+        &PoolHeadroomSummary {
+            primary_supports_native_swarm: true,
+            primary_headroom_5h_pct: 85.0,
+            primary_headroom_7d_pct: 90.0,
+            aggregate_headroom_5h_pct: 160.0,
+            healthy_targets: 2,
+            available_concurrency_slots: 4,
+        },
+        &caps,
+    );
+    assert!(matches!(native.mode, SwarmMode::NativeSwarm { .. }));
+
+    // Non-native-swarm primary with healthy multi-target pool promotes `MacroDag`.
+    let macro_dag: SwarmDecision = decide_swarm_mode(
+        &SwarmDemand {
+            requires_heterogeneous_profiles: true,
+            ..demand
+        },
+        &PoolHeadroomSummary {
+            primary_supports_native_swarm: false,
+            primary_headroom_5h_pct: 80.0,
+            primary_headroom_7d_pct: 85.0,
+            aggregate_headroom_5h_pct: 220.0,
+            healthy_targets: 3,
+            available_concurrency_slots: 4,
+        },
+        &caps,
+    );
+    assert!(matches!(macro_dag.mode, SwarmMode::MacroDag { .. }));
+
+    let budget = opensecond_core::compute::SwarmBudget::from_decision(&native, caps.max_run_tokens);
+    let block = render_swarm_budget_block(&native, &budget);
+    assert!(block.contains("[Swarm Budget]"), "{block}");
+    assert!(block.contains(&native.reason), "{block}");
+}

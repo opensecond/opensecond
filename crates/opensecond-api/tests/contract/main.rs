@@ -20,6 +20,8 @@ mod choices;
 #[cfg(test)]
 mod composer;
 #[cfg(test)]
+mod compute;
+#[cfg(test)]
 mod connect;
 #[cfg(test)]
 mod dark;

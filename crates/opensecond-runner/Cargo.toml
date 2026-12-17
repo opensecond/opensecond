@@ -48,6 +48,7 @@ opensecond-acp = { workspace = true }
 # sealed transport.
 opensecond-api = { workspace = true }
 # Provider instances (`src/providers`): the records of `providers.json`, read and written as JSON.
+opensecond-compute = { workspace = true }
 opensecond-core = { workspace = true, features = ["serde"] }
 opensecond-client = { workspace = true }
 opensecond-identity = { workspace = true }
