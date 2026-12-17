@@ -141,24 +141,27 @@ impl ModelManifest {
         Ok(parsed)
     }
 
+    /// Reads, parses, and validates a [`ModelManifest`] JSON file asynchronously, returning its
+    /// lowercase `SHA-256` digest alongside the parsed manifest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManifestError::Io`], [`ManifestError::Parse`], or [`ManifestError::Invalid`].
+    pub async fn from_file_with_sha256(path: &Path) -> Result<(Self, String), ManifestError> {
+        let (parsed, digest) = read_json_with_sha256::<Self>(path).await?;
+        parsed.validate()?;
+        Ok((parsed, digest))
+    }
+
     /// Reads, parses, and validates a [`ModelManifest`] JSON file asynchronously.
     ///
     /// # Errors
     ///
     /// Returns [`ManifestError::Io`], [`ManifestError::Parse`], or [`ManifestError::Invalid`].
     pub async fn from_file(path: &Path) -> Result<Self, ManifestError> {
-        let raw = tokio::fs::read_to_string(path)
+        Self::from_file_with_sha256(path)
             .await
-            .map_err(|source| ManifestError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        let parsed: Self = serde_json::from_str(&raw).map_err(|source| ManifestError::Parse {
-            path: Some(path.to_path_buf()),
-            source,
-        })?;
-        parsed.validate()?;
-        Ok(parsed)
+            .map(|(parsed, _)| parsed)
     }
 
     /// Validates manifest fields and `SHA-256` formats.
@@ -290,24 +293,27 @@ impl CalibrationArtifact {
         Ok(parsed)
     }
 
+    /// Reads, parses, and validates a `calibration.json` file asynchronously, returning its
+    /// lowercase `SHA-256` digest alongside the parsed artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ManifestError::Io`], [`ManifestError::Parse`], or [`ManifestError::Invalid`].
+    pub async fn from_file_with_sha256(path: &Path) -> Result<(Self, String), ManifestError> {
+        let (parsed, digest) = read_json_with_sha256::<Self>(path).await?;
+        parsed.validate()?;
+        Ok((parsed, digest))
+    }
+
     /// Reads, parses, and validates a `calibration.json` file asynchronously.
     ///
     /// # Errors
     ///
     /// Returns [`ManifestError::Io`], [`ManifestError::Parse`], or [`ManifestError::Invalid`].
     pub async fn from_file(path: &Path) -> Result<Self, ManifestError> {
-        let raw = tokio::fs::read_to_string(path)
+        Self::from_file_with_sha256(path)
             .await
-            .map_err(|source| ManifestError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        let parsed: Self = serde_json::from_str(&raw).map_err(|source| ManifestError::Parse {
-            path: Some(path.to_path_buf()),
-            source,
-        })?;
-        parsed.validate()?;
-        Ok(parsed)
+            .map(|(parsed, _)| parsed)
     }
 
     /// Validates finite bounds, threshold ordering (`0 <= tau_low < tau_high <= 1`),
@@ -429,12 +435,43 @@ pub struct ArtifactVerification {
 pub struct LoadedPerceiveArtifacts {
     /// Loaded external `manifest.json`, if present.
     pub manifest: Option<ModelManifest>,
+    /// Path from which `manifest` was loaded, if any.
+    pub manifest_path: Option<PathBuf>,
+    /// Lowercase `SHA-256` digest of the loaded `manifest.json`, if present.
+    pub manifest_sha256: Option<String>,
     /// Loaded external `calibration.json`, if present.
     pub calibration: Option<CalibrationArtifact>,
     /// Path from which `calibration` was loaded, if any.
     pub calibration_path: Option<PathBuf>,
+    /// Lowercase `SHA-256` digest of the loaded `calibration.json`, if present.
+    pub calibration_sha256: Option<String>,
     /// Local GGUF verification result.
     pub verification: ArtifactVerification,
+}
+
+/// Computes the lowercase 64-character `SHA-256` digest of `bytes`.
+#[must_use]
+pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    encode_lower_hex(&hasher.finalize())
+}
+
+async fn read_json_with_sha256<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> Result<(T, String), ManifestError> {
+    let raw = tokio::fs::read(path)
+        .await
+        .map_err(|source| ManifestError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let digest = sha256_bytes_hex(&raw);
+    let parsed: T = serde_json::from_slice(&raw).map_err(|source| ManifestError::Parse {
+        path: Some(path.to_path_buf()),
+        source,
+    })?;
+    Ok((parsed, digest))
 }
 
 /// Streams `path` in 64 KiB chunks to compute its `SHA-256` digest without loading weights into RAM.
@@ -522,9 +559,12 @@ pub async fn load_and_verify_artifacts(
             .filter(|candidate| candidate.is_file()),
     };
 
-    let manifest = match manifest_file.as_deref() {
-        Some(path) => Some(ModelManifest::from_file(path).await?),
-        None => None,
+    let (manifest, manifest_sha256) = match manifest_file.as_deref() {
+        Some(path) => {
+            let (parsed, digest) = ModelManifest::from_file_with_sha256(path).await?;
+            (Some(parsed), Some(digest))
+        }
+        None => (None, None),
     };
 
     let matched_entry = match (manifest.as_ref(), model_path) {
@@ -550,9 +590,12 @@ pub async fn load_and_verify_artifacts(
             }),
     };
 
-    let calibration = match resolved_cal_path.as_deref() {
-        Some(path) => Some(CalibrationArtifact::from_file(path).await?),
-        None => None,
+    let (calibration, calibration_sha256) = match resolved_cal_path.as_deref() {
+        Some(path) => {
+            let (parsed, digest) = CalibrationArtifact::from_file_with_sha256(path).await?;
+            (Some(parsed), Some(digest))
+        }
+        None => (None, None),
     };
 
     let manifest_sha = matched_entry.map(|entry| entry.sha256.as_str());
@@ -596,8 +639,11 @@ pub async fn load_and_verify_artifacts(
 
     Ok(LoadedPerceiveArtifacts {
         manifest,
+        manifest_path: manifest_file,
+        manifest_sha256,
         calibration,
         calibration_path: resolved_cal_path,
+        calibration_sha256,
         verification,
     })
 }
@@ -718,7 +764,41 @@ mod tests {
             loaded.verification.actual_sha256.as_deref(),
             Some(expected_hex.as_str())
         );
+        assert_eq!(
+            loaded.manifest_path.as_deref(),
+            Some(manifest_path.as_path())
+        );
+        assert_eq!(
+            loaded.manifest_sha256.as_deref(),
+            Some(sha256_bytes_hex(&tokio::fs::read(&manifest_path).await.unwrap()).as_str())
+        );
+        let initial_cal_sha = sha256_bytes_hex(&tokio::fs::read(&cal_path).await.unwrap());
+        assert_eq!(
+            loaded.calibration_sha256.as_deref(),
+            Some(initial_cal_sha.as_str())
+        );
         assert_eq!(loaded.calibration.as_ref().unwrap().tau_high, 0.88);
+
+        let updated_cal = serde_json::json!({
+            "schema_version": 2,
+            "model_id": RECOMMENDED_MODEL_ID,
+            "model_version": RECOMMENDED_MODEL_VERSION,
+            "gguf_sha256": expected_hex,
+            "tau_low": 0.40,
+            "tau_high": 0.90,
+            "platt": { "slope": 5.8, "intercept": -2.7 }
+        });
+        tokio::fs::write(&cal_path, serde_json::to_vec(&updated_cal).unwrap())
+            .await
+            .unwrap();
+        let reloaded = load_and_verify_artifacts(Some(&gguf_path), None, None, None)
+            .await
+            .expect("reloaded artifacts");
+        assert_ne!(reloaded.calibration_sha256, loaded.calibration_sha256);
+        assert_eq!(
+            reloaded.calibration_sha256.as_deref(),
+            Some(sha256_bytes_hex(&tokio::fs::read(&cal_path).await.unwrap()).as_str())
+        );
 
         let wrong_hex = sample_digest(9);
         let err = load_and_verify_artifacts(Some(&gguf_path), Some(&wrong_hex), None, None)

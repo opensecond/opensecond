@@ -21,9 +21,6 @@ use crate::gate::{
 };
 use crate::store::{ReceiptRow, WakePersistence};
 
-/// How often the calibration is saved at most (seconds), besides at shutdown.
-const SAVE_EVERY_SECS: i64 = 60;
-
 /// How often the gate forgets what is older than three days (seconds).
 const PRUNE_EVERY_SECS: i64 = 3_600;
 
@@ -47,7 +44,6 @@ enum Write {
 struct Marks {
     /// Per room: the last receipt written (id, verdict, what was applied).
     written: HashMap<i64, (String, Verdict, &'static str)>,
-    saved_at: i64,
     pruned_at: i64,
     last_error: Option<String>,
 }
@@ -135,7 +131,6 @@ impl WakeGateService {
         drop(self.inner.store.set(store));
         let now = self.now().as_second();
         let mut marks = self.marks();
-        marks.saved_at = now;
         marks.pruned_at = now;
         Ok(())
     }
@@ -161,8 +156,39 @@ impl WakeGateService {
         Ok(())
     }
 
-    pub(crate) fn sources(&self) -> Vec<opensecond_wake::SourceStats> {
-        self.gate().sources()
+    pub(crate) fn source_views(&self, limit: usize) -> Vec<crate::dto::WakeSourceView> {
+        let now = self.now();
+        let gate = self.gate();
+        let mut sources = gate.sources();
+        sources.sort_by(|a, b| {
+            (b.acted + b.no_reply)
+                .cmp(&(a.acted + a.no_reply))
+                .then_with(|| a.source.as_str().cmp(b.source.as_str()))
+        });
+        sources
+            .into_iter()
+            .take(limit)
+            .map(|stats| {
+                let eff = gate.effective_source(&stats, now);
+                crate::dto::WakeSourceView {
+                    posterior: stats.posterior_p(),
+                    effective_posterior: eff.posterior_p,
+                    source: stats.source.as_str().to_owned(),
+                    acted: stats.acted,
+                    no_reply: stats.no_reply,
+                    threshold_offset: stats.threshold_offset,
+                    effective_threshold_offset: eff.effective_threshold_offset,
+                    weighted_acted: stats.drift.weighted_acted,
+                    weighted_no_reply: stats.drift.weighted_no_reply,
+                    cusum_up: stats.drift.cusum_up,
+                    cusum_down: stats.drift.cusum_down,
+                    change_points: stats.drift.change_points,
+                    last_updated_at: stats
+                        .last_updated_at
+                        .map(opensecond_wake::Timestamp::unix_secs),
+                }
+            })
+            .collect()
     }
 
     pub(crate) async fn receipts(
@@ -238,9 +264,12 @@ impl WakeGateService {
         action
     }
 
-    /// The room woke: the receipt waiting for it learns its message.
+    /// The room woke: the receipt waiting for it learns its message and whether it went out
+    /// with Ask framing.
     pub(crate) fn wake_posted(&self, event: &WakePostedEvent) {
-        let receipt_id = self.gate().posted(event.room, event.message_id);
+        let receipt_id = self
+            .gate()
+            .posted_with_ask(event.room, event.message_id, event.asked);
         if let Some(receipt_id) = receipt_id {
             self.marks().written.remove(&event.room.get());
             self.send(Write::Posted {
@@ -250,13 +279,16 @@ impl WakeGateService {
         }
     }
 
-    /// A turn ended: if a gated wake started it, its outcome joins the receipt and calibrates
-    /// the batch's sources.
+    /// A turn ended: if a gated wake started it, its outcome joins the receipt, calibrates
+    /// the batch's sources (including Ask answers), and persists the updated calibration state.
     pub(crate) fn after_turn(&self, event: &TurnCompletedEvent) {
         let outcome = outcome_of(event.outcome, event.tool_count);
-        let joined = self
-            .gate()
-            .outcome(event.prompt_message_id, outcome, event.completed_at);
+        let (joined, snapshot) = {
+            let mut gate = self.gate();
+            let joined = gate.outcome(event.prompt_message_id, outcome, event.completed_at);
+            let snapshot = (joined.is_some() && outcome != Outcome::Cut).then(|| gate.snapshot());
+            (joined, snapshot)
+        };
         let Some(receipt_id) = joined else {
             return;
         };
@@ -266,17 +298,7 @@ impl WakeGateService {
             tool_count: event.tool_count,
             at_secs: event.completed_at.as_second(),
         });
-        let now = event.completed_at.as_second();
-        let save = {
-            let mut marks = self.marks();
-            let due = now - marks.saved_at >= SAVE_EVERY_SECS;
-            if due {
-                marks.saved_at = now;
-            }
-            due
-        };
-        if save {
-            let snapshot = self.gate().snapshot();
+        if let Some(snapshot) = snapshot {
             self.send(Write::Engine(Box::new(snapshot)));
         }
     }

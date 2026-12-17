@@ -318,6 +318,9 @@ pub struct ServeConfig {
     /// The structured model Focus may read turns with.
     #[command(flatten)]
     pub focus_extractor: FocusExtractorConfig,
+    /// Startup defaults for the built-in Perceive plugin.
+    #[command(flatten)]
+    pub perceive: PerceiveConfig,
     /// The machine's key.
     #[command(flatten)]
     pub machine_key: MachineKeyConfig,
@@ -915,6 +918,131 @@ impl Default for FocusExtractorConfig {
             focus_extractor_model: None,
             focus_extractor_timeout: Duration::from_secs(10),
             lite_url: crate::services::ember_lite::DEFAULT_LITE_URL.to_owned(),
+        }
+    }
+}
+
+/// Optional startup defaults for the built-in Perceive dual-track perception plugin.
+///
+/// Explicit settings persisted via `/api/plugins/perceive/config` take precedence on later starts;
+/// when omitted, Perceive starts disabled and fail-open with zero network calls.
+#[derive(Clone, Debug, Default, Args)]
+pub struct PerceiveConfig {
+    /// Initial backend mode (`disabled`, `local_llama_cpp`, or `hosted_http`).
+    #[arg(
+        long = "perceive-backend",
+        env = "OPENSECOND_PERCEIVE_BACKEND",
+        value_name = "MODE"
+    )]
+    pub backend: Option<String>,
+    /// Local `llama-server` endpoint URL (`http://127.0.0.1:...` or `https://...`).
+    #[arg(
+        long = "perceive-local-url",
+        env = "OPENSECOND_PERCEIVE_LOCAL_URL",
+        value_name = "URL"
+    )]
+    pub local_endpoint_url: Option<String>,
+    /// Hosted Perceive endpoint URL (`https://...` or loopback `http://...`).
+    #[arg(
+        long = "perceive-hosted-url",
+        env = "OPENSECOND_PERCEIVE_HOSTED_URL",
+        value_name = "URL"
+    )]
+    pub hosted_endpoint_url: Option<String>,
+    /// Environment variable name holding optional hosted bearer token (never a raw secret).
+    #[arg(
+        long = "perceive-api-key-env",
+        env = "OPENSECOND_PERCEIVE_API_KEY_ENV",
+        value_name = "VAR"
+    )]
+    pub api_key_env: Option<String>,
+    /// External Perceive model identifier (defaults to `perceive-1.7b`).
+    #[arg(
+        long = "perceive-model-id",
+        env = "OPENSECOND_PERCEIVE_MODEL_ID",
+        value_name = "ID"
+    )]
+    pub model_id: Option<String>,
+    /// External Perceive model release version (defaults to `v2`).
+    #[arg(
+        long = "perceive-model-version",
+        env = "OPENSECOND_PERCEIVE_MODEL_VERSION",
+        value_name = "VERSION"
+    )]
+    pub model_version: Option<String>,
+    /// Optional `GGUF` quantization tag (`Q4_K_M`, `Q8_0`, etc.).
+    #[arg(
+        long = "perceive-quantization",
+        env = "OPENSECOND_PERCEIVE_QUANTIZATION",
+        value_name = "QUANT"
+    )]
+    pub quantization: Option<String>,
+    /// External local `GGUF` model weights path (weights are never bundled in the repository).
+    #[arg(
+        long = "perceive-model-path",
+        env = "OPENSECOND_PERCEIVE_MODEL_PATH",
+        value_name = "PATH"
+    )]
+    pub model_path: Option<PathBuf>,
+    /// Expected 64-character hex `SHA-256` checksum for the local `GGUF` file.
+    #[arg(
+        long = "perceive-expected-sha256",
+        env = "OPENSECOND_PERCEIVE_EXPECTED_SHA256",
+        value_name = "HEX"
+    )]
+    pub expected_sha256: Option<String>,
+    /// Path to external `manifest.json`.
+    #[arg(
+        long = "perceive-manifest-path",
+        env = "OPENSECOND_PERCEIVE_MANIFEST_PATH",
+        value_name = "PATH"
+    )]
+    pub manifest_path: Option<PathBuf>,
+    /// Path to external `calibration.json` (`tau_low`, `tau_high`, `Platt` scaling parameters).
+    #[arg(
+        long = "perceive-calibration-path",
+        env = "OPENSECOND_PERCEIVE_CALIBRATION_PATH",
+        value_name = "PATH"
+    )]
+    pub calibration_path: Option<PathBuf>,
+    /// Per-call inference timeout in milliseconds (`250..=30000`).
+    #[arg(
+        long = "perceive-timeout-ms",
+        env = "OPENSECOND_PERCEIVE_TIMEOUT_MS",
+        value_name = "MS"
+    )]
+    pub inference_timeout_ms: Option<u64>,
+}
+
+impl PerceiveConfig {
+    /// Converts CLI / env startup flags into [`opensecond_plugin_perceive::PerceiveBootstrapConfig`].
+    #[must_use]
+    pub fn to_bootstrap(&self) -> opensecond_plugin_perceive::PerceiveBootstrapConfig {
+        let bootstrap = opensecond_plugin_perceive::PerceiveBootstrapConfig {
+            backend: self
+                .backend
+                .as_deref()
+                .and_then(opensecond_plugin_perceive::backend::BackendKind::parse_str),
+            local_endpoint_url: self.local_endpoint_url.clone(),
+            hosted_endpoint_url: self.hosted_endpoint_url.clone(),
+            api_key_env: self.api_key_env.clone(),
+            model_id: self.model_id.clone(),
+            model_version: self.model_version.clone(),
+            quantization: self.quantization.clone(),
+            model_path: self.model_path.as_ref().map(|p| p.display().to_string()),
+            expected_sha256: self.expected_sha256.clone(),
+            manifest_path: self.manifest_path.as_ref().map(|p| p.display().to_string()),
+            calibration_path: self
+                .calibration_path
+                .as_ref()
+                .map(|p| p.display().to_string()),
+            inference_timeout_ms: self.inference_timeout_ms,
+            max_context_tokens: None,
+        };
+        if bootstrap.is_empty() {
+            opensecond_plugin_perceive::PerceiveBootstrapConfig::from_env()
+        } else {
+            bootstrap
         }
     }
 }

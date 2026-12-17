@@ -1091,10 +1091,11 @@ impl MemoryService {
         packet: &opensecond_plugin_sdk::GroundingPacket,
     ) -> Result<(), PluginError> {
         let now_secs = packet.observed_at.as_second();
+        let space_id = self.room_space_of(packet.room).await;
         let (chat_outcome, fact_grounding, snapshot) = {
             let mut cog = self.inner.cognition.lock().await;
             let out = cog
-                .ingest_chat_packet(packet)
+                .ingest_chat_packet_in_space(packet, Some(space_id))
                 .map_err(PluginError::HookFailed)?;
             (out, cog.fact_grounding_map(), cog.snapshot())
         };
@@ -1112,6 +1113,17 @@ impl MemoryService {
                 store.insert_revision_receipt(rcpt).await?;
             }
             store.save_cognition_state(&snapshot, now_secs).await?;
+            self.emit_event(
+                "chat_grounded",
+                json!({
+                    "roomId": packet.room.get(),
+                    "spaceId": space_id,
+                    "messageId": packet.message_id.get(),
+                    "speaker": packet.speaker.as_str(),
+                    "groundingReceipts": chat_outcome.grounding_receipts.len(),
+                    "revisionReceipts": chat_outcome.revision_receipts.len(),
+                }),
+            );
         }
         Ok(())
     }

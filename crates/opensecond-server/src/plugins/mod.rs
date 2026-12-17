@@ -76,7 +76,23 @@ pub fn builtin_plugins_with(
 pub fn builtin_plugins_reading(
     ai: &crate::services::builtin_ai::BuiltinAi,
 ) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    let perceive = opensecond_plugin_perceive::PerceivePlugin::new();
+    builtin_plugins_reading_with_perceive(
+        ai,
+        opensecond_plugin_perceive::PerceiveBootstrapConfig::default(),
+    )
+}
+
+/// Built-in microkernel plugins with explicit Perceive startup bootstrap defaults.
+#[must_use]
+pub fn builtin_plugins_reading_with_perceive(
+    ai: &crate::services::builtin_ai::BuiltinAi,
+    perceive_bootstrap: opensecond_plugin_perceive::PerceiveBootstrapConfig,
+) -> Vec<Arc<dyn OpenSecondPlugin>> {
+    let perceive = if perceive_bootstrap.is_empty() {
+        opensecond_plugin_perceive::PerceivePlugin::new()
+    } else {
+        opensecond_plugin_perceive::PerceivePlugin::with_bootstrap(perceive_bootstrap)
+    };
     ai.use_local(perceive.focus_feed());
     let extraction =
         crate::services::focus_extraction::switched_focus_extraction(perceive.focus_feed(), ai);
@@ -93,12 +109,12 @@ fn builtin_plugins_around(
         )),
         Arc::new(opensecond_plugin_briefings::BriefingsPlugin::new()),
         Arc::new(opensecond_plugin_memory::MemoryPlugin::with_grounding(
-            Arc::new(perceive.ground_feed()),
+            Arc::new(perceive.ground_feed_for("memory")),
         )),
         Arc::new(opensecond_plugin_health::HealthPlugin::new()),
         Arc::new(opensecond_plugin_dark::DarkPlugin::new()),
         Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::with_grounding(
-            Arc::new(perceive.ground_feed()),
+            Arc::new(perceive.ground_feed_for("beliefs")),
         )),
         Arc::new(perceive),
         Arc::new(opensecond_plugin_connectors::JisrPlugin::new()),

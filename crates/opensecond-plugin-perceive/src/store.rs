@@ -8,9 +8,11 @@ use opensecond_perceive::{
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SqlParam, SqlRow};
 use serde_json::Value;
 
-use crate::backend::BackendKind;
+use crate::backend::{BackendKind, PerceiveBootstrapConfig};
 use crate::dto::{PerceiveConfigView, PerceiveDecisionView};
-use crate::manifest::{RECOMMENDED_MODEL_ID, RECOMMENDED_MODEL_VERSION};
+use crate::manifest::{
+    CalibrationArtifact, RECOMMENDED_MODEL_ID, RECOMMENDED_MODEL_VERSION, normalize_sha256_hex,
+};
 
 const KEY_BACKEND: &str = "backend";
 const KEY_INJECT_TURN_CONTEXT: &str = "injectTurnContext";
@@ -81,13 +83,28 @@ impl PerceivePersistence {
         Self { store }
     }
 
+    #[expect(
+        dead_code,
+        reason = "convenience wrapper retained for tests and callers without bootstrap defaults"
+    )]
     pub(crate) async fn load_config(&self) -> Result<PerceiveConfigView, PluginError> {
+        self.load_config_with_defaults(&PerceiveBootstrapConfig::default())
+            .await
+    }
+
+    pub(crate) async fn load_config_with_defaults(
+        &self,
+        defaults: &PerceiveBootstrapConfig,
+    ) -> Result<PerceiveConfigView, PluginError> {
         let mut cfg = default_config();
-        if let Some(backend) = self
+        let stored_backend = self
             .store
             .get_setting_as::<BackendKind>(KEY_BACKEND)
-            .await?
-        {
+            .await?;
+        if stored_backend.is_none() {
+            apply_bootstrap_defaults(&mut cfg, defaults);
+        }
+        if let Some(backend) = stored_backend {
             cfg.backend = backend;
         }
         if let Some(inject) = self
@@ -113,14 +130,46 @@ impl PerceivePersistence {
         {
             cfg.model_version = model_version;
         }
-        cfg.quantization = self.get_opt_string(KEY_QUANTIZATION).await?;
-        cfg.local_endpoint_url = self.get_opt_string(KEY_LOCAL_ENDPOINT_URL).await?;
-        cfg.hosted_endpoint_url = self.get_opt_string(KEY_HOSTED_ENDPOINT_URL).await?;
-        cfg.api_key_env = self.get_opt_string(KEY_API_KEY_ENV).await?;
-        cfg.model_path = self.get_opt_string(KEY_MODEL_PATH).await?;
-        cfg.expected_sha256 = self.get_opt_string(KEY_EXPECTED_SHA256).await?;
-        cfg.manifest_path = self.get_opt_string(KEY_MANIFEST_PATH).await?;
-        cfg.calibration_path = self.get_opt_string(KEY_CALIBRATION_PATH).await?;
+        if let Some(q) = self.get_opt_string(KEY_QUANTIZATION).await? {
+            cfg.quantization = Some(q);
+        } else if stored_backend.is_some() {
+            cfg.quantization = None;
+        }
+        if let Some(u) = self.get_opt_string(KEY_LOCAL_ENDPOINT_URL).await? {
+            cfg.local_endpoint_url = Some(u);
+        } else if stored_backend.is_some() {
+            cfg.local_endpoint_url = None;
+        }
+        if let Some(u) = self.get_opt_string(KEY_HOSTED_ENDPOINT_URL).await? {
+            cfg.hosted_endpoint_url = Some(u);
+        } else if stored_backend.is_some() {
+            cfg.hosted_endpoint_url = None;
+        }
+        if let Some(v) = self.get_opt_string(KEY_API_KEY_ENV).await? {
+            cfg.api_key_env = Some(v);
+        } else if stored_backend.is_some() {
+            cfg.api_key_env = None;
+        }
+        if let Some(p) = self.get_opt_string(KEY_MODEL_PATH).await? {
+            cfg.model_path = Some(p);
+        } else if stored_backend.is_some() {
+            cfg.model_path = None;
+        }
+        if let Some(s) = self.get_opt_string(KEY_EXPECTED_SHA256).await? {
+            cfg.expected_sha256 = Some(s);
+        } else if stored_backend.is_some() {
+            cfg.expected_sha256 = None;
+        }
+        if let Some(p) = self.get_opt_string(KEY_MANIFEST_PATH).await? {
+            cfg.manifest_path = Some(p);
+        } else if stored_backend.is_some() {
+            cfg.manifest_path = None;
+        }
+        if let Some(p) = self.get_opt_string(KEY_CALIBRATION_PATH).await? {
+            cfg.calibration_path = Some(p);
+        } else if stored_backend.is_some() {
+            cfg.calibration_path = None;
+        }
         if let Some(timeout) = self
             .store
             .get_setting_as::<u64>(KEY_INFERENCE_TIMEOUT_MS)
@@ -242,6 +291,35 @@ impl PerceivePersistence {
             )
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn reset_online_platt_all(
+        &self,
+        cal: &CalibrationArtifact,
+        updated_at_secs: i64,
+    ) -> Result<usize, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT room_id, snapshot_json FROM plugin_perceive_snapshots",
+                Vec::new(),
+            )
+            .await?;
+        let mut reset_count = 0_usize;
+        for row in rows {
+            let raw = row_str(&row, "snapshot_json")?;
+            let mut snapshot: PerceptionSnapshot = serde_json::from_str(&raw)
+                .map_err(|err| PluginError::Storage(format!("corrupt perceive snapshot: {err}")))?;
+            snapshot.feedback_count = 0;
+            apply_calibration_to_snapshot(&mut snapshot, cal, true)
+                .map_err(PluginError::Storage)?;
+            let engine = PerceptionEngine::from_snapshot(snapshot)
+                .map_err(|err| PluginError::Storage(format!("invalid perceive snapshot: {err}")))?;
+            let room = row.get("room_id").and_then(Value::as_i64).map(RoomId::new);
+            self.save_engine(room, &engine, updated_at_secs).await?;
+            reset_count += 1;
+        }
+        Ok(reset_count)
     }
 
     pub(crate) async fn record_decision(
@@ -376,6 +454,82 @@ impl PerceivePersistence {
             .unwrap_or(0)
             .max(0);
         Ok(usize::try_from(cnt).unwrap_or(0))
+    }
+}
+
+pub(crate) fn apply_calibration_to_snapshot(
+    snapshot: &mut PerceptionSnapshot,
+    cal: &CalibrationArtifact,
+    force_platt: bool,
+) -> Result<(), String> {
+    snapshot.thresholds = cal
+        .to_conformal_thresholds()
+        .map_err(|err| err.to_string())?;
+    if force_platt || snapshot.feedback_count == 0 {
+        snapshot.calibrator = cal.to_platt_calibrator().map_err(|err| err.to_string())?;
+    }
+    if let Some(feature) = cal.confidence_feature {
+        snapshot.config.confidence_feature = feature;
+    }
+    if let Some(margin) = cal.min_mutation_margin {
+        snapshot.config.cascade.min_mutation_margin = margin;
+    }
+    if let Some(alpha) = cal.target_risk_alpha {
+        snapshot.config.target_risk_alpha = alpha;
+    }
+    Ok(())
+}
+
+fn apply_bootstrap_defaults(cfg: &mut PerceiveConfigView, defaults: &PerceiveBootstrapConfig) {
+    if let Some(backend) = defaults.backend {
+        cfg.backend = backend;
+    } else if defaults.local_endpoint_url.is_some() {
+        cfg.backend = BackendKind::LocalLlamaCpp;
+    } else if defaults.hosted_endpoint_url.is_some() {
+        cfg.backend = BackendKind::HostedHttp;
+    }
+    if let Some(model_id) = defaults
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        model_id.clone_into(&mut cfg.model_id);
+    }
+    if let Some(version) = defaults
+        .model_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        version.clone_into(&mut cfg.model_version);
+    }
+    for (target, src) in [
+        (&mut cfg.quantization, &defaults.quantization),
+        (&mut cfg.local_endpoint_url, &defaults.local_endpoint_url),
+        (&mut cfg.hosted_endpoint_url, &defaults.hosted_endpoint_url),
+        (&mut cfg.api_key_env, &defaults.api_key_env),
+        (&mut cfg.model_path, &defaults.model_path),
+        (&mut cfg.manifest_path, &defaults.manifest_path),
+        (&mut cfg.calibration_path, &defaults.calibration_path),
+    ] {
+        if let Some(val) = src.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            *target = Some(val.to_owned());
+        }
+    }
+    if let Some(sha) = defaults
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cfg.expected_sha256 = Some(normalize_sha256_hex(sha).unwrap_or_else(|_| sha.to_owned()));
+    }
+    if let Some(timeout) = defaults.inference_timeout_ms {
+        cfg.inference_timeout_ms = timeout.clamp(250, 30_000);
+    }
+    if let Some(tokens) = defaults.max_context_tokens {
+        cfg.max_context_tokens = tokens.clamp(64, 1_000);
     }
 }
 

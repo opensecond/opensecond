@@ -103,7 +103,7 @@ pub struct PerceiveConfigUpdateRequest {
 }
 
 /// Live backend readiness status returned inside [`PerceiveSummaryResponse`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PerceiveBackendStatusView {
     /// Active backend mode.
@@ -114,6 +114,9 @@ pub struct PerceiveBackendStatusView {
     pub configured: bool,
     /// `true` when the latest backend probe succeeded (always `false` when disabled).
     pub reachable: bool,
+    /// Measured probe round-trip latency in milliseconds, if attempted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<f64>,
     /// Concise readiness message.
     pub detail: String,
 }
@@ -129,19 +132,40 @@ pub struct PerceiveCalibrationView {
     /// Filesystem path of loaded `calibration.json`, if any.
     #[serde(default)]
     pub calibration_path: Option<String>,
+    /// Lowercase `SHA-256` digest of the loaded `calibration.json` file, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_sha256: Option<String>,
+    /// Schema version declared inside `calibration.json`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
+    /// Target model identifier declared inside `calibration.json`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    /// Target model release version declared inside `calibration.json`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    /// Expected `GGUF` `SHA-256` bound inside `calibration.json`, if declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gguf_sha256: Option<String>,
     /// Lower abstention threshold (`tau_low`).
     pub tau_low: f64,
     /// Upper local-acceptance conformal threshold (`tau_high`).
     pub tau_high: f64,
-    /// Active Platt slope.
+    /// Target split-conformal miscoverage risk level `alpha` in `(0, 1)`.
+    pub target_risk_alpha: f64,
+    /// Held-out calibration sample count `calibration_n`.
+    pub calibration_n: usize,
+    /// Active `Platt` slope.
     pub platt_slope: f64,
-    /// Active Platt intercept.
+    /// Active `Platt` intercept.
     pub platt_intercept: f64,
+    /// L2 regularization penalty applied during online `Platt` updates.
+    pub platt_l2_reg: f64,
     /// Minimum decision-token `mutation_gate_margin` floor.
     pub min_mutation_margin: f64,
     /// Active confidence feature name (`decision_composite`, etc.).
     pub confidence_feature: String,
-    /// Number of online Platt updates applied from operator feedback.
+    /// Number of online `Platt` updates applied from operator feedback.
     pub online_updates: usize,
 }
 
@@ -155,9 +179,9 @@ pub struct PerceiveArtifactStatusView {
     pub recommended_model_id: String,
     /// Recommended model release tag (`"v2"`).
     pub recommended_model_version: String,
-    /// Recommended GGUF quantizations.
+    /// Recommended `GGUF` quantizations.
     pub recommended_quantizations: Vec<String>,
-    /// Configured external GGUF path, if any.
+    /// Configured external `GGUF` path, if any.
     #[serde(default)]
     pub model_path: Option<String>,
     /// Expected `SHA-256` digest from config, `manifest.json`, or `calibration.json`.
@@ -169,13 +193,106 @@ pub struct PerceiveArtifactStatusView {
     /// Verified file size in bytes, if read.
     #[serde(default)]
     pub size_bytes: Option<u64>,
-    /// `true` when a local GGUF file passed `SHA-256` verification.
+    /// `true` when a local `GGUF` file passed `SHA-256` verification.
     pub verified: bool,
     /// `true` when an external `manifest.json` was loaded.
     pub manifest_loaded: bool,
+    /// Filesystem path of loaded `manifest.json`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<String>,
+    /// Lowercase `SHA-256` digest of the loaded `manifest.json` file, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
+    /// Model identifier declared inside `manifest.json`, if loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_model_id: Option<String>,
+    /// Model version tag declared inside `manifest.json` (for example `"v2"`), if loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_version: Option<String>,
+    /// Schema version declared inside `manifest.json`, if loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_schema_version: Option<u32>,
     /// Latest manifest/checksum verification error, if any.
     #[serde(default)]
     pub error: Option<String>,
+}
+
+/// Live chat-grounding fan-out readiness and delivery counters across downstream consumers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PerceiveGroundingStatusView {
+    /// `true` when turn observation, a non-disabled backend, and calibration are all active.
+    pub active: bool,
+    /// Registered downstream grounding consumer plugin identifiers (`beliefs`, `memory`, etc.).
+    pub consumers: Vec<String>,
+    /// Total `GroundingPacket` deliveries emitted by `after_turn`.
+    pub packets_emitted: u64,
+    /// Total grounding packet observations delivered to downstream consumers.
+    pub packets_delivered: u64,
+    /// Concise explanation when live grounding is currently inactive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive_reason: Option<String>,
+}
+
+/// Live backend readiness and calibration check returned by `GET /api/plugins/perceive/probe`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PerceiveProbeResponse {
+    /// Live backend status and probe result (`reachable == false` when disabled).
+    pub backend: PerceiveBackendStatusView,
+    /// `true` when an external `calibration.json` artifact is loaded.
+    pub calibration_loaded: bool,
+    /// `true` when a local `GGUF` artifact passed `SHA-256` verification.
+    pub artifact_verified: bool,
+    /// `true` when calibrated live chat grounding is active.
+    pub grounding_active: bool,
+    /// Latest manifest, calibration, or `SHA-256` verification error, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_error: Option<String>,
+    /// UTC probe timestamp in Unix seconds.
+    pub checked_at: i64,
+}
+
+/// Request payload for `POST /api/plugins/perceive/calibration/reload`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct PerceiveCalibrationReloadRequest {
+    /// Optional external local `GGUF` artifact path override (empty string clears).
+    #[serde(default)]
+    #[garde(length(max = 1024))]
+    pub model_path: Option<String>,
+    /// Optional expected 64-hex `SHA-256` checksum override (empty string clears).
+    #[serde(default)]
+    #[garde(length(max = 64))]
+    pub expected_sha256: Option<String>,
+    /// Optional external `manifest.json` path override (empty string clears).
+    #[serde(default)]
+    #[garde(length(max = 1024))]
+    pub manifest_path: Option<String>,
+    /// Optional external `calibration.json` path override (empty string clears).
+    #[serde(default)]
+    #[garde(length(max = 1024))]
+    pub calibration_path: Option<String>,
+    /// Whether to reset per-room online `Platt` updates back to the loaded artifact priors.
+    #[serde(default)]
+    #[garde(skip)]
+    pub reset_online_platt: Option<bool>,
+}
+
+/// Result returned by `POST /api/plugins/perceive/calibration/reload`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PerceiveCalibrationReloadResponse {
+    /// Always `true` when artifacts verified and reloaded cleanly.
+    pub reloaded: bool,
+    /// `true` when per-room online `Platt` calibrators were reset to artifact priors.
+    pub online_platt_reset: bool,
+    /// Active calibration and conformal thresholds after reload.
+    pub calibration: PerceiveCalibrationView,
+    /// External artifact manifest and `SHA-256` verification state after reload.
+    pub artifact: PerceiveArtifactStatusView,
+    /// Live grounding fan-out readiness after reload.
+    pub grounding: PerceiveGroundingStatusView,
 }
 
 /// Cumulative runtime telemetry counters for `PerceivePlugin`.
@@ -216,6 +333,8 @@ pub struct PerceiveSummaryResponse {
     pub calibration: PerceiveCalibrationView,
     /// External artifact manifest and `SHA-256` verification state.
     pub artifact: PerceiveArtifactStatusView,
+    /// Live chat-grounding fan-out readiness and delivery counters.
+    pub grounding: PerceiveGroundingStatusView,
     /// Cumulative runtime telemetry.
     pub telemetry: PerceiveTelemetryView,
     /// Total perception decisions stored in `plugin_perceive_decisions`.

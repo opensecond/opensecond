@@ -23,19 +23,26 @@ use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsLi
 use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKind, PluginsPage};
 use opensecond_core::approvals::Sha256Digest;
+use opensecond_core::scope::Visibility;
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
-use opensecond_db::{Database, DatabaseUrl};
-use opensecond_plugin_perceive::PERCEIVE_PLUGIN_ID;
+use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace};
+use opensecond_plugin_beliefs::BeliefsPlugin;
+use opensecond_plugin_beliefs::dto::BeliefsSummary;
+use opensecond_plugin_memory::MemoryPlugin;
+use opensecond_plugin_memory::dto::{MemoryGroundingResponse, MemoryRevisionsResponse};
 use opensecond_plugin_perceive::backend::BackendKind;
 use opensecond_plugin_perceive::dto::{
-    PerceiveAnalyzeResponse, PerceiveConfigView, PerceiveDecisionsResponse,
-    PerceiveFeedbackResponse, PerceiveGrammarResponse, PerceiveSummaryResponse,
+    PerceiveAnalyzeResponse, PerceiveCalibrationReloadResponse, PerceiveConfigView,
+    PerceiveDecisionsResponse, PerceiveFeedbackResponse, PerceiveGrammarResponse,
+    PerceiveProbeResponse, PerceiveSummaryResponse,
 };
 use opensecond_plugin_perceive::manifest::{RECOMMENDED_MODEL_ID, RECOMMENDED_MODEL_VERSION};
-use opensecond_plugin_sdk::TurnContextInput;
+use opensecond_plugin_perceive::{PERCEIVE_PLUGIN_ID, PerceiveBootstrapConfig, PerceivePlugin};
+use opensecond_plugin_sdk::{OpenSecondPlugin, TurnContextInput};
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
-use opensecond_server::plugins::builtin_plugins;
+use opensecond_server::plugins::{builtin_plugins, builtin_plugins_reading_with_perceive};
+use opensecond_server::services::builtin_ai::BuiltinAi;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -209,6 +216,69 @@ fn sha256_hex(bytes: &[u8]) -> String {
     Sha256Digest::of(bytes).to_hex()
 }
 
+struct TestPerceiveArtifacts {
+    gguf_path: std::path::PathBuf,
+    manifest_path: std::path::PathBuf,
+    calibration_path: std::path::PathBuf,
+    digest: String,
+}
+
+async fn write_test_perceive_artifacts(
+    dir: &std::path::Path,
+    tau_high: f64,
+) -> TestPerceiveArtifacts {
+    tokio::fs::create_dir_all(dir).await.unwrap();
+    let gguf_path = dir.join("perceive-1.7b-v2-q4_k_m.gguf");
+    let synthetic_bytes = b"synthetic-gguf-header-no-repo-weights";
+    tokio::fs::write(&gguf_path, synthetic_bytes).await.unwrap();
+    let digest = sha256_hex(synthetic_bytes);
+
+    let manifest_path = dir.join("manifest.json");
+    tokio::fs::write(
+        &manifest_path,
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "model_id": RECOMMENDED_MODEL_ID,
+            "model_version": RECOMMENDED_MODEL_VERSION,
+            "artifacts": [{
+                "filename": "perceive-1.7b-v2-q4_k_m.gguf",
+                "quantization": "Q4_K_M",
+                "sha256": digest,
+                "size_bytes": synthetic_bytes.len(),
+                "calibration_file": "calibration.json"
+            }]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let calibration_path = dir.join("calibration.json");
+    tokio::fs::write(
+        &calibration_path,
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "model_id": RECOMMENDED_MODEL_ID,
+            "model_version": RECOMMENDED_MODEL_VERSION,
+            "quantization": "Q4_K_M",
+            "gguf_sha256": digest,
+            "tau_low": 0.33,
+            "tau_high": tau_high,
+            "platt": { "slope": 5.4, "intercept": -2.6 }
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    TestPerceiveArtifacts {
+        gguf_path,
+        manifest_path,
+        calibration_path,
+        digest,
+    }
+}
+
 #[derive(Default)]
 struct MockPerceiveServerState {
     local_calls: Mutex<u32>,
@@ -234,9 +304,34 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
                         .is_some_and(|g| g.contains("track-b") && g.contains("track-a"));
                     *st.saw_gbnf.lock().unwrap() = has_grammar;
                     let user_prompt = body["messages"][1]["content"].as_str().unwrap_or_default();
-                    let is_confirm = user_prompt.contains("Meet at 6?");
+                    let atlas_value = if user_prompt.contains("Atlas oncall is Tariq") {
+                        Some(("Tariq", "Atlas oncall is Tariq"))
+                    } else if user_prompt.contains("Atlas oncall is Nadia") {
+                        Some(("Nadia", "Atlas oncall is Nadia"))
+                    } else {
+                        None
+                    };
 
-                    let (lift_json, tokens) = if is_confirm {
+                    let (lift_json, tokens) = if let Some((val, quote)) = atlas_value {
+                        let json_str = format!(
+                            r#"{{"track_b":{{"social_tone":"neutral","summary_notes":"Reported Atlas oncall {val}"}},"track_a":{{"dialogue_act":"Inform","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"Assert","evidence_quote":"{quote}"}}]}}}}"#
+                        );
+                        let tail = format!(
+                            r#", "claims":[{{"entity":"Atlas","attribute":"oncall","value":"{val}","polarity":"Assert","evidence_quote":"{quote}"}}]}}}}"#
+                        );
+                        let toks = json!([
+                            { "token": format!(r#"{{"track_b":{{"social_tone":"neutral","summary_notes":"Reported Atlas oncall {val}"}},"track_a":{{"dialogue_act":""#), "logprob": -0.01, "top_logprobs": [] },
+                            { "token": "Inform", "logprob": -0.02, "top_logprobs": [{ "token": "Inform", "logprob": -0.02 }, { "token": "Request", "logprob": -4.90 }] },
+                            { "token": "\",\"modality\":\"", "logprob": -0.01, "top_logprobs": [] },
+                            { "token": "Fact", "logprob": -0.02, "top_logprobs": [{ "token": "Fact", "logprob": -0.02 }, { "token": "Plan", "logprob": -4.90 }] },
+                            { "token": "\",\"polarity\":\"", "logprob": -0.01, "top_logprobs": [] },
+                            { "token": "Assert", "logprob": -0.02, "top_logprobs": [{ "token": "Assert", "logprob": -0.02 }, { "token": "Neutral", "logprob": -5.10 }] },
+                            { "token": "\",\"should_mutate_belief\":", "logprob": -0.01, "top_logprobs": [] },
+                            { "token": "true", "logprob": -0.01, "top_logprobs": [{ "token": "true", "logprob": -0.01 }, { "token": "false", "logprob": -5.60 }] },
+                            { "token": tail, "logprob": -0.01, "top_logprobs": [] }
+                        ]);
+                        (json_str, toks)
+                    } else if user_prompt.contains("Meet at 6?") {
                         let json_str = r#"{"track_b":{"social_tone":"warm","summary_notes":"Confirmed meeting proposal"},"track_a":{"dialogue_act":"Confirm","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{"entity":"Maya","attribute":"meeting_time","value":"18:00","polarity":"Assert","evidence_quote":"Meet at 6?"}]}}"#;
                         let toks = json!([
                             { "token": "{\"track_b\":{\"social_tone\":\"warm\",\"summary_notes\":\"Confirmed meeting proposal\"},\"track_a\":{\"dialogue_act\":\"", "logprob": -0.01, "top_logprobs": [] },
@@ -249,7 +344,7 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
                             { "token": "true", "logprob": -0.02, "top_logprobs": [{ "token": "true", "logprob": -0.02 }, { "token": "false", "logprob": -5.50 }] },
                             { "token": ",\"claims\":[{\"entity\":\"Maya\",\"attribute\":\"meeting_time\",\"value\":\"18:00\",\"polarity\":\"Assert\",\"evidence_quote\":\"Meet at 6?\"}]}}", "logprob": -0.01, "top_logprobs": [] }
                         ]);
-                        (json_str, toks)
+                        (json_str.to_owned(), toks)
                     } else {
                         let json_str = r#"{"track_b":{"social_tone":"professional","summary_notes":"Requested verification of OPS-42"},"track_a":{"dialogue_act":"Request","modality":"Question","polarity":"Neutral","should_mutate_belief":false,"claims":[]}}"#;
                         let toks = json!([
@@ -263,7 +358,7 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
                             { "token": "false", "logprob": -0.02, "top_logprobs": [{ "token": "false", "logprob": -0.02 }, { "token": "true", "logprob": -5.20 }] },
                             { "token": ",\"claims\":[]}}", "logprob": -0.01, "top_logprobs": [] }
                         ]);
-                        (json_str, toks)
+                        (json_str.to_owned(), toks)
                     };
 
                     Json(json!({
@@ -283,9 +378,13 @@ fn build_mock_backend_router(state: Arc<MockPerceiveServerState>) -> Router {
                     let user_prompt = body["user_prompt"].as_str().unwrap_or_default();
                     let raw_json = if user_prompt.contains("private jet") {
                         // Simulate a 1.7B model leaking a candidate claim while flagging joke/false.
-                        r#"{"track_b":{"social_tone":"sarcastic","summary_notes":"Sarcastic hyperbole about freight"},"track_a":{"dialogue_act":"Joke","modality":"NonLiteral","polarity":"Neutral","should_mutate_belief":false,"claims":[{"entity":"freight","attribute":"transport","value":"private jet","polarity":"Assert","evidence_quote":"private jet"}]}}"#
+                        r#"{"track_b":{"social_tone":"sarcastic","summary_notes":"Sarcastic hyperbole about freight"},"track_a":{"dialogue_act":"Joke","modality":"NonLiteral","polarity":"Neutral","should_mutate_belief":false,"claims":[{"entity":"freight","attribute":"transport","value":"private jet","polarity":"Assert","evidence_quote":"private jet"}]}}"#.to_owned()
+                    } else if user_prompt.contains("Atlas oncall is Tariq") {
+                        r#"{"track_b":{"social_tone":"neutral","summary_notes":"Reported Atlas oncall Tariq"},"track_a":{"dialogue_act":"Inform","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{"entity":"Atlas","attribute":"oncall","value":"Tariq","polarity":"Assert","evidence_quote":"Atlas oncall is Tariq"}]}}"#.to_owned()
+                    } else if user_prompt.contains("Atlas oncall is Nadia") {
+                        r#"{"track_b":{"social_tone":"neutral","summary_notes":"Reported Atlas oncall Nadia"},"track_a":{"dialogue_act":"Inform","modality":"Fact","polarity":"Assert","should_mutate_belief":true,"claims":[{"entity":"Atlas","attribute":"oncall","value":"Nadia","polarity":"Assert","evidence_quote":"Atlas oncall is Nadia"}]}}"#.to_owned()
                     } else {
-                        r#"{"track_b":{"social_tone":"warm","summary_notes":"Hosted acknowledgement"},"track_a":{"dialogue_act":"Backchannel","modality":"Fact","polarity":"Neutral","should_mutate_belief":false,"claims":[]}}"#
+                        r#"{"track_b":{"social_tone":"warm","summary_notes":"Hosted acknowledgement"},"track_a":{"dialogue_act":"Backchannel","modality":"Fact","polarity":"Neutral","should_mutate_belief":false,"claims":[]}}"#.to_owned()
                     };
 
                     Json(json!({
@@ -489,6 +588,18 @@ async fn perceive_manifest_calibration_and_sha256_verification() {
     assert!(summary.artifact.manifest_loaded);
     assert!(!summary.artifact.weights_bundled);
     assert_eq!(
+        summary.artifact.manifest_version.as_deref(),
+        Some(RECOMMENDED_MODEL_VERSION)
+    );
+    assert!(summary.artifact.manifest_sha256.is_some());
+    assert!(summary.calibration.calibration_sha256.is_some());
+    assert_eq!(
+        summary.grounding.consumers,
+        vec!["beliefs".to_owned(), "memory".to_owned()]
+    );
+    assert!(!summary.grounding.active);
+    let initial_cal_sha = summary.calibration.calibration_sha256.clone().unwrap();
+    assert_eq!(
         summary.artifact.actual_sha256.as_deref(),
         Some(digest.as_str())
     );
@@ -497,6 +608,58 @@ async fn perceive_manifest_calibration_and_sha256_verification() {
     assert!((summary.calibration.tau_high - 0.89).abs() < 1e-9);
     assert!((summary.calibration.platt_slope - 5.4).abs() < 1e-9);
     assert!((summary.calibration.platt_intercept + 2.6).abs() < 1e-9);
+
+    // Reload updated calibration.json cleanly and verify new SHA-256 + Platt reset.
+    tokio::fs::write(
+        &cal_path,
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "model_id": RECOMMENDED_MODEL_ID,
+            "model_version": RECOMMENDED_MODEL_VERSION,
+            "quantization": "Q4_K_M",
+            "gguf_sha256": digest,
+            "tau_low": 0.35,
+            "tau_high": 0.91,
+            "platt": { "slope": 5.6, "intercept": -2.7 }
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/calibration/reload",
+        &bearer,
+        json!({ "calibrationPath": cal_path.display().to_string(), "resetOnlinePlatt": true }),
+    )
+    .await;
+    assert_eq!(st, 200, "reload error: {body}");
+    let reloaded: PerceiveCalibrationReloadResponse = serde_json::from_str(&body).unwrap();
+    assert!(reloaded.reloaded);
+    assert!(reloaded.online_platt_reset);
+    assert!((reloaded.calibration.tau_high - 0.91).abs() < 1e-9);
+    assert_ne!(
+        reloaded.calibration.calibration_sha256.as_deref(),
+        Some(initial_cal_sha.as_str())
+    );
+
+    // Invalid reload returns 400 and leaves the active 0.91 calibration intact.
+    let (st, _) = post_json(
+        &router,
+        "/api/plugins/perceive/calibration/reload",
+        &bearer,
+        json!({ "calibrationPath": model_dir.join("missing-cal.json").display().to_string() }),
+    )
+    .await;
+    assert_eq!(st, 400);
+    let (st, body) = get_json(&router, "/api/plugins/perceive/summary", &bearer).await;
+    assert_eq!(st, 200);
+    let preserved: PerceiveSummaryResponse = serde_json::from_str(&body).unwrap();
+    assert!((preserved.calibration.tau_high - 0.91).abs() < 1e-9);
+    assert_eq!(
+        preserved.calibration.calibration_sha256,
+        reloaded.calibration.calibration_sha256
+    );
 
     // Mismatched expectedSha256 flips artifact.verified false & degrades health without breaking turns.
     let bad_digest = "0".repeat(64);
@@ -869,6 +1032,8 @@ async fn perceive_plugin_openapi_statuses_match_document() {
         ("POST", "/api/plugins/perceive/analyze"),
         ("POST", "/api/plugins/perceive/feedback"),
         ("GET", "/api/plugins/perceive/grammar"),
+        ("GET", "/api/plugins/perceive/probe"),
+        ("POST", "/api/plugins/perceive/calibration/reload"),
     ] {
         let req = Request::builder()
             .method(Method::from_bytes(method.as_bytes()).unwrap())
@@ -887,6 +1052,50 @@ async fn perceive_plugin_openapi_statuses_match_document() {
     let (st, body) = get_json(&router, "/api/plugins/perceive/grammar", &bearer).await;
     assert_eq!(st, 200);
     check("GET", "/api/plugins/perceive/grammar", st, &body);
+
+    // GET /probe 200 while disabled
+    let (st, body) = get_json(&router, "/api/plugins/perceive/probe", &bearer).await;
+    assert_eq!(st, 200);
+    check("GET", "/api/plugins/perceive/probe", st, &body);
+
+    // POST /calibration/reload 400 on missing file
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/calibration/reload",
+        &bearer,
+        json!({ "modelPath": h.dir.path().join("does-not-exist.gguf").display().to_string() }),
+    )
+    .await;
+    assert_eq!(st, 400);
+    check(
+        "POST",
+        "/api/plugins/perceive/calibration/reload",
+        st,
+        &body,
+    );
+
+    // POST /calibration/reload 200 with valid v2 artifacts
+    let reload_arts =
+        write_test_perceive_artifacts(&h.dir.path().join("openapi-reload"), 0.89).await;
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/calibration/reload",
+        &bearer,
+        json!({
+            "modelPath": reload_arts.gguf_path.display().to_string(),
+            "manifestPath": reload_arts.manifest_path.display().to_string(),
+            "calibrationPath": reload_arts.calibration_path.display().to_string(),
+            "resetOnlinePlatt": true
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    check(
+        "POST",
+        "/api/plugins/perceive/calibration/reload",
+        st,
+        &body,
+    );
 
     // 503 when disabled
     let (st, body) = post_json(
@@ -999,4 +1208,299 @@ async fn perceive_plugin_openapi_statuses_match_document() {
 
     mock_task.abort();
     h.state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn perceive_live_chat_grounding_feeds_beliefs_and_space_partitioned_memory() {
+    let h = setup_app().await;
+    let bearer = sign_in_bearer(&h.state).await;
+    let router = opensecond_server::app::router(h.state.clone(), Duration::from_secs(10));
+
+    let arts = write_test_perceive_artifacts(&h.dir.path().join("grounding-v2"), 0.89).await;
+    let mock_state = Arc::new(MockPerceiveServerState::default());
+    let mock_router = build_mock_backend_router(Arc::clone(&mock_state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    let mock_task = tokio::spawn(async move {
+        drop(axum::serve(listener, mock_router).await);
+    });
+    let mock_base = format!("http://{mock_addr}");
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/perceive/config",
+        &bearer,
+        json!({
+            "backend": "local_llama_cpp",
+            "localEndpointUrl": mock_base,
+            "modelPath": arts.gguf_path.display().to_string(),
+            "manifestPath": arts.manifest_path.display().to_string(),
+            "calibrationPath": arts.calibration_path.display().to_string(),
+            "quantization": "Q4_K_M"
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+
+    let (st, body) = get_json(&router, "/api/plugins/perceive/probe", &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let probe: PerceiveProbeResponse = serde_json::from_str(&body).unwrap();
+    assert!(probe.backend.reachable, "{probe:?}");
+    assert!(probe.calibration_loaded, "{probe:?}");
+    assert!(probe.artifact_verified, "{probe:?}");
+    assert!(probe.grounding_active, "{probe:?}");
+
+    // Create a second Space and channel so Space-partitioned chat grounding is exercised.
+    let db =
+        Database::connect(&DatabaseUrl::from_path(&h.dir.path().join("opensecond.db")).unwrap())
+            .await
+            .unwrap();
+    let now = Timestamp::from_second(1_796_900_100).unwrap();
+    let work_space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let work_room = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "eng-oncall".to_owned(),
+                space: work_space.id,
+                visibility: Visibility::Public,
+                agents: Vec::new(),
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let work_space_id = work_space.id.get();
+
+    // Personal Space turn (Room 1)
+    let (st, _) = post_json(
+        &router,
+        paths::TALK,
+        &bearer,
+        json!({ "room": 1, "text": "Atlas oncall is Tariq" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    h.assistant.notify.notified().await;
+
+    // Work Space turn
+    let (st, _) = post_json(
+        &router,
+        paths::TALK,
+        &bearer,
+        json!({ "room": work_room.id.get(), "text": "Atlas oncall is Nadia" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    h.assistant.notify.notified().await;
+
+    // Wait for downstream BeliefsPlugin + MemoryPlugin grounding fan-out to finish.
+    let mut grounded_ok = false;
+    let mut last_beliefs = None;
+    let mut last_mem = None;
+    for _ in 0..80 {
+        let (_, b_body) = get_json(&router, "/api/plugins/beliefs/summary", &bearer).await;
+        let beliefs: BeliefsSummary = serde_json::from_str(&b_body).unwrap();
+        let (_, m_body) =
+            get_json(&router, "/api/plugins/memory/grounding?limit=20", &bearer).await;
+        let mem_ground: MemoryGroundingResponse = serde_json::from_str(&m_body).unwrap();
+        let has_personal = mem_ground
+            .receipts
+            .iter()
+            .any(|r| r.value == "Tariq" && r.slot_key.contains("/chat/"));
+        let has_work = mem_ground.receipts.iter().any(|r| {
+            r.value == "Nadia"
+                && r.slot_key
+                    .contains(&format!("/chat/space:{work_space_id}/"))
+        });
+        last_beliefs = Some(beliefs.clone());
+        last_mem = Some(mem_ground);
+        if beliefs.chat_beliefs >= 2 && has_personal && has_work {
+            grounded_ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if !grounded_ok {
+        let (_, p_body) = get_json(&router, "/api/plugins/perceive/summary", &bearer).await;
+        let (_, d_body) =
+            get_json(&router, "/api/plugins/perceive/decisions?limit=10", &bearer).await;
+        panic!(
+            "grounding incomplete: beliefs={last_beliefs:?} mem={last_mem:?} perceive={p_body} decisions={d_body} mock_local_calls={}",
+            *mock_state.local_calls.lock().unwrap()
+        );
+    }
+
+    // Zero cross-space conflict: both claims expand in their own Space partitions.
+    let (st, rev_body) = get_json(
+        &router,
+        "/api/plugins/memory/revisions?outcome=expanded&limit=20",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let revisions: MemoryRevisionsResponse = serde_json::from_str(&rev_body).unwrap();
+    assert!(
+        revisions.open_conflicts.is_empty(),
+        "Space-partitioned chat facts must not collide: {:?}",
+        revisions.open_conflicts
+    );
+    let (st, m_body) = get_json(&router, "/api/plugins/memory/grounding?limit=20", &bearer).await;
+    assert_eq!(st, 200);
+    let mem_ground: MemoryGroundingResponse = serde_json::from_str(&m_body).unwrap();
+    let personal_receipt = mem_ground
+        .receipts
+        .iter()
+        .find(|r| r.value == "Tariq")
+        .unwrap();
+    assert!(personal_receipt.source_ref.contains("space:1"));
+    assert!(!personal_receipt.slot_key.contains("/space:"));
+    let work_receipt = mem_ground
+        .receipts
+        .iter()
+        .find(|r| r.value == "Nadia")
+        .unwrap();
+    assert!(
+        work_receipt
+            .source_ref
+            .contains(&format!("space:{work_space_id}"))
+    );
+    assert!(
+        work_receipt
+            .slot_key
+            .contains(&format!("/chat/space:{work_space_id}/"))
+    );
+
+    let (st, sum_body) = get_json(&router, "/api/plugins/perceive/summary", &bearer).await;
+    assert_eq!(st, 200);
+    let sum: PerceiveSummaryResponse = serde_json::from_str(&sum_body).unwrap();
+    assert!(sum.grounding.active);
+    assert_eq!(
+        sum.grounding.consumers,
+        vec!["beliefs".to_owned(), "memory".to_owned()]
+    );
+    assert!(sum.grounding.packets_emitted >= 2, "{:?}", sum.grounding);
+    assert!(sum.grounding.packets_delivered >= 4, "{:?}", sum.grounding);
+
+    // Abort backend and ensure live turns still fail-open promptly without blocking.
+    mock_task.abort();
+    let t0 = Instant::now();
+    let (st, _) = post_json(
+        &router,
+        paths::TALK,
+        &bearer,
+        json!({ "room": 1, "text": "Talk while perceive is offline" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    h.assistant.notify.notified().await;
+    assert!(t0.elapsed() < Duration::from_secs(3));
+
+    h.state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn perceive_bootstrap_activates_configured_backend_and_calibration() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock::new(
+        "2026-12-06T12:00:00Z".parse::<Timestamp>().unwrap(),
+    ));
+    let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let assistant = Arc::new(RecordingAssistant::default());
+
+    let arts = write_test_perceive_artifacts(&dir.path().join("bootstrap-v2"), 0.89).await;
+    let mock_state = Arc::new(MockPerceiveServerState::default());
+    let mock_router = build_mock_backend_router(mock_state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    let mock_task = tokio::spawn(async move {
+        drop(axum::serve(listener, mock_router).await);
+    });
+    let mock_base = format!("http://{mock_addr}");
+
+    let bootstrap = PerceiveBootstrapConfig {
+        backend: Some(BackendKind::HostedHttp),
+        hosted_endpoint_url: Some(mock_base),
+        model_path: Some(arts.gguf_path.display().to_string()),
+        expected_sha256: Some(arts.digest.clone()),
+        manifest_path: Some(arts.manifest_path.display().to_string()),
+        calibration_path: Some(arts.calibration_path.display().to_string()),
+        quantization: Some("Q4_K_M".to_owned()),
+        ..PerceiveBootstrapConfig::default()
+    };
+
+    let perceive = PerceivePlugin::with_bootstrap(bootstrap.clone());
+    let plugins: Vec<Arc<dyn OpenSecondPlugin>> = vec![
+        Arc::new(MemoryPlugin::with_grounding(Arc::new(
+            perceive.ground_feed_for("memory"),
+        ))),
+        Arc::new(BeliefsPlugin::with_grounding(Arc::new(
+            perceive.ground_feed_for("beliefs"),
+        ))),
+        Arc::new(perceive),
+    ];
+
+    let deps = Dependencies {
+        clock,
+        random: Arc::new(OsRandom),
+        assistant: Arc::clone(&assistant) as _,
+        secrets_dir: dir.path().join("secrets"),
+        home: Some(dir.path().join("home")),
+        plugins,
+        ..Dependencies::default()
+    };
+    let state = AppState::new(&db, deps, AuthMode::Enforce);
+    state.plugins().boot().await.unwrap();
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+    let bearer = sign_in_bearer(&state).await;
+
+    let (st, body) = get_json(&router, "/api/plugins/perceive/summary", &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let sum: PerceiveSummaryResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(sum.backend.kind, BackendKind::HostedHttp);
+    assert!(sum.backend.configured);
+    assert!(sum.artifact.verified);
+    assert_eq!(
+        sum.artifact.manifest_version.as_deref(),
+        Some(RECOMMENDED_MODEL_VERSION)
+    );
+    assert!(sum.calibration.loaded);
+    assert!(sum.grounding.active);
+    assert_eq!(
+        sum.grounding.consumers,
+        vec!["beliefs".to_owned(), "memory".to_owned()]
+    );
+
+    let (st, body) = get_json(&router, "/api/plugins/perceive/probe", &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let probe: PerceiveProbeResponse = serde_json::from_str(&body).unwrap();
+    assert!(probe.backend.reachable);
+    assert!(probe.calibration_loaded);
+    assert!(probe.artifact_verified);
+    assert!(probe.grounding_active);
+
+    // Also confirm server helper `builtin_plugins_reading_with_perceive` wires without error.
+    let ai = BuiltinAi::new(
+        &opensecond_server::config::FocusExtractorConfig::default(),
+        &dir.path().join("secrets"),
+        &reqwest::Client::new(),
+        opensecond_server::services::ember_lite::EmberLite::default(),
+    );
+    let wired = builtin_plugins_reading_with_perceive(&ai, bootstrap);
+    assert!(wired.iter().any(|p| p.manifest().id == PERCEIVE_PLUGIN_ID));
+
+    mock_task.abort();
+    state.plugins().shutdown(Duration::from_secs(2)).await;
 }

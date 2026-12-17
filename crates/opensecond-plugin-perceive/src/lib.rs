@@ -26,7 +26,7 @@ use opensecond_plugin_sdk::{
     PluginRouter, PluginSlotKind, PluginToolRegistrar, UiSlotDecl,
 };
 
-use crate::backend::PerceiveBackend;
+pub use crate::backend::{PerceiveBackend, PerceiveBootstrapConfig};
 pub use crate::focus_feed::{PerceiveFocusFeed, PerceiveFocusSignal, PerceiveFocusVerdict};
 pub use crate::ground_feed::PerceiveGroundFeed;
 use crate::hooks::PerceiveHooks;
@@ -109,6 +109,15 @@ impl PerceivePlugin {
         }
     }
 
+    /// Creates a [`PerceivePlugin`] seeded with explicit [`PerceiveBootstrapConfig`] defaults
+    /// (applied when no persisted settings exist yet in `plugin:perceive:*`).
+    #[must_use]
+    pub fn with_bootstrap(bootstrap: PerceiveBootstrapConfig) -> Self {
+        Self {
+            service: PerceiveService::with_bootstrap(bootstrap),
+        }
+    }
+
     /// Read handle on the calibrated Focus cues Perceive lifts from every observed turn, for
     /// the host to hand to the Focus plugin.
     #[must_use]
@@ -120,6 +129,14 @@ impl PerceivePlugin {
     /// from every observed turn, for the host to hand to a grounding plugin.
     #[must_use]
     pub fn ground_feed(&self) -> PerceiveGroundFeed {
+        PerceiveGroundFeed::new(self.service.clone())
+    }
+
+    /// Read handle on the grounding packets registered under a named downstream consumer plugin
+    /// (for example `"beliefs"` or `"memory"`).
+    #[must_use]
+    pub fn ground_feed_for(&self, consumer: &str) -> PerceiveGroundFeed {
+        self.service.register_ground_consumer(consumer);
         PerceiveGroundFeed::new(self.service.clone())
     }
 

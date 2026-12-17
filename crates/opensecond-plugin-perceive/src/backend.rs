@@ -47,6 +47,107 @@ impl BackendKind {
             Self::HostedHttp => "hosted_http",
         }
     }
+
+    /// Parses a backend mode string (`disabled`, `local_llama_cpp`/`local`, or
+    /// `hosted_http`/`hosted`), returning `None` for unrecognized values.
+    #[must_use]
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "disabled" | "off" | "none" => Some(Self::Disabled),
+            "local_llama_cpp" | "local" => Some(Self::LocalLlamaCpp),
+            "hosted_http" | "hosted" => Some(Self::HostedHttp),
+            _ => None,
+        }
+    }
+}
+
+/// Optional CLI / environment bootstrap defaults applied when persisted Perceive settings are
+/// not yet present in `plugin:perceive:*`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PerceiveBootstrapConfig {
+    /// Optional backend override (`disabled`, `local_llama_cpp`, `hosted_http`).
+    pub backend: Option<BackendKind>,
+    /// Optional local `llama-server` endpoint URL (`OPENSECOND_PERCEIVE_LOCAL_URL`).
+    pub local_endpoint_url: Option<String>,
+    /// Optional hosted Perceive endpoint URL (`OPENSECOND_PERCEIVE_HOSTED_URL`).
+    pub hosted_endpoint_url: Option<String>,
+    /// Optional bearer token env var name (`OPENSECOND_PERCEIVE_API_KEY_ENV`).
+    pub api_key_env: Option<String>,
+    /// Optional model identifier (`OPENSECOND_PERCEIVE_MODEL_ID`).
+    pub model_id: Option<String>,
+    /// Optional model version tag (`OPENSECOND_PERCEIVE_MODEL_VERSION`).
+    pub model_version: Option<String>,
+    /// Optional quantization tag (`OPENSECOND_PERCEIVE_QUANTIZATION`).
+    pub quantization: Option<String>,
+    /// Optional external `GGUF` artifact path (`OPENSECOND_PERCEIVE_MODEL_PATH`).
+    pub model_path: Option<String>,
+    /// Optional expected `SHA-256` digest (`OPENSECOND_PERCEIVE_EXPECTED_SHA256`).
+    pub expected_sha256: Option<String>,
+    /// Optional `manifest.json` path (`OPENSECOND_PERCEIVE_MANIFEST_PATH`).
+    pub manifest_path: Option<String>,
+    /// Optional `calibration.json` path (`OPENSECOND_PERCEIVE_CALIBRATION_PATH`).
+    pub calibration_path: Option<String>,
+    /// Optional inference timeout in milliseconds (`OPENSECOND_PERCEIVE_TIMEOUT_MS`).
+    pub inference_timeout_ms: Option<u64>,
+    /// Optional context token budget (`OPENSECOND_PERCEIVE_MAX_CONTEXT_TOKENS`).
+    pub max_context_tokens: Option<usize>,
+}
+
+impl PerceiveBootstrapConfig {
+    /// Reads bootstrap defaults from standard `OPENSECOND_PERCEIVE_*` environment variables.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// Reads bootstrap defaults from an arbitrary key-lookup function (useful in tests).
+    #[must_use]
+    pub fn from_lookup<F>(lookup: F) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let non_empty = |key: &str| {
+            lookup(key)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        Self {
+            backend: non_empty("OPENSECOND_PERCEIVE_BACKEND")
+                .and_then(|v| BackendKind::parse_str(&v)),
+            local_endpoint_url: non_empty("OPENSECOND_PERCEIVE_LOCAL_URL"),
+            hosted_endpoint_url: non_empty("OPENSECOND_PERCEIVE_HOSTED_URL"),
+            api_key_env: non_empty("OPENSECOND_PERCEIVE_API_KEY_ENV"),
+            model_id: non_empty("OPENSECOND_PERCEIVE_MODEL_ID"),
+            model_version: non_empty("OPENSECOND_PERCEIVE_MODEL_VERSION"),
+            quantization: non_empty("OPENSECOND_PERCEIVE_QUANTIZATION"),
+            model_path: non_empty("OPENSECOND_PERCEIVE_MODEL_PATH"),
+            expected_sha256: non_empty("OPENSECOND_PERCEIVE_EXPECTED_SHA256"),
+            manifest_path: non_empty("OPENSECOND_PERCEIVE_MANIFEST_PATH"),
+            calibration_path: non_empty("OPENSECOND_PERCEIVE_CALIBRATION_PATH"),
+            inference_timeout_ms: non_empty("OPENSECOND_PERCEIVE_TIMEOUT_MS")
+                .and_then(|v| v.parse::<u64>().ok()),
+            max_context_tokens: non_empty("OPENSECOND_PERCEIVE_MAX_CONTEXT_TOKENS")
+                .and_then(|v| v.parse::<usize>().ok()),
+        }
+    }
+
+    /// Returns `true` when no bootstrap override field is set.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.backend.is_none()
+            && self.local_endpoint_url.is_none()
+            && self.hosted_endpoint_url.is_none()
+            && self.api_key_env.is_none()
+            && self.model_id.is_none()
+            && self.model_version.is_none()
+            && self.quantization.is_none()
+            && self.model_path.is_none()
+            && self.expected_sha256.is_none()
+            && self.manifest_path.is_none()
+            && self.calibration_path.is_none()
+            && self.inference_timeout_ms.is_none()
+            && self.max_context_tokens.is_none()
+    }
 }
 
 impl fmt::Display for BackendKind {
