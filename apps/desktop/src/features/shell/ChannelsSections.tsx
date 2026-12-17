@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { RoomRow } from "@/api/types.ts";
-import { ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tooltip, cn, type MenuEntry } from "@/design-system/index.ts";
+import { ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tooltip, type MenuEntry } from "@/design-system/index.ts";
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
@@ -78,7 +78,7 @@ function ScopeRow({
         data-testid={testId}
         data-unread={unread ? "true" : undefined}
         data-visibility={bounded ? "thread" : priv ? "private" : "public"}
-        label={<span className={cn(unread && "font-semibold text-[var(--eh-text)]")}>{room.name}</span>}
+        label={room.name}
         title={isPaused(room) ? `${room.name} (paused)` : undefined}
         selected={selected}
         leading={
@@ -313,14 +313,16 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
                   key={agent.id}
                   data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
                   data-working={busy ? "true" : undefined}
-                  label={<span className={cn(unread && "font-semibold text-[var(--eh-text)]")}>{agent.name}</span>}
+                  label={agent.name}
                   title={doing}
                   leading={isMainAgent ? <AssistantMark /> : <SbAvatar>{agent.name.slice(0, 1).toUpperCase()}</SbAvatar>}
                   trailing={
-                    busy ? (
-                      <span className="text-caption text-[var(--eh-text-faint)]">working</span>
-                    ) : isMainAgent ? (
+                    isMainAgent ? (
                       <span className="text-micro text-[var(--eh-text-faint)]">yours</span>
+                    ) : busy ? (
+                      <span className="text-caption text-[var(--eh-text-faint)]">working</span>
+                    ) : unread ? (
+                      <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
                     ) : agent.enabled ? undefined : (
                       <span className="text-caption text-[var(--eh-text-faint)]">off</span>
                     )

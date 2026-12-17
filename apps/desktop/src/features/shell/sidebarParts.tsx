@@ -185,7 +185,7 @@ export function SidebarFooter({ children, bottom }: { children?: ReactNode; bott
   const degradedTone = connectionMode === "offline" || connectionMode === "signed_out" ? ("danger" as const) : ("warn" as const);
 
   return (
-    <div className="shrink-0 border-t border-[var(--eh-border-subtle)] px-2 pt-1.5 pb-2">
+    <div className={cn("shrink-0 border-t border-[var(--eh-border-subtle)] pt-1.5 pb-2", bottom ? "mx-2.5 pt-2" : "px-2")}>
       {isDegraded && (
         <div className="mb-1 flex flex-col gap-1.5 rounded-[var(--eh-radius-row)] bg-[var(--eh-control-fill)] px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
@@ -324,7 +324,7 @@ export function SbSection({
   testId?: string;
 }) {
   return (
-    <div data-testid={testId} className="mt-3.5 mb-[3px] flex shrink-0 items-center pr-1.5 pl-2.5">
+    <div data-testid={testId} className="mt-3.5 mb-[5px] flex shrink-0 items-center pr-1.5 pl-2.5">
       <button
         type="button"
         aria-expanded={open}
