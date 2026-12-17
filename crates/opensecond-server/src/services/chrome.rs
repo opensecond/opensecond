@@ -30,13 +30,18 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use opensecond_api::browser::ChromePairStatus;
 use opensecond_api::chrome::{
-    ChromeGrant, ChromePairing, ChromePause as ChromePaused, ChromeProfile, ChromeReply, extension,
+    ChromeGrant, ChromePairing, ChromePause as ChromePaused, ChromeProfile, ChromeReply,
+    DiscoveredChromeProfile, DiscoveredChromeProfilesPage, extension,
 };
 use opensecond_api::time::Timestamp as WireTime;
 use opensecond_core::RandomSource;
 use opensecond_core::browser::{mask, site};
 use opensecond_core::chrome::{
     clean_label, code_of, extension_id, new_code, new_token, older, show_code, slug, token_hash,
+};
+use opensecond_core::chrome_profiles::{
+    DiscoveredBrowserProfile, PairedProfileRef, current_os, local_state_candidates, match_paired,
+    parse_local_state,
 };
 use opensecond_db::{ChromeAbout, ChromeProfileRow, ChromeStore, DbError};
 use serde_json::{Value, json};
@@ -378,6 +383,61 @@ pub enum ChromeError {
     Database(#[from] DbError),
 }
 
+/// Source of locally installed browser profiles (reads `Local State` JSON only).
+pub trait ChromeProfileDiscoverer: fmt::Debug + Send + Sync {
+    /// Returns safe profile metadata found on the local machine.
+    fn discover(&self) -> Vec<DiscoveredBrowserProfile>;
+}
+
+const MAX_LOCAL_STATE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Default host `Local State` reader rooted at a configured user home directory.
+#[derive(Debug, Clone, Default)]
+pub struct LocalChromeDiscoverer {
+    home: Option<PathBuf>,
+}
+
+impl LocalChromeDiscoverer {
+    /// Reads Chromium/Chrome/Brave/Arc `Local State` under `home` (`None` disables local scans).
+    #[must_use]
+    pub const fn new(home: Option<PathBuf>) -> Self {
+        Self { home }
+    }
+}
+
+impl ChromeProfileDiscoverer for LocalChromeDiscoverer {
+    fn discover(&self) -> Vec<DiscoveredBrowserProfile> {
+        let (Some(home), Some(os)) = (self.home.as_deref(), current_os()) else {
+            return Vec::new();
+        };
+        let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let mut out = Vec::new();
+        for candidate in local_state_candidates(os, home, xdg.as_deref(), local_app_data.as_deref())
+        {
+            let Ok(meta) = std::fs::symlink_metadata(&candidate.path) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_LOCAL_STATE_BYTES {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(&candidate.path) else {
+                continue;
+            };
+            let mut raw = String::new();
+            let mut limited = file.take(MAX_LOCAL_STATE_BYTES.saturating_add(1));
+            if limited.read_to_string(&mut raw).is_err() || raw.len() as u64 > MAX_LOCAL_STATE_BYTES
+            {
+                continue;
+            }
+            if let Ok(profiles) = parse_local_state(candidate.browser, &raw) {
+                out.extend(profiles);
+            }
+        }
+        out
+    }
+}
+
 /// What the Chrome service is built from.
 #[derive(Clone)]
 pub struct ChromeParts {
@@ -394,6 +454,8 @@ pub struct ChromeParts {
     /// The helper on the owner's Mac, which keeps the extension's folder there in step with the
     /// zip.
     pub mac: Arc<dyn MacHelper>,
+    /// Reader for local Chromium-family `Local State` profile discovery.
+    pub discoverer: Arc<dyn ChromeProfileDiscoverer>,
 }
 
 impl fmt::Debug for ChromeParts {
@@ -1569,6 +1631,86 @@ impl ChromeService {
             });
         }
         Ok(out)
+    }
+
+    /// Discovers local and runner-hosted browser profiles from `Local State` (`profile.info_cache`)
+    /// and cross-references them against paired Chrome extension profiles.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if reading paired Chrome profile records fails.
+    pub async fn discovered_profiles(
+        &self,
+        runners: &crate::services::runners::RunnerService,
+    ) -> Result<DiscoveredChromeProfilesPage, DbError> {
+        let discoverer = Arc::clone(&self.inner.parts.discoverer);
+        let local = tokio::task::spawn_blocking(move || discoverer.discover())
+            .await
+            .unwrap_or_default();
+
+        let mut raw_profiles: Vec<(DiscoveredBrowserProfile, Option<String>)> =
+            local.into_iter().map(|profile| (profile, None)).collect();
+
+        for machine in runners.machines() {
+            match runners
+                .runner_call(
+                    &machine,
+                    crate::services::runner_api::Verb::Get,
+                    "/chrome/profiles",
+                    None,
+                )
+                .await
+            {
+                Ok(payload) => {
+                    if let Some(items) = payload.get("profiles").cloned()
+                        && let Ok(parsed) =
+                            serde_json::from_value::<Vec<DiscoveredBrowserProfile>>(items)
+                    {
+                        for profile in parsed {
+                            raw_profiles.push((profile, Some(machine.clone())));
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(%error, %machine, "chrome discovery: runner /chrome/profiles unavailable");
+                }
+            }
+        }
+
+        let paired: Vec<PairedProfileRef> = self
+            .summary()
+            .await?
+            .into_iter()
+            .map(|row| PairedProfileRef {
+                id: row.id.get(),
+                name: row.name,
+                label: row.label,
+                email: row.email,
+                machine: row.machine,
+            })
+            .collect();
+
+        let profiles = raw_profiles
+            .into_iter()
+            .map(|(entry, machine)| {
+                let matched = match_paired(&entry, machine.as_deref(), &paired);
+                DiscoveredChromeProfile {
+                    browser: entry.browser,
+                    browser_label: entry.browser_label,
+                    profile_dir: entry.profile_dir,
+                    name: entry.name,
+                    gaia_email: entry.gaia_email,
+                    is_active: entry.is_active,
+                    is_default: entry.is_default,
+                    machine,
+                    paired: matched.is_some(),
+                    profile_id: matched.map(|p| opensecond_api::ids::ChromeProfileId::new(p.id)),
+                    connection_id: matched.map(|p| format!("chrome:{}", p.id)),
+                }
+            })
+            .collect();
+
+        Ok(DiscoveredChromeProfilesPage { profiles })
     }
 
     /// The owner's input from the app: add, repair, rename, unpair, cancel, handback, pause.

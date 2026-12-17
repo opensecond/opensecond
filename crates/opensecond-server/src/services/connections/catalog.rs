@@ -11,7 +11,7 @@
 //! | `pool:<id>` | `ai` | failover pools (`/api/pools`) |
 //! | `chrome:<profile id>` | `device` | paired Chrome profiles |
 //! | `hands` | `device` | the Mac helper (Hands, and the calendar through it) |
-//! | `gmail:<account>`, `slack:<workspace>`, `google-calendar:<account>`, `outlook:<account>` | `app` | the connector library (`connector_connections`), signed in through the auth broker |
+//! | `gmail:<account>`, `imap:<account>`, `slack:<workspace>`, `google-calendar:<account>`, `google-drive:<account>`, `outlook:<account>` | `app` | the connector library (`connector_connections`), signed in through the auth broker or setup |
 //! | `whatsapp:assistant`, `whatsapp:owner` | `app` | the messaging area's WhatsApp executors, under connection records the server keeps |
 //! | `mcp:<server>` | `mcp` | MCP servers added through the MCP host (`connector_connections`), and the ones the sessions report |
 
@@ -71,8 +71,12 @@ pub enum Source {
     Slack(String),
     /// A Gmail account.
     Gmail(String),
+    /// An app-password IMAP/SMTP mailbox (`imap:<account>`), through the connector library.
+    Imap(String),
     /// A Google Calendar account (`google-calendar:<account>`), through the connector library.
     GoogleCalendar(String),
+    /// A Google Drive account (`google-drive:<account>`), through the connector library.
+    GoogleDrive(String),
     /// A Microsoft 365 / Outlook account (`outlook:<account>`): mail and calendar, through the
     /// connector library.
     Outlook(String),
@@ -123,7 +127,9 @@ impl Source {
             "chrome" => Self::Chrome(rest.parse().ok()?),
             "slack" => Self::Slack(rest.to_owned()),
             "gmail" => Self::Gmail(rest.to_owned()),
+            "imap" => Self::Imap(rest.to_owned()),
             "google-calendar" => Self::GoogleCalendar(rest.to_owned()),
+            "google-drive" => Self::GoogleDrive(rest.to_owned()),
             "outlook" => Self::Outlook(rest.to_owned()),
             "mcp" => Self::Mcp(rest.to_owned()),
             _ => return None,
@@ -144,7 +150,9 @@ impl Source {
             Self::Hands => "hands".to_owned(),
             Self::Slack(workspace) => format!("slack:{workspace}"),
             Self::Gmail(account) => format!("gmail:{account}"),
+            Self::Imap(account) => format!("imap:{account}"),
             Self::GoogleCalendar(account) => format!("google-calendar:{account}"),
+            Self::GoogleDrive(account) => format!("google-drive:{account}"),
             Self::Outlook(account) => format!("outlook:{account}"),
             Self::WhatsAppAssistant => "whatsapp:assistant".to_owned(),
             Self::WhatsAppOwner => "whatsapp:owner".to_owned(),
@@ -159,7 +167,9 @@ impl Source {
             Self::Bridge { .. }
             | Self::Slack(_)
             | Self::Gmail(_)
+            | Self::Imap(_)
             | Self::GoogleCalendar(_)
+            | Self::GoogleDrive(_)
             | Self::Outlook(_)
             | Self::WhatsAppAssistant
             | Self::WhatsAppOwner => Kind::App,
@@ -196,7 +206,9 @@ impl Source {
             Self::Slack(_) | Self::WhatsAppOwner => &OWNER_SEND_GROUPS,
             Self::WhatsAppAssistant => &ASSISTANT_SEND_GROUPS,
             Self::Gmail(_) => &GMAIL_GROUPS,
+            Self::Imap(_) => &IMAP_GROUPS,
             Self::GoogleCalendar(_) => &CALENDAR_GROUPS,
+            Self::GoogleDrive(_) => &GOOGLE_DRIVE_GROUPS,
             Self::Outlook(_) => &OUTLOOK_GROUPS,
             Self::Mcp(_) => &MCP_GROUPS,
             Self::Provider { .. } | Self::Pool(_) => &[],
@@ -357,10 +369,25 @@ const GMAIL_GROUPS: [GroupSpec; 2] = [
     GroupSpec::new("send", "Send mail as you", Policy::Ask).as_owner(),
 ];
 
+/// IMAP/SMTP email: searching/reading, saving drafts, and sending as the owner (always asks).
+const IMAP_GROUPS: [GroupSpec; 3] = [
+    GroupSpec::new("read", "Search and read mail", Policy::Allow),
+    GroupSpec::new("change", "Save drafts", Policy::Ask),
+    GroupSpec::new("send", "Send mail as you", Policy::Ask).as_owner(),
+];
+
 /// A cloud calendar: reading it, and adding or changing events.
 const CALENDAR_GROUPS: [GroupSpec; 2] = [
     GroupSpec::new("read", "See your calendar", Policy::Allow),
     GroupSpec::new("change", "Add and change events", Policy::Ask),
+];
+
+/// Google Drive: reading, creating/updating docs, sharing, and trashing (off by default).
+const GOOGLE_DRIVE_GROUPS: [GroupSpec; 4] = [
+    GroupSpec::new("read", "Search and read files", Policy::Allow),
+    GroupSpec::new("change", "Create and edit documents", Policy::Ask),
+    GroupSpec::new("share", "Share files with others", Policy::Ask),
+    GroupSpec::new("delete", "Move files to trash", Policy::Never),
 ];
 
 /// Microsoft 365: mail and calendar, reading, changing events, and sending as the owner.
@@ -435,7 +462,9 @@ mod tests {
             "whatsapp:assistant",
             "whatsapp:owner",
             "mcp:linear",
+            "imap:fastmail",
             "google-calendar:work",
+            "google-drive:work",
             "outlook:home",
         ] {
             let source = Source::of(id).unwrap_or_else(|| panic!("{id}"));

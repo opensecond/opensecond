@@ -16,6 +16,7 @@
 mod auth_routes;
 mod backup_route;
 mod builtin_ai_route;
+mod chrome_discovered;
 #[expect(
     dead_code,
     reason = "shared harness across server, server_routes, and services test binaries"
@@ -25,6 +26,8 @@ mod connections;
 mod connections_apps;
 mod connections_dependencies;
 mod connections_ecosystem;
+mod connections_gdrive;
+mod connections_imap;
 mod connections_mcp;
 mod ember_name_route;
 mod engine_setup_route;

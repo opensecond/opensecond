@@ -57,7 +57,9 @@ use crate::services::browser::surface::{BrowserLog, Kit};
 use crate::services::browser::{BrowserParts, BrowserService};
 use crate::services::calendar::CalendarService;
 use crate::services::calls::CallService;
-use crate::services::chrome::{ChromeParts, ChromeService};
+use crate::services::chrome::{
+    ChromeParts, ChromeProfileDiscoverer, ChromeService, LocalChromeDiscoverer,
+};
 use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
 use crate::services::context::ContextService;
 use crate::services::dark::{DarkModels, DarkService};
@@ -337,6 +339,9 @@ pub struct Dependencies {
     pub chrome_extension_zip: Option<PathBuf>,
     /// The address the owner's Chrome profiles reach the server at; none: `public_url`.
     pub chrome_url: Option<String>,
+    /// Reader for local `Local State` Chrome profile discovery (none: default host reader over
+    /// `browser_home` / `home`).
+    pub chrome_discoverer: Option<Arc<dyn ChromeProfileDiscoverer>>,
     /// The models the off-the-record room talks with.
     pub dark: DarkModels,
     /// Who a family member's device key belongs to.
@@ -459,6 +464,7 @@ impl Default for Dependencies {
             browser_home: None,
             chrome_extension_zip: None,
             chrome_url: None,
+            chrome_discoverer: None,
             dark: DarkModels::default(),
             family_directory: Arc::new(NoFamily),
             room_reminders: Arc::new(NoReminders),
@@ -524,6 +530,7 @@ impl AppState {
             browser_home,
             chrome_extension_zip,
             chrome_url,
+            chrome_discoverer,
             dark,
             family_directory,
             room_reminders,
@@ -733,6 +740,7 @@ impl AppState {
                 extension_zip: chrome_extension_zip,
                 chrome_url: browser_url,
                 mac: Arc::clone(&mac),
+                chrome_discoverer,
             },
             Kit {
                 desk: Arc::new(NoDesk),
@@ -2189,6 +2197,7 @@ struct BrowserWiring {
     extension_zip: Option<PathBuf>,
     chrome_url: String,
     mac: Arc<dyn MacHelper>,
+    chrome_discoverer: Option<Arc<dyn ChromeProfileDiscoverer>>,
 }
 
 /// The data folder: the database's.
@@ -2224,6 +2233,9 @@ fn browser_service(
     };
     kit.desk = desk;
     kit.gate = gate;
+    let discoverer = wiring
+        .chrome_discoverer
+        .unwrap_or_else(|| Arc::new(LocalChromeDiscoverer::new(wiring.home.clone())));
     let chrome = ChromeService::new(ChromeParts {
         store: db.chrome(),
         kit: kit.clone(),
@@ -2231,6 +2243,7 @@ fn browser_service(
         base_url: wiring.chrome_url.trim_end_matches('/').to_owned(),
         extension_zip: wiring.extension_zip,
         mac: wiring.mac,
+        discoverer,
     });
     let browser = BrowserService::new(BrowserParts {
         engine: wiring.engine,

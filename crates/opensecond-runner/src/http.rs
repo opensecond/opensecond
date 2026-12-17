@@ -231,6 +231,14 @@ async fn route(
             q.get("cwd").map_or("", String::as_str),
         )
         .await?)),
+        ("GET", "/chrome/profiles") => {
+            let home = api.config.user.clone();
+            let profiles =
+                tokio::task::spawn_blocking(move || crate::chrome_profiles::discover(&home))
+                    .await
+                    .unwrap_or_default();
+            Ok(ok(&json!({ "machine": name, "profiles": profiles })))
+        }
         _ => {
             let Some(rest) = path.strip_prefix("/sessions/") else {
                 return Err(Refused::missing("not found"));

@@ -244,7 +244,7 @@ const MAC_READS: [&str; 3] = ["mac_apps", "mac_app_snapshot", "mac_screen"];
 
 /// Every tool that touches a connection, by name prefix or name (the test that every one is
 /// routed through the gate reads this list).
-pub const GATED: [&str; 12] = [
+pub const GATED: [&str; 14] = [
     "browser_*",
     "mac_*",
     "calendar",
@@ -257,6 +257,8 @@ pub const GATED: [&str; 12] = [
     "jisr_sync",
     "jisr_recent",
     "mcp_call",
+    "imap_*",
+    "gdrive_*",
 ];
 
 /// The connection, group and Space of `tool` called with `args` by `ctx`'s session, if it
@@ -349,6 +351,38 @@ pub(crate) async fn bind(tool: &str, args: &Value, ctx: &ToolContext) -> Option<
                     "read",
                     false,
                 )
+            }
+            "imap_list_folders" | "imap_read" | "imap_search" | "imap_draft" | "imap_send" => {
+                let (space, _) = caller_space(ctx).await;
+                let source = Box::pin(
+                    ctx.app
+                        .connections()
+                        .resolve_imap(text("connection"), space),
+                )
+                .await?;
+                let group = match tool {
+                    "imap_draft" => "change",
+                    "imap_send" => "send",
+                    _ => "read",
+                };
+                (source, group, false)
+            }
+            "gdrive_list" | "gdrive_search" | "gdrive_read" | "gdrive_create_doc"
+            | "gdrive_update_doc" | "gdrive_share" | "gdrive_trash" => {
+                let (space, _) = caller_space(ctx).await;
+                let source = Box::pin(
+                    ctx.app
+                        .connections()
+                        .resolve_gdrive(text("connection"), space),
+                )
+                .await?;
+                let group = match tool {
+                    "gdrive_create_doc" | "gdrive_update_doc" => "change",
+                    "gdrive_share" => "share",
+                    "gdrive_trash" => "delete",
+                    _ => "read",
+                };
+                (source, group, false)
             }
             _ => return None,
         }
