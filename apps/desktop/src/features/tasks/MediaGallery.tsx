@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { TaskArtifact } from "@/api/types.ts";
-import { Button, Icon, SegmentedControl, cn } from "@/design-system/index.ts";
+import { Button, Icon, SegmentedControl, cn, useToast } from "@/design-system/index.ts";
+import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { formatRelativeTime, usePhase3Client } from "@/features/phase3Data.ts";
 import {
@@ -104,6 +105,9 @@ function Lightbox({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+  const preview = useWorkspace((s) => s.connectionMode) === "preview";
+  const { pushToast } = useToast();
+  const later = (title: string) => pushToast({ tone: "info", title, description: "This comes with the server work." });
   const pill =
     "inline-flex h-8 items-center gap-2 rounded-[8px] border border-white/20 px-3 text-caption font-medium text-white transition-colors hover:border-white/40";
   return createPortal(
@@ -112,7 +116,7 @@ function Lightbox({
       aria-modal="true"
       aria-label={`${item.caption || item.name}, ${index + 1} of ${items.length}`}
       data-testid="media-lightbox"
-      className="eh-no-drag fixed inset-0 z-50 flex flex-col bg-black/90 text-white"
+      className="eh-no-drag fixed inset-0 z-50 flex flex-col bg-black text-white"
     >
       <div className="flex shrink-0 items-center gap-2 px-6 py-3.5">
         <span className="min-w-0 truncate text-caption font-semibold">{item.caption || item.name}</span>
@@ -120,15 +124,30 @@ function Lightbox({
           Round {round} · {index + 1} of {items.length}
         </span>
         <span className="flex-1" />
+        {preview && (
+          <button type="button" data-testid="media-comment" className={pill} onClick={() => later("Comment on this screen")}>
+            Comment on this screen
+          </button>
+        )}
         <button type="button" className={pill} onClick={() => onOpen(item)}>
           Download
         </button>
+        {preview && (
+          <button
+            type="button"
+            data-testid="media-keep-round"
+            className="inline-flex h-8 items-center rounded-[8px] bg-white px-3 text-caption font-semibold text-black hover:bg-white/90"
+            onClick={() => later(`Keep Round ${round}`)}
+          >
+            Keep Round {round}
+          </button>
+        )}
         <button type="button" aria-label="Close" className={pill} onClick={onClose}>
           Close
           <kbd className="rounded-[4px] border border-white/25 px-1 font-sans text-micro text-white/70">esc</kbd>
         </button>
       </div>
-      <div className="relative flex min-h-0 flex-1 items-center justify-center px-24 pb-4">
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-20">
         <MediaView key={item.id} item={item} className="max-h-full max-w-full rounded-[8px] object-contain" />
         {items.length > 1 && (
           <>
@@ -152,7 +171,7 @@ function Lightbox({
         )}
       </div>
       {items.length > 1 && (
-        <div role="group" aria-label="Frames" className="flex shrink-0 justify-center gap-2.5 px-6 pb-5">
+        <div role="group" aria-label="Frames" className="relative z-10 -mt-2 flex shrink-0 justify-center gap-2.5 px-6 pb-5">
           {items.map((it, i) => (
             <LightboxThumb key={it.id} item={it} active={i === index} onSelect={() => onIndex(i)} />
           ))}
@@ -181,13 +200,13 @@ function LightboxThumb({ item, active, onSelect }: { item: TaskArtifact & { capt
       >
         {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
       </span>
-      <span className={cn("truncate text-micro", active ? "text-white" : "text-white/60")}>{item.caption ?? item.name}</span>
+      <span className={cn("truncate text-micro leading-tight", active ? "text-white" : "text-white/60")}>{item.caption ?? item.name}</span>
     </button>
   );
 }
 
 /** One frame of the shown round in the grid: the picture with its number and title under it; a click opens it full size. */
-function GridTile({ frame, first, onOpen }: { frame: ResultFrame; first: boolean; onOpen: () => void }) {
+function GridTile({ frame, first, isNew, onOpen }: { frame: ResultFrame; first: boolean; isNew: string | null; onOpen: () => void }) {
   const item = frame.art;
   const video = mediaKind(item) === "video";
   const src = useArtifactBlob(video ? (item.thumb ?? null) : (item.thumb ?? item.url), item.name);
@@ -199,7 +218,7 @@ function GridTile({ frame, first, onOpen }: { frame: ResultFrame; first: boolean
       onClick={onOpen}
       className="group/tile flex min-w-0 flex-col gap-2 text-left"
     >
-      <span className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[12px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)] group-hover/tile:border-[var(--eh-border-heavy)]">
+      <span className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[6px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)] group-hover/tile:border-[var(--eh-border-heavy)]">
         {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
         {video && (
           <span
@@ -209,14 +228,23 @@ function GridTile({ frame, first, onOpen }: { frame: ResultFrame; first: boolean
             <Icon name="play" className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         )}
-        {first && (
+        {isNew && (
           <span
-            aria-hidden="true"
-            className="absolute top-2.5 right-2.5 grid h-8 w-8 place-items-center rounded-[8px] bg-[var(--eh-bg)] text-[var(--eh-text)]"
+            data-testid="media-new-badge"
+            className="absolute top-2 left-2 rounded-full bg-[var(--eh-cta)] px-2 py-0.5 text-micro font-semibold text-[var(--eh-cta-fg)]"
           >
-            <Icon name="maximize" className="h-3.5 w-3.5" />
+            {isNew}
           </span>
         )}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute top-2 right-2 grid h-[26px] w-[26px] place-items-center rounded-[6px] border border-[var(--eh-border)] bg-[var(--eh-bg)] text-[var(--eh-text)] transition-opacity",
+            first ? "opacity-100" : "opacity-0 group-hover/tile:opacity-100",
+          )}
+        >
+          <Icon name="maximize" className="h-3 w-3" />
+        </span>
       </span>
       <span className="truncate text-caption text-[var(--eh-text-muted)]">
         {frame.no} {frame.title}
@@ -254,7 +282,9 @@ function RoundPicker({ rounds, shown, onPick }: { rounds: readonly ResultRound[]
       >
         Round {shown.n}
         <span className="font-normal text-[var(--eh-text-faint)]">{roundState(shown)}</span>
-        <Icon name="chevron-down" className="h-3 w-3 text-[var(--eh-text-muted)]" aria-hidden="true" />
+        <svg viewBox="0 0 10 10" className="h-2 w-2 text-[var(--eh-text-muted)]" fill="currentColor" aria-hidden="true">
+          <path d="M1 3h8L5 8z" />
+        </svg>
       </button>
       {open && (
         <div
@@ -276,7 +306,7 @@ function RoundPicker({ rounds, shown, onPick }: { rounds: readonly ResultRound[]
                 setOpen(false);
               }}
               className={cn(
-                "flex w-full items-center gap-3 rounded-[8px] px-2.5 py-1.5 text-left hover:bg-[var(--eh-hover)]",
+                "flex min-h-[49px] w-full items-center gap-3 rounded-[8px] px-2.5 py-1.5 text-left hover:bg-[var(--eh-hover)]",
                 r.n === shown.n && "bg-[var(--eh-hover)]",
               )}
             >
@@ -301,7 +331,7 @@ function RoundThumb({ round }: { round: ResultRound }) {
   const art = round.frames[0]?.art;
   const src = useArtifactBlob(art ? (art.thumb ?? art.url) : null, art?.name ?? "");
   return (
-    <span className="h-7 w-[46px] shrink-0 overflow-hidden rounded-[4px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)]">
+    <span className="h-[34px] w-14 shrink-0 overflow-hidden rounded-[4px] border border-[var(--eh-border)] bg-[var(--eh-inset-bg)]">
       {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : null}
     </span>
   );
@@ -628,6 +658,7 @@ export function MediaGallery({
   const frames = shown.frames;
   const at = Math.min(index, frames.length - 1);
   const many = rounds.length > 1;
+  const prevRound = rounds[rounds.indexOf(shown) - 1] ?? null;
   const versus = compare ? compareRounds(rounds, shown.n) : null;
   const paired = versus ? pairRounds(versus.before, versus.after) : null;
   const pair = paired && paired.pairs.length > 0 ? paired.pairs[Math.min(pairAt, paired.pairs.length - 1)]! : null;
@@ -739,12 +770,18 @@ export function MediaGallery({
               </Button>
             </div>
           )}
-          <div data-testid="media-grid" role="group" aria-label={`Round ${shown.n} frames`} className="grid grid-cols-2 gap-x-3.5 gap-y-3">
+          <div
+            data-testid="media-grid"
+            role="group"
+            aria-label={`Round ${shown.n} frames`}
+            className="grid grid-cols-2 gap-x-3.5 gap-y-3 border-b border-[var(--eh-border-subtle)] pb-6"
+          >
             {frames.map((f, i) => (
               <GridTile
                 key={f.art.id}
                 frame={f}
                 first={i === 0}
+                isNew={prevRound && !prevRound.frames[f.slot] ? `New in Round ${shown.n}` : null}
                 onOpen={() => {
                   setIndex(i);
                   setExpanded(true);
