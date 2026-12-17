@@ -34,10 +34,16 @@ describe("Connections · Yours", () => {
     await waitFor(() => expect(screen.getByTestId("connection-tile-claude").getAttribute("data-state")).toBe("connected"));
   });
 
-  it("opens an app's setup in Settings › Connections", async () => {
+  it("opens a connected app on its own page, with its full setup one click away", async () => {
     const store = renderPage();
     const navigate = vi.spyOn(store.getState(), "navigate");
     fireEvent.click(await screen.findByTestId("connection-tile-gmail"));
+    const page = screen.getByTestId("connection-detail");
+    expect(page).toHaveTextContent("Gmail");
+    expect(page).toHaveTextContent("Connected");
+    expect(page).toHaveTextContent("What your assistant may do");
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("connection-detail-settings"));
     expect(navigate).toHaveBeenCalledWith({ kind: "settings", pane: "connections", pluginId: "gmail" });
   });
 

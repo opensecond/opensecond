@@ -271,7 +271,7 @@ export function ConnectionsPage() {
 
   const open = (entry: DirectoryEntry) => {
     const { action } = entry;
-    if (entry.state === "attention") return setDetailId(entry.id);
+    if (entry.state !== "available") return setDetailId(entry.id);
     if (action.kind === "ai") store.getState().navigate({ kind: "settings", pane: "account" });
     else if (action.kind === "plugin") store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId });
     else setConnecting(entry);
@@ -306,9 +306,24 @@ export function ConnectionsPage() {
         ? `Search ${entries.length} apps, AI agents and MCP servers, or describe what you want done`
         : `Search ${pickLabel.replace("&", "and")}`;
 
-  const detail = entries.find((e) => e.id === detailId && e.state === "attention");
-  if (detail)
-    return <ConnectionDetail entry={detail} onBack={() => setDetailId(null)} onSignIn={() => open({ ...detail, state: "connected" })} />;
+  const detail = entries.find((e) => e.id === detailId && e.state !== "available");
+  if (detail) {
+    const { action } = detail;
+    const settings =
+      action.kind === "ai"
+        ? () => store.getState().navigate({ kind: "settings", pane: "account" })
+        : action.kind === "plugin"
+          ? () => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId })
+          : undefined;
+    return (
+      <ConnectionDetail
+        entry={detail}
+        onBack={() => setDetailId(null)}
+        onSignIn={settings ?? (() => setConnecting(detail))}
+        {...(settings ? { onSettings: settings } : {})}
+      />
+    );
+  }
 
   return (
     <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
