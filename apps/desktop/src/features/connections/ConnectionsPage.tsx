@@ -117,9 +117,9 @@ function useDirectory(): { entries: DirectoryEntry[]; chrome: readonly ChromePro
   return { entries, chrome, loaded };
 }
 
-function EntryMark({ mark, size }: { mark: Mark; size: "sm" | "xs" | "row" }) {
+function EntryMark({ mark, size, lifted }: { mark: Mark; size: "sm" | "xs" | "row"; lifted?: boolean }) {
   return (
-    <LogoTile src={mark.logo} mono={mark.mono} size={size}>
+    <LogoTile src={mark.logo} mono={mark.mono} size={size} {...(lifted ? { className: "bg-[var(--eh-surface-popover)]" } : {})}>
       {mark.icon ? <Icon name={mark.icon} className="h-[18px] w-[18px]" /> : <span className="text-lead leading-none">+</span>}
     </LogoTile>
   );
@@ -159,13 +159,13 @@ function ConnectionTile({
         state === "available"
           ? "border-dashed border-[var(--eh-border)] bg-transparent hover:border-[var(--eh-border-heavy)]"
           : state === "attention"
-            ? "border-[var(--eh-text)] bg-[var(--eh-card-bg)]"
+            ? "border-[var(--eh-border)] bg-[var(--eh-surface-raised)]"
             : "border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] hover:border-[var(--eh-border)]",
         state === "paused" && "opacity-55",
       )}
     >
       <span className="mb-3 flex items-center justify-between">
-        <EntryMark mark={entry.mark} size="sm" />
+        <EntryMark mark={entry.mark} size="sm" lifted={state === "attention"} />
         {state !== "available" && (
           <span
             className={cn(
@@ -402,7 +402,7 @@ export function ConnectionsPage() {
             {needsYou[0] && (
               <div
                 data-testid="connections-needs-banner"
-                className="mt-[18px] flex items-center gap-3.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-text)] px-4 py-3 text-list"
+                className="mt-[18px] flex items-center gap-3.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] py-3 pr-3 pl-4 text-list"
               >
                 <b className="font-semibold">{needsYou[0].name}</b>
                 <span className="min-w-0 flex-1 truncate text-[var(--eh-text-muted)]">{needsYou[0].problem}</span>
