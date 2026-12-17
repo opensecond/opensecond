@@ -184,6 +184,10 @@ impl RemoteDirectory {
             return Err(RemoteError::Url);
         }
         // Plain HTTP only, but the client still takes TLS settings: ring's, with no roots.
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

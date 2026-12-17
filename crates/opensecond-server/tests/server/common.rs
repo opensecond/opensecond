@@ -32,7 +32,7 @@ use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Tur
 use opensecond_server::services::tasks::{TaskWorkers, Thumbnailer};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use tower::ServiceExt as _;
 
 use crate::fake_browser::{FakeBrowser, FakeDesk};
@@ -64,6 +64,10 @@ pub(crate) fn note_status(method: &str, path: &str, status: u16) {
 /// A reqwest client for plain `http://` on loopback. The server's reqwest has no default
 /// crypto provider (it is given ring's, ready-made), so the tests give theirs the same way.
 pub(crate) fn http_client() -> reqwest::Client {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -779,10 +783,19 @@ pub(crate) fn refusal<T: std::fmt::Debug>(result: Result<T, PairingError>) -> Pa
 
 /// The assistant of the tests: it says its steps, then gives its reply. A turn can be held at
 /// its first step until the test lets it go, to watch it while it runs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Scripted {
     script: Mutex<Script>,
-    gate: Notify,
+    gate: watch::Sender<(bool, u64)>,
+}
+
+impl Default for Scripted {
+    fn default() -> Self {
+        Self {
+            script: Mutex::default(),
+            gate: watch::channel((false, 0)).0,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -791,7 +804,6 @@ struct Script {
     reply: Option<String>,
     fail: bool,
     panic: bool,
-    held: bool,
     turns: Vec<Turn>,
 }
 
@@ -817,14 +829,15 @@ impl Scripted {
 
     /// Its next turns wait after their first step until [`Self::release`].
     pub(crate) fn hold(&self) {
-        self.script.lock().unwrap().held = true;
+        self.gate.send_modify(|(held, _)| *held = true);
     }
 
     /// Lets a held turn go on.
     pub(crate) fn release(&self) {
-        self.script.lock().unwrap().held = false;
-        // A permit, so a turn that has not reached the gate yet still passes it.
-        self.gate.notify_one();
+        self.gate.send_modify(|(held, generation)| {
+            *held = false;
+            *generation = generation.wrapping_add(1);
+        });
     }
 
     /// The turns it was given.
@@ -845,7 +858,9 @@ impl Assistant for Scripted {
         live: LiveSink,
     ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
         Box::pin(async move {
-            let (steps, reply, fail, panic, held) = {
+            let mut gate = self.gate.subscribe();
+            let (held, generation) = *gate.borrow_and_update();
+            let (steps, reply, fail, panic) = {
                 let mut script = self.script.lock().unwrap();
                 script.turns.push(turn);
                 (
@@ -853,13 +868,15 @@ impl Assistant for Scripted {
                     script.reply.clone(),
                     script.fail,
                     script.panic,
-                    script.held,
                 )
             };
             for (n, step) in steps.iter().enumerate() {
                 live.doing(step.clone());
                 if n == 0 && held {
-                    self.gate.notified().await;
+                    drop(
+                        gate.wait_for(|(is_held, current)| !*is_held || *current != generation)
+                            .await,
+                    );
                 }
             }
             assert!(!panic, "the scripted assistant was told to panic");

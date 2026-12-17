@@ -1284,6 +1284,10 @@ fn is_loopback_host(host: Option<&Host<&str>>) -> bool {
 
 fn build_registry_http_client() -> reqwest::Client {
     let tls = crate::client::tls().unwrap_or_else(|_| {
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -1313,6 +1317,10 @@ fn build_registry_http_client() -> reqwest::Client {
 )]
 fn unreachable_fallback_tls() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>
 {
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -1967,6 +1975,10 @@ mod tests {
         let leaf_params = CertificateParams::new(vec!["127.0.0.1".to_owned()]).unwrap();
         let leaf_cert = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
 
+        #[expect(
+            deprecated,
+            reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let server_cfg = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()

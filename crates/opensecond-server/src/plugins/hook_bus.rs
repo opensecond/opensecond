@@ -66,11 +66,54 @@ impl<T: ?Sized> Clone for HookEntry<T> {
     }
 }
 
+struct SerialTail {
+    prev: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl SerialTail {
+    fn new() -> Self {
+        Self {
+            prev: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn advance(
+        &self,
+    ) -> (
+        Option<tokio::sync::oneshot::Receiver<()>>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let prev = self
+            .prev
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(rx);
+        (prev, tx)
+    }
+}
+
+struct OrderedHookEntry<T: ?Sized> {
+    plugin_id: Arc<str>,
+    hook: Arc<T>,
+    tail: Arc<SerialTail>,
+}
+
+impl<T: ?Sized> Clone for OrderedHookEntry<T> {
+    fn clone(&self) -> Self {
+        Self {
+            plugin_id: Arc::clone(&self.plugin_id),
+            hook: Arc::clone(&self.hook),
+            tail: Arc::clone(&self.tail),
+        }
+    }
+}
+
 #[derive(Default)]
 struct HookSlots {
     before_turn_context: Vec<HookEntry<dyn BeforeTurnContextHook>>,
     after_turn: Vec<HookEntry<dyn AfterTurnHook>>,
-    on_task_event: Vec<HookEntry<dyn OnTaskEventHook>>,
+    on_task_event: Vec<OrderedHookEntry<dyn OnTaskEventHook>>,
     on_signal_event: Vec<HookEntry<dyn OnSignalEventHook>>,
     wake_gate: Vec<HookEntry<dyn WakeGateHook>>,
     before_turn_compact: Vec<HookEntry<dyn BeforeTurnCompactHook>>,
@@ -127,9 +170,10 @@ impl HookBus {
             });
         }
         for hook in registrations.on_task_event {
-            slots.on_task_event.push(HookEntry {
+            slots.on_task_event.push(OrderedHookEntry {
                 plugin_id: Arc::clone(&plugin_id),
                 hook,
+                tail: Arc::new(SerialTail::new()),
             });
         }
         for hook in registrations.on_signal_event {
@@ -394,7 +438,11 @@ impl HookBus {
             let hook = Arc::clone(&entry.hook);
             let event = Arc::clone(&shared);
             let health = self.health.clone();
+            let (prev, done_tx) = entry.tail.advance();
             self.tracker.spawn(async move {
+                if let Some(prev) = prev {
+                    drop(prev.await);
+                }
                 let res = tokio::spawn(async move { hook.on_task_event(&event).await }).await;
                 match res {
                     Ok(Ok(())) => health.record_success(plugin_id.as_ref()),
@@ -408,6 +456,7 @@ impl HookBus {
                         health.record_failure(plugin_id.as_ref(), msg);
                     }
                 }
+                drop(done_tx);
             });
         }
     }
@@ -697,5 +746,86 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
         s.clone()
     } else {
         "non-string panic payload".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use futures_util::future::BoxFuture;
+    use jiff::Timestamp;
+    use opensecond_core::SystemClock;
+    use opensecond_core::task::TaskId;
+    use opensecond_plugin_sdk::{
+        HookRegistrations, OnTaskEventHook, PluginError, TaskLifecycleKind,
+    };
+
+    use super::*;
+    use crate::services::live::LiveHub;
+
+    #[derive(Debug)]
+    struct SlowFirstTaskHook {
+        seen: Arc<Mutex<Vec<i64>>>,
+    }
+
+    impl OnTaskEventHook for SlowFirstTaskHook {
+        fn on_task_event<'a>(
+            &'a self,
+            event: &'a TaskLifecycleEvent,
+        ) -> BoxFuture<'a, Result<(), PluginError>> {
+            Box::pin(async move {
+                if event.task_id.get() == 1 {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+                self.seen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(event.task_id.get());
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn task_events_for_one_plugin_run_in_fifo_order() {
+        let clock: Arc<dyn opensecond_core::Clock> = Arc::new(SystemClock);
+        let events = KernelEventBus::new(LiveHub::default(), Arc::clone(&clock));
+        let config = HookBusConfig::default();
+        let health = PluginHealthTracker::new(
+            config.circuit_threshold,
+            config.circuit_cooldown,
+            clock,
+            events.clone(),
+        );
+        let bus = HookBus::new(config, health, events);
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut regs = HookRegistrations::default();
+        regs.on_task_event.push(Arc::new(SlowFirstTaskHook {
+            seen: Arc::clone(&seen),
+        }));
+        bus.register_from("focus", regs);
+
+        for id in [1, 2, 3] {
+            bus.on_task_event(TaskLifecycleEvent {
+                task_id: TaskId::new(id),
+                kind: TaskLifecycleKind::Created,
+                status: None,
+                previous_status: None,
+                title: None,
+                summary: None,
+                occurred_at: Timestamp::now(),
+            });
+        }
+        bus.drain(Duration::from_secs(2)).await;
+
+        assert_eq!(
+            *seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            vec![1, 2, 3]
+        );
     }
 }

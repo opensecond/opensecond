@@ -83,6 +83,10 @@ pub fn load(files: &CertFiles) -> Result<CertifiedKey, TlsError> {
         path: files.key.clone(),
         what: "private key",
     })?;
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = rustls::crypto::ring::default_provider();
     CertifiedKey::from_der(certs, key, &provider).map_err(TlsError::Key)
 }
@@ -150,6 +154,10 @@ pub fn server_config_polling(
     let resolver = Arc::new(Reloading {
         current: RwLock::new(Arc::new(load(&files)?)),
     });
+    #[expect(
+        deprecated,
+        reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

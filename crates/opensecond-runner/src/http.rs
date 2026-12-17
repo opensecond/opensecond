@@ -724,6 +724,10 @@ mod tests {
                 rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
             let mut roots = rustls::RootCertStore::empty();
             roots.add(cert_der.clone()).unwrap();
+            #[expect(
+                deprecated,
+                reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
+            )]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let srv_cfg = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
                 .with_safe_default_protocol_versions()

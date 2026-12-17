@@ -61,6 +61,7 @@ async fn the_state_has_the_fixture_s_shape() {
         .talk(RoomId::MAIN, "And this".to_owned(), Some(first.id))
         .await
         .unwrap();
+    app.settle().await;
     let state = app
         .call(Call::get("/api/state").token(&session))
         .await
