@@ -77,6 +77,10 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
           ? { label: "Fallback", tone: "warn" as const }
           : null;
 
+  // Pages whose canvas frame carries its own header (Tasks, a task, Connections) skip this bar; search lives in the sidebar.
+  // Linux keeps it for its window buttons.
+  if (!isLinuxElectron && (route.kind === "tasks" || route.kind === "task" || route.kind === "connections")) return null;
+
   const header = (
     <header
       className={cn(
