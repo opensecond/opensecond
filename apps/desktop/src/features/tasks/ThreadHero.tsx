@@ -25,7 +25,7 @@ export function Disclosure(props: {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="group/fold flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left"
+        className="group/fold flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left leading-4"
       >
         <Icon
           name="chevron-right"
