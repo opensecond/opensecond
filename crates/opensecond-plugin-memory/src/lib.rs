@@ -2,6 +2,7 @@
 //! learning/facts orchestration, fast `before_turn_context` cue & fact injection, `after_turn`
 //! observation tracking, dynamic MCP tools, and typed `/api/plugins/memory/*` endpoints.
 
+pub mod cognition;
 pub mod dto;
 pub mod facts;
 mod hooks;
@@ -21,10 +22,13 @@ use futures_util::future::BoxFuture;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
 use opensecond_plugin_sdk::{
-    AfterTurnHook, BeforeTurnContextHook, Capability, HookKind, HookRegistrar, MigrationMeta,
-    OnSignalEventHook, OnTaskEventHook, OpenSecondPlugin, PluginContext, PluginError, PluginHealth,
-    PluginManifest, PluginMigration, PluginRouter, PluginSlotKind, PluginToolRegistrar, UiSlotDecl,
+    AfterTurnHook, BeforeTurnContextHook, Capability, GroundingSource, HookKind, HookRegistrar,
+    MigrationMeta, OnSignalEventHook, OnTaskEventHook, OpenSecondPlugin, PluginContext,
+    PluginError, PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
+    PluginToolRegistrar, UiSlotDecl,
 };
+
+use crate::cognition::{FactCognitionOutcome, FactGroundingInfo};
 
 use crate::hooks::MemoryHooks;
 use crate::service::MemoryService;
@@ -53,10 +57,16 @@ const MEMORY_HOOKS: &[HookKind] = &[
     HookKind::OnSignalEvent,
 ];
 
-const MEMORY_MIGRATIONS: &[MigrationMeta] = &[MigrationMeta {
-    version: 1,
-    name: Cow::Borrowed("memory_tables"),
-}];
+const MEMORY_MIGRATIONS: &[MigrationMeta] = &[
+    MigrationMeta {
+        version: 1,
+        name: Cow::Borrowed("memory_tables"),
+    },
+    MigrationMeta {
+        version: 2,
+        name: Cow::Borrowed("memory_cognition"),
+    },
+];
 
 const MEMORY_UI_SLOTS: &[UiSlotDecl] = &[
     UiSlotDecl {
@@ -99,6 +109,7 @@ pub const MEMORY_MANIFEST: PluginManifest = PluginManifest {
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_memory_tables.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_memory_cognition.sql");
 
 /// Built-in OpenSecond microkernel plugin owning memory orchestration, profile synthesis,
 /// retrieval cues, and learning observations.
@@ -113,6 +124,14 @@ impl MemoryPlugin {
     pub fn new() -> Self {
         Self {
             service: MemoryService::new(),
+        }
+    }
+
+    /// Creates a new [`MemoryPlugin`] subscribed to Perceive's per-turn grounding packet feed.
+    #[must_use]
+    pub fn with_grounding(grounding: Arc<dyn GroundingSource>) -> Self {
+        Self {
+            service: MemoryService::with_grounding(grounding),
         }
     }
 
@@ -132,7 +151,40 @@ impl MemoryPlugin {
         self.service.notify_fact_removed(fact_id);
     }
 
-    /// Purges `fact_id` and any cues matching `tombstone` (`ADR 0034` forgetting everywhere).
+    /// Grounds a written or updated context-folder fact, runs belief revision, and updates the
+    /// hot cache and durable cognition store.
+    pub async fn on_fact_written(
+        &self,
+        fact: &Fact,
+        same_fact_update: bool,
+    ) -> Option<FactCognitionOutcome> {
+        self.service.on_fact_written(fact, same_fact_update).await
+    }
+
+    /// Re-grounds a confirmed fact at `OwnerConfirmed` authority and triggers supersession of any
+    /// conflicting lower-authority claims on the same slot.
+    pub async fn on_fact_confirmed(&self, fact: &Fact) -> Option<FactCognitionOutcome> {
+        self.service.on_fact_confirmed(fact).await
+    }
+
+    /// Retracts `fact_id` in `RevisionEngine` and removes it from the turn-context hot cache.
+    pub async fn on_fact_dropped(&self, fact_id: &str, reason: &str) {
+        self.service.on_fact_dropped(fact_id, reason).await;
+    }
+
+    /// Returns cached cognition provenance metadata for `fact_id`, if present.
+    #[must_use]
+    pub fn grounding_for_fact(&self, fact_id: &str) -> Option<FactGroundingInfo> {
+        self.service.grounding_for_fact(fact_id)
+    }
+
+    /// Converts a core [`Fact`] to its API wire shape enriched with cached cognition provenance.
+    #[must_use]
+    pub fn enrich_fact(&self, fact: Fact) -> opensecond_api::facts::Fact {
+        self.service.enrich_fact(fact)
+    }
+
+    /// Purges `fact_id` and any cues/receipts matching `tombstone` (`ADR 0034` forgetting everywhere).
     pub async fn on_fact_forgotten(&self, fact_id: &str, tombstone: &Tombstone) {
         self.service.on_fact_forgotten(fact_id, tombstone).await;
     }
@@ -149,7 +201,10 @@ impl OpenSecondPlugin for MemoryPlugin {
     }
 
     fn migrations(&self) -> Vec<PluginMigration> {
-        vec![PluginMigration::named(1, "memory_tables", MIGRATION_0001)]
+        vec![
+            PluginMigration::named(1, "memory_tables", MIGRATION_0001),
+            PluginMigration::named(2, "memory_cognition", MIGRATION_0002),
+        ]
     }
 
     fn init<'a>(&'a self, ctx: &'a PluginContext) -> BoxFuture<'a, Result<(), PluginError>> {
@@ -206,7 +261,7 @@ mod tests {
         assert!(manifest.has_hook(HookKind::OnTaskEvent));
         assert!(manifest.has_hook(HookKind::OnSignalEvent));
         assert_eq!(manifest.ui_slots.len(), 2);
-        assert_eq!(plugin.migrations().len(), 1);
+        assert_eq!(plugin.migrations().len(), 2);
     }
 
     #[tokio::test]

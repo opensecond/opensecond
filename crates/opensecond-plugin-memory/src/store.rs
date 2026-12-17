@@ -5,7 +5,11 @@ use opensecond_core::memory::forget::Tombstone;
 use opensecond_plugin_sdk::{PluginError, PluginStoreHandle, SqlParam, SqlRow};
 use serde_json::Value;
 
-use crate::dto::{MemoryConfigView, MemoryCueView, MemoryObservationView};
+use crate::cognition::CognitionSnapshot;
+use crate::dto::{
+    MemoryConfigView, MemoryCueView, MemoryGroundingReceiptView, MemoryObservationView,
+    MemoryRevisionReceiptView,
+};
 
 /// Default turn-context token ceiling when no scoped setting overrides it.
 pub(crate) const DEFAULT_CONTEXT_TOKEN_BUDGET: u32 = 640;
@@ -14,6 +18,7 @@ const MAX_CONTEXT_TOKEN_BUDGET: u32 = 1200;
 
 const MAX_OBSERVATIONS_KEPT: usize = 200;
 const MAX_SNAPSHOTS_KEPT: usize = 30;
+const MAX_COGNITION_RECEIPTS_KEPT: usize = 500;
 
 const KEY_TURN_CONTEXT_ENABLED: &str = "turnContextEnabled";
 const KEY_AFTER_TURN_LEARNING_ENABLED: &str = "afterTurnLearningEnabled";
@@ -344,13 +349,294 @@ impl MemoryPersistence {
     }
 
     pub(crate) async fn count_observations(&self) -> Result<usize, PluginError> {
+        self.count_query("SELECT COUNT(*) AS cnt FROM plugin_memory_observations")
+            .await
+    }
+
+    pub(crate) async fn load_cognition_state(
+        &self,
+    ) -> Result<Option<CognitionSnapshot>, PluginError> {
         let rows = self
             .store
             .query(
-                "SELECT COUNT(*) AS cnt FROM plugin_memory_observations",
+                "SELECT state_json FROM plugin_memory_cognition_state WHERE id = 1 LIMIT 1",
                 Vec::new(),
             )
             .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let raw = row_str(row, "state_json")?;
+        let snapshot: CognitionSnapshot = serde_json::from_str(&raw).map_err(|err| {
+            PluginError::Storage(format!(
+                "failed deserializing memory cognition state: {err}"
+            ))
+        })?;
+        Ok(Some(snapshot))
+    }
+
+    pub(crate) async fn save_cognition_state(
+        &self,
+        snapshot: &CognitionSnapshot,
+        updated_at_secs: i64,
+    ) -> Result<(), PluginError> {
+        let state_json = serde_json::to_string(snapshot).map_err(|err| {
+            PluginError::Storage(format!("failed serializing memory cognition state: {err}"))
+        })?;
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_cognition_state \
+                 (id, state_json, updated_at_secs) VALUES (1, ?, ?)",
+                vec![
+                    SqlParam::Text(state_json),
+                    SqlParam::Integer(updated_at_secs),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn insert_grounding_receipt(
+        &self,
+        receipt: &MemoryGroundingReceiptView,
+    ) -> Result<(), PluginError> {
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_grounding_receipts \
+                 (receipt_id, fact_id, claim_id, entity_id, slot_key, speaker, source_ref, \
+                  authority, polarity, grounding_status, confidence, value, decision_id, at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(receipt.receipt_id.clone()),
+                    receipt.fact_id.clone().into(),
+                    SqlParam::Text(receipt.claim_id.clone()),
+                    SqlParam::Text(receipt.entity_id.clone()),
+                    SqlParam::Text(receipt.slot_key.clone()),
+                    SqlParam::Text(receipt.speaker.clone()),
+                    SqlParam::Text(receipt.source_ref.clone()),
+                    SqlParam::Text(receipt.authority.clone()),
+                    SqlParam::Text(receipt.polarity.clone()),
+                    SqlParam::Text(receipt.grounding_status.clone()),
+                    SqlParam::Real(receipt.confidence),
+                    SqlParam::Text(receipt.value.clone()),
+                    receipt.decision_id.clone().into(),
+                    SqlParam::Integer(receipt.at),
+                ],
+            )
+            .await?;
+        self.prune_cognition_receipts("plugin_memory_grounding_receipts")
+            .await
+    }
+
+    pub(crate) async fn list_grounding_receipts(
+        &self,
+        fact_id: Option<&str>,
+        status: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryGroundingReceiptView>, PluginError> {
+        let capped = i64::try_from(limit.clamp(1, 500)).unwrap_or(50);
+        let mut conditions = Vec::new();
+        let mut params = Vec::new();
+        if let Some(fid) = fact_id {
+            conditions.push("fact_id = ?");
+            params.push(SqlParam::Text(fid.to_owned()));
+        }
+        if let Some(st) = status {
+            conditions.push("grounding_status = ?");
+            params.push(SqlParam::Text(st.to_owned()));
+        }
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conditions.join(" AND "))
+        };
+        params.push(SqlParam::Integer(capped));
+        let sql = format!(
+            "SELECT receipt_id, fact_id, claim_id, entity_id, slot_key, speaker, source_ref, \
+             authority, polarity, grounding_status, confidence, value, decision_id, at_secs \
+             FROM plugin_memory_grounding_receipts{where_clause} \
+             ORDER BY at_secs DESC, receipt_id DESC LIMIT ?"
+        );
+        let rows = self.store.query(&sql, params).await?;
+        rows.iter().map(decode_grounding_receipt).collect()
+    }
+
+    pub(crate) async fn count_grounding_receipts(&self) -> Result<usize, PluginError> {
+        self.count_query("SELECT COUNT(*) AS cnt FROM plugin_memory_grounding_receipts")
+            .await
+    }
+
+    pub(crate) async fn insert_revision_receipt(
+        &self,
+        receipt: &MemoryRevisionReceiptView,
+    ) -> Result<(), PluginError> {
+        let superseded_ids_json =
+            serde_json::to_string(&receipt.superseded_ids).map_err(|err| {
+                PluginError::Storage(format!("failed serializing revision superseded_ids: {err}"))
+            })?;
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_revision_receipts \
+                 (receipt_id, fact_id, claim_id, slot_key, outcome, authority, speaker, source_ref, \
+                  superseded_by, superseded_ids_json, incumbent_id, conflict_id, reason, at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(receipt.receipt_id.clone()),
+                    receipt.fact_id.clone().into(),
+                    SqlParam::Text(receipt.claim_id.clone()),
+                    SqlParam::Text(receipt.slot_key.clone()),
+                    SqlParam::Text(receipt.outcome.clone()),
+                    SqlParam::Text(receipt.authority.clone()),
+                    SqlParam::Text(receipt.speaker.clone()),
+                    SqlParam::Text(receipt.source_ref.clone()),
+                    receipt.superseded_by.clone().into(),
+                    SqlParam::Text(superseded_ids_json),
+                    receipt.incumbent_id.clone().into(),
+                    receipt.conflict_id.clone().into(),
+                    SqlParam::Text(receipt.reason.clone()),
+                    SqlParam::Integer(receipt.at),
+                ],
+            )
+            .await?;
+        self.prune_cognition_receipts("plugin_memory_revision_receipts")
+            .await
+    }
+
+    pub(crate) async fn list_revision_receipts(
+        &self,
+        fact_id: Option<&str>,
+        outcome: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemoryRevisionReceiptView>, PluginError> {
+        let capped = i64::try_from(limit.clamp(1, 500)).unwrap_or(50);
+        let mut conditions = Vec::new();
+        let mut params = Vec::new();
+        if let Some(fid) = fact_id {
+            conditions.push("fact_id = ?");
+            params.push(SqlParam::Text(fid.to_owned()));
+        }
+        if let Some(oc) = outcome {
+            conditions.push("outcome = ?");
+            params.push(SqlParam::Text(oc.to_owned()));
+        }
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conditions.join(" AND "))
+        };
+        params.push(SqlParam::Integer(capped));
+        let sql = format!(
+            "SELECT receipt_id, fact_id, claim_id, slot_key, outcome, authority, speaker, source_ref, \
+             superseded_by, superseded_ids_json, incumbent_id, conflict_id, reason, at_secs \
+             FROM plugin_memory_revision_receipts{where_clause} \
+             ORDER BY at_secs DESC, receipt_id DESC LIMIT ?"
+        );
+        let rows = self.store.query(&sql, params).await?;
+        rows.iter().map(decode_revision_receipt).collect()
+    }
+
+    pub(crate) async fn count_revision_receipts(&self) -> Result<usize, PluginError> {
+        self.count_query("SELECT COUNT(*) AS cnt FROM plugin_memory_revision_receipts")
+            .await
+    }
+
+    pub(crate) async fn count_rejected_by_entrenchment(&self) -> Result<usize, PluginError> {
+        self.count_query(
+            "SELECT COUNT(*) AS cnt FROM plugin_memory_revision_receipts \
+             WHERE outcome = 'rejected_by_entrenchment'",
+        )
+        .await
+    }
+
+    /// Removes grounding receipts directly linked to `fact_id` or whose text matches `tombstone`
+    /// (`ADR 0034` forget-everywhere).
+    pub(crate) async fn delete_grounding_receipts_matching_forget(
+        &self,
+        fact_id: &str,
+        tombstone: &Tombstone,
+    ) -> Result<u64, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT receipt_id, fact_id, slot_key, source_ref, value \
+                 FROM plugin_memory_grounding_receipts ORDER BY at_secs DESC LIMIT 500",
+                Vec::new(),
+            )
+            .await?;
+        let mut deleted = 0_u64;
+        for row in rows {
+            let id = row_str(&row, "receipt_id")?;
+            let linked = row_opt_str(&row, "fact_id").as_deref() == Some(fact_id);
+            let matched = if linked {
+                true
+            } else {
+                let text = format!(
+                    "{}\n{}\n{}",
+                    row_str(&row, "slot_key").unwrap_or_default(),
+                    row_str(&row, "source_ref").unwrap_or_default(),
+                    row_str(&row, "value").unwrap_or_default(),
+                );
+                tombstone.matches(&text)
+            };
+            if matched {
+                deleted += self
+                    .store
+                    .execute(
+                        "DELETE FROM plugin_memory_grounding_receipts WHERE receipt_id = ?",
+                        vec![SqlParam::Text(id)],
+                    )
+                    .await?;
+            }
+        }
+        Ok(deleted)
+    }
+
+    /// Removes revision receipts directly linked to `fact_id` or whose text matches `tombstone`
+    /// (`ADR 0034` forget-everywhere).
+    pub(crate) async fn delete_revision_receipts_matching_forget(
+        &self,
+        fact_id: &str,
+        tombstone: &Tombstone,
+    ) -> Result<u64, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT receipt_id, fact_id, incumbent_id, superseded_by, source_ref, reason \
+                 FROM plugin_memory_revision_receipts ORDER BY at_secs DESC LIMIT 500",
+                Vec::new(),
+            )
+            .await?;
+        let mut deleted = 0_u64;
+        for row in rows {
+            let id = row_str(&row, "receipt_id")?;
+            let linked = row_opt_str(&row, "fact_id").as_deref() == Some(fact_id)
+                || row_opt_str(&row, "incumbent_id").as_deref() == Some(fact_id)
+                || row_opt_str(&row, "superseded_by").as_deref() == Some(fact_id);
+            let matched = if linked {
+                true
+            } else {
+                let text = format!(
+                    "{}\n{}",
+                    row_str(&row, "source_ref").unwrap_or_default(),
+                    row_str(&row, "reason").unwrap_or_default(),
+                );
+                tombstone.matches(&text)
+            };
+            if matched {
+                deleted += self
+                    .store
+                    .execute(
+                        "DELETE FROM plugin_memory_revision_receipts WHERE receipt_id = ?",
+                        vec![SqlParam::Text(id)],
+                    )
+                    .await?;
+            }
+        }
+        Ok(deleted)
+    }
+
+    async fn count_query(&self, sql: &str) -> Result<usize, PluginError> {
+        let rows = self.store.query(sql, Vec::new()).await?;
         let cnt = rows
             .first()
             .and_then(|r| r.get("cnt"))
@@ -358,6 +644,27 @@ impl MemoryPersistence {
             .unwrap_or(0)
             .max(0);
         Ok(usize::try_from(cnt).unwrap_or(0))
+    }
+
+    async fn prune_cognition_receipts(&self, table: &str) -> Result<(), PluginError> {
+        let offset = i64::try_from(MAX_COGNITION_RECEIPTS_KEPT).unwrap_or(500);
+        let select_sql = format!(
+            "SELECT receipt_id FROM {table} ORDER BY at_secs DESC, receipt_id DESC LIMIT 50 OFFSET ?"
+        );
+        let stale = self
+            .store
+            .query(&select_sql, vec![SqlParam::Integer(offset)])
+            .await?;
+        let delete_sql = format!("DELETE FROM {table} WHERE receipt_id = ?");
+        for row in stale {
+            if let Ok(id) = row_str(&row, "receipt_id") {
+                let _ = self
+                    .store
+                    .execute(&delete_sql, vec![SqlParam::Text(id)])
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn insert_profile_snapshot(
@@ -438,6 +745,50 @@ fn decode_observation(row: &SqlRow) -> Result<MemoryObservationView, PluginError
         summary: row_str(row, "summary")?,
         created_at: row_i64(row, "created_at_secs"),
     })
+}
+
+fn decode_grounding_receipt(row: &SqlRow) -> Result<MemoryGroundingReceiptView, PluginError> {
+    Ok(MemoryGroundingReceiptView {
+        receipt_id: row_str(row, "receipt_id")?,
+        fact_id: row_opt_str(row, "fact_id"),
+        claim_id: row_str(row, "claim_id")?,
+        entity_id: row_str(row, "entity_id")?,
+        slot_key: row_str(row, "slot_key")?,
+        speaker: row_str(row, "speaker")?,
+        source_ref: row_str(row, "source_ref")?,
+        authority: row_str(row, "authority")?,
+        polarity: row_str(row, "polarity")?,
+        grounding_status: row_str(row, "grounding_status")?,
+        confidence: row_f64(row, "confidence"),
+        value: row_str(row, "value")?,
+        decision_id: row_opt_str(row, "decision_id"),
+        at: row_i64(row, "at_secs"),
+    })
+}
+
+fn decode_revision_receipt(row: &SqlRow) -> Result<MemoryRevisionReceiptView, PluginError> {
+    let raw_superseded = row_str(row, "superseded_ids_json")?;
+    let superseded_ids = serde_json::from_str(&raw_superseded).unwrap_or_default();
+    Ok(MemoryRevisionReceiptView {
+        receipt_id: row_str(row, "receipt_id")?,
+        fact_id: row_opt_str(row, "fact_id"),
+        claim_id: row_str(row, "claim_id")?,
+        slot_key: row_str(row, "slot_key")?,
+        outcome: row_str(row, "outcome")?,
+        authority: row_str(row, "authority")?,
+        speaker: row_str(row, "speaker")?,
+        source_ref: row_str(row, "source_ref")?,
+        superseded_by: row_opt_str(row, "superseded_by"),
+        superseded_ids,
+        incumbent_id: row_opt_str(row, "incumbent_id"),
+        conflict_id: row_opt_str(row, "conflict_id"),
+        reason: row_str(row, "reason")?,
+        at: row_i64(row, "at_secs"),
+    })
+}
+
+fn row_f64(row: &SqlRow, key: &str) -> f64 {
+    row.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
 fn row_str(row: &SqlRow, key: &str) -> Result<String, PluginError> {

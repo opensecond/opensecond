@@ -9,7 +9,7 @@
 //!   and notes that recall finds for it, quoted as data with where and when they were said.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::BuildHasher;
 
 use jiff::tz::TimeZone;
@@ -25,6 +25,7 @@ use opensecond_core::memory::recall::{
 use opensecond_plugin_sdk::{ContextFrame, EpisodeHit, EpisodeSearch, TurnContextInput};
 
 use crate::MEMORY_PLUGIN_ID;
+use crate::cognition::FactGroundingInfo;
 use crate::dto::{MemoryConfigView, MemoryCueView};
 
 const TURN_CONTEXT_PRIORITY: u16 = 80;
@@ -588,6 +589,8 @@ pub struct TurnMemory<'a> {
     pub cues: &'a [MemoryCueView],
     /// The eligible facts.
     pub facts: &'a FactIndex,
+    /// Cached cognition provenance by fact id, when available.
+    pub fact_grounding: &'a BTreeMap<String, FactGroundingInfo>,
     /// The room's project's name.
     pub project_name: Option<&'a str>,
     /// The pieces of past conversations chosen for the turn ([`select_episodes`]).
@@ -659,7 +662,10 @@ pub fn build_turn_context_frame(
         push(cue_line(cue), &mut used);
     }
     for fact in matched_facts {
-        push(fact_line(fact), &mut used);
+        push(
+            fact_line(fact, memory.fact_grounding.get(&fact.id)),
+            &mut used,
+        );
     }
 
     if let Some(first) = episodes.first() {
@@ -718,20 +724,34 @@ fn cue_line(cue: &MemoryCueView) -> String {
     )
 }
 
-/// `fact`'s line: `- [fact:id] Title: what it says (now: ...)`.
-fn fact_line(fact: &Fact) -> String {
+/// `fact`'s line: `- [fact:id] Title: what it says (now: ...) [authority/status]`.
+fn fact_line(fact: &Fact, grounding: Option<&FactGroundingInfo>) -> String {
     let body = fact.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let now_note = fact
         .now
         .as_deref()
         .filter(|n| !n.trim().is_empty())
         .map_or_else(String::new, |n| format!(" (now: {})", cut(n.trim(), 90)));
+    let provenance_note = grounding.map_or_else(String::new, |info| {
+        if info.contested {
+            format!(
+                " [contested; {}: {}]",
+                info.authority,
+                cut(&info.source_ref, 48)
+            )
+        } else if info.grounding_status != "grounded" {
+            format!(" [{}; {}]", info.grounding_status, info.authority)
+        } else {
+            format!(" [{}]", info.authority)
+        }
+    });
     format!(
-        "- [fact:{}] {}: {}{}",
+        "- [fact:{}] {}: {}{}{}",
         fact.id,
         fact.title,
         cut(&body, MAX_FACT_SNIPPET_CHARS),
-        now_note
+        now_note,
+        provenance_note
     )
 }
 
@@ -819,12 +839,14 @@ mod tests {
     }
 
     fn frame(prompt: &str, facts: &FactIndex, project: Option<&str>) -> Option<ContextFrame> {
+        let empty_grounding = BTreeMap::new();
         build_turn_context_frame(
             &input(prompt),
             &default_config(),
             &TurnMemory {
                 cues: &[],
                 facts,
+                fact_grounding: &empty_grounding,
                 project_name: project,
                 episodes: &[],
             },
@@ -878,9 +900,11 @@ mod tests {
             trust: "owner".to_owned(),
             snippet: "something".to_owned(),
         };
+        let empty_grounding = BTreeMap::new();
         let memory = TurnMemory {
             cues: std::slice::from_ref(&cue),
             facts: &empty,
+            fact_grounding: &empty_grounding,
             project_name: None,
             episodes: std::slice::from_ref(&episode),
         };
@@ -1115,9 +1139,11 @@ mod tests {
         };
         let episodes = vec![episode; 3];
         let empty = FactIndex::default();
+        let empty_grounding = BTreeMap::new();
         let memory = TurnMemory {
             cues: &[],
             facts: &empty,
+            fact_grounding: &empty_grounding,
             project_name: None,
             episodes: &episodes,
         };
@@ -1142,5 +1168,44 @@ mod tests {
         let mut off = default_config();
         off.auto_match_episodes = false;
         assert!(build_turn_context_frame(&input("anything"), &off, &memory).is_none());
+    }
+
+    #[test]
+    fn fact_line_surfaces_compact_grounding_and_conflict_provenance() {
+        let mut f = fact(
+            "people/dr-rami",
+            "Dr. Rami",
+            "Dentist on Third Circle",
+            None,
+        );
+        f.origin = Some("owner".to_owned());
+
+        let owner_info = FactGroundingInfo {
+            authority: "owner".to_owned(),
+            grounding_status: "grounded".to_owned(),
+            receipt_id: "grcpt-1".to_owned(),
+            entity_id: "ent-1".to_owned(),
+            slot_key: "memory/fact/ent-1.fact_value".to_owned(),
+            claim_id: "mclaim-1".to_owned(),
+            source_ref: "owner (fact:people/dr-rami)".to_owned(),
+            contested: false,
+            superseded_by: None,
+        };
+        let line_owner = fact_line(&f, Some(&owner_info));
+        assert!(line_owner.starts_with("- [fact:people/dr-rami] Dr. Rami:"));
+        assert!(line_owner.ends_with("[owner]"), "{line_owner}");
+
+        let contested_info = FactGroundingInfo {
+            authority: "assistant".to_owned(),
+            grounding_status: "contested".to_owned(),
+            source_ref: "chat #12 (fact:people/dr-rami)".to_owned(),
+            contested: true,
+            ..owner_info
+        };
+        let line_contested = fact_line(&f, Some(&contested_info));
+        assert!(
+            line_contested.contains("[contested; assistant: chat #12 (fact:people/dr-rami)]"),
+            "{line_contested}"
+        );
     }
 }

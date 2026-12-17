@@ -1,6 +1,6 @@
 //! In-process hand-off of each observed turn's grounding packets (`FanOutPackets::ground`:
-//! the mentions, their stable keys and the accepted claims) to one consumer, the grounding
-//! plugin the host wires in, as an SDK [`GroundingPacket`].
+//! the mentions, their stable keys and the accepted claims) to subscribed grounding plugins
+//! (`BeliefsPlugin`, `MemoryPlugin`) wired by the host as an SDK [`GroundingSource`].
 //!
 //! `after_turn` pushes a packet only when Perceive accepted its local reading and the turn
 //! mentions something; a consumer waiting on any other turn times out cleanly.
@@ -114,7 +114,7 @@ impl GroundingSource for PerceiveGroundFeed {
         Box::pin(
             self.service
                 .ground_feed_state()
-                .wait_for(message_id, timeout),
+                .observe(message_id, timeout),
         )
     }
 }
@@ -208,5 +208,19 @@ mod tests {
             .wait_for(MessageId::new(3), Duration::from_millis(10))
             .await;
         assert!(again.is_none());
+    }
+
+    #[tokio::test]
+    async fn observe_delivers_same_packet_to_multiple_consumers() {
+        let feed: MessageFeed<GroundingPacket> = MessageFeed::default();
+        feed.push(packet(7));
+        let first = feed
+            .observe(MessageId::new(7), Duration::from_millis(10))
+            .await;
+        let second = feed
+            .observe(MessageId::new(7), Duration::from_millis(10))
+            .await;
+        assert_eq!(first.map(|p| p.message_id), Some(MessageId::new(7)));
+        assert_eq!(second.map(|p| p.message_id), Some(MessageId::new(7)));
     }
 }

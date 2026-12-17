@@ -74,6 +74,202 @@ pub struct MemoryFactsStatsView {
     pub sensitive: usize,
     /// Recorded ADR 0034 forget tombstones.
     pub tombstones: usize,
+    /// Facts superseded by a newer or higher-authority fact.
+    #[serde(default)]
+    pub superseded: usize,
+}
+
+/// Summary counters for `opensecond-ground` and `opensecond-revision` inside `MemoryPlugin`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryCognitionSummaryView {
+    /// Active claims currently believed in `RevisionEngine`.
+    pub active_claims: usize,
+    /// Claims superseded by newer or higher-authority claims.
+    pub superseded_claims: usize,
+    /// Claims held (untrusted or assistant claims not promoted into belief state).
+    pub held_claims: usize,
+    /// Claims currently in an unresolved conflict.
+    pub contested_claims: usize,
+    /// Unresolved contradictions awaiting adjudication.
+    pub open_conflicts: usize,
+    /// Facts with low-trust or ungrounded provenance.
+    pub low_trust_facts: usize,
+    /// Durable grounding receipts recorded.
+    pub grounding_receipts: usize,
+    /// Durable revision receipts recorded.
+    pub revision_receipts: usize,
+    /// Total rejections enforced by authority entrenchment.
+    pub rejected_by_entrenchment: usize,
+}
+
+/// Durable grounding provenance receipt returned by `GET /api/plugins/memory/grounding`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGroundingReceiptView {
+    /// Unique grounding receipt identifier.
+    pub receipt_id: String,
+    /// Linked context-folder fact id (`category/slug`), when grounded from a fact write.
+    pub fact_id: Option<String>,
+    /// Grounded claim identifier.
+    pub claim_id: String,
+    /// Canonical entity identifier assigned by `opensecond-ground`.
+    pub entity_id: String,
+    /// Canonical `(scope, entity, attribute)` slot address.
+    pub slot_key: String,
+    /// Speaker or origin label (`owner`, `owner_confirmed`, `assistant`, `external`, `person`, `other`).
+    pub speaker: String,
+    /// Exact provenance citation (message, turn, chat line, or fact ref).
+    pub source_ref: String,
+    /// Authority tier (`owner`, `owner_confirmed`, `assistant`, `external`).
+    pub authority: String,
+    /// Claim polarity (`assert`, `retract`, `speculate`).
+    pub polarity: String,
+    /// Grounding outcome (`grounded`, `low_trust`, `ungrounded`, `held`, `superseded`, `contested`, `filtered_speculation`, `deferred`).
+    pub grounding_status: String,
+    /// Calibrated confidence score in `[0.0, 1.0]`.
+    pub confidence: f64,
+    /// Grounded claim value.
+    pub value: String,
+    /// Entity-resolution decision identifier from `opensecond-ground`, if present.
+    pub decision_id: Option<String>,
+    /// Timestamp in Unix seconds.
+    pub at: i64,
+}
+
+/// Query parameters for `GET /api/plugins/memory/grounding`.
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, ToSchema, Validate)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGroundingQuery {
+    /// Optional fact id (`category/slug`) filter.
+    #[garde(length(min = 1, max = 200))]
+    pub fact_id: Option<String>,
+    /// Optional grounding status filter (`grounded`, `low_trust`, `ungrounded`, `held`, `superseded`, `contested`, `filtered_speculation`, `deferred`).
+    #[garde(length(min = 1, max = 64))]
+    pub status: Option<String>,
+    /// Maximum number of receipts to return (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    pub limit: Option<usize>,
+}
+
+/// Response returned by `GET /api/plugins/memory/grounding`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGroundingResponse {
+    /// Grounding provenance receipts, newest first.
+    pub receipts: Vec<MemoryGroundingReceiptView>,
+    /// Total matching or stored grounding receipts count.
+    pub total: usize,
+}
+
+/// Durable truth-maintenance revision receipt returned by `GET /api/plugins/memory/revisions`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRevisionReceiptView {
+    /// Unique revision receipt identifier.
+    pub receipt_id: String,
+    /// Linked context-folder fact id (`category/slug`), when applicable.
+    pub fact_id: Option<String>,
+    /// Revised or incoming claim identifier.
+    pub claim_id: String,
+    /// Canonical `(scope, entity, attribute)` slot address.
+    pub slot_key: String,
+    /// Revision outcome (`expanded`, `reinforced`, `superseded`, `contested`, `rejected_by_entrenchment`, `held`, `retracted`, `expired`, `conflict_resolved`).
+    pub outcome: String,
+    /// Epistemic authority rank (`owner`, `owner_confirmed`, `assistant`, `external`).
+    pub authority: String,
+    /// Speaker or origin label.
+    pub speaker: String,
+    /// Exact provenance citation supporting the revision.
+    pub source_ref: String,
+    /// Winning or superseding claim/fact id when superseded or rejected.
+    pub superseded_by: Option<String>,
+    /// Prior claim or fact ids superseded by this operation.
+    pub superseded_ids: Vec<String>,
+    /// Preserved higher-authority incumbent id when rejected by entrenchment.
+    pub incumbent_id: Option<String>,
+    /// Open or resolved conflict identifier, when applicable.
+    pub conflict_id: Option<String>,
+    /// Human-readable audit rationale.
+    pub reason: String,
+    /// Timestamp in Unix seconds.
+    pub at: i64,
+}
+
+/// Query parameters for `GET /api/plugins/memory/revisions`.
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, ToSchema, Validate)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRevisionsQuery {
+    /// Optional fact id (`category/slug`) filter.
+    #[garde(length(min = 1, max = 200))]
+    pub fact_id: Option<String>,
+    /// Optional revision outcome filter (`expanded`, `reinforced`, `superseded`, `contested`, `rejected_by_entrenchment`, `held`, `retracted`, `expired`, `conflict_resolved`).
+    #[garde(length(min = 1, max = 64))]
+    pub outcome: Option<String>,
+    /// Maximum number of receipts to return (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    pub limit: Option<usize>,
+}
+
+/// Contending claim participating in an open belief conflict.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryConflictContenderView {
+    /// Claim identifier in `RevisionEngine`.
+    pub claim_id: String,
+    /// Linked context-folder fact id, if applicable.
+    pub fact_id: Option<String>,
+    /// Contending value asserted for the slot.
+    pub value: String,
+    /// Epistemic authority rank (`inferred`, `reported`, `observed`, `authoritative`, `axiomatic`).
+    pub authority: String,
+    /// Claim confidence in `[0.0, 1.0]`.
+    pub confidence: f64,
+    /// Supporting source citations.
+    pub sources: Vec<String>,
+}
+
+/// Unresolved contradiction tracked by `RevisionEngine`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryConflictView {
+    /// Conflict identifier.
+    pub conflict_id: String,
+    /// Canonical contested slot address.
+    pub slot_key: String,
+    /// Timestamp in Unix seconds when the conflict opened.
+    pub opened_at: i64,
+    /// Contending claims participating in the conflict.
+    pub contenders: Vec<MemoryConflictContenderView>,
+}
+
+/// Response returned by `GET /api/plugins/memory/revisions`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRevisionsResponse {
+    /// Durable revision audit receipts, newest first.
+    pub receipts: Vec<MemoryRevisionReceiptView>,
+    /// Currently open conflicts requiring adjudication.
+    pub open_conflicts: Vec<MemoryConflictView>,
+    /// Total stored revision receipts count.
+    pub total: usize,
+}
+
+/// Request body for `POST /api/plugins/memory/conflicts/resolve`.
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryConflictResolveRequest {
+    /// Open conflict identifier to adjudicate.
+    #[garde(length(min = 1, max = 200))]
+    pub conflict_id: String,
+    /// Contending claim identifier selected as the winner.
+    #[garde(length(min = 1, max = 200))]
+    pub winning_claim_id: String,
+    /// Optional human/operator adjudication note.
+    #[garde(length(min = 1, max = 500))]
+    pub note: Option<String>,
 }
 
 /// Summary counters for standing rules, trial rules, and correction candidates.
@@ -245,6 +441,9 @@ pub struct MemorySummaryResponse {
     /// Total past-conversation snippets recalled into turns in this process.
     #[serde(default)]
     pub episodes_pushed: u64,
+    /// Grounding and truth-maintenance revision telemetry.
+    #[serde(default)]
+    pub cognition: MemoryCognitionSummaryView,
     /// Curated cues, highest priority first.
     pub active_cues: Vec<MemoryCueView>,
     /// Recent observations, newest first.

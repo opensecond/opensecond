@@ -214,6 +214,10 @@ fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<Stri
         .unwrap_or_else(|| panic!("{schema} has properties"))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single wire-name contract checklist across public OpenAPI schemas"
+)]
 #[test]
 fn schemas_use_the_wire_names() {
     let document = document();
@@ -280,6 +284,16 @@ fn schemas_use_the_wire_names() {
     assert!(properties(&document, "RunnerInstall").contains_key("powershell"));
     assert!(properties(&document, "RunnerRow").contains_key("source"));
     assert!(properties(&document, "Fact").contains_key("nowAt"));
+    for key in [
+        "confidence",
+        "valid",
+        "supersededBy",
+        "authority",
+        "groundingStatus",
+        "groundingReceiptId",
+    ] {
+        assert!(properties(&document, "Fact").contains_key(key), "{key}");
+    }
     assert!(properties(&document, "Release").contains_key("minimumOs"));
     assert!(properties(&document, "AnchorThread").contains_key("planDone"));
     assert!(properties(&document, "ThreadMeta").contains_key("parentName"));

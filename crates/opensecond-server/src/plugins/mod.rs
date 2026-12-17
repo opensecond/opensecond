@@ -92,7 +92,9 @@ fn builtin_plugins_around(
             extraction,
         )),
         Arc::new(opensecond_plugin_briefings::BriefingsPlugin::new()),
-        Arc::new(opensecond_plugin_memory::MemoryPlugin::new()),
+        Arc::new(opensecond_plugin_memory::MemoryPlugin::with_grounding(
+            Arc::new(perceive.ground_feed()),
+        )),
         Arc::new(opensecond_plugin_health::HealthPlugin::new()),
         Arc::new(opensecond_plugin_dark::DarkPlugin::new()),
         Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::with_grounding(

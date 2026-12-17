@@ -6,6 +6,9 @@ use opensecond_core::memory::facts::{
 };
 use opensecond_core::memory::forget::Tombstone;
 
+use crate::cognition::{
+    FactGroundingInfo, classify_fact_authority, classify_fact_grounding_status,
+};
 use crate::dto::MemoryFactsStatsView;
 
 /// What the assistant is told when it tries to keep what the owner forgot.
@@ -77,6 +80,23 @@ pub struct SetPerson {
     pub project: ProjectChange,
 }
 
+/// Authority-entrenchment disposition returned by [`plan_fact_write`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactWriteDisposition {
+    /// Normal write updating a matched existing fact or creating a new one.
+    Apply,
+    /// A lower-authority write matched a higher-authority entrenched incumbent and was isolated as
+    /// a separate pending proposal so the incumbent remains intact.
+    IsolatedPendingByEntrenchment {
+        /// Higher-authority incumbent fact id preserved in place.
+        incumbent_id: String,
+        /// Epistemic authority tier of the preserved incumbent.
+        incumbent_authority: String,
+        /// Epistemic authority tier of the lower-authority incoming write.
+        incoming_authority: String,
+    },
+}
+
 /// Planned atomic write output for `FactService::set_fact`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedFactWrite {
@@ -86,6 +106,10 @@ pub struct PlannedFactWrite {
     pub fact: Fact,
     /// Old fact id whose markdown file should be removed after moving categories/titles.
     pub remove_old_id: Option<String>,
+    /// Authority-entrenchment disposition of this write.
+    pub disposition: FactWriteDisposition,
+    /// Whether this write updated a matched existing fact in place rather than creating/isolating.
+    pub updated_existing: bool,
 }
 
 /// Planned atomic write output for `FactService::set_person`.
@@ -95,11 +119,47 @@ pub struct PlannedPersonWrite {
     pub id: String,
     /// Full materialized person [`Fact`] ready for serialization.
     pub fact: Fact,
+    /// Whether this write updated an existing person card rather than creating a new card.
+    pub updated_existing: bool,
 }
 
-/// Converts a core [`Fact`] into its wire representation (`opensecond_api::facts::Fact`).
+/// Converts a core [`Fact`] into its wire representation (`opensecond_api::facts::Fact`) using
+/// static classification for authority and grounding status.
 #[must_use]
 pub fn fact_to_api(fact: Fact) -> opensecond_api::facts::Fact {
+    fact_to_api_with_grounding(fact, None)
+}
+
+/// Converts a core [`Fact`] into its wire representation (`opensecond_api::facts::Fact`),
+/// enriching it with cached cognition provenance when available.
+#[must_use]
+pub fn fact_to_api_with_grounding(
+    fact: Fact,
+    grounding: Option<&FactGroundingInfo>,
+) -> opensecond_api::facts::Fact {
+    let tier = classify_fact_authority(
+        fact.origin.as_deref(),
+        fact.pending,
+        fact.confidence.as_deref(),
+    );
+    let default_status = classify_fact_grounding_status(&fact);
+    let superseded_by = fact
+        .superseded_by
+        .clone()
+        .or_else(|| grounding.and_then(|info| info.superseded_by.clone()))
+        .map(opensecond_api::ids::FactId::new);
+    let authority =
+        grounding.map_or_else(|| tier.as_str().to_owned(), |info| info.authority.clone());
+    let grounding_status = if fact.superseded_by.is_some() {
+        "superseded".to_owned()
+    } else {
+        grounding.map_or_else(
+            || default_status.to_owned(),
+            |info| info.grounding_status.clone(),
+        )
+    };
+    let grounding_receipt_id = grounding.map(|info| info.receipt_id.clone());
+
     opensecond_api::facts::Fact {
         id: opensecond_api::ids::FactId::new(fact.id),
         category: opensecond_api::facts::FactCategory::from(fact.category),
@@ -116,6 +176,12 @@ pub fn fact_to_api(fact: Fact) -> opensecond_api::facts::Fact {
         from: fact.from,
         pending: fact.pending,
         profile: fact.profile,
+        confidence: fact.confidence,
+        valid: fact.valid,
+        superseded_by,
+        authority: Some(authority),
+        grounding_status: Some(grounding_status),
+        grounding_receipt_id,
     }
 }
 
@@ -196,6 +262,10 @@ pub fn check_forgotten(
 ///
 /// Returns a caller-facing refusal reason for invalid category, forgotten tombstone match, or
 /// missing explicit `id`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential ADR 0034 validation, incumbent entrenchment check, id allocation, and build"
+)]
 pub fn plan_fact_write(
     change: &SetFact,
     existing_in_scope: &[Fact],
@@ -210,7 +280,7 @@ pub fn plan_fact_write(
         tombstones,
     )?;
 
-    let old = match change.id.as_deref().filter(|id| !id.is_empty()) {
+    let matched = match change.id.as_deref().filter(|id| !id.is_empty()) {
         Some(id) => Some(
             existing_in_scope
                 .iter()
@@ -220,14 +290,65 @@ pub fn plan_fact_write(
         ),
         None => existing_in_scope
             .iter()
-            .find(|fact| {
-                fact.category == change.category && plain(&fact.title) == plain(&change.title)
+            .filter(|fact| {
+                fact.superseded_by.is_none()
+                    && fact.category == change.category
+                    && plain(&fact.title) == plain(&change.title)
+            })
+            .max_by(|a, b| {
+                let rank = |fact: &Fact| {
+                    (
+                        classify_fact_authority(
+                            fact.origin.as_deref(),
+                            fact.pending,
+                            fact.confidence.as_deref(),
+                        ),
+                        !fact.pending,
+                    )
+                };
+                rank(a).cmp(&rank(b)).then_with(|| b.id.cmp(&a.id))
             })
             .cloned(),
     };
 
-    // A pending change to a confirmed fact stays separate so the confirmed fact remains intact.
-    let old = old.filter(|existing| !change.pending || existing.pending);
+    // Lower-authority claims and pending changes never silently overwrite an entrenched incumbent;
+    // keep the incumbent intact and isolate the incoming write as a separate pending proposal.
+    let incoming_origin = change
+        .origin
+        .as_deref()
+        .or_else(|| matched.as_ref().and_then(|e| e.origin.as_deref()))
+        .unwrap_or(origin::ASSISTANT);
+    let incoming_tier = classify_fact_authority(Some(incoming_origin), change.pending, None);
+    let entrenched_incumbent = matched.as_ref().filter(|existing| {
+        if existing.pending {
+            return false;
+        }
+        let existing_tier = classify_fact_authority(
+            existing.origin.as_deref(),
+            existing.pending,
+            existing.confidence.as_deref(),
+        );
+        incoming_tier < existing_tier
+    });
+
+    let disposition = if let Some(existing) = entrenched_incumbent {
+        let existing_tier = classify_fact_authority(
+            existing.origin.as_deref(),
+            existing.pending,
+            existing.confidence.as_deref(),
+        );
+        FactWriteDisposition::IsolatedPendingByEntrenchment {
+            incumbent_id: existing.id.clone(),
+            incumbent_authority: existing_tier.as_str().to_owned(),
+            incoming_authority: incoming_tier.as_str().to_owned(),
+        }
+    } else {
+        FactWriteDisposition::Apply
+    };
+
+    let isolated_pending = !matches!(disposition, FactWriteDisposition::Apply);
+    let old = if isolated_pending { None } else { matched };
+    let updated_existing = old.is_some();
 
     let id = match &old {
         Some(existing)
@@ -263,7 +384,7 @@ pub fn plan_fact_write(
             .or_else(|| was.origin.clone())
             .or_else(|| Some(origin::ASSISTANT.to_owned())),
         from: change.from.clone().or_else(|| was.from.clone()),
-        pending: change.pending,
+        pending: change.pending || isolated_pending,
         ..was
     };
 
@@ -271,6 +392,8 @@ pub fn plan_fact_write(
         id,
         fact,
         remove_old_id,
+        disposition,
+        updated_existing,
     })
 }
 
@@ -339,6 +462,7 @@ pub fn plan_person_write(
         chats.push(chat);
     }
 
+    let updated_existing = old.is_some();
     let was = old.unwrap_or_default();
     let mut fact = Fact {
         id: id.clone(),
@@ -362,7 +486,11 @@ pub fn plan_person_write(
         fact.now_at = Some(now.to_owned());
     }
 
-    Ok(PlannedPersonWrite { id, fact })
+    Ok(PlannedPersonWrite {
+        id,
+        fact,
+        updated_existing,
+    })
 }
 
 /// Finds the first person card in `people_facts` linked to `chat`.
@@ -380,10 +508,14 @@ pub fn find_person_by_chat<'a>(people_facts: &'a [Fact], chat: &str) -> Option<&
 pub fn summarize_facts(facts: &[Fact], tombstones_count: usize) -> MemoryFactsStatsView {
     let mut confirmed = 0;
     let mut pending = 0;
+    let mut superseded = 0;
     let mut pinned = 0;
     let mut hidden = 0;
     let mut sensitive = 0;
     for fact in facts {
+        if fact.superseded_by.is_some() {
+            superseded += 1;
+        }
         if fact.pending {
             pending += 1;
         } else {
@@ -402,6 +534,7 @@ pub fn summarize_facts(facts: &[Fact], tombstones_count: usize) -> MemoryFactsSt
         total: facts.len(),
         confirmed,
         pending,
+        superseded,
         pinned,
         hidden,
         sensitive,
@@ -444,6 +577,131 @@ mod tests {
         assert_eq!(planned.id, "preferences/orders-2");
         assert!(planned.fact.pending);
         assert_eq!(planned.remove_old_id, None);
+        assert_eq!(
+            planned.disposition,
+            FactWriteDisposition::IsolatedPendingByEntrenchment {
+                incumbent_id: "preferences/orders".to_owned(),
+                incumbent_authority: "assistant".to_owned(),
+                incoming_authority: "external".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn plan_fact_write_isolates_assistant_overwrite_of_owner_fact() {
+        let owner_fact = Fact {
+            id: "preferences/theme".to_owned(),
+            category: "preferences".to_owned(),
+            title: "Theme".to_owned(),
+            text: "Dark mode always".to_owned(),
+            origin: Some(origin::OWNER.to_owned()),
+            pending: false,
+            ..Fact::default()
+        };
+        let planned = plan_fact_write(
+            &SetFact {
+                category: "preferences".to_owned(),
+                title: "Theme".to_owned(),
+                text: "Light mode".to_owned(),
+                origin: Some(origin::ASSISTANT.to_owned()),
+                pending: false,
+                ..SetFact::default()
+            },
+            std::slice::from_ref(&owner_fact),
+            &[],
+            |id| id == "preferences/theme",
+        )
+        .unwrap();
+
+        assert_eq!(planned.id, "preferences/theme-2");
+        assert!(planned.fact.pending);
+        assert_eq!(planned.remove_old_id, None);
+        assert_eq!(
+            planned.disposition,
+            FactWriteDisposition::IsolatedPendingByEntrenchment {
+                incumbent_id: "preferences/theme".to_owned(),
+                incumbent_authority: "owner".to_owned(),
+                incoming_authority: "assistant".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn plan_fact_write_skips_superseded_title_match_and_allows_owner_update() {
+        let superseded = Fact {
+            id: "preferences/drink".to_owned(),
+            category: "preferences".to_owned(),
+            title: "Drink".to_owned(),
+            text: "Black coffee".to_owned(),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            superseded_by: Some("preferences/drink-2".to_owned()),
+            ..Fact::default()
+        };
+        let planned = plan_fact_write(
+            &SetFact {
+                category: "preferences".to_owned(),
+                title: "Drink".to_owned(),
+                text: "Matcha".to_owned(),
+                origin: Some(origin::OWNER.to_owned()),
+                ..SetFact::default()
+            },
+            &[superseded],
+            &[],
+            |id| id == "preferences/drink",
+        )
+        .unwrap();
+
+        assert_eq!(planned.id, "preferences/drink-2");
+        assert!(!planned.fact.pending);
+        assert_eq!(planned.disposition, FactWriteDisposition::Apply);
+        assert_eq!(planned.fact.superseded_by, None);
+    }
+
+    #[test]
+    fn plan_fact_write_prefers_owner_incumbent_regardless_of_scan_order() {
+        let pending = Fact {
+            id: "preferences/theme-2".to_owned(),
+            category: "preferences".to_owned(),
+            title: "Theme".to_owned(),
+            text: "Pastel mode".to_owned(),
+            origin: Some(origin::MESSAGE.to_owned()),
+            pending: true,
+            ..Fact::default()
+        };
+        let owner = Fact {
+            id: "preferences/theme".to_owned(),
+            category: "preferences".to_owned(),
+            title: "Theme".to_owned(),
+            text: "Dark mode".to_owned(),
+            origin: Some(origin::OWNER.to_owned()),
+            pending: false,
+            ..Fact::default()
+        };
+        let planned = plan_fact_write(
+            &SetFact {
+                category: "preferences".to_owned(),
+                title: "Theme".to_owned(),
+                text: "Light mode".to_owned(),
+                origin: Some(origin::ASSISTANT.to_owned()),
+                pending: false,
+                ..SetFact::default()
+            },
+            &[pending, owner],
+            &[],
+            |id| id == "preferences/theme" || id == "preferences/theme-2",
+        )
+        .unwrap();
+
+        assert_eq!(planned.id, "preferences/theme-3");
+        assert!(planned.fact.pending);
+        assert_eq!(
+            planned.disposition,
+            FactWriteDisposition::IsolatedPendingByEntrenchment {
+                incumbent_id: "preferences/theme".to_owned(),
+                incumbent_authority: "owner".to_owned(),
+                incoming_authority: "assistant".to_owned(),
+            }
+        );
     }
 
     #[test]

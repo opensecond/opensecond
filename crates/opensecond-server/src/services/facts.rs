@@ -20,13 +20,28 @@ use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, EventStore};
 use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::facts::{
-    FORGOTTEN, ProjectChange, SetFact, SetPerson, fact_to_api,
+    FORGOTTEN, FactWriteDisposition, ProjectChange, SetFact, SetPerson, fact_to_api,
 };
 use opensecond_plugin_memory::facts::{
     agent_category_of, find_person_by_chat, is_agent_category, plan_fact_write, plan_person_write,
     validate_profile_say,
 };
 use tokio::sync::Mutex;
+
+/// Detailed result of persisting and grounding/revising a fact write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactWriteOutcome {
+    /// Assigned or updated fact identifier (`category/slug`).
+    pub id: String,
+    /// Entrenchment disposition applied during write planning.
+    pub disposition: FactWriteDisposition,
+    /// Prior active/contested fact ids automatically marked superseded on disk.
+    pub superseded_fact_ids: Vec<String>,
+    /// True when `RevisionEngine` rejected overwriting a higher-authority incumbent.
+    pub rejected_by_entrenchment: bool,
+    /// Preserved higher-authority incumbent fact id when rejected by entrenchment.
+    pub incumbent_id: Option<String>,
+}
 
 /// The context folder's name in the data folder.
 pub const FOLDER: &str = "context";
@@ -117,18 +132,64 @@ impl FactService {
     /// [`FactError::Refused`] for a category that isn't one, or an id that isn't a fact;
     /// [`FactError::Folder`].
     pub async fn set_fact(&self, change: SetFact) -> Result<String, FactError> {
-        let _writing = self.writing.lock().await;
-        let root = self.root.clone();
-        let now = iso(self.clock.now());
-        let planned = blocking(move || set_fact(&root, &change, &now)).await?;
+        self.set_fact_with_outcome(change)
+            .await
+            .map(|outcome| outcome.id)
+    }
+
+    /// Keeps `change`, runs grounding + belief revision, updates any auto-superseded incumbent on
+    /// disk, and returns the detailed [`FactWriteOutcome`].
+    ///
+    /// # Errors
+    ///
+    /// [`FactError::Refused`] for a category that isn't one, or an id that isn't a fact;
+    /// [`FactError::Folder`].
+    pub async fn set_fact_with_outcome(
+        &self,
+        change: SetFact,
+    ) -> Result<FactWriteOutcome, FactError> {
+        let planned = {
+            let _writing = self.writing.lock().await;
+            let root = self.root.clone();
+            let now = iso(self.clock.now());
+            blocking(move || set_fact(&root, &change, &now)).await?
+        };
         let id = planned.id;
-        if let Some(memory) = &self.memory {
-            if let Some(old_id) = planned.remove_old_id {
-                memory.notify_fact_removed(&old_id);
+        let disposition = planned.disposition;
+        let mut superseded_fact_ids = Vec::new();
+        let mut rejected_by_entrenchment = !matches!(disposition, FactWriteDisposition::Apply);
+        let mut incumbent_id = match &disposition {
+            FactWriteDisposition::Apply => None,
+            FactWriteDisposition::IsolatedPendingByEntrenchment { incumbent_id, .. } => {
+                Some(incumbent_id.clone())
             }
-            memory.notify_fact_upserted(planned.fact);
+        };
+
+        if let Some(memory) = &self.memory {
+            if let Some(old_id) = planned.remove_old_id.as_deref() {
+                memory
+                    .on_fact_dropped(old_id, "fact renamed or moved")
+                    .await;
+            }
+            if let Some(outcome) = memory
+                .on_fact_written(&planned.fact, planned.updated_existing)
+                .await
+            {
+                superseded_fact_ids = outcome.superseded_fact_ids;
+                rejected_by_entrenchment |= outcome.rejected_by_entrenchment;
+                if incumbent_id.is_none() {
+                    incumbent_id = outcome.incumbent_id;
+                }
+                self.mark_superseded(&superseded_fact_ids, &id).await;
+            }
         }
-        Ok(id)
+        Ok(FactWriteOutcome {
+            id,
+            disposition,
+            superseded_fact_ids,
+            rejected_by_entrenchment,
+            incumbent_id,
+        })
     }
 
     /// Keeps `change` on a person's card; its id.
@@ -138,15 +199,48 @@ impl FactService {
     /// [`FactError::Refused`] for an id that isn't a card, or a new card without a name;
     /// [`FactError::Folder`].
     pub async fn set_person(&self, change: SetPerson) -> Result<String, FactError> {
-        let _writing = self.writing.lock().await;
-        let root = self.root.clone();
-        let now = iso(self.clock.now());
-        let planned = blocking(move || set_person(&root, change, &now)).await?;
+        let planned = {
+            let _writing = self.writing.lock().await;
+            let root = self.root.clone();
+            let now = iso(self.clock.now());
+            blocking(move || set_person(&root, change, &now)).await?
+        };
         let id = planned.id;
-        if let Some(memory) = &self.memory {
-            memory.notify_fact_upserted(planned.fact);
+        if let Some(memory) = &self.memory
+            && let Some(outcome) = memory
+                .on_fact_written(&planned.fact, planned.updated_existing)
+                .await
+        {
+            self.mark_superseded(&outcome.superseded_fact_ids, &id)
+                .await;
         }
         Ok(id)
+    }
+
+    /// Converts a core [`Fact`] into its API wire representation enriched with cached cognition
+    /// provenance (`authority`, `groundingStatus`, `groundingReceiptId`, `supersededBy`).
+    #[must_use]
+    pub fn enrich_fact(&self, fact: Fact) -> opensecond_api::facts::Fact {
+        match &self.memory {
+            Some(memory) => memory.enrich_fact(fact),
+            None => fact_to_api(fact),
+        }
+    }
+
+    async fn mark_superseded(&self, old_ids: &[String], by_id: &str) {
+        for old_id in old_ids {
+            if old_id == by_id {
+                continue;
+            }
+            let by_owned = by_id.to_owned();
+            if let Ok(updated) = self
+                .change(old_id, move |fact| fact.superseded_by = Some(by_owned))
+                .await
+                && let Some(memory) = &self.memory
+            {
+                memory.notify_fact_upserted(updated);
+            }
+        }
     }
 
     /// Forgets the fact `id` for good, as the owner asked: its file goes, and a tombstone of
@@ -206,9 +300,19 @@ impl FactService {
     ///
     /// [`FactError::Refused`] when there is no such fact; [`FactError::Folder`].
     pub async fn confirm(&self, id: &str) -> Result<(), FactError> {
-        let updated = self.change(id, |fact| fact.pending = false).await?;
-        if let Some(memory) = &self.memory {
-            memory.notify_fact_upserted(updated);
+        let updated = self
+            .change(id, |fact| {
+                fact.pending = false;
+                if fact.confidence.is_none() {
+                    fact.confidence = Some("owner_confirmed".to_owned());
+                }
+            })
+            .await?;
+        if let Some(memory) = &self.memory
+            && let Some(outcome) = memory.on_fact_confirmed(&updated).await
+        {
+            self.mark_superseded(&outcome.superseded_fact_ids, &updated.id)
+                .await;
         }
         Ok(())
     }
@@ -291,7 +395,7 @@ impl FactService {
             .await?;
         }
         if let Some(memory) = &self.memory {
-            memory.notify_fact_removed(id);
+            memory.on_fact_dropped(id, "fact dropped").await;
         }
         Ok(())
     }
