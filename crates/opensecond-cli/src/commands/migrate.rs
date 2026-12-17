@@ -6,8 +6,9 @@ use opensecond_install::{
     HostExecutor, MigrationOutcome, MigrationSpec, Platform, execute_migration, plan_migration,
 };
 
-use crate::args::MigrateArgs;
+use crate::args::{Global, JoinPrimaryArgs, MigrateArgs};
 use crate::commands::version::VERSION;
+use crate::connect::Connector;
 use crate::exit::{CliError, Exit};
 use crate::host_install::{
     AppSpecRequest, HostEnv, HostLayout, MigrationRequest, build_app_spec, build_migration_spec,
@@ -17,7 +18,30 @@ use crate::host_install::{
 use crate::output::{Out, Tone};
 
 /// `opensecond migrate`.
-pub(crate) fn run(args: &MigrateArgs, out: &mut Out) -> Result<Exit, CliError> {
+pub(crate) fn run(
+    connector: &Connector,
+    global: &Global,
+    args: &MigrateArgs,
+    out: &mut Out,
+) -> Result<Exit, CliError> {
+    if let Some(code) = &args.join_primary {
+        let join = JoinPrimaryArgs {
+            code: code.clone(),
+            primary_url: args.primary_url.clone(),
+            directory_url: args.directory_url.clone(),
+            relay_domain: args.relay_domain.clone(),
+            account_token: args.account_token.clone(),
+            no_promote: args.no_promote,
+            restore_machine_key: args.restore_machine_key,
+            no_follow: args.no_follow,
+        };
+        let hut = connector.signed_in(global)?;
+        return super::promote::join_primary(&*hut, &join, out);
+    }
+    let from = args
+        .from
+        .as_deref()
+        .ok_or_else(|| CliError::usage("pass `--from DIR` or `--join-primary CODE`"))?;
     let mut host = OsHost::new();
     let platform = Platform::current();
     let env = HostEnv::from_system();
@@ -37,7 +61,7 @@ pub(crate) fn run(args: &MigrateArgs, out: &mut Out) -> Result<Exit, CliError> {
         retire_units: args.retire_units.clone(),
     })?;
 
-    let from_dir = resolve_host_path(&args.from)?;
+    let from_dir = resolve_host_path(from)?;
     let snapshot_dir = args
         .snapshot_dir
         .as_deref()

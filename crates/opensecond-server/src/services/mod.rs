@@ -110,3 +110,4 @@ pub mod waitlist;
 pub mod wake;
 pub mod workers;
 pub mod workers_view;
+pub mod workspace_transfer;

@@ -181,6 +181,9 @@ pub enum RunError {
     /// A command's report could not be printed.
     #[error("cannot print the report")]
     Print(#[source] std::io::Error),
+    /// Bootstrapping via `--join-primary` failed before serving.
+    #[error("failed joining and promoting workspace: {0}")]
+    JoinPrimary(String),
 }
 
 /// Serves the API as `config` says until `stop` resolves, then lets the assistant's running
@@ -199,6 +202,11 @@ pub enum RunError {
 pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Result<(), RunError> {
     config.check()?;
     openapi_json()?;
+    if config.join_primary.is_some() {
+        services::workspace_transfer::run_join_primary(config)
+            .await
+            .map_err(RunError::JoinPrimary)?;
+    }
     let db = Database::connect(&config.database.url).await?;
     let config = &with_removed_accounts(config, &db).await;
     let listener = TcpListener::bind(config.listen)
@@ -636,6 +644,14 @@ async fn dependencies(
         plugins: plugins::builtin_plugins_reading(&builtin_ai),
         builtin_ai: Some(builtin_ai),
         ember_lite,
+        machine_key_path: config.machine_key.file.clone(),
+        relay_domain: config.relay.as_ref().map(|relay| relay.domain().clone()),
+        directory_url: config.directory_url.clone().or_else(|| {
+            config
+                .relay
+                .as_ref()
+                .map(services::workspace_transfer::relay_directory_url)
+        }),
         ..Dependencies::default()
     })
 }

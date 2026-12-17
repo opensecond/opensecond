@@ -75,6 +75,12 @@ impl<T> fmt::Debug for SettingKey<T> {
 /// that keep devices carry it with them.
 pub const MACHINE_ID: SettingKey<String> = SettingKey::new("machineId");
 
+/// The workspace role persisted by primary handover (`"primary"` or `"runner"`).
+pub const WORKSPACE_ROLE: SettingKey<String> = SettingKey::new("workspaceRole");
+
+/// Machine id of the current active primary when this node has been demoted to `runner`.
+pub const PRIMARY_MACHINE_ID: SettingKey<String> = SettingKey::new("primaryMachineId");
+
 /// Where `room`'s execution target is kept (`roomTarget:<room>`, ADR 0038).
 #[must_use]
 pub fn room_target_key<T>(room: opensecond_core::RoomId) -> SettingKey<T> {

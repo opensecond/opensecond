@@ -339,6 +339,35 @@ pub struct ServeConfig {
     /// remove it: the server logs a warning every time it is given.
     #[arg(long = "new-machine-key")]
     pub new_machine_key: bool,
+    /// Hydrate this server's workspace from an existing primary using a single-use transfer
+    /// code (`oswt_...` or `<url>#oswt_...`) and promote this machine to `primary` before serving.
+    #[arg(
+        long = "join-primary",
+        env = "OPENSECOND_JOIN_PRIMARY",
+        value_name = "CODE"
+    )]
+    pub join_primary: Option<String>,
+    /// Source primary base URL used when `--join-primary` passes a bare `oswt_...` code.
+    #[arg(
+        long = "primary-url",
+        env = "OPENSECOND_PRIMARY_URL",
+        value_name = "URL"
+    )]
+    pub primary_url: Option<String>,
+    /// Optional relay directory HTTP/HTTPS base URL for primary promotion cutover.
+    #[arg(
+        long = "directory-url",
+        env = "OPENSECOND_DIRECTORY_URL",
+        value_name = "URL"
+    )]
+    pub directory_url: Option<String>,
+    /// Restore `machine.key` from the sealed bundle when joining (if included) instead of keeping
+    /// a distinct machine identity key.
+    #[arg(
+        long = "join-restore-machine-key",
+        env = "OPENSECOND_JOIN_RESTORE_MACHINE_KEY"
+    )]
+    pub join_restore_machine_key: bool,
 }
 
 /// The browser the assistant drives, its live view, and the browser extension the owner's
@@ -989,6 +1018,10 @@ impl ServeConfig {
         {
             return Err(InvalidConfig::ReportInPublic);
         }
+        if let Some(code) = &self.join_primary {
+            opensecond_core::workspace_transfer::parse_join_spec(code, self.primary_url.as_deref())
+                .map_err(|err| InvalidConfig::InvalidJoinPrimary(err.to_string()))?;
+        }
         Ok(())
     }
 
@@ -1078,6 +1111,9 @@ pub enum InvalidConfig {
     /// Report mode lets requests without a session through, so it stays on a private network.
     #[error("report mode lets anyone in; it can't be used with a relay or a public URL")]
     ReportInPublic,
+    /// `--join-primary` configuration is malformed or missing `--primary-url`.
+    #[error("invalid --join-primary configuration: {0}")]
+    InvalidJoinPrimary(String),
 }
 
 /// `OPENSECOND_RELAY`: where the machine dials its relay, `wss://<relay domain>/v1/uplink`.

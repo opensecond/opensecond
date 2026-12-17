@@ -19,9 +19,11 @@ use std::time::Duration;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::connect::MachineIdentity;
-use opensecond_api::directory::{LinkedMachine, MachineRole};
+use opensecond_api::directory::{LinkedMachine, MachineRole, PrimaryHandoverRecord};
 use opensecond_identity::{MachineId, RelayDomain, UnixMillis};
 use tokio::sync::broadcast;
+
+use crate::handover::PrimaryHandoverNotice;
 
 mod account;
 mod clock;
@@ -41,7 +43,7 @@ pub use limit::{Rate, RequestLimits};
 pub use store::StoreError;
 
 use limit::Limiter;
-use store::{Role, Store, StoredMachine};
+use store::{Role, Store, StoredHandover, StoredMachine};
 
 /// How far a statement's time may be from the directory's clock, either way.
 const FRESH_FOR: Duration = Duration::from_mins(5);
@@ -87,6 +89,7 @@ struct Shared<V> {
     store: Store,
     clock: Arc<dyn Clock>,
     unlinks: broadcast::Sender<MachineId>,
+    handovers: broadcast::Sender<PrimaryHandoverNotice>,
     per_account: Limiter,
     per_machine: Limiter,
 }
@@ -105,6 +108,7 @@ impl<V: AccountVerifier> Directory<V> {
     ) -> Result<Self, StoreError> {
         let store = Store::open(&config.database).await?;
         let (unlinks, _) = broadcast::channel(gateway::UNLINK_BACKLOG);
+        let (handovers, _) = broadcast::channel(gateway::UNLINK_BACKLOG);
         Ok(Self {
             shared: Arc::new(Shared {
                 per_account: Limiter::new(config.limits.per_account),
@@ -114,6 +118,7 @@ impl<V: AccountVerifier> Directory<V> {
                 store,
                 clock,
                 unlinks,
+                handovers,
             }),
         })
     }
@@ -133,6 +138,12 @@ impl<V> Directory<V> {
             self.shared.unlinks.clone(),
             Arc::clone(&self.shared.clock),
         )
+    }
+
+    /// Broadcasts primary-role handover events as promotions commit.
+    #[must_use]
+    pub fn handovers(&self) -> broadcast::Receiver<PrimaryHandoverNotice> {
+        self.shared.handovers.subscribe()
     }
 }
 
@@ -156,9 +167,27 @@ impl<V> Shared<V> {
             linked_at: machine.linked_at,
             role: match machine.role {
                 Role::Home => MachineRole::Home,
+                Role::Primary => MachineRole::Primary,
                 Role::Device(_) => MachineRole::Device,
+                Role::Runner(_) => MachineRole::Runner,
             },
             home_machine_id: machine.role.home(),
+        }
+    }
+
+    fn handover_record(&self, handover: &StoredHandover) -> PrimaryHandoverRecord {
+        PrimaryHandoverRecord {
+            old_machine_id: handover.old_machine_id,
+            old_public_key: handover.old_public_key,
+            new_machine_id: handover.new_machine_id,
+            new_public_key: handover.new_public_key,
+            new_relay_url: format!(
+                "wss://{}/v1/sealed/{}",
+                self.config.relay_domain, handover.new_machine_id
+            ),
+            time: handover.time,
+            old_signature: handover.old_signature,
+            new_signature: handover.new_signature,
         }
     }
 
@@ -166,6 +195,12 @@ impl<V> Shared<V> {
     fn announce_unlink(&self, id: MachineId) {
         if self.unlinks.send(id).is_err() {
             tracing::debug!("no gateway is listening for unlinks");
+        }
+    }
+
+    fn announce_handover(&self, notice: PrimaryHandoverNotice) {
+        if self.handovers.send(notice).is_err() {
+            tracing::debug!("no listener is subscribed for primary handovers");
         }
     }
 }

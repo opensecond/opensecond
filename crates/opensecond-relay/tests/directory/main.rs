@@ -5,6 +5,7 @@
 mod cors;
 mod gateway;
 mod live;
+mod promotion;
 mod routes;
 mod statements;
 mod support;

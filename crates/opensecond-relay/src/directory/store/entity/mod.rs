@@ -6,3 +6,4 @@ pub(super) mod accepted_signature;
 pub(super) mod account;
 pub(super) mod latest_statement;
 pub(super) mod machine;
+pub(super) mod primary_handover;

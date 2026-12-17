@@ -377,6 +377,26 @@ pub const MAC_LOCK: &str = "/api/mac/lock";
 /// `GET`: the server's backup, a `.tar.gz` of a consistent snapshot of its database and the
 /// files it keeps.
 pub const BACKUP: &str = "/api/backup";
+/// `POST`: mint a short-lived, single-use workspace transfer code
+/// ([`crate::workspace::TransferCodeRequest`] → [`crate::workspace::TransferCodeResponse`]).
+pub const WORKSPACE_TRANSFER_CODE: &str = "/api/workspace/transfer-code";
+/// `POST`: stream an end-to-end AEAD-encrypted workspace archive
+/// ([`crate::workspace::WorkspaceExportRequest`]).
+pub const WORKSPACE_EXPORT: &str = "/api/workspace/export";
+/// `POST`: decrypt, verify, and atomically restore an encrypted workspace archive
+/// ([`crate::workspace::WorkspaceRestoreResponse`]).
+pub const WORKSPACE_RESTORE: &str = "/api/workspace/restore";
+/// `POST`: sign a primary handover statement or commit local source demotion
+/// ([`crate::workspace::WorkspaceHandoverRequest`] → [`crate::workspace::WorkspaceHandoverResponse`]).
+pub const WORKSPACE_HANDOVER: &str = "/api/workspace/handover";
+/// `POST`: start an asynchronous workspace pull, atomic restore, and optional primary promotion
+/// ([`crate::workspace::StartMigrationRequest`] → [`crate::workspace::WorkspaceMigrationJob`]).
+pub const WORKSPACE_MIGRATIONS: &str = "/api/workspace/migrations";
+/// `GET`: snapshot of a workspace migration job ([`crate::workspace::WorkspaceMigrationJob`]).
+pub const WORKSPACE_MIGRATION: &str = "/api/workspace/migrations/{id}";
+/// `GET`: SSE stream of structured workspace migration progress events
+/// ([`crate::workspace::WorkspaceMigrationEvent`]).
+pub const WORKSPACE_MIGRATION_EVENTS: &str = "/api/workspace/migrations/{id}/events";
 /// `POST`: start or stop recording a call on the Mac ([`crate::calls::RecordCallRequest`]).
 pub const CALLS_RECORD: &str = "/api/calls/record";
 /// `POST ?name=&words=`: speech to text, the raw recording as the body
@@ -814,4 +834,16 @@ pub fn external_plugin_probe(id: &str) -> String {
 #[must_use]
 pub fn external_plugin_proxy(id: &str) -> String {
     format!("{EXTERNAL_PLUGINS}/{id}/proxy")
+}
+
+/// [`WORKSPACE_MIGRATION`] for migration job `id`.
+#[must_use]
+pub fn workspace_migration(id: &str) -> String {
+    format!("{WORKSPACE_MIGRATIONS}/{id}")
+}
+
+/// [`WORKSPACE_MIGRATION_EVENTS`] for migration job `id`.
+#[must_use]
+pub fn workspace_migration_events(id: &str) -> String {
+    format!("{WORKSPACE_MIGRATIONS}/{id}/events")
 }

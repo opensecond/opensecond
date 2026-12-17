@@ -91,6 +91,7 @@ mod task_views;
 pub mod transport;
 mod upload;
 mod working;
+mod workspace;
 
 pub use actions::Attachment;
 pub use client::{Client, StatePoll, StateReply, is_server_path};

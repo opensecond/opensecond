@@ -124,6 +124,15 @@ impl Refusal {
         )
     }
 
+    /// 409 `primary-conflict`.
+    pub(super) const fn primary_conflict() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            DirectoryErrorCode::PrimaryConflict,
+            "Primary promotion conflicts with the account's active primary or machine role.",
+        )
+    }
+
     /// 429 `limit`, to try again after `retry_after`.
     pub(super) fn limit(retry_after: Duration) -> Self {
         let mut refusal = Self::new(
@@ -177,6 +186,8 @@ impl From<WriteError> for Refusal {
             WriteError::HomeInUse => Self::bad_request(
                 "Devices joined this computer as their Home: unlink them before it joins another.",
             ),
+            WriteError::PrimaryConflict => Self::primary_conflict(),
+            WriteError::NotYours => Self::not_yours(),
             WriteError::Store(error) => Self::store(&error),
         }
     }

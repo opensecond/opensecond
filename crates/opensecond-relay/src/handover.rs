@@ -12,6 +12,34 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
+use opensecond_api::directory::{PromoteError, PromoteRequest};
+use opensecond_identity::{MachineId, RelayDomain, UnixMillis};
+
+/// Notification emitted when an account's primary role moves from one machine to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrimaryHandoverNotice {
+    /// Machine id of the demoted previous primary.
+    pub old_machine_id: MachineId,
+    /// Machine id of the newly promoted primary.
+    pub new_machine_id: MachineId,
+    /// Timestamp covered by the signed handover statement.
+    pub time: UnixMillis,
+}
+
+/// Verifies a signed primary-role handover statement against `own_relay_domain`, returning
+/// `(old_machine_id, new_machine_id)`.
+///
+/// # Errors
+///
+/// [`PromoteError`] when the relay domain, key distinctness, or either signature fails
+/// verification.
+pub fn verify_primary_handover(
+    request: &PromoteRequest,
+    own_relay_domain: &RelayDomain,
+) -> Result<(MachineId, MachineId), PromoteError> {
+    request.verify(own_relay_domain)
+}
+
 /// The handover failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]

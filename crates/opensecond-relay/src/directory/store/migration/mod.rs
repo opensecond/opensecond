@@ -10,6 +10,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
 mod m20261126_000001_directory;
 mod m20261209_000001_machine_roles;
+mod m20261217_000001_primary_handover;
 
 /// Every migration of the directory's database.
 #[derive(Debug)]
@@ -21,6 +22,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261126_000001_directory::Migration),
             Box::new(m20261209_000001_machine_roles::Migration),
+            Box::new(m20261217_000001_primary_handover::Migration),
         ]
     }
 }

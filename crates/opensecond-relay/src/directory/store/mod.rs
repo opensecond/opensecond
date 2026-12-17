@@ -15,7 +15,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use opensecond_identity::{
-    AccountId, MachineId, MachineName, PUBLIC_KEY_LEN, PublicKey, Signature, UnixMillis,
+    AccountId, MachineId, MachineName, PUBLIC_KEY_LEN, PublicKey, SIGNATURE_LEN, Signature,
+    UnixMillis,
 };
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::sqlx::ConnectOptions as _;
@@ -32,7 +33,7 @@ use sea_orm_migration::MigratorTrait as _;
 mod entity;
 mod migration;
 
-use entity::{accepted_signature, account, latest_statement, machine};
+use entity::{accepted_signature, account, latest_statement, machine, primary_handover};
 
 /// Connections in the pool. SQLite runs one writer at a time; the others read alongside it.
 const MAX_CONNECTIONS: u32 = 8;
@@ -86,6 +87,12 @@ pub(crate) enum WriteError {
     /// A machine that Devices joined can't stop being a Home while they are joined.
     #[error("Devices joined this Home")]
     HomeInUse,
+    /// A primary role conflict (dual-primary split-brain refused or machine ineligible).
+    #[error("a primary conflict prevents this operation")]
+    PrimaryConflict,
+    /// The machine belongs to a different account than the request's token.
+    #[error("the machine is linked to another account than the token's")]
+    NotYours,
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -133,8 +140,12 @@ pub(crate) struct StoredMachine {
 pub(crate) enum Role {
     /// A Home.
     Home,
-    /// A Device, and the Home it joined, if it names one.
+    /// A promoted Primary server.
+    Primary,
+    /// A Device, and the Home/Primary it joined, if it names one.
     Device(Option<MachineId>),
+    /// A Runner (demoted or secondary worker), and the Home/Primary it joined, if it names one.
+    Runner(Option<MachineId>),
 }
 
 impl Role {
@@ -142,23 +153,34 @@ impl Role {
     fn word(self) -> &'static str {
         match self {
             Self::Home => HOME,
+            Self::Primary => PRIMARY,
             Self::Device(_) => DEVICE,
+            Self::Runner(_) => RUNNER,
         }
     }
 
-    /// The Home it joined.
+    /// Whether this role acts as an account primary (`home` or `primary`).
+    pub(crate) fn is_primary(self) -> bool {
+        matches!(self, Self::Home | Self::Primary)
+    }
+
+    /// The Home/Primary it joined.
     pub(crate) fn home(self) -> Option<MachineId> {
         match self {
-            Self::Home => None,
-            Self::Device(home) => home,
+            Self::Home | Self::Primary => None,
+            Self::Device(home) | Self::Runner(home) => home,
         }
     }
 }
 
 /// The stored word for a Home, and what every machine linked before roles is.
 const HOME: &str = "home";
+/// The stored word for a promoted Primary.
+const PRIMARY: &str = "primary";
 /// The stored word for a Device.
 const DEVICE: &str = "device";
+/// The stored word for a Runner.
+const RUNNER: &str = "runner";
 
 /// A machine to link: the statement's machine, key and name.
 #[derive(Clone, Debug)]
@@ -175,6 +197,57 @@ pub(crate) struct NewLink {
     pub(crate) statement: Statement,
 }
 
+/// A signed request to promote `new_public_key` to `primary` and demote `old_public_key`
+/// to `runner`.
+#[derive(Clone, Debug)]
+pub(crate) struct NewPromote {
+    /// Outgoing primary's public key.
+    pub(crate) old_public_key: PublicKey,
+    /// Promoted primary's public key.
+    pub(crate) new_public_key: PublicKey,
+    /// Promoted primary's display name.
+    pub(crate) new_name: MachineName,
+    /// Optional account constraint when an account bearer token is presented.
+    pub(crate) account_filter: Option<AccountId>,
+    /// Outgoing primary's statement + signature.
+    pub(crate) old_statement: Statement,
+    /// Promoted primary's statement + signature.
+    pub(crate) new_statement: Statement,
+    /// Handover timestamp.
+    pub(crate) time: UnixMillis,
+}
+
+/// Result of an atomic primary promotion transaction.
+#[derive(Clone, Debug)]
+pub(crate) struct PromoteOutcome {
+    /// Newly promoted primary machine.
+    pub(crate) primary: StoredMachine,
+    /// Previous primary machine, now demoted to `runner`.
+    pub(crate) demoted: StoredMachine,
+    /// Number of joined devices/runners reassigned to follow the promoted primary.
+    pub(crate) reassigned_devices: u64,
+    /// Persisted signed handover record.
+    pub(crate) handover: StoredHandover,
+}
+
+/// A stored primary-role handover record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredHandover {
+    /// Demoted previous primary's id.
+    pub(crate) old_machine_id: MachineId,
+    /// Demoted previous primary's public key.
+    pub(crate) old_public_key: PublicKey,
+    /// Newly promoted primary's id.
+    pub(crate) new_machine_id: MachineId,
+    /// Newly promoted primary's public key.
+    pub(crate) new_public_key: PublicKey,
+    /// Timestamp covered by both signatures.
+    pub(crate) time: UnixMillis,
+    /// Old primary's signature.
+    pub(crate) old_signature: Signature,
+    /// New primary's signature.
+    pub(crate) new_signature: Signature,
+}
 /// The directory's database. Cheap to clone.
 #[derive(Clone, Debug)]
 pub(crate) struct Store {
@@ -261,7 +334,18 @@ impl Store {
         if let Some(home) = link.role.home() {
             check_home(&txn, &link.account, &home, &link.statement.machine).await?;
         }
-        if existing.is_some() && link.role != Role::Home && joined(&txn, &id).await? > 0 {
+        if link.role == Role::Primary {
+            let other_primary = machine::Entity::find()
+                .filter(machine::Column::Account.eq(link.account.as_str()))
+                .filter(machine::Column::Role.eq(PRIMARY))
+                .filter(machine::Column::Id.ne(id.as_str()))
+                .count(&txn)
+                .await?;
+            if other_primary > 0 {
+                return Err(WriteError::PrimaryConflict);
+            }
+        }
+        if existing.is_some() && !link.role.is_primary() && joined(&txn, &id).await? > 0 {
             return Err(WriteError::HomeInUse);
         }
         let home = link.role.home().map(|home| home.to_string());
@@ -420,6 +504,115 @@ impl Store {
             .await?
             .rows_affected)
     }
+
+    /// Atomically promotes `promote.new_public_key` to `primary`, reassigns joined devices from
+    /// the outgoing primary to it, demotes the outgoing primary to `runner`, and persists the
+    /// signed handover record inside a single `BEGIN IMMEDIATE` transaction.
+    pub(crate) async fn promote_primary(
+        &self,
+        promote: NewPromote,
+        cap: u32,
+        now: UnixMillis,
+    ) -> Result<PromoteOutcome, WriteError> {
+        let old_id = promote.old_statement.machine.to_string();
+        let new_id = promote.new_statement.machine.to_string();
+        if old_id == new_id {
+            return Err(WriteError::PrimaryConflict);
+        }
+        let txn = self.begin_write().await?;
+        prune(&txn, now).await?;
+        check_statement(&txn, &promote.old_statement).await?;
+        check_statement(&txn, &promote.new_statement).await?;
+
+        let old_row = machine::Entity::find_by_id(old_id.clone())
+            .one(&txn)
+            .await?
+            .ok_or(WriteError::NotLinked)?;
+        if let Some(expected) = &promote.account_filter
+            && old_row.account != expected.as_str()
+        {
+            return Err(WriteError::NotYours);
+        }
+        if old_row.role != HOME && old_row.role != PRIMARY {
+            return Err(WriteError::PrimaryConflict);
+        }
+
+        // Prevent dual-primary split-brain: no third machine in the account may already be `primary`.
+        let other_primary = machine::Entity::find()
+            .filter(machine::Column::Account.eq(old_row.account.as_str()))
+            .filter(machine::Column::Role.eq(PRIMARY))
+            .filter(machine::Column::Id.ne(old_id.as_str()))
+            .filter(machine::Column::Id.ne(new_id.as_str()))
+            .count(&txn)
+            .await?;
+        if other_primary > 0 {
+            return Err(WriteError::PrimaryConflict);
+        }
+
+        upsert_promoted_machine(&txn, &promote, &old_row.account, &new_id, cap, now).await?;
+
+        let reassigned_devices = machine::Entity::update_many()
+            .col_expr(
+                machine::Column::HomeMachineId,
+                Expr::value(Some(new_id.clone())),
+            )
+            .filter(machine::Column::Account.eq(old_row.account.as_str()))
+            .filter(machine::Column::HomeMachineId.eq(old_id.as_str()))
+            .filter(machine::Column::Id.ne(new_id.as_str()))
+            .exec(&txn)
+            .await?
+            .rows_affected;
+
+        machine::Entity::update_many()
+            .col_expr(machine::Column::Role, Expr::value(RUNNER))
+            .col_expr(
+                machine::Column::HomeMachineId,
+                Expr::value(Some(new_id.clone())),
+            )
+            .filter(machine::Column::Id.eq(old_id.as_str()))
+            .exec(&txn)
+            .await?;
+
+        upsert_primary_handover(&txn, &promote, &old_row.account, &old_id, &new_id).await?;
+
+        record_statement(&txn, &promote.old_statement).await?;
+        record_statement(&txn, &promote.new_statement).await?;
+
+        let primary_row = machine::Entity::find_by_id(new_id)
+            .one(&txn)
+            .await?
+            .ok_or(StoreError::Corrupt("machine"))?;
+        let demoted_row = machine::Entity::find_by_id(old_id.clone())
+            .one(&txn)
+            .await?
+            .ok_or(StoreError::Corrupt("machine"))?;
+        let handover_row = primary_handover::Entity::find_by_id(old_id)
+            .one(&txn)
+            .await?
+            .ok_or(StoreError::Corrupt("handover"))?;
+        txn.commit().await?;
+
+        Ok(PromoteOutcome {
+            primary: from_row(&primary_row)?,
+            demoted: from_row(&demoted_row)?,
+            reassigned_devices,
+            handover: handover_from_row(&handover_row)?,
+        })
+    }
+
+    /// Reads the signed handover record for `old_id`, if it was demoted by a primary handover.
+    pub(crate) async fn handover_of(
+        &self,
+        old_id: &MachineId,
+    ) -> Result<Option<StoredHandover>, StoreError> {
+        let Some(row) = primary_handover::Entity::find_by_id(old_id.to_string())
+            .one(&self.conn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        handover_from_row(&row).map(Some)
+    }
 }
 
 /// How long a statement stays fresh, in milliseconds: 5 minutes.
@@ -483,6 +676,99 @@ async fn record_statement(txn: &DatabaseTransaction, statement: &Statement) -> R
     Ok(())
 }
 
+/// Inserts or promotes the target machine to `primary`, checking account ownership and capacity.
+async fn upsert_promoted_machine(
+    txn: &DatabaseTransaction,
+    promote: &NewPromote,
+    account: &str,
+    new_id: &str,
+    cap: u32,
+    now: UnixMillis,
+) -> Result<(), WriteError> {
+    let new_existing = machine::Entity::find_by_id(new_id.to_owned())
+        .one(txn)
+        .await?;
+    if new_existing
+        .as_ref()
+        .is_some_and(|row| row.account != account)
+    {
+        return Err(WriteError::LinkedElsewhere);
+    }
+    if new_existing.is_some() {
+        machine::Entity::update_many()
+            .col_expr(
+                machine::Column::Name,
+                Expr::value(promote.new_name.as_str()),
+            )
+            .col_expr(machine::Column::Role, Expr::value(PRIMARY))
+            .col_expr(
+                machine::Column::HomeMachineId,
+                Expr::value(Option::<String>::None),
+            )
+            .filter(machine::Column::Id.eq(new_id))
+            .exec(txn)
+            .await?;
+    } else {
+        let held = machine::Entity::find()
+            .filter(machine::Column::Account.eq(account))
+            .count(txn)
+            .await?;
+        if held >= u64::from(cap) {
+            return Err(WriteError::AccountFull);
+        }
+        machine::Entity::insert(machine::ActiveModel {
+            id: Set(new_id.to_owned()),
+            public_key: Set(promote.new_public_key.to_bytes().to_vec()),
+            name: Set(promote.new_name.as_str().to_owned()),
+            account: Set(account.to_owned()),
+            linked_at: Set(millis(now)),
+            last_seen: Set(None),
+            held_by: Set(None),
+            role: Set(PRIMARY.to_owned()),
+            home_machine_id: Set(None),
+        })
+        .exec_without_returning(txn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Records or updates the signed primary handover entry for the demoted machine.
+async fn upsert_primary_handover(
+    txn: &DatabaseTransaction,
+    promote: &NewPromote,
+    account: &str,
+    old_id: &str,
+    new_id: &str,
+) -> Result<(), DbErr> {
+    primary_handover::Entity::insert(primary_handover::ActiveModel {
+        old_machine_id: Set(old_id.to_owned()),
+        new_machine_id: Set(new_id.to_owned()),
+        account: Set(account.to_owned()),
+        old_public_key: Set(promote.old_public_key.to_bytes().to_vec()),
+        new_public_key: Set(promote.new_public_key.to_bytes().to_vec()),
+        old_signature: Set(promote.old_statement.signature.to_bytes().to_vec()),
+        new_signature: Set(promote.new_statement.signature.to_bytes().to_vec()),
+        handover_at: Set(millis(promote.time)),
+    })
+    .on_conflict(
+        OnConflict::column(primary_handover::Column::OldMachineId)
+            .update_columns([
+                primary_handover::Column::NewMachineId,
+                primary_handover::Column::Account,
+                primary_handover::Column::OldPublicKey,
+                primary_handover::Column::NewPublicKey,
+                primary_handover::Column::OldSignature,
+                primary_handover::Column::NewSignature,
+                primary_handover::Column::HandoverAt,
+            ])
+            .to_owned(),
+    )
+    .exec_without_returning(txn)
+    .await?;
+    Ok(())
+}
+
 /// Refuses a Device's Home unless it is a Home of `account` other than the Device itself.
 async fn check_home(
     txn: &DatabaseTransaction,
@@ -498,7 +784,7 @@ async fn check_home(
         .one(txn)
         .await?;
     match row {
-        Some(row) if row.role == HOME => Ok(()),
+        Some(row) if row.role == HOME || row.role == PRIMARY => Ok(()),
         _ => Err(WriteError::NoSuchHome),
     }
 }
@@ -582,15 +868,69 @@ fn from_row(row: &machine::Model) -> Result<StoredMachine, StoreError> {
 fn role_of(row: &machine::Model) -> Result<Role, StoreError> {
     match row.role.as_str() {
         HOME => Ok(Role::Home),
-        DEVICE => Ok(Role::Device(
-            row.home_machine_id
-                .as_deref()
-                .map(str::parse)
-                .transpose()
-                .map_err(|_| StoreError::Corrupt("home machine id"))?,
-        )),
+        PRIMARY => Ok(Role::Primary),
+        DEVICE => Ok(Role::Device(parse_home_id(row)?)),
+        RUNNER => Ok(Role::Runner(parse_home_id(row)?)),
         _ => Err(StoreError::Corrupt("role")),
     }
+}
+
+fn parse_home_id(row: &machine::Model) -> Result<Option<MachineId>, StoreError> {
+    row.home_machine_id
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| StoreError::Corrupt("home machine id"))
+}
+
+fn handover_from_row(row: &primary_handover::Model) -> Result<StoredHandover, StoreError> {
+    let old_key: [u8; PUBLIC_KEY_LEN] = row
+        .old_public_key
+        .as_slice()
+        .try_into()
+        .map_err(|_| StoreError::Corrupt("old public key"))?;
+    let new_key: [u8; PUBLIC_KEY_LEN] = row
+        .new_public_key
+        .as_slice()
+        .try_into()
+        .map_err(|_| StoreError::Corrupt("new public key"))?;
+    let old_sig: [u8; SIGNATURE_LEN] = row
+        .old_signature
+        .as_slice()
+        .try_into()
+        .map_err(|_| StoreError::Corrupt("old signature"))?;
+    let new_sig: [u8; SIGNATURE_LEN] = row
+        .new_signature
+        .as_slice()
+        .try_into()
+        .map_err(|_| StoreError::Corrupt("new signature"))?;
+    let old_public_key =
+        PublicKey::from_bytes(&old_key).map_err(|_| StoreError::Corrupt("old public key"))?;
+    let new_public_key =
+        PublicKey::from_bytes(&new_key).map_err(|_| StoreError::Corrupt("new public key"))?;
+    let old_machine_id: MachineId = row
+        .old_machine_id
+        .parse()
+        .map_err(|_| StoreError::Corrupt("old machine id"))?;
+    let new_machine_id: MachineId = row
+        .new_machine_id
+        .parse()
+        .map_err(|_| StoreError::Corrupt("new machine id"))?;
+    old_machine_id
+        .check(&old_public_key)
+        .map_err(|_| StoreError::Corrupt("old machine id"))?;
+    new_machine_id
+        .check(&new_public_key)
+        .map_err(|_| StoreError::Corrupt("new machine id"))?;
+    Ok(StoredHandover {
+        old_machine_id,
+        old_public_key,
+        new_machine_id,
+        new_public_key,
+        time: instant(row.handover_at)?,
+        old_signature: Signature::from_bytes(&old_sig),
+        new_signature: Signature::from_bytes(&new_sig),
+    })
 }
 
 #[cfg(test)]
@@ -664,7 +1004,7 @@ mod tests {
         );
         // The roles' migration taken back, as a directory before it was, and applied again.
         let txn = store.begin_write().await.unwrap();
-        migration::Migrator::down(&txn, Some(1)).await.unwrap();
+        migration::Migrator::down(&txn, Some(2)).await.unwrap();
         txn.commit().await.unwrap();
         let manager = SchemaManager::new(&store.conn);
         assert!(!manager.has_column("machines", "role").await.unwrap());

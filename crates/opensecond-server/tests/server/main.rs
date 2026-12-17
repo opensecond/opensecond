@@ -106,3 +106,4 @@ mod upload_routes;
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
 mod worker_common;
+mod workspace_transfer;

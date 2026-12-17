@@ -1731,6 +1731,451 @@
         ]
       }
     },
+    "/api/workspace/transfer-code": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Mint a single-use, short-lived transfer code bound to an ephemeral AEAD key.",
+        "operationId": "transfer_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Single-use transfer code minted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid TTL or sourceUrl parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/export": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Stream an end-to-end AEAD-encrypted workspace bundle (`opensecond.db`, `DATA_ENTRIES`,\n`secrets`, and optional `machine.key` continuity material).",
+        "operationId": "export",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "AEAD-encrypted workspace bundle stream",
+            "headers": {
+              "x-workspace-fingerprint": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "16-hex key confirmation fingerprint"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed transfer ticket or missing credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid/expired ticket or unsigned transferKey request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Transfer ticket was already redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspace/restore": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Decrypt, verify (`OSWT` AEAD + manifest SHA-256 + SQLite `PRAGMA integrity_check`), and\natomically restore a workspace bundle, rolling back cleanly on any error.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "x-workspace-transfer-key",
+            "in": "header",
+            "description": "Base64url 32-byte AEAD transfer key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-workspace-restore-machine-key",
+            "in": "header",
+            "description": "Replace machine.key if present in bundle",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Workspace restored atomically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing/malformed key header, AEAD failure, or corrupt archive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/handover": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Sign or commit a primary-role identity handover using single-use tokens tied to a transfer\nticket.",
+        "operationId": "handover",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceHandoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Handover signed or source demoted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceHandoverResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed token, missing identity key, or identical key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired handover token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Token already redeemed or server already demoted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspace/migrations": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Start an asynchronous sealed workspace pull, verification, atomic restore, and optional\nprimary-role promotion job.",
+        "operationId": "start_migration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMigrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Migration job started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMigrationJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid transfer code, sourceUrl, or relay configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/migrations/{id}": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Fetch the current snapshot of a workspace migration job.",
+        "operationId": "get_migration",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Migration job identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current migration job snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMigrationJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Migration job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/migrations/{id}/events": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Stream structured migration progress events (`preparing` -> `completed` | `failed` |\n`rolled_back`) over Server-Sent Events (`event: migration`).",
+        "operationId": "migration_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Migration job identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream of structured migration progress events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMigrationEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Migration job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/pair/new": {
       "post": {
         "tags": [
@@ -31228,6 +31673,14 @@
           "never"
         ]
       },
+      "HandoverAction": {
+        "type": "string",
+        "description": "Action requested of `POST /api/workspace/handover`.",
+        "enum": [
+          "sign",
+          "demote"
+        ]
+      },
       "Health": {
         "type": "object",
         "description": "`GET /health`'s answer: `{ ok: true, lag }`. The route needs no sign-in.",
@@ -37752,6 +38205,22 @@
             "description": "The runner session whose transcript has the whole turn, when it ran on a hut\n(`GET /api/runner/sessions/{id}/transcript`)."
           }
         }
+      },
+      "MigrationPhase": {
+        "type": "string",
+        "description": "Lifecycle phase of a workspace migration / primary-promotion job.",
+        "enum": [
+          "preparing",
+          "exporting",
+          "transferring",
+          "verifying",
+          "restoring",
+          "promoting",
+          "demoting_source",
+          "completed",
+          "failed",
+          "rolled_back"
+        ]
       },
       "ModeChoice": {
         "type": "object",
@@ -46408,6 +46877,54 @@
           }
         }
       },
+      "StartMigrationRequest": {
+        "type": "object",
+        "description": "`POST /api/workspace/migrations`: start pulling a sealed workspace bundle from `sourceUrl`\nand optionally promote this server to `primary`.",
+        "required": [
+          "code",
+          "sourceUrl",
+          "promotePrimary"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Single-use transfer code (`oswt_...` or `<url>#oswt_...`)."
+          },
+          "sourceUrl": {
+            "type": "string",
+            "description": "Base URL of the source primary server (`http://...` or `https://...`)."
+          },
+          "promotePrimary": {
+            "type": "boolean",
+            "description": "Whether to perform relay primary promotion and old-primary demotion after restore."
+          },
+          "restoreMachineKey": {
+            "type": "boolean",
+            "description": "Whether to replace this server's `machine.key` if included in the archive."
+          },
+          "directoryUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional relay account directory base URL (`https://<relay-domain>`)."
+          },
+          "relayDomain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional relay domain for signed handover verification when promoting via directory."
+          },
+          "accountToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional account bearer token for directory promotion calls."
+          }
+        }
+      },
       "StarterPrompt": {
         "type": "object",
         "description": "One \"Try asking\" prompt.",
@@ -49376,6 +49893,74 @@
         ],
         "description": "A transcript (`GET /api/runner/sessions/{id}/transcript`): the session's head and its steps.\n\nThe server relays it as the runner sends it; [`crate::runner::transcript::Transcript`] describes the same wire."
       },
+      "TransferCodeRequest": {
+        "type": "object",
+        "description": "`POST /api/workspace/transfer-code`: options for minting a single-use workspace transfer code.",
+        "properties": {
+          "ttlSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Ticket lifetime in seconds (`60..=3600`); defaults to `600` (10 minutes).",
+            "minimum": 0
+          },
+          "includeMachineKey": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the exported archive should include the server's `machine.key` continuity envelope."
+          },
+          "sourceUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional `http://` or `https://` reachability override advertised in the response."
+          }
+        }
+      },
+      "TransferCodeResponse": {
+        "type": "object",
+        "description": "`POST /api/workspace/transfer-code`: minted single-use transfer ticket bound to an\nephemeral AEAD transfer key.",
+        "required": [
+          "code",
+          "expiresAt",
+          "sourceUrl",
+          "fingerprint"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Single-use high-entropy transfer code (`oswt_...`)."
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "When the transfer code expires (RFC 3339 UTC timestamp)."
+          },
+          "sourceUrl": {
+            "type": "string",
+            "description": "Reachable URL of the source server for pulling the sealed bundle."
+          },
+          "sourceMachineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source server's machine id, if configured."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Key confirmation fingerprint (first 16 lowercase hex chars of the key digest)."
+          },
+          "includeMachineKey": {
+            "type": "boolean",
+            "description": "Whether the export bound to this ticket includes `machine.key`."
+          }
+        }
+      },
       "TreeNode": {
         "type": "object",
         "description": "A task in an area's tree: its own status, where it stands rolled up from its leaves, and its\nsteps.",
@@ -52164,6 +52749,380 @@
           "running"
         ]
       },
+      "WorkspaceExportRequest": {
+        "type": "object",
+        "description": "`POST /api/workspace/export`: authenticate either with a domain-separated `redeemToken`\n(derived from the transfer code so the AEAD key never crosses the wire), the raw `code`, or\na signed-in owner session with an explicit `transferKey`.",
+        "properties": {
+          "redeemToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Domain-separated redeem token (base64url without padding) derived from the transfer code."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Transfer code (`oswt_...`) for callers that do not pre-derive `redeemToken`."
+          },
+          "transferKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit base64url-encoded 32-byte AEAD transfer key (requires a signed-in device session)."
+          },
+          "includeMachineKey": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to include `machine.key` when exporting with an explicit `transferKey`."
+          }
+        }
+      },
+      "WorkspaceHandoverRequest": {
+        "type": "object",
+        "description": "`POST /api/workspace/handover`: sign or commit primary-role handover on the source primary.",
+        "required": [
+          "token",
+          "targetPublicKey",
+          "time"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/HandoverAction",
+            "description": "Whether to sign the handover statement (`sign`) or mark the source demoted (`demote`)."
+          },
+          "token": {
+            "type": "string",
+            "description": "Single-use domain-separated `handoverToken` (`sign`) or `demoteToken` (`demote`), base64url."
+          },
+          "targetPublicKey": {
+            "type": "string",
+            "description": "Ed25519 public key of the promoted target primary."
+          },
+          "relayDomain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional relay domain context for the handover."
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Timestamp covered by the `opensecond key handover v1` signature.",
+            "minimum": 0
+          }
+        }
+      },
+      "WorkspaceHandoverResponse": {
+        "type": "object",
+        "description": "`POST /api/workspace/handover`: signed handover statement or demotion confirmation.",
+        "required": [
+          "oldMachineId",
+          "oldPublicKey",
+          "newMachineId",
+          "newPublicKey",
+          "time",
+          "oldSignature"
+        ],
+        "properties": {
+          "oldMachineId": {
+            "type": "string",
+            "description": "Machine id of the source primary."
+          },
+          "oldPublicKey": {
+            "type": "string",
+            "description": "Ed25519 public key of the source primary."
+          },
+          "newMachineId": {
+            "type": "string",
+            "description": "Machine id of the promoted target primary."
+          },
+          "newPublicKey": {
+            "type": "string",
+            "description": "Ed25519 public key of the promoted target primary."
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Timestamp covered by the handover signature.",
+            "minimum": 0
+          },
+          "oldSignature": {
+            "type": "string",
+            "description": "Source primary's signature over `opensecond key handover v1`."
+          },
+          "demoted": {
+            "type": "boolean",
+            "description": "`true` once the source server has persisted its demoted `runner` role."
+          }
+        }
+      },
+      "WorkspaceManifest": {
+        "type": "object",
+        "description": "Integrity manifest embedded inside every sealed workspace export bundle (`manifest.json`).",
+        "required": [
+          "formatVersion",
+          "createdAt",
+          "entries",
+          "totalBytes",
+          "sha256"
+        ],
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Manifest format version ([`FORMAT_VERSION`]).",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the bundle was created (RFC 3339 UTC timestamp)."
+          },
+          "sourceMachineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Machine id of the exporting server, if configured."
+          },
+          "includesMachineKey": {
+            "type": "boolean",
+            "description": "Whether `identity/machine.key` was bundled."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceManifestEntry"
+            },
+            "description": "Sorted list of every verified payload file inside the archive."
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sum of uncompressed byte sizes across all listed entries.",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Deterministic SHA-256 digest computed over all manifest entries."
+          }
+        }
+      },
+      "WorkspaceManifestEntry": {
+        "type": "object",
+        "description": "One file entry inside a verified [`WorkspaceManifest`].",
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Archive-relative POSIX path (`opensecond.db`, `data/...`, `secrets/...`, `identity/...`)."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Uncompressed file length in bytes.",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lowercase hex SHA-256 digest of the file bytes."
+          }
+        }
+      },
+      "WorkspaceMigrationEvent": {
+        "type": "object",
+        "description": "One streamed SSE event emitted by `GET /api/workspace/migrations/{id}/events`.",
+        "required": [
+          "id",
+          "seq",
+          "phase",
+          "bytesTransferred",
+          "message",
+          "timestamp"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Migration job identifier (`mig_...`)."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Strictly increasing event sequence number starting at `1`.",
+            "minimum": 0
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MigrationPhase",
+            "description": "Phase reported by this event."
+          },
+          "bytesTransferred": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Encrypted bytes transferred at the time of this event.",
+            "minimum": 0
+          },
+          "totalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Total payload bytes, when known.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable phase progress message."
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "When this event was emitted (RFC 3339 UTC timestamp)."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Failure description when `phase` is `failed` or `rolled_back`."
+          }
+        }
+      },
+      "WorkspaceMigrationJob": {
+        "type": "object",
+        "description": "Snapshot of a workspace migration / promotion job (`GET /api/workspace/migrations/{id}`).",
+        "required": [
+          "id",
+          "phase",
+          "bytesTransferred",
+          "message",
+          "sourceUrl",
+          "promotePrimary",
+          "startedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Job identifier (`mig_...`)."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MigrationPhase",
+            "description": "Current phase of the migration."
+          },
+          "bytesTransferred": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Encrypted payload bytes transferred so far.",
+            "minimum": 0
+          },
+          "totalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Total bytes known once transfer completes (or from headers when available).",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable status summary for the current phase."
+          },
+          "sourceUrl": {
+            "type": "string",
+            "description": "Source server URL."
+          },
+          "sourceMachineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source primary machine id, once discovered."
+          },
+          "targetMachineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target machine id, if configured on this server."
+          },
+          "promotePrimary": {
+            "type": "boolean",
+            "description": "Whether primary promotion was requested."
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "When the job started (RFC 3339 UTC timestamp)."
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "When the job last changed state (RFC 3339 UTC timestamp)."
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the job reached a terminal phase, if finished."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Error summary if the job entered `failed` or `rolled_back`."
+          },
+          "manifest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceManifest",
+                "description": "Verified archive manifest once verification completed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "WorkspaceRestoreResponse": {
+        "type": "object",
+        "description": "`POST /api/workspace/restore`: result of an atomic workspace restore.",
+        "required": [
+          "restored",
+          "manifest",
+          "machineKeyRestored",
+          "restartRequired"
+        ],
+        "properties": {
+          "restored": {
+            "type": "boolean",
+            "description": "Always `true` when the atomic swap succeeded."
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/WorkspaceManifest",
+            "description": "Verified manifest from the restored bundle."
+          },
+          "machineKeyRestored": {
+            "type": "boolean",
+            "description": "Whether `machine.key` was replaced from the archive."
+          },
+          "restartRequired": {
+            "type": "boolean",
+            "description": "Whether a server restart is required for live in-memory pools to pick up the restored state."
+          }
+        }
+      },
       "XMetrics": {
         "type": "object",
         "description": "How a post is doing.",
@@ -52525,6 +53484,10 @@
     {
       "name": "backup",
       "description": "The server's backup"
+    },
+    {
+      "name": "workspace",
+      "description": "Sealed workspace export, atomic restore, primary handover, and migration progress"
     },
     {
       "name": "threads",

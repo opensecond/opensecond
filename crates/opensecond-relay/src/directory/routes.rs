@@ -20,15 +20,18 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use opensecond_api::connect::{LinkError, SignedLink};
 use opensecond_api::directory::{
-    self as api, MachineList, MachineRole, UnlinkError, UnlinkRequest,
+    self as api, MachineList, MachineRole, PromoteError, PromoteRequest, PromoteResponse,
+    UnlinkError, UnlinkRequest,
 };
 use opensecond_identity::{AccountId, MachineId, UnixMillis};
 use serde::de::DeserializeOwned;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::handover::{PrimaryHandoverNotice, verify_primary_handover};
+
 use super::account::AccountVerifier;
 use super::refusal::Refusal;
-use super::store::{NewLink, Role, Statement};
+use super::store::{NewLink, NewPromote, Role, Statement};
 use super::{FRESH_FOR, Shared, id_prefix, json};
 
 /// The largest body taken. A link is well under a kilobyte.
@@ -47,8 +50,10 @@ type AppState<V> = State<Arc<Shared<V>>>;
 pub(super) fn router<V: AccountVerifier>(shared: Arc<Shared<V>>) -> Router {
     Router::new()
         .route(api::MACHINES, get(list::<V>).post(link::<V>))
+        .route(api::PROMOTE, post(promote::<V>))
         .route("/v1/machines/{id}", delete(unlink::<V>))
         .route("/v1/machines/{id}/unlink", post(unlink_itself::<V>))
+        .route("/v1/machines/{id}/handover", get(handover::<V>))
         .fallback(|| async { Refusal::not_found("The directory has no such route.") })
         .method_not_allowed_fallback(|| async { Refusal::method_not_allowed() })
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -124,15 +129,19 @@ async fn link<V: AccountVerifier>(
     Ok(json(&shared.listed(stored, now)))
 }
 
-/// The role a link asks for: a Home when it names none, and a Home never names a Home.
+/// The role a link asks for: a Home when it names none; a Home or Primary never names a Home.
 fn role_of(role: Option<&MachineRole>, home: Option<MachineId>) -> Result<Role, Refusal> {
     match (role.unwrap_or(&MachineRole::Home), home) {
         (MachineRole::Home, None) => Ok(Role::Home),
-        (MachineRole::Home, Some(_)) => Err(Refusal::bad_request(
-            "Only a Device names a Home: link it as a Device, or without a Home.",
+        (MachineRole::Primary, None) => Ok(Role::Primary),
+        (MachineRole::Home | MachineRole::Primary, Some(_)) => Err(Refusal::bad_request(
+            "Only a Device or Runner names a Home: link it as a Device or Runner, or without a Home.",
         )),
         (MachineRole::Device, home) => Ok(Role::Device(home)),
-        _ => Err(Refusal::bad_request("The role must be home or device.")),
+        (MachineRole::Runner, home) => Ok(Role::Runner(home)),
+        _ => Err(Refusal::bad_request(
+            "The role must be home, primary, device, or runner.",
+        )),
     }
 }
 
@@ -193,6 +202,100 @@ async fn unlink_itself<V: AccountVerifier>(
     tracing::info!(machine = %id_prefix(&id), "a machine left its account");
     shared.announce_unlink(id);
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn promote<V: AccountVerifier>(
+    State(shared): AppState<V>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refusal> {
+    let account_filter = if headers.contains_key(header::AUTHORIZATION) {
+        Some(shared.account(&headers).await?)
+    } else {
+        None
+    };
+    let request: PromoteRequest = read_json(&headers, body)?;
+    let (old_id, new_id) = verify_primary_handover(&request, &shared.config.relay_domain).map_err(
+        |error| match error {
+            PromoteError::OtherRelay => {
+                Refusal::bad_request("This statement is for another relay.")
+            }
+            PromoteError::SameMachine => {
+                Refusal::bad_request("The promoted primary must use a distinct machine key.")
+            }
+            PromoteError::Signature(_) => Refusal::bad_signature(),
+            _ => Refusal::bad_request("The handover statement can't be accepted."),
+        },
+    )?;
+    if account_filter.is_none() {
+        shared
+            .per_machine
+            .take(&old_id.to_string())
+            .map_err(Refusal::limit)?;
+    }
+    let now = shared.fresh(request.time)?;
+    let outcome = shared
+        .store
+        .promote_primary(
+            NewPromote {
+                old_public_key: request.old_public_key,
+                new_public_key: request.new_public_key,
+                new_name: request.new_name,
+                account_filter,
+                old_statement: Statement {
+                    machine: old_id,
+                    signature: request.old_signature,
+                    time: request.time,
+                },
+                new_statement: Statement {
+                    machine: new_id,
+                    signature: request.new_signature,
+                    time: request.time,
+                },
+                time: request.time,
+            },
+            shared.config.account_cap.get(),
+            now,
+        )
+        .await?;
+    tracing::info!(
+        old = %id_prefix(&old_id),
+        new = %id_prefix(&new_id),
+        reassigned = outcome.reassigned_devices,
+        "promoted primary machine"
+    );
+    shared.announce_handover(PrimaryHandoverNotice {
+        old_machine_id: old_id,
+        new_machine_id: new_id,
+        time: request.time,
+    });
+    let response = PromoteResponse {
+        primary: shared.listed(outcome.primary, now),
+        demoted: shared.listed(outcome.demoted, now),
+        reassigned_devices: outcome.reassigned_devices,
+        handover: shared.handover_record(&outcome.handover),
+    };
+    Ok(json(&response))
+}
+
+async fn handover<V: AccountVerifier>(
+    State(shared): AppState<V>,
+    Path(id): Path<String>,
+) -> Result<Response, Refusal> {
+    let id: MachineId = id
+        .parse()
+        .map_err(|_| Refusal::bad_request("The path doesn't name a machine."))?;
+    let Some(record) = shared
+        .store
+        .handover_of(&id)
+        .await
+        .map_err(|error| Refusal::store(&error))?
+    else {
+        return Err(Refusal::not_found(
+            "No handover record exists for this machine.",
+        ));
+    };
+    Ok(json(&shared.handover_record(&record)))
 }
 
 impl<V: AccountVerifier> Shared<V> {
