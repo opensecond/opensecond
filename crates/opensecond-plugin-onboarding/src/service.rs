@@ -2,6 +2,7 @@
 //! first-task card attachment, `show_onboarding_card` rendering, and `onboarding_changed` events.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 use opensecond_api::chat::MessageBlock;
@@ -79,6 +80,10 @@ impl StateFingerprint {
     }
 }
 
+const SEED_UNKNOWN: u8 = 0;
+const SEED_FALSE: u8 = 1;
+const SEED_TRUE: u8 = 2;
+
 #[derive(Debug)]
 struct ServiceInner {
     store: OnboardingStore,
@@ -88,6 +93,7 @@ struct ServiceInner {
     clock: Arc<dyn Clock>,
     write_lock: Mutex<()>,
     last_emitted: Mutex<Option<StateFingerprint>>,
+    seeded_cache: AtomicU8,
 }
 
 /// Core onboarding service lazily bound during `OpenSecondPlugin::init` so HTTP route metadata
@@ -112,6 +118,7 @@ impl OnboardingService {
             clock,
             write_lock: Mutex::new(()),
             last_emitted: Mutex::new(None),
+            seeded_cache: AtomicU8::new(SEED_UNKNOWN),
         });
         *self
             .inner
@@ -141,6 +148,22 @@ impl OnboardingService {
             .ok_or_else(|| PluginError::Internal("onboarding plugin not initialized".to_owned()))
     }
 
+    pub(crate) async fn is_seeded(&self) -> Result<bool, PluginError> {
+        let inner = self.require_inner()?;
+        match inner.seeded_cache.load(Ordering::Acquire) {
+            SEED_FALSE => return Ok(false),
+            SEED_TRUE => return Ok(true),
+            _ => {}
+        }
+        let stored = inner.store.load().await?;
+        let seeded = stored.first_chat_seeded_at.is_some();
+        inner.seeded_cache.store(
+            if seeded { SEED_TRUE } else { SEED_FALSE },
+            Ordering::Release,
+        );
+        Ok(seeded)
+    }
+
     pub(crate) async fn state(&self) -> Result<OnboardingStateResponse, PluginError> {
         let inner = self.require_inner()?;
         let (_snap, state) = inner.evaluate_and_sync_completion(false).await?;
@@ -166,6 +189,7 @@ impl OnboardingService {
 
         stored.first_chat_seeded_at = Some(timestamp_to_api(inner.clock.now()));
         inner.store.save(&stored, inner.clock.now()).await?;
+        inner.seeded_cache.store(SEED_TRUE, Ordering::Release);
         state = evaluate(&snap, &stored);
 
         let block = first_steps_block(&state);
@@ -298,7 +322,13 @@ impl OnboardingService {
             let _guard = inner.write_lock.lock().await;
             let snap = inner.readiness.snapshot().await?;
             let mut stored = inner.store.load().await?;
-            let can_attach = stored.how_tasks_work_shown_at.is_none()
+            let is_seeded = stored.first_chat_seeded_at.is_some();
+            inner.seeded_cache.store(
+                if is_seeded { SEED_TRUE } else { SEED_FALSE },
+                Ordering::Release,
+            );
+            let can_attach = is_seeded
+                && stored.how_tasks_work_shown_at.is_none()
                 && stored.dismissed_at.is_none()
                 && snap.tasks_count <= 1;
             if can_attach {

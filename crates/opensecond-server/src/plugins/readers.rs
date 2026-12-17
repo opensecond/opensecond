@@ -745,7 +745,7 @@ pub struct KernelWorkspaceReadinessReader {
 }
 
 impl KernelWorkspaceReadinessReader {
-    /// Creates an unbound readiness reader over `db` (call [`Self::bind`] once [`AppState`] exists).
+    /// Creates an unbound readiness reader over `db` (call `Self::bind` once [`AppState`] exists).
     #[must_use]
     pub fn new(db: Database) -> Self {
         Self {
@@ -1121,7 +1121,7 @@ pub struct KernelOnboardingHost {
 }
 
 impl KernelOnboardingHost {
-    /// Creates an unbound host bridge over `db` (call [`Self::bind`] once [`AppState`] exists).
+    /// Creates an unbound host bridge over `db` (call `Self::bind` once [`AppState`] exists).
     #[must_use]
     pub fn new(db: Database) -> Self {
         Self {

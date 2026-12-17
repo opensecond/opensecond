@@ -629,6 +629,20 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
         project: None,
         remaining_token_budget: 256,
     };
+    assert_eq!(
+        h.state
+            .plugins()
+            .hooks()
+            .before_turn_context(&input_main)
+            .await,
+        Vec::new()
+    );
+
+    let (st, raw) = post_json(&h.router, paths::ONBOARDING_SEED, &h.bearer, None).await;
+    assert_eq!(st, 200, "{raw}");
+    let seed_res: OnboardingSeedResponse = serde_json::from_str(&raw).unwrap();
+    assert!(seed_res.seeded);
+
     let frames = h
         .state
         .plugins()
@@ -716,6 +730,18 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
 
     // Separate harness: completing all 7 required steps also drops BeforeTurnContextHook to 0 bytes.
     let h_done = TestHarness::new().await;
+    let (st, raw) = post_json(&h_done.router, paths::ONBOARDING_SEED, &h_done.bearer, None).await;
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(
+        h_done
+            .state
+            .plugins()
+            .hooks()
+            .before_turn_context(&input_main)
+            .await
+            .len(),
+        1
+    );
     for step_id in [
         "connect_ai",
         "connect_apps",

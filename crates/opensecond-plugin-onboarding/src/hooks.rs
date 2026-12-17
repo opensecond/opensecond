@@ -37,6 +37,9 @@ impl BeforeTurnContextHook for OnboardingHooks {
             if input.room != RoomId::MAIN {
                 return Ok(Vec::new());
             }
+            if !self.service.is_seeded().await? {
+                return Ok(Vec::new());
+            }
             let state = self.service.state().await?;
             if state.dismissed || state.completed {
                 return Ok(Vec::new());

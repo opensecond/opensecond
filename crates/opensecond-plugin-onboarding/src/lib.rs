@@ -675,6 +675,20 @@ mod tests {
             project: None,
             remaining_token_budget: 256,
         };
+        assert_eq!(
+            hooks.before_turn_context[0]
+                .before_turn_context(&input_main)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+
+        let (_, seeded): (_, OnboardingSeedResponse) = harness
+            .call_json(Method::POST, paths::ONBOARDING_SEED, None)
+            .await;
+        assert!(seeded.seeded);
+
         let frames = hooks.before_turn_context[0]
             .before_turn_context(&input_main)
             .await
