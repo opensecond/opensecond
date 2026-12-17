@@ -225,7 +225,7 @@ export function OutputSummary(props: {
         <span className="font-semibold text-[var(--eh-text)]">{props.emberName}</span>
         <span className="text-[var(--eh-text-faint)]">
           {verb}
-          {props.at && state !== "running" ? ` · ${formatRelativeTime(props.at)}` : ""}
+          {props.at && state !== "running" ? ` · ${clockOrRelative(props.at)}` : ""}
         </span>
       </div>
       <div className="flex max-w-[720px] flex-col gap-2 pl-[30px] text-body leading-[1.65] text-[var(--eh-text)]">
@@ -280,4 +280,12 @@ export function ExecutionTrace({ moments }: { moments: readonly TaskMoment[] }) 
       ))}
     </ol>
   );
+}
+
+/** Today's and yesterday's results read as a clock time ("today 09:12"), older ones as a relative time. */
+function clockOrRelative(iso: string): string {
+  const d = new Date(iso);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (Number.isNaN(d.getTime()) || days > 1 || days < 0) return formatRelativeTime(iso);
+  return `${days === 0 ? "today" : "yesterday"} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 }
