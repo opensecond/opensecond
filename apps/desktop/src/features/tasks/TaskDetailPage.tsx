@@ -67,7 +67,9 @@ export const SPLIT_MIN_WIDTH = 860;
 
 function shortDay(day: string): string {
   const d = new Date(`${day}T12:00:00Z`);
-  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return Number.isNaN(d.getTime())
+    ? day
+    : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 export interface TaskDetailPageProps {
@@ -761,7 +763,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const isPersonal = task.owner === "owner";
   const backRoomId = isPersonal ? null : (task.thread?.parent ?? agentTaskRoomId(task, storeRooms, storeTaskThreads));
   const backLabel = isPersonal
-    ? "Tasks"
+    ? (task.project ?? "Tasks")
     : ((task.thread?.parent === backRoomId ? task.thread?.parentName : null) ??
       storeRooms.find((r) => r.id === backRoomId)?.name ??
       emberName);
@@ -787,7 +789,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       ? `Asked ${formatRelativeTime(task.decision.asked)}`
       : isLiveRunning && (task.live?.since ?? task.live?.run?.started)
         ? `Started ${formatRelativeTime(task.live?.since ?? task.live?.run?.started)}`
-        : `Updated ${formatRelativeTime(task.updated)}`,
+        : status.state === "done"
+          ? `Finished ${formatRelativeTime(task.doneAt ?? task.updated)}`
+          : `Updated ${formatRelativeTime(task.updated)}`,
     task.decideBy ? `Decide by ${shortDay(task.decideBy)}` : task.deadline ? `Due ${shortDay(task.deadline)}` : null,
   ].filter((b): b is string => Boolean(b));
 
@@ -958,7 +962,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   // parallel run) in one borderless tonal surface, then the plan unboxed on the canvas, then the folds on hairlines.
   const ultraRun = task.ultraRun?.on ? task.ultraRun : null;
   const waitingNow = status.state === "waiting";
-  const showTopSurface = waitingNow || isLiveRunning || ultraRun !== null;
+  const finishedNow = status.state === "done" || status.state === "ready";
+  const showTopSurface = waitingNow || isLiveRunning || finishedNow || ultraRun !== null;
+  const finishedAt = task.doneAt ?? task.updated;
   const rail = (
     <div data-testid="task-rail" className="flex flex-col gap-5">
       {showTopSurface && (
@@ -1060,6 +1066,41 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 </div>
               </section>
             ))}
+          {finishedNow && (
+            <section data-testid="task-finished-card" className="flex flex-col gap-3">
+              <span className="text-caption font-semibold text-[var(--eh-text)]">
+                {status.state === "done" ? `Done · ${formatRelativeTime(finishedAt)}` : "Ready for review"}
+              </span>
+              <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+                {status.state === "done" ? "Finished. Nothing left for you to do." : "Look it over, then mark it done."}
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                {status.state === "done" ? (
+                  <>
+                    <Button size="lg" variant="ghost" data-testid="task-primary-action" onClick={() => fireAndForget(handleToggleDone())}>
+                      Reopen
+                    </Button>
+                    <Button size="lg" variant="secondary" data-testid="task-archive" onClick={() => fireAndForget(handleArchive())}>
+                      Archive
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="lg"
+                    variant="primary"
+                    data-testid="task-primary-action"
+                    shortcut={`${modLabel}D`}
+                    onClick={() => fireAndForget(handleToggleDone())}
+                  >
+                    Mark done
+                  </Button>
+                )}
+              </div>
+              {status.state === "done" && (
+                <span className="text-caption text-[var(--eh-text-faint)]">Finished {formatRelativeTime(finishedAt)}</span>
+              )}
+            </section>
+          )}
           {isLiveRunning && (
             <LiveActivityCard
               status={status}
@@ -1148,7 +1189,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             ))}
           </div>
         </Disclosure>
-        <Disclosure label="Details" testId="task-details-fold">
+        <Disclosure label="Details" testId="task-details-fold" defaultOpen={status.state === "done"}>
           <div className="flex flex-col gap-3.5">
             <dl className="grid gap-x-3 gap-y-1.5 text-caption" style={{ gridTemplateColumns: "88px minmax(0, 1fr)" }}>
               <dt className="text-[var(--eh-text-faint)]">Task</dt>
@@ -1368,19 +1409,13 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           )}
 
           {!docked && isPersonal && status.state !== "done" && (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-testid="task-handoff"
-              iconLeft={<Icon name="send" className="h-3.5 w-3.5" aria-hidden="true" />}
-              onClick={() => setHandoffOpen(true)}
-            >
+            <Button size="lg" variant="secondary" data-testid="task-handoff" onClick={() => setHandoffOpen(true)}>
               Hand off to {emberName}
             </Button>
           )}
 
           {/* One action, the one this state calls for; a decision is answered in the rail. */}
-          {status.state === "running" ? null : primary ? (
+          {status.state === "running" || finishedNow ? null : primary ? (
             <Button
               size="sm"
               variant={primary.variant}
