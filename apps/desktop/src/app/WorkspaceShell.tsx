@@ -152,7 +152,11 @@ export function WorkspaceShell({
         )}
       >
         <div
-          className="eh-drag-region shrink-0 border-b border-[var(--eh-border-subtle)]"
+          className={cn(
+            "eh-drag-region shrink-0",
+            // Framed pages (Tasks, a task, Connections) open straight onto their own header: no rule under the strip.
+            !["tasks", "task", "connections"].includes(panelRoute.kind) && "border-b border-[var(--eh-border-subtle)]",
+          )}
           style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}
         >
           {!settingsOpen && <WorkStrip isMac={isMac} />}

@@ -451,7 +451,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
             </Button>
           </div>
         </header>
-        <div className="flex w-full max-w-[912px] flex-col gap-5 px-8 pt-1 pb-16">
+        <div className="flex w-full max-w-[880px] flex-col gap-5 px-8 pt-1 pb-16">
           <div role="radiogroup" aria-label="Task view" className="-mt-1 flex gap-1.5">
             {VIEWS.map((v) => (
               <ViewTab
