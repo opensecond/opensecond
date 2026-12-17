@@ -479,13 +479,13 @@ fn acp_prefixes(acp: &FakeCli) -> Vec<(String, String)> {
 async fn gemini(app: &TestApp) {
     app.state
         .ember_models()
-        .set_room_choice(
+        .set_room_target(
             RoomId::MAIN,
-            Some(&ModelChoice {
+            &ModelChoice {
                 provider: Provider::Gemini,
                 model: "a-neon".to_owned(),
                 account: None,
-            }),
+            },
         )
         .await
         .unwrap();

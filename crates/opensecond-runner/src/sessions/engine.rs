@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 
 use std::fmt::Write as _;
 
+use opensecond_api::compute::{
+    ComputeDirectiveDto, DriverKindDto, GitWorktreeSnapshotDto, QuotaHitDto, SwarmModeDto,
+};
 use opensecond_core::failover::says_out_of_usage_for;
 use opensecond_core::providers::continuation::{
     ContinuationOutcome, ContinuationStrategy, strategy_for,
@@ -266,6 +269,60 @@ fn meta_of(s: &session::Model) -> Map<String, Value> {
         .and_then(|m| serde_json::from_str::<Value>(m).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
+}
+
+fn directive_of(s: &session::Model) -> Option<ComputeDirectiveDto> {
+    meta_of(s)
+        .get("computeDirective")
+        .and_then(|v| serde_json::from_value::<ComputeDirectiveDto>(v.clone()).ok())
+}
+
+const fn driver_from_api(driver: DriverKindDto) -> DriverKind {
+    match driver {
+        DriverKindDto::Claude => DriverKind::Claude,
+        DriverKindDto::Acp => DriverKind::Acp,
+        DriverKindDto::Codex => DriverKind::Codex,
+        DriverKindDto::OpenCode => DriverKind::OpenCode,
+        DriverKindDto::Http => DriverKind::Http,
+    }
+}
+
+fn apply_directive_env(set_env: &mut Vec<(String, String)>, directive: &ComputeDirectiveDto) {
+    set_env.push((
+        "OPENSECOND_DIRECTIVE_ID".to_owned(),
+        directive.directive_id.clone(),
+    ));
+    if let Some(fence) = directive.fence_token {
+        set_env.push(("OPENSECOND_FENCE_TOKEN".to_owned(), fence.to_string()));
+    }
+    if let Some(budget) = &directive.swarm_budget {
+        let mode = match &budget.mode {
+            SwarmModeDto::Single { .. } => "single",
+            SwarmModeDto::NativeSwarm { .. } => "native_swarm",
+            SwarmModeDto::MacroDag { .. } => "macro_dag",
+        };
+        set_env.push(("OPENSECOND_SWARM_MODE".to_owned(), mode.to_owned()));
+        set_env.push((
+            "OPENSECOND_SWARM_MAX_PARALLEL".to_owned(),
+            budget.max_parallel().to_string(),
+        ));
+        set_env.push((
+            "OPENSECOND_SWARM_TOKEN_BUDGET".to_owned(),
+            budget.total_token_budget(3_000_000).to_string(),
+        ));
+    }
+}
+
+fn snapshot_to_dto(snap: opensecond_compute::GitWorktreeSnapshot) -> GitWorktreeSnapshotDto {
+    GitWorktreeSnapshotDto {
+        worktree_path: snap.worktree_path,
+        branch: snap.branch,
+        base_sha: snap.base_sha,
+        head_sha: snap.head_sha,
+        staged_files: snap.staged_files,
+        unstaged_diff_stat: snap.unstaged_diff_stat,
+        untracked_files: snap.untracked_files,
+    }
 }
 
 fn is_direct(s: &session::Model) -> bool {
@@ -904,6 +961,9 @@ impl Sessions {
 
     /// The driver running `s`.
     fn session_driver(&self, s: &session::Model) -> DriverKind {
+        if let Some(dir) = directive_of(s) {
+            return driver_from_api(dir.target.driver);
+        }
         let model = s.model.as_deref().or(self.config.model.as_deref());
         if let Some(rec) = self.engines.record_for(s.account.as_deref(), model) {
             return rec.driver;
@@ -1119,9 +1179,25 @@ impl Sessions {
         if self.is_non_claude(&s) {
             return self.open_non_claude(l, &s).await;
         }
-        let a = self
-            .account_for(&s)
-            .ok_or_else(|| "no account has room now".to_owned())?;
+        let directive = directive_of(&s);
+        let a = if let Some(dir) = directive.as_ref().filter(|d| d.strict_directive) {
+            let target_id = dir.target.instance_id.as_str();
+            let account = self
+                .accounts
+                .get(Some(target_id))
+                .filter(Account::is_enabled)
+                .ok_or_else(|| format!("directive instance `{target_id}` is unavailable"))?;
+            if self.accounts.is_limited(&account.id) {
+                return Err(format!(
+                    "directive instance `{}` is currently on cooldown",
+                    account.id
+                ));
+            }
+            account
+        } else {
+            self.account_for(&s)
+                .ok_or_else(|| "no account has room now".to_owned())?
+        };
         if Some(&a.id) != s.account.as_ref() {
             self.change(
                 &l.id,
@@ -1167,6 +1243,9 @@ impl Sessions {
             && let Some(tok) = &l.mcp_token
         {
             set_env.push(("OPENSECOND_MCP_TOKEN".to_owned(), tok.clone()));
+        }
+        if let Some(dir) = &directive {
+            apply_directive_env(&mut set_env, dir);
         }
         let launch = Launch {
             cwd: cwd.clone(),
@@ -1228,6 +1307,8 @@ impl Sessions {
     )]
     async fn open_non_claude(&self, l: &mut Live, s: &session::Model) -> Result<bool, String> {
         let driver = self.session_driver(s);
+        let directive = directive_of(s);
+        let strict_target = directive.as_ref().filter(|d| d.strict_directive);
         let model = s.model.clone().or_else(|| self.config.model.clone());
         let origin = PathBuf::from(s.origin.clone().unwrap_or_else(|| s.cwd.clone()));
         let cwd = PathBuf::from(&s.cwd);
@@ -1238,8 +1319,9 @@ impl Sessions {
             .and_then(|id| providers.iter().find(|r| r.id.as_str() == id))
             .filter(|r| !r.driver.is_account())
             .cloned();
-        // If s.account held a Claude account before switching to a non-Claude model, clear it.
-        if s.account.is_some() && current_non_claude.is_none() {
+        // If s.account held a Claude account before switching to a non-Claude model, clear it
+        // unless pinned by a strict ComputeDirective.
+        if strict_target.is_none() && s.account.is_some() && current_non_claude.is_none() {
             self.change(
                 &l.id,
                 SessionChange {
@@ -1249,7 +1331,50 @@ impl Sessions {
             )
             .await;
         }
-        let target_rec = if let Some(cur) = current_non_claude {
+        let target_rec = if let Some(dir) = strict_target {
+            let target_id = dir.target.instance_id.as_str();
+            let found = providers
+                .iter()
+                .find(|r| r.id.as_str() == target_id)
+                .cloned();
+            if self.accounts.is_limited(target_id) {
+                return Err(format!(
+                    "directive target `{target_id}` is currently on cooldown"
+                ));
+            }
+            match dir.target.driver {
+                DriverKindDto::Codex | DriverKindDto::OpenCode => {
+                    let rec = found.ok_or_else(|| {
+                        format!("directive target `{target_id}` was not found on this runner")
+                    })?;
+                    if !rec.enabled {
+                        return Err(format!(
+                            "{} is turned off on {}",
+                            rec.label, self.config.name
+                        ));
+                    }
+                    Some(rec)
+                }
+                DriverKindDto::Acp => {
+                    if let Some(rec) = &found
+                        && !rec.enabled
+                    {
+                        return Err(format!(
+                            "{} is turned off on {}",
+                            rec.label, self.config.name
+                        ));
+                    }
+                    if found.is_none() && !self.engines.has_acp() {
+                        return Err(format!(
+                            "directive ACP target `{target_id}` is unavailable on {}",
+                            self.config.name
+                        ));
+                    }
+                    found
+                }
+                DriverKindDto::Claude | DriverKindDto::Http => found,
+            }
+        } else if let Some(cur) = current_non_claude {
             let family = continuation_family(&cur);
             let w = self.work(s);
             let req = PoolWork {
@@ -1334,6 +1459,9 @@ impl Sessions {
             && let Some(tok) = &l.mcp_token
         {
             set_env.push(("OPENSECOND_MCP_TOKEN".to_owned(), tok.clone()));
+        }
+        if let Some(dir) = &directive {
+            apply_directive_env(&mut set_env, dir);
         }
         let instance_id = target_rec
             .as_ref()
@@ -2338,10 +2466,53 @@ impl Sessions {
         if let Some(mark) = mark_id {
             self.accounts.mark_limited(mark, until, why).await;
         }
-        let exclude: Vec<&str> = mark_id.into_iter().collect();
-        let next = self.pool_pick_for(&session, &exclude);
         let from_name = self.name_of(from.as_deref());
         let turn_row = self.turn_row(live.turn.as_deref()).await;
+        if let Some(dir) = directive_of(&session).filter(|d| d.strict_directive) {
+            let worktree = folders::capture_worktree_snapshot(
+                Path::new(&session.cwd),
+                session.branch.as_deref(),
+            )
+            .await;
+            let turn_id = live.turn.clone();
+            self.note(
+                live,
+                turn_id.as_deref(),
+                "system",
+                json!({
+                    "text": format!(
+                        "{from_name} {why}; reported quota hit under strict directive `{}`",
+                        dir.directive_id
+                    )
+                }),
+            )
+            .await;
+            self.tell(
+                live,
+                ev::QUOTA_HIT,
+                json!({
+                    "directiveId": dir.directive_id,
+                    "turn": Self::turn_shape(turn_row.as_ref()),
+                    "target": dir.target,
+                    "from": from,
+                    "why": why,
+                    "quotaHit": QuotaHitDto {
+                        kind: "rate_limit".to_owned(),
+                        retry_after_ms: None,
+                        reset_at_ms: None,
+                        message: why.to_owned(),
+                    },
+                    "worktree": snapshot_to_dto(worktree),
+                }),
+            )
+            .await;
+            let last = format!(
+                "Stopped: {from_name} {why}. Coordinator handoff required (strict directive)."
+            );
+            return self.finish_turn(live, "failed", &last).await;
+        }
+        let exclude: Vec<&str> = mark_id.into_iter().collect();
+        let next = self.pool_pick_for(&session, &exclude);
         let Some(next_rec) = next else {
             let work = self.work(&session);
             let free = self.accounts.next_free_in_family(
@@ -2555,6 +2726,9 @@ impl Sessions {
         let Some(s) = self.session(&l.id).await else {
             return;
         };
+        if directive_of(&s).is_some_and(|d| d.strict_directive) {
+            return;
+        }
         let Some(to) = self.pool_pick_for(&s, &[]) else {
             return;
         };
@@ -3082,13 +3256,44 @@ impl Sessions {
             }
         }
         let direct = meta.get("direct") == Some(&Value::Bool(true));
-        let model = model_of(b.get("model"))?;
+        let directive: Option<ComputeDirectiveDto> = match b.get("computeDirective") {
+            Some(raw) if !raw.is_null() => Some(
+                serde_json::from_value(raw.clone())
+                    .map_err(|e| Refused::bad(format!("invalid computeDirective: {e}")))?,
+            ),
+            _ => None,
+        };
+        let directive_route = directive
+            .as_ref()
+            .map(|dir| self.engines.route_directive(dir))
+            .transpose()?;
+        if let Some(dir) = &directive
+            && let Ok(val) = serde_json::to_value(dir)
+        {
+            meta.insert("computeDirective".to_owned(), val);
+        }
+        let mut model = model_of(b.get("model"))?;
+        let mut asked = text(b.get("account"));
+        if let Some(dir) = &directive {
+            if !dir.target.model.trim().is_empty() {
+                model = Some(dir.target.model.trim().to_owned());
+            }
+            asked.clone_from(&dir.target.instance_id);
+        }
         let effort = effort_of(b.get("effort"))?;
         let project = Some(text(b.get("project"))).filter(|p| !p.is_empty());
-        let first = Some(text(b.get("prompt")))
+        let mut first = Some(text(b.get("prompt")))
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| text(b.get("text")));
-        let asked = text(b.get("account"));
+        if let Some(handoff) = directive.as_ref().and_then(|d| d.handoff.as_ref())
+            && !handoff.user_turn_envelope.trim().is_empty()
+        {
+            first = if first.trim().is_empty() {
+                handoff.user_turn_envelope.clone()
+            } else {
+                format!("{}\n\n{first}", handoff.user_turn_envelope)
+            };
+        }
         let wanted = model.clone().or_else(|| self.config.model.clone());
         let providers = self.accounts.providers().list();
         let asked_rec = (!asked.is_empty())
@@ -3097,10 +3302,12 @@ impl Sessions {
         let explicit_rec = (!asked.is_empty())
             .then(|| self.engines.record_for(Some(&asked), wanted.as_deref()))
             .flatten();
-        if let Some(refused) = self.non_claude_refusal(
-            (!asked.is_empty()).then_some(asked.as_str()),
-            wanted.as_deref(),
-        ) {
+        if directive.is_none()
+            && let Some(refused) = self.non_claude_refusal(
+                (!asked.is_empty()).then_some(asked.as_str()),
+                wanted.as_deref(),
+            )
+        {
             return Err(refused);
         }
         let explicit_non_claude = explicit_rec
@@ -3109,8 +3316,14 @@ impl Sessions {
         let model_non_claude = wanted
             .as_deref()
             .is_some_and(|m| self.engines.route(m) != Route::Claude);
-        let non_claude = explicit_non_claude.is_some() || model_non_claude;
-        let target_driver = if let Some(ref rec) = explicit_non_claude {
+        let non_claude = if let Some(dir) = &directive {
+            !driver_from_api(dir.target.driver).is_account()
+        } else {
+            explicit_non_claude.is_some() || model_non_claude
+        };
+        let target_driver = if let Some(dir) = &directive {
+            Some(driver_from_api(dir.target.driver))
+        } else if let Some(ref rec) = explicit_non_claude {
             Some(rec.driver.clone())
         } else if model_non_claude {
             wanted.as_deref().map(|m| match self.engines.route(m) {
@@ -3122,9 +3335,12 @@ impl Sessions {
         } else {
             None
         };
-        if let Some(why) =
-            self.accounts
-                .refusal_for_driver(target_driver.as_ref(), project.as_deref(), Some(&cwd))
+        if directive.as_ref().is_none_or(|d| !d.strict_directive)
+            && let Some(why) = self.accounts.refusal_for_driver(
+                target_driver.as_ref(),
+                project.as_deref(),
+                Some(&cwd),
+            )
         {
             return Err(Refused::conflict(why));
         }
@@ -3160,6 +3376,21 @@ impl Sessions {
         let mut prompt = first;
         let mut dir = cwd.clone();
         let mut wt = None;
+        let mut handoff_worktree: Option<String> = None;
+        let mut handoff_branch: Option<String> = None;
+        if let Some(handoff) = directive.as_ref().and_then(|d| d.handoff.as_ref()) {
+            if let Some(wt_path) = handoff
+                .worktree_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                && Path::new(wt_path).is_dir()
+            {
+                dir = wt_path.to_owned();
+                handoff_worktree = Some(wt_path.to_owned());
+            }
+            handoff_branch.clone_from(&handoff.branch);
+        }
         if let Some(ask) = b.get("worktree").and_then(WorktreeAsk::from_json) {
             let w = folders::make_worktree(
                 Path::new(&cwd),
@@ -3183,7 +3414,20 @@ impl Sessions {
             }
             wt = Some(w);
         }
-        let (account_id, mut keep, driver_for_resume) = if let Some(rec) = explicit_non_claude {
+        let (account_id, mut keep, driver_for_resume) = if let Some(dir) = &directive {
+            if dir.strict_directive && self.accounts.is_limited(&dir.target.instance_id) {
+                return Err(Refused::conflict(format!(
+                    "Compute target `{}` is on cooldown under strict directive",
+                    dir.target.instance_id
+                )));
+            }
+            let _ = &directive_route;
+            (
+                Some(dir.target.instance_id.clone()),
+                meta,
+                driver_from_api(dir.target.driver),
+            )
+        } else if let Some(rec) = explicit_non_claude {
             let in_groups = self.accounts.groups_of(project.as_deref(), Some(&cwd));
             if !self.accounts.record_takes(&rec, &in_groups) {
                 let scope = if in_groups.is_empty() {
@@ -3284,8 +3528,8 @@ impl Sessions {
                 "queued"
             }
             .to_owned(),
-            worktree: wt.as_ref().map(|w| w.dir.display().to_string()),
-            branch: wt.as_ref().map(|w| w.branch.clone()),
+            worktree: handoff_worktree.or_else(|| wt.as_ref().map(|w| w.dir.display().to_string())),
+            branch: handoff_branch.or_else(|| wt.as_ref().map(|w| w.branch.clone())),
             meta: (!keep.is_empty()).then(|| Value::Object(keep).to_string()),
             seq: 0,
             resume_at: None,
@@ -3474,14 +3718,67 @@ impl Sessions {
         token: Option<&str>,
         permission: Option<&str>,
     ) -> Result<(String, bool), Refused> {
+        self.send_with_directive(id, said, by, files, token, permission, None)
+            .await
+    }
+
+    /// Queues a turn, optionally applying an authoritative [`ComputeDirectiveDto`] and updating
+    /// the room session's MCP `token` and `permission` mode first.
+    ///
+    /// # Errors
+    /// No such session, invalid directive, or nothing to send.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "forwards room updates and optional compute directive in one locked turn queue"
+    )]
+    pub async fn send_with_directive(
+        &self,
+        id: &str,
+        said: &str,
+        by: &str,
+        files: Option<&Value>,
+        token: Option<&str>,
+        permission: Option<&str>,
+        directive: Option<&ComputeDirectiveDto>,
+    ) -> Result<(String, bool), Refused> {
         let live = self.live(id);
         let mut l = live.lock().await;
-        let s = self
+        let mut s = self
             .session(id)
             .await
             .ok_or_else(|| Refused::missing(format!("no session {id} on {}", self.config.name)))?;
         if said.trim().is_empty() {
             return Err(Refused::bad("nothing to send"));
+        }
+        if let Some(dir) = directive {
+            self.engines.route_directive(dir)?;
+            let mut meta = meta_of(&s);
+            if let Ok(val) = serde_json::to_value(dir) {
+                meta.insert("computeDirective".to_owned(), val);
+            }
+            let model_patch = (!dir.target.model.trim().is_empty())
+                .then(|| Some(dir.target.model.trim().to_owned()));
+            self.change(
+                id,
+                SessionChange {
+                    account: Some(Some(dir.target.instance_id.clone())),
+                    model: model_patch,
+                    meta: Some(Some(Value::Object(meta).to_string())),
+                    ..SessionChange::default()
+                },
+            )
+            .await;
+            if l.agent.is_some() {
+                if l.turn.is_some() {
+                    l.reopen = true;
+                } else {
+                    self.close(&mut l, "compute directive updated").await;
+                }
+            }
+            if let Some(fresh) = self.session(id).await {
+                s = fresh;
+            }
         }
         self.apply_room_updates(id, &mut l, &s, token, permission)
             .await;
@@ -4722,18 +5019,25 @@ mod tests {
         assert_eq!(*said.lock().unwrap(), vec!["Direct prompt".to_owned()]);
     }
 
-    async fn drain_account_events(store: &Store) -> Vec<Value> {
+    async fn drain_all_events(store: &Store) -> Vec<Value> {
         let mut out = Vec::new();
         while let Ok(Some(row)) = store.first_outbox().await {
             if let Some(body) = row.body.as_deref()
                 && let Ok(v) = serde_json::from_str::<Value>(body)
-                && v.get("kind").and_then(Value::as_str) == Some(ev::ACCOUNT)
             {
                 out.push(v);
             }
             drop(store.drop_outbox(row.id).await);
         }
         out
+    }
+
+    async fn drain_account_events(store: &Store) -> Vec<Value> {
+        drain_all_events(store)
+            .await
+            .into_iter()
+            .filter(|v| v.get("kind").and_then(Value::as_str) == Some(ev::ACCOUNT))
+            .collect()
     }
 
     #[derive(Debug)]
@@ -5144,6 +5448,347 @@ mod tests {
         assert_eq!(
             events_after_settings[0]["outcome"],
             ContinuationOutcome::ManualReset.as_str()
+        );
+    }
+
+    fn test_directive(
+        id: &str,
+        instance_id: &str,
+        driver: DriverKindDto,
+        model: &str,
+        strict: bool,
+    ) -> ComputeDirectiveDto {
+        use opensecond_api::compute::{
+            ActorKindDto, ComputeTargetDto, CostClassDto, SwarmBudgetDto, SwarmModeDto,
+            WorkerProfileDto,
+        };
+        ComputeDirectiveDto {
+            directive_id: id.to_owned(),
+            space_id: 1,
+            actor: ActorKindDto::TaskWorker {
+                profile: WorkerProfileDto::Coding,
+                task_id: 42,
+            },
+            target: ComputeTargetDto {
+                device: "runner".to_owned(),
+                instance_id: instance_id.to_owned(),
+                driver,
+                continuation_family: match driver {
+                    DriverKindDto::Codex => "codex:~/.codex".to_owned(),
+                    DriverKindDto::OpenCode => "opencode:local".to_owned(),
+                    DriverKindDto::Acp => "acp:server-acp".to_owned(),
+                    _ => "claude".to_owned(),
+                },
+                model: model.to_owned(),
+                options: std::collections::BTreeMap::default(),
+                cost_class: CostClassDto::IncludedQuota,
+                supports_native_swarm: matches!(driver, DriverKindDto::Claude),
+                supports_guarded_gate: true,
+            },
+            fence_token: Some(7),
+            swarm_budget: Some(SwarmBudgetDto {
+                mode: SwarmModeDto::NativeSwarm {
+                    max_parallel: 3,
+                    token_budget: 900_000,
+                    allow_subagent_model_downgrade: true,
+                },
+                requires_owner_approval: false,
+            }),
+            handoff: None,
+            strict_directive: strict,
+        }
+    }
+
+    #[tokio::test]
+    async fn strict_compute_directive_launches_exact_target_with_env_vars_and_handoff() {
+        use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let handoff_wt = dir.path().join("preserved-wt");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&handoff_wt).unwrap();
+
+        let mut cdx = ProviderRecord::new(
+            InstanceId::new("cdx-primary").unwrap(),
+            DriverKind::Codex,
+            "Codex Primary",
+        );
+        cdx.codex_home = Some(dir.path().join("codex-home").display().to_string());
+
+        let launches = Arc::new(StdMutex::default());
+        let cdx_engine: Arc<dyn Engine> = Arc::new(ScriptedPoolEngine {
+            engine_word: "codex".to_owned(),
+            init_session_id: "thr-dir-1".to_owned(),
+            launches: Arc::clone(&launches),
+            errors_by_instance: StdMutex::default(),
+        });
+        let noop: Arc<dyn Engine> = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions =
+            make_test_sessions(dir.path(), vec![cdx], Arc::clone(&noop), cdx_engine, noop).await;
+
+        let mut directive = test_directive(
+            "dir-strict-1",
+            "cdx-primary",
+            DriverKindDto::Codex,
+            "gpt-5.4",
+            true,
+        );
+        directive.handoff = Some(opensecond_api::compute::HandoffPayloadDto {
+            worktree_path: Some(handoff_wt.display().to_string()),
+            branch: Some("fix/handoff-branch".to_owned()),
+            user_turn_envelope: "[Handoff]\nContinue from preserved worktree.".to_owned(),
+            from_target: Some(("runner".to_owned(), "acct-1".to_owned())),
+            to_target: Some(("runner".to_owned(), "cdx-primary".to_owned())),
+        });
+
+        let opened = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "computeDirective": directive
+            })))
+            .await
+            .unwrap();
+        let sid = opened["id"].as_str().unwrap().to_owned();
+        let done = wait_session_done(&sessions, &sid).await;
+        assert_eq!(done.status, "completed");
+        assert_eq!(
+            done.worktree.as_deref(),
+            Some(handoff_wt.to_string_lossy().as_ref())
+        );
+        assert_eq!(done.branch.as_deref(), Some("fix/handoff-branch"));
+
+        let recorded = launches.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].cwd, handoff_wt);
+        assert_eq!(recorded[0].instance.as_deref(), Some("cdx-primary"));
+        assert_eq!(recorded[0].model.as_deref(), Some("gpt-5.4"));
+        let env_val = |key: &str| {
+            recorded[0]
+                .set_env
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            env_val("OPENSECOND_DIRECTIVE_ID").as_deref(),
+            Some("dir-strict-1")
+        );
+        assert_eq!(env_val("OPENSECOND_FENCE_TOKEN").as_deref(), Some("7"));
+        assert_eq!(
+            env_val("OPENSECOND_SWARM_MODE").as_deref(),
+            Some("native_swarm")
+        );
+        assert_eq!(
+            env_val("OPENSECOND_SWARM_MAX_PARALLEL").as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            env_val("OPENSECOND_SWARM_TOKEN_BUDGET").as_deref(),
+            Some("900000")
+        );
+    }
+
+    #[tokio::test]
+    async fn strict_directive_skips_rehome_and_emits_quota_hit_without_local_failover() {
+        use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git_ok = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git_ok(&["init", "-q", "-b", "feature/handoff"]);
+        git_ok(&["config", "user.name", "T"]);
+        git_ok(&["config", "user.email", "t@example.com"]);
+        git_ok(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(repo.join("file.txt"), "v1\n").unwrap();
+        git_ok(&["add", "."]);
+        git_ok(&["commit", "-q", "-m", "init"]);
+        std::fs::write(repo.join("file.txt"), "v2 dirty\n").unwrap();
+
+        let mut oc1 = ProviderRecord::new(
+            InstanceId::new("oc-1").unwrap(),
+            DriverKind::OpenCode,
+            "OpenCode 1",
+        );
+        oc1.server_url = Some("http://127.0.0.1:4096".to_owned());
+        let mut oc2 = ProviderRecord::new(
+            InstanceId::new("oc-2").unwrap(),
+            DriverKind::OpenCode,
+            "OpenCode 2",
+        );
+        oc2.server_url = Some("http://127.0.0.1:4096".to_owned());
+
+        let launches = Arc::new(StdMutex::default());
+        let mut errs = HashMap::new();
+        errs.insert("oc-1".to_owned(), "rate_limit_exceeded".to_owned());
+        let oc_engine: Arc<dyn Engine> = Arc::new(ScriptedPoolEngine {
+            engine_word: "opencode".to_owned(),
+            init_session_id: "oc-sess-1".to_owned(),
+            launches: Arc::clone(&launches),
+            errors_by_instance: StdMutex::new(errs),
+        });
+        let noop: Arc<dyn Engine> = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions = make_test_sessions(
+            dir.path(),
+            vec![oc1, oc2],
+            Arc::clone(&noop),
+            noop,
+            oc_engine,
+        )
+        .await;
+
+        let directive = test_directive(
+            "dir-quota-1",
+            "oc-1",
+            DriverKindDto::OpenCode,
+            "opencode/default",
+            true,
+        );
+        let opened = sessions
+            .open(&obj(json!({
+                "cwd": repo.display().to_string(),
+                "prompt": "Make changes",
+                "computeDirective": directive
+            })))
+            .await
+            .unwrap();
+        let sid = opened["id"].as_str().unwrap().to_owned();
+        let done = wait_session_done(&sessions, &sid).await;
+        assert_eq!(done.status, "failed");
+        assert_eq!(done.account.as_deref(), Some("oc-1"));
+        assert_eq!(
+            launches.lock().unwrap().len(),
+            1,
+            "no local failover launch"
+        );
+
+        let all_events = drain_all_events(&sessions.store).await;
+        let quota_events: Vec<&Value> = all_events
+            .iter()
+            .filter(|v| v.get("kind").and_then(Value::as_str) == Some(ev::QUOTA_HIT))
+            .collect();
+        let account_events: Vec<&Value> = all_events
+            .iter()
+            .filter(|v| v.get("kind").and_then(Value::as_str) == Some(ev::ACCOUNT))
+            .collect();
+        assert_eq!(quota_events.len(), 1);
+        assert_eq!(quota_events[0]["directiveId"], "dir-quota-1");
+        assert_eq!(quota_events[0]["target"]["instanceId"], "oc-1");
+        assert_eq!(quota_events[0]["worktree"]["branch"], "feature/handoff");
+        assert!(
+            quota_events[0]["worktree"]["unstagedDiffStat"]
+                .as_str()
+                .unwrap()
+                .contains("file.txt")
+        );
+        assert_eq!(account_events, Vec::<&Value>::new());
+    }
+
+    #[tokio::test]
+    async fn send_with_directive_switches_engines_and_updates_session_target() {
+        use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let mut cdx = ProviderRecord::new(
+            InstanceId::new("cdx-1").unwrap(),
+            DriverKind::Codex,
+            "Codex 1",
+        );
+        cdx.codex_home = Some(dir.path().join("cdx").display().to_string());
+        let mut oc = ProviderRecord::new(
+            InstanceId::new("oc-1").unwrap(),
+            DriverKind::OpenCode,
+            "OpenCode 1",
+        );
+        oc.server_url = Some("http://127.0.0.1:4096".to_owned());
+
+        let launches = Arc::new(StdMutex::default());
+        let cdx_engine: Arc<dyn Engine> = Arc::new(ScriptedPoolEngine {
+            engine_word: "codex".to_owned(),
+            init_session_id: "thr-1".to_owned(),
+            launches: Arc::clone(&launches),
+            errors_by_instance: StdMutex::default(),
+        });
+        let oc_engine: Arc<dyn Engine> = Arc::new(ScriptedPoolEngine {
+            engine_word: "opencode".to_owned(),
+            init_session_id: "oc-1-sess".to_owned(),
+            launches: Arc::clone(&launches),
+            errors_by_instance: StdMutex::default(),
+        });
+        let noop: Arc<dyn Engine> = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions =
+            make_test_sessions(dir.path(), vec![cdx, oc], noop, cdx_engine, oc_engine).await;
+
+        let dir1 = test_directive("dir-1", "cdx-1", DriverKindDto::Codex, "gpt-5.4", true);
+        let opened = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "prompt": "Turn 1",
+                "computeDirective": dir1
+            })))
+            .await
+            .unwrap();
+        let sid = opened["id"].as_str().unwrap().to_owned();
+        let done1 = wait_session_done(&sessions, &sid).await;
+        assert_eq!(done1.status, "completed");
+
+        let dir2 = test_directive(
+            "dir-2",
+            "oc-1",
+            DriverKindDto::OpenCode,
+            "opencode/default",
+            true,
+        );
+        sessions
+            .send_with_directive(&sid, "Turn 2", "assistant", None, None, None, Some(&dir2))
+            .await
+            .unwrap();
+        let done2 = {
+            let mut latest = sessions.session(&sid).await.unwrap();
+            for _ in 0..200 {
+                if latest.account.as_deref() == Some("oc-1")
+                    && latest.seq >= 2
+                    && matches!(latest.status.as_str(), "completed" | "failed" | "idle")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                latest = sessions.session(&sid).await.unwrap();
+            }
+            latest
+        };
+        assert_eq!(done2.account.as_deref(), Some("oc-1"));
+        assert_eq!(done2.model.as_deref(), Some("opencode/default"));
+        let recorded = launches.lock().unwrap().clone();
+        assert!(
+            recorded
+                .iter()
+                .any(|l| l.instance.as_deref() == Some("cdx-1"))
+        );
+        assert!(
+            recorded
+                .iter()
+                .any(|l| l.instance.as_deref() == Some("oc-1"))
         );
     }
 }

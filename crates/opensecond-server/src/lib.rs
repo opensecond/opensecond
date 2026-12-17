@@ -228,6 +228,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         config.auth_mode,
     );
     state.seed_pools().await?;
+    state.migrate_compute().await?;
     state.plugins().boot().await?;
     let bridging = bridge.map(|bridge| {
         let stopping = state.stopping().clone();
@@ -1156,7 +1157,7 @@ pub async fn set_model(
                     })
                     .ok_or_else(|| RunError::NoSuchRoom(wanted.clone()))?;
                 models
-                    .set_room_choice(room.id, Some(&choice))
+                    .set_room_target(room.id, &choice)
                     .await
                     .map_err(refused)?;
             }

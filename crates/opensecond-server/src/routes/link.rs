@@ -110,6 +110,7 @@ impl IntoResponse for LinkRefusal {
                 let body = ErrorBody {
                     ok: None,
                     error: LOCAL_ONLY.to_owned(),
+                    code: None,
                     sign_in: false,
                 };
                 (StatusCode::FORBIDDEN, Json(body)).into_response()

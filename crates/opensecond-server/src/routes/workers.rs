@@ -20,6 +20,7 @@ use crate::app::AppState;
 use crate::mcp::tools::{PLAN_TOOLS, ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
 use crate::services::agents::scope::TaskOwner;
+use crate::services::workers::ultra::GateDecision;
 
 /// The token in `Authorization: Bearer <token>`.
 fn bearer(request: &HeaderMap) -> Option<&str> {
@@ -37,6 +38,25 @@ fn unknown() -> Response {
         Json(ErrorBody::new("unknown caller")),
     )
         .into_response()
+}
+
+/// Validates an optional `X-Opensecond-Fence` header against the task's current worker lease.
+fn check_fence(app: &AppState, task: TaskId, request: &HeaderMap) -> Option<Response> {
+    let presented = request
+        .get("x-opensecond-fence")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())?;
+    match app.workers().verify_fence(task, presented) {
+        Ok(()) => None,
+        Err(why) => Some(
+            (
+                StatusCode::CONFLICT,
+                Json(ErrorBody::with_code(why, "stale_fence")),
+            )
+                .into_response(),
+        ),
+    }
 }
 
 /// One MCP message (JSON-RPC 2.0) from a worker's session: `initialize`, `ping`,
@@ -70,6 +90,11 @@ fn unknown() -> Response {
             description = "No worker token, or not one the server issued",
             body = ErrorBody
         ),
+        (
+            status = 409,
+            description = "Stale or superseded worker fence token",
+            body = ErrorBody
+        ),
     )
 )]
 pub(super) async fn mcp_worker(
@@ -80,6 +105,9 @@ pub(super) async fn mcp_worker(
     let Some(task) = bearer(&request).and_then(|token| app.worker_tokens().task_of(token)) else {
         return unknown();
     };
+    if let Some(rejected) = check_fence(&app, task, &request) {
+        return rejected;
+    }
     let body = match body {
         Ok(body) => body,
         Err(rejection) => {
@@ -175,6 +203,8 @@ pub(super) async fn worker_tools_of(
         (status = 200, description = "Let through (`{}`) or held, with why", body = GateAnswer),
         (status = 400, description = "Not a JSON object", body = ErrorBody),
         (status = 401, description = "No worker token, or not one the server issued", body = ErrorBody),
+        (status = 409, description = "Stale or superseded worker fence token", body = ErrorBody),
+        (status = 429, description = "Resolved swarm concurrency or token budget exceeded", body = ErrorBody),
     )
 )]
 pub(super) async fn ultra_gate(
@@ -185,6 +215,9 @@ pub(super) async fn ultra_gate(
     let Some(task) = bearer(&request).and_then(|token| app.worker_tokens().task_of(token)) else {
         return unknown();
     };
+    if let Some(rejected) = check_fence(&app, task, &request) {
+        return rejected;
+    }
     let hook: Value = match body.ok().and_then(|b| serde_json::from_slice(&b).ok()) {
         Some(hook @ Value::Object(_)) => hook,
         _ => {
@@ -195,13 +228,25 @@ pub(super) async fn ultra_gate(
                 .into_response();
         }
     };
-    let answer = match app.workers().gate(task, &hook).await {
-        Ok(None) => GateAnswer::allow(),
-        Ok(Some(why)) => GateAnswer::deny(why),
+    match app.workers().gate_checked(task, &hook).await {
+        Ok(GateDecision::Allow) => (StatusCode::OK, Json(GateAnswer::allow())).into_response(),
+        Ok(GateDecision::Deny(why)) => {
+            (StatusCode::OK, Json(GateAnswer::deny(why))).into_response()
+        }
+        Ok(GateDecision::SwarmBudgetExceeded(why)) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ErrorBody::with_code(why, "swarm_budget_exceeded")),
+        )
+            .into_response(),
         Err(error) => {
             tracing::warn!(%error, "the gate failed");
-            GateAnswer::deny("The server couldn't check this step; wait a minute and try again.")
+            (
+                StatusCode::OK,
+                Json(GateAnswer::deny(
+                    "The server couldn't check this step; wait a minute and try again.",
+                )),
+            )
+                .into_response()
         }
-    };
-    (StatusCode::OK, Json(answer)).into_response()
+    }
 }

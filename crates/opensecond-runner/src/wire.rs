@@ -63,6 +63,8 @@ pub mod event {
     pub const NOTE: &str = "note";
     /// The session moved to another account, or every account is out (`from`, `to`, `why`, `resumeAt`).
     pub const ACCOUNT: &str = "account";
+    /// A strict compute directive session hit a quota/usage limit and preserved worktree state.
+    pub const QUOTA_HIT: &str = "quota_hit";
 }
 
 /// The events of a session's live stream (server-sent events, one `data:` line each).

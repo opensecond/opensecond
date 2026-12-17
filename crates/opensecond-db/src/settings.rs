@@ -16,7 +16,10 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -180,6 +183,33 @@ impl SettingStore {
             .exec(&self.conn)
             .await?;
         Ok(removed.rows_affected > 0)
+    }
+
+    /// Lists every `(key, raw_json_value)` whose key starts with `prefix`, ordered by key.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn list_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, DbError> {
+        let rows = setting::Entity::find()
+            .filter(setting::Column::Key.starts_with(prefix))
+            .order_by_asc(setting::Column::Key)
+            .all(&self.conn)
+            .await?;
+        Ok(rows.into_iter().map(|r| (r.key, r.value)).collect())
+    }
+
+    /// Deletes every setting whose key starts with `prefix`, returning the count deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn delete_prefix(&self, prefix: &str) -> Result<u64, DbError> {
+        let res = setting::Entity::delete_many()
+            .filter(setting::Column::Key.starts_with(prefix))
+            .exec(&self.conn)
+            .await?;
+        Ok(res.rows_affected)
     }
 }
 

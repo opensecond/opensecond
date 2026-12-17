@@ -10,10 +10,10 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use opensecond_api::providers::picker::ModelSelection;
 use opensecond_core::RoomId;
+use opensecond_core::compute::DriverKind;
 use opensecond_core::task::{Task, TaskId};
-use opensecond_db::{DbError, PrefKey};
+use opensecond_db::DbError;
 use serde_json::Value;
 
 use super::WorkerService;
@@ -173,27 +173,28 @@ impl WorkerService {
                 Provider::Claude => Wanted::Cli(model, choice.account),
             });
         }
-        if let Some(json) = self
-            .inner
-            .parts
-            .db
-            .prefs()
-            .get(PrefKey::DefaultTasksModel)
-            .await?
-            && let Ok(sel) = serde_json::from_str::<ModelSelection>(&json)
-        {
-            let model = Some(sel.model).filter(|m| !m.trim().is_empty());
-            let on_acp = model.as_deref().is_some_and(|m| {
-                acp.map_or_else(
-                    || crate::services::providers::runs_on_acp(m, &[]),
-                    |acp| acp.config.runs(m),
-                )
-            });
-            return Ok(if on_acp {
-                Wanted::Acp(model)
-            } else {
-                Wanted::Cli(model, Some(sel.instance_id))
-            });
+        if let Some(compute) = self.inner.compute.get() {
+            match compute.personal_coding_primary().await {
+                Ok(Some(target)) => {
+                    let model = Some(target.model).filter(|m| !m.trim().is_empty());
+                    let on_acp = matches!(target.driver, DriverKind::Acp)
+                        || model.as_deref().is_some_and(|m| {
+                            acp.map_or_else(
+                                || crate::services::providers::runs_on_acp(m, &[]),
+                                |acp| acp.config.runs(m),
+                            )
+                        });
+                    return Ok(if on_acp {
+                        Wanted::Acp(model)
+                    } else {
+                        Wanted::Cli(model, Some(target.instance_id))
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not read personal coding primary target");
+                }
+            }
         }
         Ok(match acp.and_then(|acp| acp.config.worker_model.clone()) {
             Some(model) => Wanted::Acp(Some(model)),

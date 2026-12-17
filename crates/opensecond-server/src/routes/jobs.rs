@@ -50,6 +50,7 @@ impl IntoResponse for JobRefusal {
         let body = ErrorBody {
             ok: Some(false),
             error,
+            code: None,
             sign_in: false,
         };
         (status, Json(body)).into_response()

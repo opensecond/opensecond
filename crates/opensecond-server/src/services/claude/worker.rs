@@ -83,6 +83,10 @@ pub struct WorkerLaunch {
     pub account: Option<String>,
     /// On a configured agent's task: the worker runs apart from the owner's setup.
     pub agent: Option<AgentWorker>,
+    /// Monotonic fence token guarding this worker launch on `/mcp/worker` and `/ultra/gate`.
+    pub fence_token: Option<String>,
+    /// Compute-resolved swarm concurrency and token budget for this worker launch.
+    pub swarm_budget: Option<opensecond_core::compute::SwarmBudget>,
 }
 
 /// How a worker on a configured agent's task runs: none of the owner's settings, memory, hooks
@@ -120,7 +124,7 @@ pub fn gate_settings(gate_url: &str, matcher: &str) -> String {
     .to_string();
     let quote = |x: &str| format!("'{}'", x.replace('\'', r"'\''"));
     let command = format!(
-        "curl -s -m 50 -f -X POST -H \"Authorization: Bearer ${MCP_TOKEN_VAR}\" -H 'Content-Type: application/json' --data-binary @- {} || printf '%s' {}",
+        "curl -s -m 50 -f -X POST -H \"Authorization: Bearer ${MCP_TOKEN_VAR}\" -H \"X-Opensecond-Fence: ${{OPENSECOND_FENCE_TOKEN:-}}\" -H 'Content-Type: application/json' --data-binary @- {} || printf '%s' {}",
         quote(gate_url),
         quote(&deny)
     );
@@ -277,6 +281,25 @@ impl WorkerConfig {
             ("MCP_TOOL_TIMEOUT".to_owned(), TOOL_TIMEOUT_MS.to_owned()),
             (MCP_TOKEN_VAR.to_owned(), token.to_owned()),
         ];
+        if let Some(fence) = run.fence_token.as_deref().filter(|f| !f.is_empty()) {
+            env.push(("OPENSECOND_FENCE_TOKEN".to_owned(), fence.to_owned()));
+        }
+        if let Some(budget) = &run.swarm_budget {
+            let mode = match &budget.mode {
+                opensecond_core::compute::SwarmMode::Single { .. } => "single",
+                opensecond_core::compute::SwarmMode::NativeSwarm { .. } => "native_swarm",
+                opensecond_core::compute::SwarmMode::MacroDag { .. } => "macro_dag",
+            };
+            env.push(("OPENSECOND_SWARM_MODE".to_owned(), mode.to_owned()));
+            env.push((
+                "OPENSECOND_SWARM_MAX_PARALLEL".to_owned(),
+                budget.max_parallel.to_string(),
+            ));
+            env.push((
+                "OPENSECOND_SWARM_TOKEN_BUDGET".to_owned(),
+                budget.token_budget.to_string(),
+            ));
+        }
         let mut env_remove = vec!["CLAUDECODE".to_owned()];
         let dir = run.account.as_deref().and_then(|id| {
             self.accounts

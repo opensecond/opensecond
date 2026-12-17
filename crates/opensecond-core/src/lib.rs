@@ -18,6 +18,7 @@ pub mod calls;
 pub mod chrome;
 pub mod chrome_profiles;
 mod clock;
+pub mod compute;
 pub mod dark;
 mod device;
 pub mod durable;

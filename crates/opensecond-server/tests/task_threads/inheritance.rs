@@ -36,13 +36,13 @@ async fn thread_inherits_model_and_target_main_thread_is_pinnable_and_wake_skips
     );
     app.state
         .ember_models()
-        .set_room_choice(
+        .set_room_target(
             RoomId::new(api_room.id.get()),
-            Some(&ModelChoice {
+            &ModelChoice {
                 provider: Provider::Gemini,
                 model: "gemini-neon".to_owned(),
                 account: None,
-            }),
+            },
         )
         .await
         .unwrap();

@@ -311,6 +311,10 @@ impl Assistant for EngineSwitch {
         self.cli.use_pools(pools);
     }
 
+    fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        self.cli.use_compute(compute);
+    }
+
     fn reset_room_session(&self, room: RoomId) {
         self.cli.reset_room_session(room);
         if let Some(acp) = &self.acp {

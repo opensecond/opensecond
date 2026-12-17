@@ -135,6 +135,58 @@ impl AccountUse {
     pub fn short_name(&self) -> String {
         short_name(&self.name)
     }
+
+    /// Projects this account's live usage into a [`crate::compute::TargetUsageSnapshot`].
+    ///
+    /// Disabled, logged-out, or login-error accounts are marked
+    /// [`crate::compute::AccountHealthState::Unavailable`].
+    #[must_use]
+    pub fn to_usage_snapshot(
+        &self,
+        active_sessions: u32,
+        health: crate::compute::AccountHealthState,
+    ) -> crate::compute::TargetUsageSnapshot {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "utilization percentages are clamped to 0.0..=100.0"
+        )]
+        let pct = |value: Option<f64>| -> Option<f32> {
+            value.map(|v| {
+                if v.is_finite() {
+                    (v.clamp(0.0, 100.0)) as f32
+                } else {
+                    100.0
+                }
+            })
+        };
+        let unavailable_reason = if !self.enabled {
+            Some("disabled".to_owned())
+        } else if !self.logged_in || self.error.as_deref() == Some(NOT_LOGGED_IN) {
+            Some(NOT_LOGGED_IN.to_owned())
+        } else if self
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(WRONG_LOGIN))
+        {
+            self.error.clone()
+        } else {
+            None
+        };
+        let effective_health = match unavailable_reason {
+            Some(reason) => crate::compute::AccountHealthState::Unavailable { reason },
+            None => health,
+        };
+        crate::compute::TargetUsageSnapshot {
+            device: self.machine.clone(),
+            instance_id: self.id.clone(),
+            used_5h_pct: pct(self.used5h),
+            used_7d_pct: pct(self.used7d),
+            resets_5h_ms: self.resets5h.map(Timestamp::as_millisecond),
+            resets_7d_ms: self.resets7d.map(Timestamp::as_millisecond),
+            active_sessions,
+            health: effective_health,
+        }
+    }
 }
 
 /// `name` without anything in brackets, trimmed.
@@ -175,46 +227,6 @@ pub fn ranked<'a>(
             .then_with(|| b.room(now).total_cmp(&a.room(now)))
     });
     usable
-}
-
-/// Why the person's pin can't be taken.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum PinRefusal {
-    /// No runner lists an account with that id.
-    #[error("No account \"{asked}\". Accounts: {known}, or auto.")]
-    Unknown {
-        /// The id asked for.
-        asked: String,
-        /// The accounts it could be, comma-separated.
-        known: String,
-    },
-    /// The account isn't one the assistant runs on (off, or only for some work).
-    #[error("{0} isn't one the assistant runs on: it's off or only for some work.")]
-    NotForTheAssistant(String),
-}
-
-/// Checks that `id` may be pinned: an account some runner lists, on, of any work's scope.
-///
-/// # Errors
-///
-/// [`PinRefusal`].
-pub fn check_pin(accounts: &[AccountUse], id: &str) -> Result<(), PinRefusal> {
-    let Some(account) = accounts.iter().find(|account| account.id == id) else {
-        let mut known: Vec<&str> = accounts
-            .iter()
-            .filter(|account| account.scope == SCOPE_ANY)
-            .map(|account| account.id.as_str())
-            .collect();
-        known.dedup();
-        return Err(PinRefusal::Unknown {
-            asked: id.to_owned(),
-            known: known.join(", "),
-        });
-    };
-    if account.scope != SCOPE_ANY || !account.enabled {
-        return Err(PinRefusal::NotForTheAssistant(account.name.clone()));
-    }
-    Ok(())
 }
 
 /// A window's use at `now`: a window whose reset has passed reads 0 and no reset.
@@ -279,20 +291,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_must_name_an_account_the_assistant_runs_on() {
-        let mut team = account("team", 0.0);
-        team.scope = "team".to_owned();
-        let accounts = [account("a", 0.0), team];
-        assert_eq!(check_pin(&accounts, "a"), Ok(()));
-        assert_eq!(
-            check_pin(&accounts, "nope").unwrap_err().to_string(),
-            "No account \"nope\". Accounts: a, or auto."
-        );
-        assert_eq!(
-            check_pin(&accounts, "team").unwrap_err().to_string(),
-            "Account team (team) isn't one the assistant runs on: it's off or only for some work."
-        );
+    fn short_name_strips_parenthetical_suffix_and_snapshot_marks_unavailable() {
         assert_eq!(short_name("Account team (team)"), "Account team");
+        let mut acct = account("a", 42.5);
+        acct.enabled = false;
+        let snap = acct.to_usage_snapshot(1, crate::compute::AccountHealthState::Healthy);
+        assert!(matches!(
+            snap.health,
+            crate::compute::AccountHealthState::Unavailable { .. }
+        ));
     }
 
     #[test]

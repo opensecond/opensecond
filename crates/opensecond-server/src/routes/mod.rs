@@ -32,6 +32,7 @@ mod browser;
 mod builtin_ai;
 mod calendar;
 mod calls;
+mod compute;
 mod connect;
 mod connections;
 mod connections_browse;
@@ -117,6 +118,7 @@ const BEARER: &str = "bearer";
         (name = "setup", description = "What the server has set up, for the apps' onboarding"),
         (name = "agent", description = "The model provider the agent runs on"),
         (name = "providers", description = "Provider instances on every device, their health, and the owner's changes to them"),
+        (name = "compute", description = "Compute routing policies, Space grants, Agent Brains, and routing simulation"),
         (name = "pools", description = "Unified failover pools and failover history"),
         (name = "spaces", description = "The owner's Spaces: what each room, connection and device belongs to"),
         (name = "connections", description = "Every app, MCP server, AI account and device in one list, its policies, and the action ledger"),
@@ -245,230 +247,267 @@ fn provisioning_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppStat
 }
 
 /// Every route, with its document.
-#[expect(clippy::too_many_lines, reason = "every route, a line each")]
 fn api() -> OpenApiRouter<AppState> {
     let router = provisioning_routes(workspace_routes(connection_routes(
         OpenApiRouter::with_openapi(ApiDoc::openapi()),
-    )))
-    .routes(routes!(auth::pair_new))
-    .routes(routes!(auth::pair))
-    .routes(routes!(auth::refresh))
-    .routes(routes!(pair_sealed::start))
-    .routes(routes!(pair_sealed::finish))
-    .routes(routes!(pair_sealed::account))
-    .routes(routes!(connect::probe))
-    .routes(routes!(link::link_statement))
-    .routes(routes!(state::state))
-    .routes(routes!(live::live))
-    .routes(routes!(talk::talk))
-    .routes(routes!(talk::seen))
-    .routes(routes!(task_threads::branch))
-    .routes(routes!(task_threads::steer))
-    .routes(routes!(proposals::start))
-    .routes(routes!(proposals::dismiss))
-    .routes(routes!(threads::activity))
-    .routes(routes!(document::openapi_json))
-    .routes(routes!(settings::settings))
-    .routes(routes!(theme::theme, theme::set_theme))
-    .routes(routes!(ember_name::name, ember_name::set_name))
-    .routes(routes!(room_target::target, room_target::set_target))
-    .routes(routes!(engine_setup::start))
-    .routes(routes!(engine_setup::job))
-    .routes(routes!(engine_setup::lite_token))
-    .routes(routes!(builtin_ai::get, builtin_ai::put))
-    .routes(routes!(builtin_ai::test))
-    .routes(routes!(lab::trace))
-    .routes(routes!(lab::labels, lab::label))
-    .routes(routes!(lab::scoreboard))
-    .routes(routes!(lab::replay))
-    .routes(routes!(picker::page, picker::change))
-    .routes(routes!(room_notifications::get, room_notifications::patch))
-    .routes(routes!(scopes::create_channel))
-    .routes(routes!(scopes::get))
-    .routes(routes!(scopes::set_agents))
-    .routes(routes!(scopes::star, scopes::unstar))
-    .routes(routes!(scopes::invite))
-    .routes(routes!(scopes::revoke))
-    .routes(routes!(nodes::card, nodes::set_card))
-    .routes(routes!(nodes::links, nodes::set_link))
-    .routes(routes!(nodes::drop_link))
-    .routes({
-        let (schemas, paths, method) = routes!(mcp::mcp_room);
-        (schemas, paths, method.fallback(mcp::post_only))
-    })
-    .routes({
-        let (schemas, paths, method) = routes!(mcp::mcp_room_legacy);
-        (schemas, paths, method.fallback(mcp::post_only))
-    })
-    .routes({
-        let (schemas, paths, method) = routes!(mcp::mcp_hut);
-        (schemas, paths, method.fallback(mcp::post_only))
-    })
-    .routes({
-        let (schemas, paths, method) = routes!(mcp::mcp_runner);
-        (schemas, paths, method.fallback(mcp::post_only))
-    })
-    .routes(routes!(history::history))
-    .routes(routes!(trace::trace))
-    .routes(routes!(pins::pin, pins::unpin))
-    .routes(routes!(uploads::upload))
-    .routes(routes!(uploads::file))
-    .routes(routes!(health::health))
-    .routes(routes!(health::lag))
-    .routes(routes!(auth::status))
-    .routes(routes!(setup::setup))
-    .routes(routes!(
-        agent_provider::status,
-        agent_provider::save,
-        agent_provider::remove
-    ))
-    .routes(routes!(agent_provider::test))
-    .routes(routes!(agent_provider::claude_status))
-    .routes(routes!(providers::list, providers::create))
-    .routes(routes!(providers::preferences, providers::save_preferences))
-    .routes(routes!(
-        providers::change,
-        providers::write,
-        providers::remove
-    ))
-    .routes(routes!(providers::acp_registry))
-    .routes(routes!(providers::install_registry))
-    .routes(routes!(providers::update_registry))
-    .routes(routes!(providers::check_usage))
-    .routes(routes!(pools::list, pools::create))
-    .routes(routes!(pools::failover_history))
-    .routes(routes!(pools::get, pools::update, pools::delete))
-    .routes(routes!(agent_permissions::status, agent_permissions::save))
-    .routes(routes!(waitlist::lists))
-    .routes(routes!(waitlist::join))
-    .routes(routes!(push::register))
-    .routes(routes!(secret_links::page, secret_links::save))
-    .routes(routes!(mac::mac))
-    .routes(routes!(mac::lock))
-    .routes(routes!(backup::backup))
-    .routes(routes!(tasks::list, tasks::create))
-    .routes(routes!(tasks::detail, tasks::rename))
-    .routes(routes!(tasks::message))
-    .routes(routes!(tasks::ask))
-    .routes(routes!(tasks::answers))
-    .routes(routes!(tasks::withdraw))
-    .routes(routes!(tasks::artifact))
-    .routes(routes!(tasks::thumb))
-    .routes(routes!(tasks::scheduled))
-    .routes(routes!(goals::compass))
-    .routes(routes!(goals::patch))
-    .routes(routes!(
-        goals::links,
-        goals::link,
-        goals::set_links,
-        goals::unlink
-    ))
-    .routes(routes!(goals::snooze))
-    .routes(routes!(task_views::query))
-    .routes(routes!(task_views::parse))
-    .routes(routes!(task_views::list, task_views::create))
-    .routes(routes!(task_views::change, task_views::drop))
-    .routes(routes!(events::events))
-    .routes(routes!(memory::facts))
-    .routes(routes!(memory::forget_preview))
-    .routes(routes!(memory::export))
-    .routes(routes!(memory::notes, memory::save_note))
-    .routes(routes!(runner::events))
-    .routes(routes!(runner::machine))
-    .routes(routes!(runner::mcp))
-    .routes(routes!(runner::connect))
-    .routes(routes!(runner_pairing::new_code))
-    .routes(routes!(runner_pairing::pair))
-    .routes(routes!(runner_pairing::list))
-    .routes(routes!(runner_pairing::forget))
-    .routes(routes!(runner::machines))
-    .routes(routes!(runner::sessions, runner::start))
-    .routes(routes!(runner::folders))
-    .routes(routes!(runner::branches))
-    .routes(routes!(runner::transcript))
-    .routes(routes!(runner::live))
-    .routes(routes!(runner::send))
-    .routes(routes!(runner::stop))
-    .routes(routes!(runner::interrupt))
-    .routes(routes!(runner::settings))
-    .routes(routes!(runner::move_to_task))
-    .routes(routes!(runner::track))
-    .routes(routes!(runner::worker_transcript))
-    .routes(routes!(runner::worker_live))
-    .routes(routes!(runner::worker_send))
-    .routes(routes!(runner::worker_stop))
-    .routes(routes!(runner::worker_interrupt))
-    .routes(routes!(jobs::jobs))
-    .routes(routes!(jobs::stop))
-    .routes(routes!(settings_pages::switches, settings_pages::switch))
-    .routes(routes!(settings_pages::environments))
-    .routes(routes!(settings_pages::check))
-    .routes(routes!(calls::record))
-    .routes(routes!(calls::track))
-    .routes(routes!(calls::chunk))
-    .routes(routes!(calls::calls))
-    .routes(routes!(calls::transcript))
-    .routes(routes!(calls::live))
-    .routes(routes!(voice::session))
-    .routes(routes!(voice::ask))
-    .routes(routes!(voice::done))
-    .routes(routes!(voice::transcribe))
-    .routes(routes!(calendar::calendar))
-    .routes(routes!(health_data::health))
-    .routes(routes!(health_data::screentime))
-    .routes(routes!(whatsapp::state, whatsapp::change))
-    .routes(routes!(whatsapp::take))
-    .routes(routes!(whatsapp::qr))
-    .routes(routes!(gmail::callback))
-    .routes({
-        let (schemas, paths, method) = routes!(workers::mcp_worker);
-        (schemas, paths, method.fallback(mcp::post_only))
-    })
-    .routes(routes!(workers::ultra_gate))
-    .routes(routes!(browser::session))
-    .routes(routes!(browser::frame))
-    .routes(routes!(browser::input))
-    .routes(routes!(browser::upload))
-    .routes(routes!(browser::chrome))
-    .routes(routes!(browser::chrome_discovered))
-    .routes(routes!(browser::chrome_ws))
-    .routes(routes!(browser::pair_page))
-    .routes(routes!(browser::pair_status))
-    .routes(routes!(browser::opensecond_extension_zip))
-    .routes(routes!(browser::emberhut_extension_zip))
-    .routes(routes!(dark::page, dark::say, dark::clear))
-    .routes(routes!(agents::list, agents::create))
-    .routes(routes!(agents::page, agents::change, agents::delete))
-    .routes(routes!(agents::channels))
-    .routes(routes!(agents::tools))
-    .routes(routes!(agents::accounts))
-    .routes(routes!(agents::policies))
-    .routes(routes!(agents::exemptions, agents::replace_exemptions))
-    .routes(routes!(agents_inbound::inbound))
-    .routes(routes!(agents_inbound::notes))
-    .routes(routes!(agents_inbound::slack_action))
-    .routes(routes!(agents::approvers, agents::create_approver))
-    .routes(routes!(agents::change_approver, agents::delete_approver))
-    .routes(routes!(
-        agents::trusted_requesters,
-        agents::replace_trusted_requesters
-    ))
-    .routes(routes!(approvals::list))
-    .routes(routes!(approvals::slack_action))
-    .routes(routes!(approvals::get))
-    .routes(routes!(approvals::decide))
-    .routes(routes!(approvals::withdraw))
-    .routes(routes!(approvals::use_approval))
-    .routes(routes!(approvals::webhook_answer))
-    .routes(routes!(approve::page_of, approve::decide))
-    .routes(routes!(plugins::list))
-    .routes(routes!(plugins_external::list))
-    .routes(routes!(plugins_external::install))
-    .routes(routes!(plugins_external::approve))
-    .routes(routes!(plugins_external::update, plugins_external::remove))
-    .routes(routes!(plugins_external::probe))
-    .routes(routes!(plugins_external::proxy));
+    )));
+    let router = core_chat_routes(router);
+    let router = provider_and_compute_routes(router);
+    let router = task_and_goal_routes(router);
+    let router = runner_and_media_routes(router);
+    let router = agent_and_plugin_routes(router);
     family::routes(router)
+}
+
+#[inline(never)]
+fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(auth::pair_new))
+        .routes(routes!(auth::pair))
+        .routes(routes!(auth::refresh))
+        .routes(routes!(pair_sealed::start))
+        .routes(routes!(pair_sealed::finish))
+        .routes(routes!(pair_sealed::account))
+        .routes(routes!(connect::probe))
+        .routes(routes!(link::link_statement))
+        .routes(routes!(state::state))
+        .routes(routes!(live::live))
+        .routes(routes!(talk::talk))
+        .routes(routes!(talk::seen))
+        .routes(routes!(task_threads::branch))
+        .routes(routes!(task_threads::steer))
+        .routes(routes!(proposals::start))
+        .routes(routes!(proposals::dismiss))
+        .routes(routes!(threads::activity))
+        .routes(routes!(document::openapi_json))
+        .routes(routes!(settings::settings))
+        .routes(routes!(theme::theme, theme::set_theme))
+        .routes(routes!(ember_name::name, ember_name::set_name))
+        .routes(routes!(room_target::target, room_target::set_target))
+        .routes(routes!(engine_setup::start))
+        .routes(routes!(engine_setup::job))
+        .routes(routes!(engine_setup::lite_token))
+        .routes(routes!(builtin_ai::get, builtin_ai::put))
+        .routes(routes!(builtin_ai::test))
+        .routes(routes!(lab::trace))
+        .routes(routes!(lab::labels, lab::label))
+        .routes(routes!(lab::scoreboard))
+        .routes(routes!(lab::replay))
+        .routes(routes!(picker::page, picker::change))
+        .routes(routes!(room_notifications::get, room_notifications::patch))
+        .routes(routes!(scopes::create_channel))
+        .routes(routes!(scopes::get))
+        .routes(routes!(scopes::set_agents))
+        .routes(routes!(scopes::star, scopes::unstar))
+        .routes(routes!(scopes::invite))
+        .routes(routes!(scopes::revoke))
+        .routes(routes!(nodes::card, nodes::set_card))
+        .routes(routes!(nodes::links, nodes::set_link))
+        .routes(routes!(nodes::drop_link))
+        .routes({
+            let (schemas, paths, method) = routes!(mcp::mcp_room);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes({
+            let (schemas, paths, method) = routes!(mcp::mcp_room_legacy);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes({
+            let (schemas, paths, method) = routes!(mcp::mcp_hut);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes({
+            let (schemas, paths, method) = routes!(mcp::mcp_runner);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes(routes!(history::history))
+        .routes(routes!(trace::trace))
+        .routes(routes!(pins::pin, pins::unpin))
+        .routes(routes!(uploads::upload))
+        .routes(routes!(uploads::file))
+        .routes(routes!(health::health))
+        .routes(routes!(health::lag))
+        .routes(routes!(auth::status))
+        .routes(routes!(setup::setup))
+}
+
+#[inline(never)]
+fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(
+            agent_provider::status,
+            agent_provider::save,
+            agent_provider::remove
+        ))
+        .routes(routes!(agent_provider::test))
+        .routes(routes!(agent_provider::claude_status))
+        .routes(routes!(providers::list, providers::create))
+        .routes(routes!(providers::preferences, providers::save_preferences))
+        .routes(routes!(
+            providers::change,
+            providers::write,
+            providers::remove
+        ))
+        .routes(routes!(providers::acp_registry))
+        .routes(routes!(providers::install_registry))
+        .routes(routes!(providers::update_registry))
+        .routes(routes!(providers::check_usage))
+        .routes(routes!(pools::list, pools::create))
+        .routes(routes!(pools::failover_history))
+        .routes(routes!(pools::get, pools::update, pools::delete))
+        .routes(routes!(compute::list_policies, compute::create_policy))
+        .routes(routes!(compute::upsert_policy, compute::delete_policy))
+        .routes(routes!(compute::preview))
+        .routes(routes!(
+            compute::get_space_compute,
+            compute::set_space_compute
+        ))
+        .routes(routes!(compute::get_agent_brain, compute::set_agent_brain))
+        .routes(routes!(agent_permissions::status, agent_permissions::save))
+        .routes(routes!(waitlist::lists))
+        .routes(routes!(waitlist::join))
+        .routes(routes!(push::register))
+        .routes(routes!(secret_links::page, secret_links::save))
+        .routes(routes!(mac::mac))
+        .routes(routes!(mac::lock))
+        .routes(routes!(backup::backup))
+}
+
+#[inline(never)]
+fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(tasks::list, tasks::create))
+        .routes(routes!(tasks::detail, tasks::rename))
+        .routes(routes!(tasks::message))
+        .routes(routes!(tasks::ask))
+        .routes(routes!(tasks::answers))
+        .routes(routes!(tasks::withdraw))
+        .routes(routes!(tasks::artifact))
+        .routes(routes!(tasks::thumb))
+        .routes(routes!(tasks::scheduled))
+        .routes(routes!(goals::compass))
+        .routes(routes!(goals::patch))
+        .routes(routes!(
+            goals::links,
+            goals::link,
+            goals::set_links,
+            goals::unlink
+        ))
+        .routes(routes!(goals::snooze))
+        .routes(routes!(task_views::query))
+        .routes(routes!(task_views::parse))
+        .routes(routes!(task_views::list, task_views::create))
+        .routes(routes!(task_views::change, task_views::drop))
+        .routes(routes!(events::events))
+        .routes(routes!(memory::facts))
+        .routes(routes!(memory::forget_preview))
+        .routes(routes!(memory::export))
+        .routes(routes!(memory::notes, memory::save_note))
+}
+
+#[inline(never)]
+fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(runner::events))
+        .routes(routes!(runner::machine))
+        .routes(routes!(runner::mcp))
+        .routes(routes!(runner::connect))
+        .routes(routes!(runner_pairing::new_code))
+        .routes(routes!(runner_pairing::pair))
+        .routes(routes!(runner_pairing::list))
+        .routes(routes!(runner_pairing::forget))
+        .routes(routes!(runner::machines))
+        .routes(routes!(runner::sessions, runner::start))
+        .routes(routes!(runner::folders))
+        .routes(routes!(runner::branches))
+        .routes(routes!(runner::transcript))
+        .routes(routes!(runner::live))
+        .routes(routes!(runner::send))
+        .routes(routes!(runner::stop))
+        .routes(routes!(runner::interrupt))
+        .routes(routes!(runner::settings))
+        .routes(routes!(runner::move_to_task))
+        .routes(routes!(runner::track))
+        .routes(routes!(runner::worker_transcript))
+        .routes(routes!(runner::worker_live))
+        .routes(routes!(runner::worker_send))
+        .routes(routes!(runner::worker_stop))
+        .routes(routes!(runner::worker_interrupt))
+        .routes(routes!(jobs::jobs))
+        .routes(routes!(jobs::stop))
+        .routes(routes!(settings_pages::switches, settings_pages::switch))
+        .routes(routes!(settings_pages::environments))
+        .routes(routes!(settings_pages::check))
+        .routes(routes!(calls::record))
+        .routes(routes!(calls::track))
+        .routes(routes!(calls::chunk))
+        .routes(routes!(calls::calls))
+        .routes(routes!(calls::transcript))
+        .routes(routes!(calls::live))
+        .routes(routes!(voice::session))
+        .routes(routes!(voice::ask))
+        .routes(routes!(voice::done))
+        .routes(routes!(voice::transcribe))
+        .routes(routes!(calendar::calendar))
+        .routes(routes!(health_data::health))
+        .routes(routes!(health_data::screentime))
+        .routes(routes!(whatsapp::state, whatsapp::change))
+        .routes(routes!(whatsapp::take))
+        .routes(routes!(whatsapp::qr))
+        .routes(routes!(gmail::callback))
+        .routes({
+            let (schemas, paths, method) = routes!(workers::mcp_worker);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
+        .routes(routes!(workers::ultra_gate))
+        .routes(routes!(browser::session))
+        .routes(routes!(browser::frame))
+        .routes(routes!(browser::input))
+        .routes(routes!(browser::upload))
+        .routes(routes!(browser::chrome))
+        .routes(routes!(browser::chrome_discovered))
+        .routes(routes!(browser::chrome_ws))
+        .routes(routes!(browser::pair_page))
+        .routes(routes!(browser::pair_status))
+        .routes(routes!(browser::opensecond_extension_zip))
+        .routes(routes!(browser::emberhut_extension_zip))
+}
+
+#[inline(never)]
+fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(dark::page, dark::say, dark::clear))
+        .routes(routes!(agents::list, agents::create))
+        .routes(routes!(agents::page, agents::change, agents::delete))
+        .routes(routes!(agents::channels))
+        .routes(routes!(agents::tools))
+        .routes(routes!(agents::accounts))
+        .routes(routes!(agents::policies))
+        .routes(routes!(agents::exemptions, agents::replace_exemptions))
+        .routes(routes!(agents_inbound::inbound))
+        .routes(routes!(agents_inbound::notes))
+        .routes(routes!(agents_inbound::slack_action))
+        .routes(routes!(agents::approvers, agents::create_approver))
+        .routes(routes!(agents::change_approver, agents::delete_approver))
+        .routes(routes!(
+            agents::trusted_requesters,
+            agents::replace_trusted_requesters
+        ))
+        .routes(routes!(approvals::list))
+        .routes(routes!(approvals::slack_action))
+        .routes(routes!(approvals::get))
+        .routes(routes!(approvals::decide))
+        .routes(routes!(approvals::withdraw))
+        .routes(routes!(approvals::use_approval))
+        .routes(routes!(approvals::webhook_answer))
+        .routes(routes!(approve::page_of, approve::decide))
+        .routes(routes!(plugins::list))
+        .routes(routes!(plugins_external::list))
+        .routes(routes!(plugins_external::install))
+        .routes(routes!(plugins_external::approve))
+        .routes(routes!(plugins_external::update, plugins_external::remove))
+        .routes(routes!(plugins_external::probe))
+        .routes(routes!(plugins_external::proxy))
 }
 
 /// The signed-in device behind a request that acts for the owner (runs something, spends

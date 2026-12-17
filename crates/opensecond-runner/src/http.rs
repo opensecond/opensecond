@@ -518,7 +518,7 @@ async fn session(
                 .await;
             Ok(ok(&serde_json::to_value(&got).unwrap_or_default()))
         }
-        ("POST", Some("send")) => send_to_session(api, id, body).await,
+        ("POST", Some("send" | "turns")) => send_to_session(api, id, body).await,
         ("POST", Some("settings")) => Ok(ok(&api
             .sessions
             .settings(id, &json_body(body).await?)
@@ -550,9 +550,24 @@ async fn send_to_session(api: &Api, id: &str, body: Body) -> Result<Response, Re
         .get("permission")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
+    let directive = match b.get("computeDirective").filter(|v| !v.is_null()) {
+        Some(raw) => Some(
+            serde_json::from_value::<opensecond_api::compute::ComputeDirectiveDto>(raw.clone())
+                .map_err(|e| Refused::bad(format!("invalid computeDirective: {e}")))?,
+        ),
+        None => None,
+    };
     let (turn, queued) = api
         .sessions
-        .send_with(id, prompt, by, b.get("files"), token, permission)
+        .send_with_directive(
+            id,
+            prompt,
+            by,
+            b.get("files"),
+            token,
+            permission,
+            directive.as_ref(),
+        )
         .await?;
     Ok(ok(&json!({ "ok": true, "turn": turn, "queued": queued })))
 }
@@ -999,6 +1014,36 @@ mod tests {
         let updated: Value = upd.json().await.unwrap();
         assert_eq!(updated["registry"]["installedVersion"], "2.0.0");
         assert!(updated["registry"].get("updateAvailable").is_none());
+
+        // POST /sessions + POST /sessions/{id}/turns honors ComputeDirective end to end.
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let open_bad = client
+            .post(format!("{base}/sessions"))
+            .header("Authorization", &auth)
+            .json(&json!({
+                "cwd": work.display().to_string(),
+                "computeDirective": {
+                    "directiveId": "dir-http-1",
+                    "spaceId": 1,
+                    "actor": { "kind": "team_lead", "agentId": "main" },
+                    "target": {
+                        "device": "runner",
+                        "instanceId": "missing-inst",
+                        "driver": "codex",
+                        "continuationFamily": "codex:~/.codex",
+                        "model": "gpt-5.4",
+                        "costClass": "included_quota",
+                        "supportsNativeSwarm": false,
+                        "supportsGuardedGate": true
+                    },
+                    "strictDirective": true
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(open_bad.status(), 409);
 
         // Missing provider returns 404.
         let missing = client

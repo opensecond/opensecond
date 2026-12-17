@@ -478,7 +478,7 @@ async fn hut_with_inner(limit_first: bool, pairing: Option<Pairing>) -> Hut {
         tmp: Some(dir.path().join("tmp")),
         ..Options::default()
     };
-    let runner = Runner::start(config, options).await.unwrap();
+    let runner = Box::pin(Runner::start(config, options)).await.unwrap();
     let base = format!("http://127.0.0.1:{}", runner.port());
     Hut {
         _dir: dir,

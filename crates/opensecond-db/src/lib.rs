@@ -31,6 +31,7 @@ mod builds;
 mod calendar;
 mod calls;
 mod chrome;
+mod compute;
 mod connections;
 mod connectors;
 mod conversation;
@@ -104,6 +105,7 @@ pub use builds::BuildStore;
 pub use calendar::{CalendarStore, DayEvent};
 pub use calls::{CallStore, LiveCall};
 pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
+pub use compute::{ComputeStore, StoredComputePolicy};
 pub use connections::{
     ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState, StoredPolicy,
 };
@@ -555,6 +557,14 @@ impl Database {
     #[must_use]
     pub fn goal_links(&self) -> GoalLinkStore {
         GoalLinkStore::new(self.conn.clone())
+    }
+
+    /// Persisted compute policies, Space compute configurations/grants, Agent Brains, and target
+    /// hysteresis state (`compute_policies`, `space_compute_configs`, `space_compute_grants`,
+    /// `agent_brains`, `compute_target_health`).
+    #[must_use]
+    pub fn compute(&self) -> ComputeStore {
+        ComputeStore::new(self.conn.clone())
     }
 
     /// What the server keeps of its connections (ADR 0046): Space bindings, per-group policies,

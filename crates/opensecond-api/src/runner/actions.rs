@@ -22,6 +22,9 @@ pub struct SendToSession {
     /// Files stored with `POST /api/uploads`, sent back whole.
     #[serde(default)]
     pub files: Vec<ChatFile>,
+    /// Optional authoritative compute directive (used for cross-engine handoff or re-pinning).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_directive: Option<crate::compute::ComputeDirectiveDto>,
 }
 
 /// `POST .../send`'s answer.

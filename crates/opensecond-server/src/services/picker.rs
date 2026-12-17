@@ -1,25 +1,11 @@
-//! The composer's model picker for a room (`GET` and `PUT /api/rooms/{id}/picker`): the
-//! enabled provider instances of every device with their models (each with its options: Claude's
-//! effort, an ACP agent's thinking level) and access modes, the owner's favourites, and what the
-//! room runs on now.
-//!
-//! The models come from what already decides them: a Claude Code instance (`claude`, `http`)
-//! offers the server's Claude model catalog ([`EmberModels`]); an ACP instance offers the
-//! models it lists and the ones its runner's agent said it has, levels folded into their model
-//! ([`models::acp_models`]). Nothing here keeps a model list of its own.
-//!
-//! A selection is checked before it is kept: an option value the model doesn't take becomes its
-//! default ([`models::clamp_options`]) and the mode is the highest one allowed no higher than
-//! asked, within the driver's and the instance's modes and the owner's ceiling for rooms
-//! ([`ModePolicy::effective`]); the ceiling is [`ModePolicy::default`] until the owner sets one.
-//! The selection becomes the room's model choice ([`EmberModels::set_room_choice`]): an ACP
-//! instance's model runs on the ACP agent at its thinking level (the level folded into the model
-//! id when the agent has it), a Claude Code instance's on Claude with the instance as its
-//! account. Its effort and mode are kept with the room ([`pick_key`]) and read where a turn
-//! starts ([`room_runtime`]).
+//! Compatibility facade over [`ComputeService`] for
+//! `GET`/`PUT /api/rooms/{id}/picker` and `GET`/`PUT /api/providers/preferences`: lists every
+//! enabled provider instance with its models, options, and access modes, keeps the owner's
+//! UI preferences (`Favorites`, `ModelOrder`, `HiddenModels`), and delegates active target
+//! selection and default chat/task policies to `ComputeService`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use opensecond_api::providers::picker::{
     ModeChoice, ModelKey, ModelOptionSpec, ModelSelection, OptionKind, OptionRole, OptionValue,
@@ -28,16 +14,18 @@ use opensecond_api::providers::picker::{
 use opensecond_api::providers::{
     AccessMode, Choice, ConfigValue, ProviderAuth, ProviderInstance, ProviderSource,
 };
+use opensecond_core::agents::AgentId;
+use opensecond_core::compute::{ComputeTarget, DriverKind as ComputeDriverKind};
 use opensecond_core::failover::FailoverEvent;
 use opensecond_core::providers::continuation::ContinuationOutcome;
 use opensecond_core::providers::models::{self, ModelDescriptor, OptionDescriptor};
 use opensecond_core::providers::{DriverKind, ModePolicy, ModeScope, RuntimeMode, descriptor};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefKey, PrefStore, RoomStore, SettingKey, SettingStore};
+use opensecond_db::{DbError, PrefKey, PrefStore, RoomStore, SettingStore};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 use crate::services::claude::KeptSession;
+use crate::services::compute::{ComputeError, ComputeService};
 use crate::services::ember_model::{EmberModels, ModelChoice, ModelError, Provider};
 use crate::services::pools::{PoolService, SERVER_CLAUDE_POOL_ID};
 use crate::services::providers::{ProviderService, SERVER_DEVICE};
@@ -51,44 +39,6 @@ pub const MAX_FAVORITES: usize = 32;
 /// The most hidden models the owner keeps.
 pub const MAX_HIDDEN_MODELS: usize = 128;
 
-/// A room's pick as kept: the instance (and the device it is on), its model, the option values
-/// and mode it was given (already checked), and the model id the room's choice got.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomPick {
-    /// The instance's id.
-    pub instance_id: String,
-    /// The device it is on.
-    pub device: String,
-    /// Its driver's word.
-    pub driver: String,
-    /// The model, as the picker lists it.
-    pub model: String,
-    /// The option values, each one the model takes.
-    #[serde(default)]
-    pub options: Vec<OptionValue>,
-    /// The access mode's word.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    /// The model id the room's model choice was given (an ACP level folded in).
-    pub applied: String,
-}
-
-/// Where `room`'s pick is kept.
-#[must_use]
-pub fn pick_key(room: RoomId) -> SettingKey<RoomPick> {
-    SettingKey::named(format!("picker:{room}"))
-}
-
-/// What a room's turns run with besides their model.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoomRuntime {
-    /// Claude Code's effort (`--effort`).
-    pub effort: Option<String>,
-    /// The access mode, under the owner's ceiling for rooms.
-    pub mode: Option<RuntimeMode>,
-}
-
 /// The owner's ceilings, as kept in `prefs` ([`ModePolicy::default`] when none is kept, or it
 /// can't be read).
 pub async fn policy(prefs: &PrefStore) -> ModePolicy {
@@ -100,41 +50,6 @@ pub async fn policy(prefs: &PrefStore) -> ModePolicy {
             ModePolicy::default()
         }
     }
-}
-
-/// What `room`'s turns on `model` run with from its pick: the effort of a Claude Code
-/// instance's model and the mode (lowered to the ceiling in `prefs`, when given), while `model`
-/// is still the one the pick set. Nothing otherwise.
-///
-/// # Errors
-///
-/// [`DbError`] when the room's pick could not be read.
-pub async fn room_runtime(
-    settings: &SettingStore,
-    prefs: Option<&PrefStore>,
-    room: RoomId,
-    model: Option<&str>,
-) -> Result<RoomRuntime, DbError> {
-    let Some(pick) = settings.get(&pick_key(room)).await? else {
-        return Ok(RoomRuntime::default());
-    };
-    if model != Some(pick.applied.as_str()) {
-        return Ok(RoomRuntime::default());
-    }
-    let driver = DriverKind::from(pick.driver.as_str());
-    let effort = has_reasoning_effort(&driver)
-        .then(|| {
-            pick.options
-                .iter()
-                .find(|o| o.id == models::REASONING)
-                .map(|o| o.value.clone())
-        })
-        .flatten();
-    let mut mode = pick.mode.as_deref().and_then(RuntimeMode::parse);
-    if let (Some(asked), Some(prefs)) = (mode, prefs) {
-        mode = Some(asked.min(policy(prefs).await.rooms));
-    }
-    Ok(RoomRuntime { effort, mode })
 }
 
 /// Why a picker change was refused.
@@ -171,9 +86,9 @@ pub struct PickerParts {
     pub models: EmberModels,
     /// The runners, and the models each one's ACP agent said it has.
     pub runners: RunnerService,
-    /// The favourites, model order, hidden models, defaults, and the owner's ceilings.
+    /// The favourites, model order, hidden models, and the owner's ceilings.
     pub prefs: PrefStore,
-    /// Each room's pick.
+    /// Persisted agent session metadata cleared on "Start afresh".
     pub settings: SettingStore,
     /// The rooms.
     pub rooms: RoomStore,
@@ -187,10 +102,11 @@ pub struct PickerParts {
     pub clock: Arc<dyn Clock>,
 }
 
-/// The picker of every room.
+/// The picker of every room (delegating runtime compute selections to [`ComputeService`]).
 #[derive(Clone, Debug)]
 pub struct PickerService {
     parts: Arc<PickerParts>,
+    compute: Arc<OnceLock<ComputeService>>,
 }
 
 /// An instance in the rail with what its checks need.
@@ -217,7 +133,14 @@ impl PickerService {
     pub fn new(parts: PickerParts) -> Self {
         Self {
             parts: Arc::new(parts),
+            compute: Arc::default(),
         }
+    }
+
+    /// Attaches [`ComputeService`] so room/default selections read and persist through the
+    /// authoritative compute layer.
+    pub fn use_compute(&self, compute: ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// `room`'s picker.
@@ -271,12 +194,30 @@ impl PickerService {
     ///
     /// [`PickerError::Database`] when reading preferences fails.
     pub async fn preferences(&self) -> Result<ProviderPreferences, PickerError> {
+        let (default_chat, default_tasks) = match self.compute.get() {
+            Some(compute) => {
+                let chat = match compute.get_agent_brain(AgentId::MAIN.as_str()).await {
+                    Ok(brain) => brain
+                        .primary
+                        .map(|t| selection_from_target_dto(&t, brain.mode)),
+                    Err(ComputeError::Database(db)) => return Err(PickerError::Database(db)),
+                    Err(_) => None,
+                };
+                let tasks = match compute.personal_coding_primary().await {
+                    Ok(target) => target.map(|t| selection_from_core_target(&t, None)),
+                    Err(ComputeError::Database(db)) => return Err(PickerError::Database(db)),
+                    Err(_) => None,
+                };
+                (chat, tasks)
+            }
+            None => (None, None),
+        };
         Ok(ProviderPreferences {
             favorites: read_json_pref(&self.parts.prefs, PrefKey::Favorites).await,
             model_order: read_json_pref(&self.parts.prefs, PrefKey::ModelOrder).await,
             hidden_models: read_json_pref(&self.parts.prefs, PrefKey::HiddenModels).await,
-            default_chat: read_opt_json_pref(&self.parts.prefs, PrefKey::DefaultChatModel).await,
-            default_tasks: read_opt_json_pref(&self.parts.prefs, PrefKey::DefaultTasksModel).await,
+            default_chat,
+            default_tasks,
         })
     }
 
@@ -293,18 +234,65 @@ impl PickerService {
         self.write_favorites(&prefs.favorites).await?;
         self.write_model_order(&prefs.model_order).await?;
         self.write_hidden_models(&prefs.hidden_models).await?;
-        write_opt_json_pref(
-            &self.parts.prefs,
-            PrefKey::DefaultChatModel,
-            prefs.default_chat.as_ref(),
-        )
-        .await?;
-        write_opt_json_pref(
-            &self.parts.prefs,
-            PrefKey::DefaultTasksModel,
-            prefs.default_tasks.as_ref(),
-        )
-        .await?;
+        if let Some(compute) = self.compute.get() {
+            if let Some(chat) = &prefs.default_chat {
+                let options = options_to_map(&chat.options);
+                let mode = chat
+                    .mode
+                    .as_ref()
+                    .and_then(|m| RuntimeMode::parse(m.as_str()));
+                let target = resolve_or_synthesize_target(
+                    compute,
+                    &chat.instance_id,
+                    None,
+                    &chat.model,
+                    options.clone(),
+                )
+                .await?;
+                compute
+                    .set_room_chat_target(RoomId::MAIN, target, options, mode)
+                    .await
+                    .map_err(compute_err)?;
+            } else {
+                let current = compute.get_agent_brain(AgentId::MAIN.as_str()).await.ok();
+                let write = opensecond_api::compute::AgentBrainWrite {
+                    primary: None,
+                    policy_id: current.as_ref().and_then(|b| b.policy_id.clone()),
+                    options: current.as_ref().map_or_default(|b| b.options.clone()),
+                    mode: current.and_then(|b| b.mode),
+                };
+                if let Err(err) = compute
+                    .set_agent_brain(AgentId::MAIN.as_str(), &write)
+                    .await
+                {
+                    match err {
+                        ComputeError::Database(db) => return Err(PickerError::Database(db)),
+                        other => return Err(PickerError::Invalid(other.to_string())),
+                    }
+                }
+            }
+
+            if let Some(tasks) = &prefs.default_tasks {
+                let options = options_to_map(&tasks.options);
+                let target = resolve_or_synthesize_target(
+                    compute,
+                    &tasks.instance_id,
+                    None,
+                    &tasks.model,
+                    options,
+                )
+                .await?;
+                compute
+                    .set_personal_coding_default(Some(target))
+                    .await
+                    .map_err(compute_err)?;
+            } else {
+                compute
+                    .set_personal_coding_default(None)
+                    .await
+                    .map_err(compute_err)?;
+            }
+        }
         self.preferences().await
     }
 
@@ -321,7 +309,10 @@ impl PickerService {
             .settings
             .get(&opensecond_db::agent_session_key(room))
             .await?;
-        let pick = self.parts.settings.get(&pick_key(room)).await?;
+        let resolved = match self.compute.get() {
+            Some(compute) => compute.resolve_room_chat(room).await.ok().flatten(),
+            None => None,
+        };
 
         crate::services::continuation::clear_room_session_and_context(
             room,
@@ -333,18 +324,26 @@ impl PickerService {
             assistant.reset_room_session(room);
         }
 
-        let driver = pick
-            .as_ref()
-            .map_or(DriverKind::Claude, |p| DriverKind::from(p.driver.as_str()));
+        let driver = resolved.as_ref().map_or(DriverKind::Claude, |r| {
+            opensecond_core::compute::compute_to_driver(r.decision.selected.driver)
+        });
         let device = kept
             .as_ref()
             .and_then(|k| k.machine.clone())
-            .or_else(|| pick.as_ref().map(|p| p.device.clone()))
+            .or_else(|| {
+                resolved
+                    .as_ref()
+                    .map(|r| r.decision.selected.device.clone())
+            })
             .unwrap_or_else(|| SERVER_DEVICE.to_owned());
         let from_instance = kept
             .as_ref()
             .and_then(|k| k.account.clone())
-            .or_else(|| pick.as_ref().map(|p| p.instance_id.clone()))
+            .or_else(|| {
+                resolved
+                    .as_ref()
+                    .map(|r| r.decision.selected.instance_id.clone())
+            })
             .unwrap_or_else(|| "default".to_owned());
         let (pool_id, continuation_family) = self
             .parts
@@ -519,6 +518,7 @@ impl PickerService {
             None => None,
         };
         let selection = clamped(offer, model, &asked.options, mode, *policy);
+        let options_map = options_to_map(&selection.options);
         let effort = selection
             .options
             .iter()
@@ -543,16 +543,35 @@ impl PickerService {
             }
         };
         let before = self.parts.models.of(room).await?.map(|(c, _)| c);
-        let pick = RoomPick {
-            instance_id: offer.instance.id.clone(),
-            device: offer.instance.device.clone(),
-            driver: offer.driver.as_str().to_owned(),
-            model: model.id.clone(),
-            options: selection.options,
-            mode: selection.mode.map(|m| m.as_str().to_owned()),
-            applied: applied.clone(),
-        };
-        self.parts.settings.set(&pick_key(room), &pick).await?;
+        if let Some(compute) = self.compute.get() {
+            let core_driver = opensecond_core::compute::driver_to_compute(&offer.driver);
+            let target = compute
+                .target_from_picker_selection(
+                    &offer.instance.id,
+                    Some(&offer.instance.device),
+                    &applied,
+                    options_map.clone(),
+                )
+                .await
+                .map_err(compute_err)?
+                .unwrap_or_else(|| {
+                    synthesized_target(
+                        &offer.instance.device,
+                        &offer.instance.id,
+                        core_driver,
+                        &applied,
+                        options_map.clone(),
+                    )
+                });
+            let clamped_mode = selection
+                .mode
+                .as_ref()
+                .and_then(|m| RuntimeMode::parse(m.as_str()));
+            compute
+                .set_room_chat_target(room, target, options_map, clamped_mode)
+                .await
+                .map_err(compute_err)?;
+        }
         let next_choice = ModelChoice {
             provider,
             model: applied,
@@ -623,21 +642,63 @@ impl PickerService {
         offers: &[Offer],
         policy: &ModePolicy,
     ) -> Result<Option<ModelSelection>, PickerError> {
+        if let Some(compute) = self.compute.get()
+            && let Ok(Some(resolved)) = compute.resolve_room_chat(room).await
+        {
+            let target = &resolved.decision.selected;
+            if let Some(offer) = offers
+                .iter()
+                .find(|o| o.instance.id == target.instance_id && o.instance.device == target.device)
+                .or_else(|| offers.iter().find(|o| o.instance.id == target.instance_id))
+            {
+                let mut opts: Vec<OptionValue> = resolved
+                    .options
+                    .iter()
+                    .map(|(id, value)| OptionValue {
+                        id: id.clone(),
+                        value: value.clone(),
+                    })
+                    .collect();
+                let matched = offer
+                    .model(&target.model)
+                    .map(|m| (m, None))
+                    .or_else(|| {
+                        offer.models.iter().find_map(|m| {
+                            let level = target.model.strip_prefix(&m.id)?.strip_prefix('-')?;
+                            let takes = m
+                                .options
+                                .iter()
+                                .any(|opt| opt.id() == models::REASONING && opt.takes(level));
+                            takes.then_some((m, Some(level.to_owned())))
+                        })
+                    })
+                    .or_else(|| {
+                        (!resolved.has_own_target).then(|| {
+                            offer
+                                .models
+                                .iter()
+                                .find(|m| m.is_default)
+                                .or_else(|| offer.models.first())
+                                .map(|m| (m, None))
+                        })?
+                    });
+                if let Some((model, folded_level)) = matched {
+                    if let Some(level) = folded_level
+                        && !opts.iter().any(|o| o.id == models::REASONING)
+                    {
+                        opts.push(OptionValue {
+                            id: models::REASONING.to_owned(),
+                            value: level,
+                        });
+                    }
+                    return Ok(Some(clamped(offer, model, &opts, resolved.mode, *policy)));
+                }
+            }
+        }
         let current = self.parts.models.of(room).await?.map(|(choice, _)| choice);
         let Some(current) = current else {
             return Ok(None);
         };
-        if let Some(pick) = self.parts.settings.get(&pick_key(room)).await?
-            && pick.applied == current.model
-            && let Some(offer) = offers
-                .iter()
-                .find(|o| o.instance.id == pick.instance_id && o.instance.device == pick.device)
-                .or_else(|| offers.iter().find(|o| o.instance.id == pick.instance_id))
-            && let Some(model) = offer.model(&pick.model)
-        {
-            let mode = pick.mode.as_deref().and_then(RuntimeMode::parse);
-            return Ok(Some(clamped(offer, model, &pick.options, mode, *policy)));
-        }
         Ok(from_choice(&current, offers)
             .map(|(offer, model, options)| clamped(offer, model, &options, None, *policy)))
     }
@@ -902,28 +963,115 @@ async fn read_json_pref<T: Default + DeserializeOwned>(prefs: &PrefStore, key: P
     }
 }
 
-async fn read_opt_json_pref<T: DeserializeOwned>(prefs: &PrefStore, key: PrefKey) -> Option<T> {
-    match prefs.get(key).await {
-        Ok(Some(text)) => serde_json::from_str(&text).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(%error, "optional preference could not be read");
-            None
-        }
+fn compute_err(err: ComputeError) -> PickerError {
+    match err {
+        ComputeError::Database(db) => PickerError::Database(db),
+        other => PickerError::Invalid(other.to_string()),
     }
 }
 
-async fn write_opt_json_pref<T: Serialize>(
-    prefs: &PrefStore,
-    key: PrefKey,
-    value: Option<&T>,
-) -> Result<(), PickerError> {
-    let text = value
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|error| PickerError::Invalid(error.to_string()))?;
-    prefs.set(key, text.as_deref()).await?;
-    Ok(())
+fn options_to_map(options: &[OptionValue]) -> BTreeMap<String, String> {
+    options
+        .iter()
+        .filter(|o| !o.id.trim().is_empty() && !o.value.trim().is_empty())
+        .map(|o| (o.id.trim().to_owned(), o.value.trim().to_owned()))
+        .collect()
+}
+
+fn selection_from_core_target(target: &ComputeTarget, mode: Option<RuntimeMode>) -> ModelSelection {
+    let options = target
+        .options
+        .iter()
+        .map(|(id, value)| OptionValue {
+            id: id.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    ModelSelection {
+        instance_id: target.instance_id.clone(),
+        model: target.model.clone(),
+        options,
+        mode: mode.map(|m| AccessMode::from(m.word())),
+    }
+}
+
+fn selection_from_target_dto(
+    target: &opensecond_api::compute::ComputeTargetDto,
+    mode: Option<AccessMode>,
+) -> ModelSelection {
+    let options = target
+        .options
+        .iter()
+        .map(|(id, value)| OptionValue {
+            id: id.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    ModelSelection {
+        instance_id: target.instance_id.clone(),
+        model: target.model.clone(),
+        options,
+        mode,
+    }
+}
+
+fn synthesized_target(
+    device: &str,
+    instance_id: &str,
+    driver: ComputeDriverKind,
+    model: &str,
+    options: BTreeMap<String, String>,
+) -> ComputeTarget {
+    let family = match driver {
+        ComputeDriverKind::Claude | ComputeDriverKind::Http => "claude".to_owned(),
+        ComputeDriverKind::Codex => "codex:~/.codex".to_owned(),
+        ComputeDriverKind::OpenCode => "opencode:local".to_owned(),
+        ComputeDriverKind::Acp => format!("acp:{instance_id}"),
+    };
+    ComputeTarget {
+        device: device.to_owned(),
+        instance_id: instance_id.to_owned(),
+        driver,
+        continuation_family: family,
+        model: model.to_owned(),
+        options,
+        cost_class: opensecond_core::compute::CostClass::IncludedQuota,
+        supports_native_swarm: matches!(driver, ComputeDriverKind::Claude),
+        supports_guarded_gate: true,
+    }
+}
+
+async fn resolve_or_synthesize_target(
+    compute: &ComputeService,
+    instance_id: &str,
+    device: Option<&str>,
+    model: &str,
+    options: BTreeMap<String, String>,
+) -> Result<ComputeTarget, PickerError> {
+    if let Some(target) = compute
+        .target_from_picker_selection(instance_id, device, model, options.clone())
+        .await
+        .map_err(compute_err)?
+    {
+        return Ok(target);
+    }
+    let trimmed = model.trim();
+    let driver = if instance_id == "acp" || crate::services::providers::runs_on_acp(trimmed, &[]) {
+        ComputeDriverKind::Acp
+    } else if trimmed.starts_with("gpt") || trimmed.starts_with('o') {
+        ComputeDriverKind::Codex
+    } else if trimmed.contains('/') {
+        ComputeDriverKind::OpenCode
+    } else {
+        ComputeDriverKind::Claude
+    };
+    Ok(synthesized_target(
+        device.unwrap_or(SERVER_DEVICE),
+        instance_id.trim(),
+        driver,
+        trimmed,
+        options,
+    ))
 }
 
 /// A model as the picker shows it.
@@ -978,11 +1126,6 @@ const CODEX_DEFAULT_MODELS: &[&str] = &["gpt-5.4", "gpt-5.4-mini", "o3"];
 
 /// Default model id offered for `opencode` instances when `config.models` is empty.
 const OPENCODE_DEFAULT_MODELS: &[&str] = &["opencode/default"];
-
-/// Whether `driver` exposes the [`models::REASONING`] effort option in room runtimes.
-fn has_reasoning_effort(driver: &DriverKind) -> bool {
-    driver.is_account() || *driver == DriverKind::Codex
-}
 
 /// Builds model descriptors from `instance.config["models"]`, falling back to `defaults` if
 /// empty.

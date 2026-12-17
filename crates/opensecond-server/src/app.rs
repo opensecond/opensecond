@@ -61,6 +61,7 @@ use crate::services::chrome::{
     ChromeParts, ChromeProfileDiscoverer, ChromeService, LocalChromeDiscoverer,
 };
 use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
+use crate::services::compute::{ComputeError, ComputeParts, ComputeService};
 use crate::services::context::ContextService;
 use crate::services::dark::{DarkModels, DarkService};
 use crate::services::display::DisplayService;
@@ -234,6 +235,7 @@ pub(crate) struct Inner {
     setup: SetupService,
     agent_provider: AgentProviderService,
     providers: crate::services::providers::ProviderService,
+    compute: ComputeService,
     picker: crate::services::picker::PickerService,
     agents: AgentService,
     approvals: ApprovalService,
@@ -1278,6 +1280,13 @@ impl AppState {
             live_pools,
             clock: Arc::clone(&clock),
         });
+        let compute = ComputeService::new(ComputeParts {
+            db: db.clone(),
+            providers: providers.clone(),
+            runners: runner_service.clone(),
+            pools: pools.clone(),
+            clock: Arc::clone(&clock),
+        });
         talk.assistant().use_pools(pools.clone());
         runner_service.use_pools(pools.clone());
         let picker =
@@ -1293,6 +1302,13 @@ impl AppState {
                 assistant: talk.assistant_weak(),
                 clock: Arc::clone(&clock),
             });
+        ember_models.use_compute(compute.clone());
+        accounts.use_compute(compute.clone());
+        talk.assistant().use_compute(compute.clone());
+        huts.use_compute(compute.clone());
+        runner_service.use_compute(compute.clone());
+        workers.use_compute(compute.clone());
+        picker.use_compute(compute.clone());
         let agent_provider = AgentProviderService::new(ProviderParts {
             store: provider_store,
             clock: Arc::clone(&clock),
@@ -1447,6 +1463,7 @@ impl AppState {
             setup,
             agent_provider,
             providers,
+            compute,
             picker,
             agents,
             approvals,
@@ -1594,6 +1611,29 @@ impl AppState {
     #[must_use]
     pub fn pools(&self) -> &PoolService {
         &self.inner.pools
+    }
+
+    /// Authoritative compute routing, hysteresis health, Space grants, Agent Brains, and swarm gating.
+    #[must_use]
+    pub fn compute(&self) -> &ComputeService {
+        &self.inner.compute
+    }
+
+    /// Idempotently migrates legacy picker/pin settings into compute policies, Space grants, and
+    /// Agent Brains.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`](opensecond_db::DbError) when reading or writing compute tables fails.
+    pub async fn migrate_compute(&self) -> Result<(), opensecond_db::DbError> {
+        match self.inner.compute.migrate_legacy().await {
+            Ok(()) => Ok(()),
+            Err(ComputeError::Database(err)) => Err(err),
+            Err(other) => {
+                tracing::warn!(error = %other, "compute legacy migration reported non-fatal error");
+                Ok(())
+            }
+        }
     }
 
     /// Seeds the `"server-claude"` failover pool from configured agent accounts and loads all

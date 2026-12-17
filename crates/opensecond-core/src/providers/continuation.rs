@@ -29,10 +29,13 @@ pub enum ContinuationOutcome {
     Exhausted,
     /// The owner explicitly requested a fresh session via "Start afresh".
     ManualReset,
+    /// A task worker crossed an incompatible engine family boundary with a lossless handoff.
+    CrossEngineHandoff,
 }
 
 impl ContinuationOutcome {
-    /// Its wire word (`relinked`, `resumed_shared`, `started_afresh`, `exhausted`, `manual_reset`).
+    /// Its wire word (`relinked`, `resumed_shared`, `started_afresh`, `exhausted`,
+    /// `manual_reset`, `cross_engine_handoff`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -41,6 +44,7 @@ impl ContinuationOutcome {
             Self::StartedAfresh => "started_afresh",
             Self::Exhausted => "exhausted",
             Self::ManualReset => "manual_reset",
+            Self::CrossEngineHandoff => "cross_engine_handoff",
         }
     }
 
@@ -53,6 +57,7 @@ impl ContinuationOutcome {
             "started_afresh" => Some(Self::StartedAfresh),
             "exhausted" => Some(Self::Exhausted),
             "manual_reset" => Some(Self::ManualReset),
+            "cross_engine_handoff" => Some(Self::CrossEngineHandoff),
             _ => None,
         }
     }

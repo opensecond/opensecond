@@ -13,13 +13,16 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api as api;
-use opensecond_core::account::{AccountUse, PROVIDER_CLAUDE, SCOPE_ANY, check_pin, ranked, window};
+use opensecond_core::account::{AccountUse, PROVIDER_CLAUDE, SCOPE_ANY, ranked, window};
+use opensecond_core::agents::AgentId;
+use opensecond_core::compute::{ComputeTarget, DriverKind as ComputeDriverKind};
 use opensecond_core::failover::Limit;
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefKey, PrefStore, RoomStore, UsageStore};
+use opensecond_db::{DbError, PrefStore, RoomStore, UsageStore};
 
 use crate::convert::{room_to_api, timestamp_to_api};
 use crate::services::activity::ActivityLog;
+use crate::services::compute::ComputeService;
 use crate::services::runner_api::Verb;
 use crate::services::runners::RunnerService;
 use crate::services::talk::Assistant;
@@ -32,8 +35,8 @@ pub const CHECK_EVERY: SignedDuration = SignedDuration::from_mins(2);
 #[non_exhaustive]
 pub enum AccountError {
     /// The account can't be pinned, in words.
-    #[error(transparent)]
-    Refused(#[from] opensecond_core::account::PinRefusal),
+    #[error("{0}")]
+    Refused(String),
     /// The database failed.
     #[error("database error")]
     Database(#[from] DbError),
@@ -46,13 +49,13 @@ pub const SERVER_MACHINE: &str = "server";
 #[derive(Clone, Debug)]
 pub struct AccountService {
     usage: UsageStore,
-    prefs: PrefStore,
     runners: RunnerService,
     activity: ActivityLog,
     clock: Arc<dyn Clock>,
     asked: Arc<Mutex<Option<Timestamp>>>,
     rooms: Option<RoomStore>,
     assistant: Arc<OnceLock<Weak<dyn Assistant>>>,
+    compute: Arc<OnceLock<ComputeService>>,
 }
 
 impl AccountService {
@@ -60,21 +63,27 @@ impl AccountService {
     #[must_use]
     pub fn new(
         usage: UsageStore,
-        prefs: PrefStore,
+        _prefs: PrefStore,
         runners: RunnerService,
         activity: ActivityLog,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             usage,
-            prefs,
             runners,
             activity,
             clock,
             asked: Arc::default(),
             rooms: None,
             assistant: Arc::default(),
+            compute: Arc::default(),
         }
+    }
+
+    /// Attaches `compute` so Team Lead pinning and active-instance telemetry resolve via
+    /// [`ComputeService`].
+    pub fn use_compute(&self, compute: ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// Attaches `rooms` so [`Self::assistant`] can name rooms holding active sessions.
@@ -279,11 +288,15 @@ impl AccountService {
     /// [`DbError`].
     pub async fn assistant(&self) -> Result<api::usage::AssistantAccount, DbError> {
         let accounts = self.known_with_pool_fallback(self.known().await?);
-        let pin = self
-            .prefs
-            .get(PrefKey::Pin)
-            .await?
-            .filter(|pin| accounts.iter().any(|account| &account.id == pin));
+        let brain_pin = match self.compute.get() {
+            Some(compute) => match compute.get_agent_brain(AgentId::MAIN.as_str()).await {
+                Ok(view) => view.primary.map(|t| t.instance_id),
+                Err(crate::services::compute::ComputeError::Database(db)) => return Err(db),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let pin = brain_pin.filter(|pin| accounts.iter().any(|account| &account.id == pin));
         let now = self.clock.now();
         let pin_out = pin.as_ref().is_some_and(|pin| {
             !ranked(&accounts, None, now)
@@ -291,8 +304,13 @@ impl AccountService {
                 .any(|account| &account.id == pin)
         });
         let open_rooms = self.open_rooms().await?;
+        let on = self
+            .compute
+            .get()
+            .and_then(ComputeService::active_assistant_instance)
+            .map(|(_, id)| id);
         Ok(api::usage::AssistantAccount {
-            on: self.prefs.get(PrefKey::On).await?,
+            on,
             mode: if pin.is_some() { "pinned" } else { "auto" }.to_owned(),
             pin,
             pin_out,
@@ -336,18 +354,21 @@ impl AccountService {
     /// # Errors
     ///
     /// [`DbError`].
-    pub async fn set_on(&self, id: Option<&str>) -> Result<(), DbError> {
-        self.prefs.set(PrefKey::On, id).await
+    pub fn set_on(&self, id: Option<&str>) -> Result<(), DbError> {
+        if let Some(compute) = self.compute.get() {
+            compute.set_active_assistant_instance(
+                id.map(|id| (SERVER_MACHINE.to_owned(), id.to_owned())),
+            );
+        }
+        Ok(())
     }
 
-    /// The person's choice: pin the assistant to `id`, or `None` (`auto`) to let it run on the
-    /// account with the most room. The assistant's account after it, with the rooms that move
-    /// later.
+    /// The person's choice: bind Main Team Lead's Brain to `id`, or `None` (`auto`) to clear the
+    /// explicit primary target.
     ///
     /// # Errors
     ///
-    /// [`AccountError::Refused`] for an account no runner lists or the assistant doesn't run
-    /// on; [`AccountError::Database`].
+    /// [`AccountError::Refused`] for an unknown or non-Claude account; [`AccountError::Database`].
     pub async fn use_account(
         &self,
         id: Option<&str>,
@@ -355,16 +376,73 @@ impl AccountService {
         let id = id.filter(|id| !id.is_empty() && *id != "auto");
         let accounts = self.known_with_pool_fallback(self.known().await?);
         let line = if let Some(id) = id {
-            check_pin(&accounts, id)?;
-            let name = accounts
+            let found = accounts
                 .iter()
-                .find(|account| account.id == id)
-                .map_or_else(|| id.to_owned(), |account| account.name.clone());
-            format!("Pinned the assistant to {name}")
+                .find(|account| account.id == id && account.provider == PROVIDER_CLAUDE)
+                .ok_or_else(|| {
+                    let known: Vec<&str> = accounts
+                        .iter()
+                        .filter(|account| account.provider == PROVIDER_CLAUDE)
+                        .map(|account| account.id.as_str())
+                        .collect();
+                    let list = if known.is_empty() {
+                        "auto".to_owned()
+                    } else {
+                        format!("{}, or auto", known.join(", "))
+                    };
+                    AccountError::Refused(format!("No account \"{id}\". Accounts: {list}."))
+                })?;
+            let target = ComputeTarget {
+                device: found.machine.clone(),
+                instance_id: found.id.clone(),
+                driver: ComputeDriverKind::Claude,
+                continuation_family: "claude".to_owned(),
+                model: "claude-opus-4-6".to_owned(),
+                options: BTreeMap::new(),
+                cost_class: opensecond_core::compute::CostClass::IncludedQuota,
+                supports_native_swarm: true,
+                supports_guarded_gate: true,
+            };
+            if let Some(compute) = self.compute.get() {
+                let current = compute.get_agent_brain(AgentId::MAIN.as_str()).await.ok();
+                let write = opensecond_api::compute::AgentBrainWrite {
+                    primary: Some(crate::services::compute::convert::target_to_api(&target)),
+                    policy_id: current.as_ref().and_then(|v| v.policy_id.clone()),
+                    options: current.as_ref().map_or_default(|v| v.options.clone()),
+                    mode: current.and_then(|v| v.mode),
+                };
+                compute
+                    .set_agent_brain(AgentId::MAIN.as_str(), &write)
+                    .await
+                    .map_err(|err| match err {
+                        crate::services::compute::ComputeError::Database(db) => {
+                            AccountError::Database(db)
+                        }
+                        other => AccountError::Refused(other.to_string()),
+                    })?;
+            }
+            format!("Pinned the assistant to {}", found.name)
         } else {
+            if let Some(compute) = self.compute.get() {
+                let current = compute.get_agent_brain(AgentId::MAIN.as_str()).await.ok();
+                let write = opensecond_api::compute::AgentBrainWrite {
+                    primary: None,
+                    policy_id: current.as_ref().and_then(|v| v.policy_id.clone()),
+                    options: current.as_ref().map_or_default(|v| v.options.clone()),
+                    mode: current.and_then(|v| v.mode),
+                };
+                compute
+                    .set_agent_brain(AgentId::MAIN.as_str(), &write)
+                    .await
+                    .map_err(|err| match err {
+                        crate::services::compute::ComputeError::Database(db) => {
+                            AccountError::Database(db)
+                        }
+                        other => AccountError::Refused(other.to_string()),
+                    })?;
+            }
             "Set the assistant's account to Auto".to_owned()
         };
-        self.prefs.set(PrefKey::Pin, id).await?;
         if let Err(error) = self.activity.note(line).await {
             tracing::warn!(%error, "an activity line could not be written");
         }
@@ -412,7 +490,11 @@ impl AccountService {
     ///
     /// [`DbError`].
     pub async fn state_account(&self) -> Result<api::state::Account, DbError> {
-        let on = self.prefs.get(PrefKey::On).await?;
+        let on = self
+            .compute
+            .get()
+            .and_then(ComputeService::active_assistant_instance)
+            .map(|(_, id)| id);
         let accounts = self.known().await?;
         let found = on
             .as_deref()

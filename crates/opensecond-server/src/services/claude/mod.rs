@@ -64,13 +64,15 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use opensecond_core::compute::DriverKind as ComputeDriverKind;
 use opensecond_core::failover::{
     AccountPool, FailoverEvent, LimitHit, says_not_logged_in, says_out_of_usage,
 };
 use opensecond_core::providers::DriverKind;
 use opensecond_core::providers::continuation::{ContinuationOutcome, STARTED_AFRESH_PREFACE};
+use opensecond_core::providers::models;
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefKey, RoomStore, SettingKey, SettingStore};
+use opensecond_db::{DbError, RoomStore, SettingKey, SettingStore};
 use serde::{Deserialize, Serialize};
 
 pub use agent_room::{AgentRooms, FIXED_CORE};
@@ -306,9 +308,6 @@ struct Rooms {
     /// The model and account each room's next turn is to run on, when chosen for it (see
     /// [`ClaudeAssistant::choose_for`]); a room left out runs on the configuration's.
     chosen: HashMap<RoomId, RoomChoice>,
-    /// What each room's turn runs with beyond its model (the picker's effort and mode), as its
-    /// turn read it.
-    runtime: HashMap<RoomId, crate::services::picker::RoomRuntime>,
     /// Lanes in a turn: their sessions are open too, held by the turn.
     busy: HashSet<SessionLane>,
     /// Rooms whose next answer is a pretend limit.
@@ -347,6 +346,8 @@ pub struct ClaudeAssistant {
     usage: Option<opensecond_db::UsageStore>,
     /// Unified failover pool service (owns the live `"server-claude"` pool + history), once set.
     pools: OnceLock<crate::services::pools::PoolService>,
+    /// Authoritative compute routing service, once set.
+    compute: OnceLock<crate::services::compute::ComputeService>,
     /// Per-room conversation context window tracker, once set.
     room_context: OnceLock<crate::services::room_context::RoomContextService>,
     /// Where each session's frozen prefix and what it has seen are kept (ADR 0045): the
@@ -467,6 +468,7 @@ impl ClaudeAssistant {
             nodes: OnceLock::new(),
             usage: None,
             pools: OnceLock::new(),
+            compute: OnceLock::new(),
             room_context: OnceLock::new(),
             ledger: Ledger::default(),
         }
@@ -518,6 +520,12 @@ impl ClaudeAssistant {
     /// live `"server-claude"` failover pool and record failover outcomes.
     pub fn use_pools(&self, pools: crate::services::pools::PoolService) {
         drop(self.pools.set(pools));
+    }
+
+    /// Binds [`ComputeService`](crate::services::compute::ComputeService) for room target,
+    /// option, mode, and active-instance resolution.
+    pub fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// Closes any open in-memory CLI session for `room` so its next turn starts fresh.
@@ -641,28 +649,51 @@ impl ClaudeAssistant {
         }
     }
 
-    /// Reads the account the owner pinned the assistant to from `prefs` (the Accounts page's
-    /// choice: sessions run there while it can take work, and move there between turns), and
-    /// notes there the account Main runs on (the state's `account` and `assistantAccount.on`).
-    #[must_use]
-    pub fn with_accounts(mut self, prefs: opensecond_db::PrefStore) -> Self {
-        self.accounts = Some(prefs);
-        self
-    }
-
-    /// The account the owner pinned, when it is one of the runtime's and can take work now.
-    async fn pinned(&self) -> Option<String> {
-        let prefs = self.accounts.as_ref()?;
-        let pin = match prefs.get(PrefKey::Pin).await {
-            Ok(pin) => pin?,
+    /// Reads `room`'s Team Lead compute resolution (preferred account, reasoning effort, and
+    /// clamped access mode) from [`ComputeService`], honoring any explicit room override on
+    /// `chosen`.
+    async fn room_compute(
+        &self,
+        room: RoomId,
+        chosen: &RoomChoice,
+    ) -> (
+        Option<String>,
+        Option<opensecond_core::providers::RuntimeMode>,
+        Option<String>,
+    ) {
+        let mut preferred = chosen
+            .account
+            .as_deref()
+            .filter(|id| self.can_take(id))
+            .map(str::to_owned);
+        let Some(compute) = self.compute.get() else {
+            return (None, None, preferred);
+        };
+        let resolved = match compute.resolve_room_chat(room).await {
+            Ok(Some(resolved)) => resolved,
+            Ok(None) => return (None, None, preferred),
             Err(error) => {
-                tracing::warn!(%error, "the pinned account wasn't read");
-                return None;
+                tracing::debug!(%room, %error, "room compute resolution fell back to defaults");
+                return (None, None, preferred);
             }
         };
-        let now = self.clock.now();
-        self.with_pool(|pool| pool.can_work(&pin, now))
-            .then_some(pin)
+        if preferred.is_none() {
+            let candidate = &resolved.decision.selected;
+            if matches!(
+                candidate.driver,
+                ComputeDriverKind::Claude | ComputeDriverKind::Http
+            ) && self.can_take(&candidate.instance_id)
+            {
+                preferred = Some(candidate.instance_id.clone());
+            }
+        }
+        let effort = resolved.options.get(models::REASONING).cloned();
+        let mut mode = resolved.mode;
+        if let (Some(asked), Some(prefs)) = (mode, self.accounts.as_ref()) {
+            let ceiling = crate::services::picker::policy(prefs).await.rooms;
+            mode = Some(asked.min(ceiling));
+        }
+        (effort, mode, preferred)
     }
 
     /// Puts the owner's standing rules and the rules on trial (`learning`'s) in each session's
@@ -758,25 +789,11 @@ impl ClaudeAssistant {
         }
     }
 
-    /// The account a turn on `chosen` prefers: the room's chosen/picked account while it can take
-    /// work, else the owner's pin.
-    async fn preferred(&self, room: RoomId, chosen: &RoomChoice) -> Option<String> {
-        if let Some(account) = chosen.account.clone().filter(|id| self.can_take(id)) {
-            return Some(account);
-        }
-        if let Ok(Some(pick)) = self
-            .settings
-            .get(&crate::services::picker::pick_key(room))
-            .await
-            && matches!(
-                DriverKind::from(pick.driver.as_str()),
-                DriverKind::Claude | DriverKind::Http
-            )
-            && self.can_take(&pick.instance_id)
-        {
-            return Some(pick.instance_id);
-        }
-        self.pinned().await
+    /// Stores the [`opensecond_db::PrefStore`] used to enforce owner `ModePolicy` ceilings on room sessions.
+    #[must_use]
+    pub fn with_accounts(mut self, prefs: opensecond_db::PrefStore) -> Self {
+        self.accounts = Some(prefs);
+        self
     }
 
     /// Best automatic Claude account based on `UsageStore` headroom, keeping `keep` sticky while
@@ -851,20 +868,6 @@ impl ClaudeAssistant {
         }
         tracing::info!(%lane, "the room's model changed: restarting its session on it");
         None
-    }
-
-    /// The effort `room`'s session runs at: the picker's, for the default agent's session
-    /// (`permissions` given); none otherwise.
-    fn effort_of(
-        &self,
-        room: RoomId,
-        permissions: Option<&crate::services::agent_permissions::EffectivePermissions>,
-    ) -> Option<String> {
-        permissions?;
-        self.state()
-            .runtime
-            .get(&room)
-            .and_then(|runtime| runtime.effort.clone())
     }
 
     /// What `room`'s turns run on, as chosen for it.
@@ -981,15 +984,7 @@ impl ClaudeAssistant {
             handover = Some(RETIRED_PREFACE);
         }
         let chosen = self.chosen(room);
-        let runtime = crate::services::picker::room_runtime(
-            &self.settings,
-            self.accounts.as_ref(),
-            room,
-            chosen.model.as_deref(),
-        )
-        .await?;
-        self.state().runtime.insert(room, runtime.clone());
-        let pinned = self.preferred(room, &chosen).await;
+        let (compute_effort, compute_mode, pinned) = self.room_compute(room, &chosen).await;
         let target_account = match pinned {
             Some(account) => Some(account),
             None => self.best_auto_account(&[], kept.account.as_deref()).await,
@@ -998,8 +993,8 @@ impl ClaudeAssistant {
         let permissions = self
             .session_permissions(agent)
             .await?
-            .map(|effective| with_mode(effective, runtime.mode));
-        let effort = self.effort_of(room, permissions.as_ref());
+            .map(|effective| with_mode(effective, compute_mode));
+        let effort = permissions.is_some().then_some(compute_effort).flatten();
         let taken = self.take_open(&lane, &chosen);
         let name = self.ember_name(agent).await?;
         let taken = reusable(
@@ -1032,6 +1027,7 @@ impl ClaudeAssistant {
                 account,
                 provider.clone(),
                 permissions.clone(),
+                effort.as_deref(),
                 &mut kept,
             )
             .await?
@@ -1076,6 +1072,7 @@ impl ClaudeAssistant {
                         account,
                         provider.clone(),
                         permissions.clone(),
+                        effort.as_deref(),
                         &mut kept,
                     )
                     .await?;
@@ -1252,6 +1249,7 @@ impl ClaudeAssistant {
                             Some(next),
                             provider.clone(),
                             permissions.clone(),
+                            effort.as_deref(),
                             &mut kept,
                         )
                         .await?;
@@ -1321,6 +1319,7 @@ impl ClaudeAssistant {
                             account,
                             provider.clone(),
                             permissions.clone(),
+                            effort.as_deref(),
                             &mut kept,
                         )
                         .await?;
@@ -1483,7 +1482,7 @@ impl ClaudeAssistant {
     /// conversation when it has one.
     #[expect(
         clippy::too_many_arguments,
-        reason = "room start state: account, provider, resolved permissions, and kept session"
+        reason = "room start state: agent, account, provider, resolved permissions, effort, and kept session"
     )]
     async fn start(
         &self,
@@ -1493,6 +1492,7 @@ impl ClaudeAssistant {
         account: Option<String>,
         provider: Option<ProviderEnv>,
         permissions: Option<crate::services::agent_permissions::EffectivePermissions>,
+        effort: Option<&str>,
         kept: &mut KeptSession,
     ) -> Result<Session, ClaudeError> {
         let setup = match agent {
@@ -1508,6 +1508,7 @@ impl ClaudeAssistant {
             account.as_deref(),
             provider.as_ref(),
             permissions.as_ref(),
+            effort,
             kept.id.as_deref(),
         );
         let name = self.ember_name(agent).await?;
@@ -1534,7 +1535,7 @@ impl ClaudeAssistant {
             prefix,
             compacted: false,
             context_window: None,
-            effort: self.effort_of(room, permissions.as_ref()),
+            effort: permissions.as_ref().and(effort).map(str::to_owned),
             permissions,
         };
         let id = session.request_id("init");
@@ -1545,10 +1546,14 @@ impl ClaudeAssistant {
             return Err(ClaudeError::SessionEnded);
         }
         if room == RoomId::MAIN
-            && let Some(prefs) = &self.accounts
-            && let Err(error) = prefs.set(PrefKey::On, account.as_deref()).await
+            && let Some(compute) = self.compute.get()
         {
-            tracing::warn!(%error, "the account Main runs on wasn't noted");
+            compute.set_active_assistant_instance(account.as_deref().map(|id| {
+                (
+                    crate::services::providers::SERVER_DEVICE.to_owned(),
+                    id.to_owned(),
+                )
+            }));
         }
         let fingerprint = agent.fingerprint().map(str::to_owned);
         if kept.account != account || kept.agent != fingerprint {
@@ -1565,6 +1570,7 @@ impl ClaudeAssistant {
         clippy::too_many_lines,
         reason = "one launch, every one of its flags and variables in one place"
     )]
+    #[expect(clippy::too_many_arguments, reason = "passes launch options cleanly")]
     fn launch(
         &self,
         turn: &Turn,
@@ -1572,6 +1578,7 @@ impl ClaudeAssistant {
         account: Option<&str>,
         provider: Option<&ProviderEnv>,
         permissions: Option<&crate::services::agent_permissions::EffectivePermissions>,
+        effort: Option<&str>,
         resume: Option<&str>,
     ) -> Launch {
         let config = &self.config;
@@ -1596,7 +1603,8 @@ impl ClaudeAssistant {
             args.push(format!("--model={model}"));
         }
         if agent.is_none()
-            && let Some(effort) = self.effort_of(turn.room, permissions)
+            && permissions.is_some()
+            && let Some(effort) = effort
         {
             args.push(format!("--effort={effort}"));
         }
@@ -2530,6 +2538,10 @@ impl Assistant for ClaudeAssistant {
 
     fn use_pools(&self, pools: crate::services::pools::PoolService) {
         Self::use_pools(self, pools);
+    }
+
+    fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        Self::use_compute(self, compute);
     }
 
     fn reset_room_session(&self, room: RoomId) {

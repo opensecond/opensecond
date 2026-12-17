@@ -71,6 +71,7 @@ mod m20261222_000001_dependency_links;
 mod m20261223_000001_inbound_clients_and_requests;
 mod m20261224_000001_message_blocks;
 mod m20261224_000002_device_platform;
+mod m20261225_000001_compute_cutover;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -142,6 +143,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261223_000001_inbound_clients_and_requests::Migration),
             Box::new(m20261224_000001_message_blocks::Migration),
             Box::new(m20261224_000002_device_platform::Migration),
+            Box::new(m20261225_000001_compute_cutover::Migration),
         ]
     }
 }
@@ -617,7 +619,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(11)).await.unwrap();
+        Migrator::down(&conn, Some(12)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -636,6 +638,7 @@ mod tests {
                 "m20261223_000001_inbound_clients_and_requests",
                 "m20261224_000001_message_blocks",
                 "m20261224_000002_device_platform",
+                "m20261225_000001_compute_cutover",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -703,7 +706,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -783,7 +786,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(8)).await.unwrap();
+        Migrator::down(&conn, Some(9)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -838,7 +841,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(7)).await.unwrap();
+        Migrator::down(&conn, Some(8)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -867,7 +870,7 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
@@ -879,7 +882,7 @@ mod tests {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
         // Back to before tasks had Spaces, with tasks made then.
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_column("issues", "space_id").await.unwrap());
         assert!(!manager.has_table("goal_links").await.unwrap());
@@ -950,7 +953,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(5)).await.unwrap();
+        Migrator::down(&conn, Some(6)).await.unwrap();
         assert!(!manager.has_table("goal_links").await.unwrap());
         assert!(
             manager.has_column("issues", "area").await.unwrap(),
@@ -958,5 +961,48 @@ mod tests {
         );
         Migrator::up(&conn, None).await.unwrap();
         assert!(manager.has_column("issues", "space_id").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn compute_cutover_migration_creates_tables_and_cleans_legacy_room_accounts() {
+        use sea_orm::EntityTrait;
+
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        assert!(!manager.has_table("compute_policies").await.unwrap());
+        conn.execute_unprepared(
+            "INSERT INTO settings (key, value) VALUES ('roomAccount:1', '\"a\"'), ('keepMe', '1')",
+        )
+        .await
+        .unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        for table in [
+            "compute_policies",
+            "space_compute_configs",
+            "space_compute_grants",
+            "agent_brains",
+            "compute_target_health",
+        ] {
+            assert!(manager.has_table(table).await.unwrap(), "{table}");
+        }
+        let rows = crate::entity::setting::Entity::find()
+            .all(&conn)
+            .await
+            .unwrap();
+        assert!(rows.iter().all(|r| r.key != "roomAccount:1"));
+        assert!(rows.iter().any(|r| r.key == "keepMe"));
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        for table in [
+            "compute_policies",
+            "space_compute_configs",
+            "space_compute_grants",
+            "agent_brains",
+            "compute_target_health",
+        ] {
+            assert!(!manager.has_table(table).await.unwrap(), "{table}");
+        }
+        Migrator::up(&conn, None).await.unwrap();
     }
 }

@@ -537,3 +537,85 @@ async fn local_dotnet_cs_and_cargo_offline_commands_pass_without_outward_card() 
             .starts_with("The worker wants to push, merge or deploy:")
     );
 }
+
+#[tokio::test]
+pub(crate) async fn ultra_gate_enforces_fence_tokens_and_swarm_budget() {
+    use opensecond_core::compute::{DowngradeReason, SwarmBudget, SwarmMode};
+
+    let app = worker_app(&answering_cli("done")).await;
+    let task = assistant_task(&app, "bounded swarm job", true).await;
+
+    // Clear a small ultra plan into `"running"` state.
+    let plan = worker_tool(
+        &app,
+        task,
+        "ultra_plan",
+        json!({
+            "parts": [
+                { "n": 1, "name": "Part 1", "size": "S" },
+                { "n": 2, "name": "Part 2", "size": "S" }
+            ],
+            "agents": 2,
+            "tokens": 50_000
+        }),
+    )
+    .await;
+    assert!(text(&plan).contains("Cleared"), "{}", text(&plan));
+    assert_eq!(
+        app.state
+            .workers()
+            .run_of(task)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "running"
+    );
+
+    let claim1 = app.state.workers().claim_fence(task, "unit-1").unwrap();
+    let claim2 = app.state.workers().supersede_fence(task, "unit-2").unwrap();
+    let token = app.state.worker_tokens().for_task(task).unwrap();
+
+    // Superseded fence token gets `409 stale_fence`.
+    let stale = app
+        .call(
+            Call::post(opensecond_api::paths::ULTRA_GATE)
+                .header("authorization", &format!("Bearer {}", token.as_str()))
+                .header("x-opensecond-fence", &claim1.fence.get().to_string())
+                .json(&agent("tu-swarm-0")),
+        )
+        .await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    let err: opensecond_api::error::ErrorBody = stale.read_as();
+    assert_eq!(err.code.as_deref(), Some("stale_fence"));
+
+    // Single-mode downgrade rejects sub-agent launches with `429 swarm_budget_exceeded`.
+    app.state
+        .workers()
+        .set_run_swarm_budget(
+            task,
+            Some(SwarmBudget {
+                mode: SwarmMode::Single {
+                    downgrade_reason: Some(DowngradeReason::LowQuotaHeadroom),
+                },
+                max_parallel: 1,
+                token_budget: 100_000,
+                requires_owner_approval: false,
+            }),
+            Some("Low pool quota headroom".to_owned()),
+        )
+        .await
+        .unwrap();
+
+    let throttled = app
+        .call(
+            Call::post(opensecond_api::paths::ULTRA_GATE)
+                .header("authorization", &format!("Bearer {}", token.as_str()))
+                .header("x-opensecond-fence", &claim2.fence.get().to_string())
+                .json(&agent("tu-swarm-1")),
+        )
+        .await;
+    assert_eq!(throttled.status, 429, "{}", throttled.text);
+    let err: opensecond_api::error::ErrorBody = throttled.read_as();
+    assert_eq!(err.code.as_deref(), Some("swarm_budget_exceeded"));
+}

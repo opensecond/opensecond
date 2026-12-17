@@ -41,6 +41,9 @@ pub struct OpenSession {
     /// Its title; none: the runner makes one from the first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Authoritative compute directive resolved by the server coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_directive: Option<crate::compute::ComputeDirectiveDto>,
 }
 
 /// A new session's own git worktree.

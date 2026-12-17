@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use opensecond_api::compute::{ComputeDirectiveDto, DriverKindDto};
 use opensecond_api::providers::{EngineInfo, ProviderDriver};
 use opensecond_core::providers::{
     CompactionPolicy, DriverKind, InstanceId, ProviderRecord, SandboxMode, SecretStore as _,
@@ -395,6 +396,122 @@ impl Engines {
     #[must_use]
     pub fn route(&self, model: &str) -> Route {
         route(model, &self.instances(), &self.extra)
+    }
+
+    /// Resolves an authoritative [`ComputeDirectiveDto`] directly onto an engine [`Route`]
+    /// without heuristic model fallback.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::wire::Refused`] when `strict_directive` is set and the requested target
+    /// instance or driver is missing, disabled, or mismatched on this runner.
+    pub fn route_directive(
+        &self,
+        directive: &ComputeDirectiveDto,
+    ) -> Result<Route, crate::wire::Refused> {
+        let instances = self.instances();
+        let explicit = instances
+            .iter()
+            .find(|r| r.id.as_str() == directive.target.instance_id);
+        match directive.target.driver {
+            DriverKindDto::Acp => {
+                if let Some(rec) = explicit {
+                    if !rec.enabled {
+                        return Err(crate::wire::Refused::conflict(format!(
+                            "{} is turned off on this runner",
+                            rec.label
+                        )));
+                    }
+                    if rec.driver != DriverKind::Acp {
+                        return Err(crate::wire::Refused::conflict(format!(
+                            "{} uses driver `{}`, not `acp`",
+                            rec.label,
+                            rec.driver.as_str()
+                        )));
+                    }
+                    if !self.has_acp() && rec.command.is_none() && rec.registry.is_none() {
+                        return Err(crate::wire::Refused::conflict(format!(
+                            "{} runs on an ACP agent, and none is configured here",
+                            rec.label
+                        )));
+                    }
+                } else if directive.strict_directive && !self.has_acp() {
+                    return Err(crate::wire::Refused::conflict(format!(
+                        "ACP target `{}` is unavailable on this runner",
+                        directive.target.instance_id
+                    )));
+                }
+                Ok(Route::Acp)
+            }
+            DriverKindDto::Codex => {
+                self.validate_strict_instance(
+                    explicit,
+                    &directive.target.instance_id,
+                    &DriverKind::Codex,
+                    directive.strict_directive,
+                )?;
+                Ok(Route::Codex)
+            }
+            DriverKindDto::OpenCode => {
+                self.validate_strict_instance(
+                    explicit,
+                    &directive.target.instance_id,
+                    &DriverKind::OpenCode,
+                    directive.strict_directive,
+                )?;
+                Ok(Route::OpenCode)
+            }
+            DriverKindDto::Claude | DriverKindDto::Http => {
+                if let Some(rec) = explicit {
+                    if !rec.enabled {
+                        return Err(crate::wire::Refused::conflict(format!(
+                            "{} is turned off on this runner",
+                            rec.label
+                        )));
+                    }
+                    if !rec.driver.is_account() {
+                        return Err(crate::wire::Refused::conflict(format!(
+                            "{} uses driver `{}`, not Claude/HTTP",
+                            rec.label,
+                            rec.driver.as_str()
+                        )));
+                    }
+                } else if directive.strict_directive {
+                    return Err(crate::wire::Refused::conflict(format!(
+                        "Compute target `{}` was not found on this runner",
+                        directive.target.instance_id
+                    )));
+                }
+                Ok(Route::Claude)
+            }
+        }
+    }
+
+    fn validate_strict_instance(
+        &self,
+        explicit: Option<&ProviderRecord>,
+        instance_id: &str,
+        expected: &DriverKind,
+        strict: bool,
+    ) -> Result<(), crate::wire::Refused> {
+        let _ = self;
+        match explicit {
+            Some(rec) if !rec.enabled => Err(crate::wire::Refused::conflict(format!(
+                "{} is turned off on this runner",
+                rec.label
+            ))),
+            Some(rec) if &rec.driver != expected => Err(crate::wire::Refused::conflict(format!(
+                "{} uses driver `{}`, not `{}`",
+                rec.label,
+                rec.driver.as_str(),
+                expected.as_str()
+            ))),
+            None if strict => Err(crate::wire::Refused::conflict(format!(
+                "Compute target `{instance_id}` ({}) was not found on this runner",
+                expected.as_str()
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// The ACP instance's label when `model` is an ACP agent's and that instance is turned off.

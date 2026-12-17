@@ -267,7 +267,8 @@ async fn test_limit_makes_the_next_answer_count_as_running_out() {
 
 #[tokio::test]
 async fn a_pinned_account_takes_the_session_and_the_state_says_where_main_runs() {
-    use opensecond_db::PrefKey;
+    use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind};
+    use std::collections::BTreeMap;
 
     let cli = FakeCli::new(|launch, line| {
         if is_user(line) {
@@ -307,8 +308,22 @@ async fn a_pinned_account_takes_the_session_and_the_state_says_where_main_runs()
         Some("first")
     );
 
-    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
-    db.prefs().set(PrefKey::Pin, Some("second")).await.unwrap();
+    let claude_target = |instance_id: &str| ComputeTarget {
+        device: "server".to_owned(),
+        instance_id: instance_id.to_owned(),
+        driver: DriverKind::Claude,
+        continuation_family: "claude".to_owned(),
+        model: "claude-opus-4-6".to_owned(),
+        options: BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: true,
+        supports_guarded_gate: true,
+    };
+    app.state
+        .compute()
+        .set_room_chat_target(RoomId::MAIN, claude_target("second"), BTreeMap::new(), None)
+        .await
+        .unwrap();
     talk("Again").await;
     let launches = cli.launches();
     assert_eq!(launches.len(), 2, "the session moved between turns");
@@ -326,8 +341,14 @@ async fn a_pinned_account_takes_the_session_and_the_state_says_where_main_runs()
     assert_eq!(state.account.unwrap().id.as_deref(), Some("second"));
 
     // A pin the runtime has no such account for changes nothing.
-    db.prefs()
-        .set(PrefKey::Pin, Some("elsewhere"))
+    app.state
+        .compute()
+        .set_room_chat_target(
+            RoomId::MAIN,
+            claude_target("elsewhere"),
+            BTreeMap::new(),
+            None,
+        )
         .await
         .unwrap();
     talk("Once more").await;

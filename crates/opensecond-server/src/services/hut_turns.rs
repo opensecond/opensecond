@@ -16,10 +16,12 @@ use jiff::Timestamp;
 use opensecond_api::mcp::SERVER_NAME;
 use opensecond_api::runners::{McpEntry, Permission, SendToSession, SessionKind};
 use opensecond_api::wire::mcp::{SESSION_HEADER, SESSION_HEADER_VALUE, TOKEN_HEADER_VALUE};
+use opensecond_core::compute::DriverKind as ComputeDriverKind;
 use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage};
+use opensecond_core::providers::models;
 use opensecond_core::room_target::{ResolvedTarget, dropped_mid_turn_line, handover_prompt};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, MessageStore, MessageTraceStore, PrefKey, PrefStore, SettingStore};
+use opensecond_db::{DbError, MessageStore, MessageTraceStore, PrefStore, SettingStore};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -147,6 +149,7 @@ pub struct HutAssistant {
     assistant: OnceLock<Weak<dyn Assistant>>,
     nodes: OnceLock<crate::services::nodes::NodeService>,
     prefs: OnceLock<PrefStore>,
+    compute: OnceLock<crate::services::compute::ComputeService>,
     room_context: OnceLock<crate::services::room_context::RoomContextService>,
     uploads: OnceLock<crate::services::uploads::UploadService>,
     active: Mutex<HashMap<RoomId, ActiveSession>>,
@@ -170,6 +173,7 @@ impl HutAssistant {
             assistant: OnceLock::new(),
             nodes: OnceLock::new(),
             prefs: OnceLock::new(),
+            compute: OnceLock::new(),
             room_context: OnceLock::new(),
             uploads: OnceLock::new(),
             active: Mutex::default(),
@@ -189,10 +193,15 @@ impl HutAssistant {
         drop(self.nodes.set(nodes));
     }
 
-    /// Binds [`PrefStore`] so Claude hut turns fall back to the owner's pinned account when no
-    /// per-room selection is set.
+    /// Binds [`PrefStore`] for reading room mode policies when dispatching hut turns.
     pub fn use_prefs(&self, prefs: PrefStore) {
         drop(self.prefs.set(prefs));
+    }
+
+    /// Binds [`ComputeService`](crate::services::compute::ComputeService) for Team Lead target
+    /// and option resolution on pinned runner huts.
+    pub fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// Binds [`RoomContextService`](crate::services::room_context::RoomContextService) so
@@ -635,35 +644,30 @@ impl HutAssistant {
         token: &str,
         permission: Option<Permission>,
     ) -> Result<(String, String, Applied, bool), HutError> {
-        let choice = self.parts.models.of(room).await?.map(|(choice, _)| choice);
-        let model = choice.as_ref().map(|c| c.model.clone());
-        let is_claude = choice
-            .as_ref()
-            .is_none_or(|c| c.provider == Provider::Claude);
-        // The picker's effort, for a Claude model (an ACP model carries its level in its id).
-        let effort = if is_claude {
-            crate::services::picker::room_runtime(
-                &self.parts.settings,
-                None,
-                room,
-                model.as_deref(),
-            )
-            .await?
-            .effort
+        let (model, effort, account) = if let Some(compute) = self.compute.get()
+            && let Ok(Some(resolved)) = compute.resolve_room_chat(room).await
+        {
+            let target = resolved.decision.selected;
+            let is_acp = target.driver == ComputeDriverKind::Acp;
+            let effort = (!is_acp)
+                .then(|| resolved.options.get(models::REASONING).cloned())
+                .flatten();
+            let account = (!is_acp).then_some(target.instance_id);
+            (Some(target.model), effort, account)
         } else {
-            None
-        };
-        let account = if is_claude {
-            if let Some(acc) = choice.and_then(|c| c.account) {
-                Some(acc)
-            } else if let Some(prefs) = self.prefs.get() {
-                prefs.get(PrefKey::Pin).await?
+            let choice = self.parts.models.of(room).await?.map(|(c, _)| c);
+            let model = choice.as_ref().map(|c| c.model.clone());
+            let is_claude = choice
+                .as_ref()
+                .is_none_or(|c| c.provider == Provider::Claude);
+            let account = if is_claude {
+                choice.and_then(|c| c.account)
             } else {
                 None
-            }
-        } else {
-            None
+            };
+            (model, None, account)
         };
+        let _ = &self.prefs;
         let system = self.room_system_prompt(room).await?;
         let Some(id) = existing_id else {
             let (sid, tid) = self
@@ -721,8 +725,7 @@ impl HutAssistant {
                 ),
             }
         }
-        if is_claude
-            && let Some(target_account) = account.as_deref()
+        if let Some(target_account) = account.as_deref()
             && previous.account.as_deref() != Some(target_account)
             && let Err(err) = self
                 .parts
@@ -2087,6 +2090,10 @@ mod tests {
         setup_huts_with_uploads(db, runner, clock, None).await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "shared integration test fixture for hut turns and uploads"
+    )]
     async fn setup_huts_with_uploads(
         db: &Database,
         runner: Arc<FakeHutRunner>,
@@ -2127,8 +2134,48 @@ mod tests {
         });
         runners.tick_one("workstation").await;
         let (targets, models, hut_tokens, room) =
-            setup_pinned_room(db, runners, &dyn_clock, &random).await;
+            setup_pinned_room(db, runners.clone(), &dyn_clock, &random).await;
         let live = LiveHub::default();
+        let pools = crate::services::pools::PoolService::new(crate::services::pools::PoolParts {
+            pools: db.pools(),
+            failover_events: db.failover_events(),
+            usage: db.usage(),
+            prefs: db.prefs(),
+            log: db.log(),
+            providers: crate::services::providers::ProviderService::new(
+                crate::services::providers::ProviderParts {
+                    runners: runners.clone(),
+                    prefs: db.prefs(),
+                    probe: Arc::new(crate::services::agent_provider::NoClaudeProbe),
+                    clock: Arc::clone(&dyn_clock),
+                    accounts: Vec::new(),
+                    usage: db.usage(),
+                    pools: db.pools(),
+                    live_pools: crate::services::pools::LivePools::new(),
+                },
+            ),
+            live_pools: crate::services::pools::LivePools::new(),
+            clock: Arc::clone(&dyn_clock),
+        });
+        let compute =
+            crate::services::compute::ComputeService::new(crate::services::compute::ComputeParts {
+                db: db.clone(),
+                providers: crate::services::providers::ProviderService::new(
+                    crate::services::providers::ProviderParts {
+                        runners: runners.clone(),
+                        prefs: db.prefs(),
+                        probe: Arc::new(crate::services::agent_provider::NoClaudeProbe),
+                        clock: Arc::clone(&dyn_clock),
+                        accounts: Vec::new(),
+                        usage: db.usage(),
+                        pools: db.pools(),
+                        live_pools: crate::services::pools::LivePools::new(),
+                    },
+                ),
+                runners,
+                pools,
+                clock: Arc::clone(&dyn_clock),
+            });
         let huts = HutAssistant::new(HutParts {
             api,
             targets: targets.clone(),
@@ -2143,6 +2190,7 @@ mod tests {
             clock: Arc::clone(&dyn_clock),
             mcp_url: format!("http://127.0.0.1:8080{}", opensecond_api::paths::MCP_HUT),
         });
+        huts.use_compute(compute);
         if let Some(dir) = uploads_dir {
             std::fs::create_dir_all(&dir).unwrap();
             let uploads = crate::services::uploads::UploadService::new(
@@ -2316,6 +2364,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies end-to-end kept hut session migration on model pick change"
+    )]
     async fn a_new_pick_moves_the_kept_hut_session_to_its_model_once() {
         let dir = tempfile::tempdir().unwrap();
         let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
@@ -2375,17 +2427,21 @@ mod tests {
             .unwrap();
         assert!(model_calls().is_empty(), "a new session opens on its model");
 
-        let pick = crate::services::picker::RoomPick {
-            instance_id: "acp".to_owned(),
+        let acp_target = opensecond_core::compute::ComputeTarget {
             device: "workstation".to_owned(),
-            driver: "acp".to_owned(),
+            instance_id: "acp".to_owned(),
+            driver: ComputeDriverKind::Acp,
+            continuation_family: "acp:acp".to_owned(),
             model: "gemini-pro-orchestrator-neon".to_owned(),
-            options: Vec::new(),
-            mode: None,
-            applied: "gemini-pro-orchestrator-neon".to_owned(),
+            options: BTreeMap::new(),
+            cost_class: opensecond_core::compute::CostClass::IncludedQuota,
+            supports_native_swarm: false,
+            supports_guarded_gate: true,
         };
-        db.settings()
-            .set(&crate::services::picker::pick_key(room), &pick)
+        huts.compute
+            .get()
+            .unwrap()
+            .set_room_chat_target(room, acp_target, BTreeMap::new(), None)
             .await
             .unwrap();
         let said = say("Second").await;

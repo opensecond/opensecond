@@ -360,6 +360,7 @@ impl IntoResponse for ApiError {
                     || matches!(self, Self::Upload(_)) && !status.is_server_error())
                 .then_some(false),
                 error,
+                code: None,
                 sign_in: matches!(self, Self::SignInRequired),
             };
             (status, Json(body)).into_response()

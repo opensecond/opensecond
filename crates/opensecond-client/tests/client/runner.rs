@@ -120,11 +120,13 @@ fn a_message_stop_and_settings_post_their_bodies() {
     let message = SendToSession {
         text: "Carry on".into(),
         files: Vec::new(),
+        compute_directive: None,
     };
     assert!(client.send_to_session(&session(), &message).unwrap().queued);
     let blank = SendToSession {
         text: String::new(),
         files: Vec::new(),
+        compute_directive: None,
     };
     let error = client.send_to_session(&session(), &blank).unwrap_err();
     assert!(
@@ -195,6 +197,7 @@ fn a_new_session_and_its_sheet() {
         effort: Some(Effort::High),
         worktree: Some(Worktree::default()),
         title: None,
+        compute_directive: None,
     };
     assert_eq!(
         client.open_session(&open).unwrap().id,

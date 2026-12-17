@@ -209,7 +209,7 @@ async fn failover_events_record_filter_and_paginate() {
 }
 
 #[tokio::test]
-async fn new_picker_pref_keys_store_and_clear() {
+async fn remaining_picker_ui_pref_keys_store_and_clear() {
     let (_dir, db) = database().await;
     let prefs = db.prefs();
     for (key, val) in [
@@ -219,12 +219,8 @@ async fn new_picker_pref_keys_store_and_clear() {
             r#"[{"instanceId":"personal","model":"haiku"}]"#,
         ),
         (
-            PrefKey::DefaultChatModel,
-            r#"{"instanceId":"personal","model":"opus"}"#,
-        ),
-        (
-            PrefKey::DefaultTasksModel,
-            r#"{"instanceId":"codex-1","model":"gpt-5"}"#,
+            PrefKey::Favorites,
+            r#"[{"instanceId":"personal","model":"sonnet"}]"#,
         ),
     ] {
         prefs.set(key, Some(val)).await.unwrap();

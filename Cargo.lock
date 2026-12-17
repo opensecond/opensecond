@@ -3228,7 +3228,7 @@ dependencies = [
 [[package]]
 name = "opensecond-agent-turn"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "serde",
  "thiserror",
@@ -3252,7 +3252,7 @@ dependencies = [
 [[package]]
 name = "opensecond-capability"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "serde",
@@ -3317,6 +3317,15 @@ dependencies = [
 name = "opensecond-compact"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-compute"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "serde",
  "thiserror",
@@ -3505,6 +3514,7 @@ dependencies = [
  "hmac 0.13.0",
  "jiff",
  "opensecond-capability",
+ "opensecond-compute",
  "opensecond-durable",
  "opensecond-fleet",
  "opensecond-rebac",
@@ -3530,6 +3540,7 @@ dependencies = [
  "form_urlencoded",
  "jiff",
  "log",
+ "opensecond-compute",
  "opensecond-core",
  "sea-orm",
  "sea-orm-migration",
@@ -3544,7 +3555,7 @@ dependencies = [
 [[package]]
 name = "opensecond-durable"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "serde",
@@ -3560,7 +3571,7 @@ version = "0.1.0"
 [[package]]
 name = "opensecond-fleet"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "serde",
@@ -3639,7 +3650,7 @@ dependencies = [
 [[package]]
 name = "opensecond-install"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "serde",
  "serde_json",
@@ -3921,7 +3932,7 @@ dependencies = [
 [[package]]
 name = "opensecond-provisioner"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "serde",
@@ -3933,7 +3944,7 @@ dependencies = [
 [[package]]
 name = "opensecond-rebac"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "serde",
@@ -4007,6 +4018,7 @@ dependencies = [
  "opensecond-acp",
  "opensecond-api",
  "opensecond-client",
+ "opensecond-compute",
  "opensecond-core",
  "opensecond-db",
  "opensecond-env",
@@ -4042,7 +4054,7 @@ dependencies = [
 [[package]]
 name = "opensecond-runtime-identity"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
@@ -4171,7 +4183,7 @@ dependencies = [
 [[package]]
 name = "opensecond-vault"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+source = "git+https://github.com/opensecond/runtime?rev=38adebaacd60c0b6e12ea01e55e0c9e8cf473a09#38adebaacd60c0b6e12ea01e55e0c9e8cf473a09"
 dependencies = [
  "argon2",
  "chacha20poly1305",

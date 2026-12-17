@@ -112,9 +112,10 @@ pub const MCP_HUT: &str = crate::wire::mcp::HUT_PATH;
 /// ([`crate::room_target`]). `{id}` is the room.
 pub const ROOM_TARGET: &str = "/api/rooms/{id}/target";
 
-/// `GET`: a room's model picker ([`crate::providers::picker::PickerPage`]); `PUT`: change the
-/// room's selection or the favourites ([`crate::providers::picker::PickerChange`]). `{id}` is
-/// the room. A signed-in device only.
+/// Deprecated compatibility route for a room's model picker
+/// ([`crate::providers::picker::PickerPage`], [`crate::providers::picker::PickerChange`]).
+/// Backed by Agent Brain / Space `ComputePolicy` resolution. `{id}` is the room. A signed-in
+/// device only.
 pub const ROOM_PICKER: &str = "/api/rooms/{id}/picker";
 
 /// `POST`: a new Channel, `#` public or `🔒` private, with its Agents ([`crate::scopes`]).
@@ -895,6 +896,39 @@ pub fn onboarding_step(id: &str) -> String {
 #[must_use]
 pub fn onboarding_step_open(id: &str) -> String {
     format!("{ONBOARDING}/steps/{id}/open")
+}
+
+/// `GET`: list compute fallback policies ([`crate::compute::ComputePoliciesPage`]); `POST`: create
+/// one ([`crate::compute::ComputePolicyWrite`] → [`crate::compute::ComputePolicyView`]).
+pub const COMPUTE_POLICIES: &str = "/api/compute/policies";
+/// `PUT`: upsert compute fallback policy `{id}`; `DELETE`: remove it if unused.
+pub const COMPUTE_POLICY: &str = "/api/compute/policies/{id}";
+/// `POST`: dry-run compute target routing and swarm gating
+/// ([`crate::compute::ComputePreviewRequest`] → [`crate::compute::ComputePreviewResponse`]).
+pub const COMPUTE_PREVIEW: &str = "/api/compute/preview";
+/// `GET`, `PUT`: a Space's explicit compute grants, default Chat policy, and `WorkerProfile` map
+/// ([`crate::compute::SpaceComputeView`], [`crate::compute::SpaceComputeWrite`]).
+pub const SPACE_COMPUTE: &str = "/api/spaces/{id}/compute";
+/// `GET`, `PUT`: a Team Lead agent's persistent Brain compute binding
+/// ([`crate::compute::AgentBrainView`], [`crate::compute::AgentBrainWrite`]).
+pub const AGENT_BRAIN: &str = "/api/agents/{id}/brain";
+
+/// [`COMPUTE_POLICY`] for policy `id`.
+#[must_use]
+pub fn compute_policy(id: &str) -> String {
+    format!("{COMPUTE_POLICIES}/{id}")
+}
+
+/// [`SPACE_COMPUTE`] for Space `id`.
+#[must_use]
+pub fn space_compute(id: i64) -> String {
+    format!("/api/spaces/{id}/compute")
+}
+
+/// [`AGENT_BRAIN`] for agent `id`.
+#[must_use]
+pub fn agent_brain(id: &str) -> String {
+    format!("{AGENTS}/{id}/brain")
 }
 
 /// [`PROVISIONING_RUN`] for run `id`.
