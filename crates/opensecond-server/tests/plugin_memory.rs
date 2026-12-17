@@ -17,8 +17,8 @@ use axum::body::Body;
 use axum::http::{Method, Request};
 use futures_util::future::BoxFuture;
 use http_body_util::BodyExt as _;
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use opensecond_api::facts::{FactsPage, ForgetPreview};
 use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsList};
 use opensecond_api::paths;
@@ -26,16 +26,20 @@ use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKin
 use opensecond_core::memory::facts::origin;
 use opensecond_core::memory::forget::distinctive;
 use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::scope::Visibility;
 use opensecond_core::task::Who;
 use opensecond_core::task::board::ProjectChange as BoardProjectChange;
-use opensecond_core::{Clock as _, DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
-use opensecond_db::{Database, DatabaseUrl, NewTask};
+use opensecond_core::{
+    Clock as _, DeviceDetails, ManualClock, MessageId, OsRandom, RoomId, SpaceId,
+};
+use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace, NewTask};
 use opensecond_plugin_beliefs::BeliefsPlugin;
 use opensecond_plugin_beliefs::dto::BeliefsSummary;
 use opensecond_plugin_memory::dto::{
-    MemoryConfigView, MemoryGroundingResponse, MemoryObservationsResponse, MemoryProfileResponse,
-    MemoryRecallSearchResponse, MemoryRevisionReceiptView, MemoryRevisionsResponse,
-    MemorySummaryResponse,
+    MemoryConceptLinkView, MemoryConfigView, MemoryGraphResponse, MemoryGroundingResponse,
+    MemoryObservationsResponse, MemoryProfileResponse, MemoryRecallSearchResponse,
+    MemoryRetentionResponse, MemoryRetentionReviewResponse, MemoryRevisionReceiptView,
+    MemoryRevisionsResponse, MemorySummaryResponse,
 };
 use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin};
 use opensecond_plugin_sdk::{
@@ -47,7 +51,7 @@ use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
 use opensecond_server::services::calendar::{CalendarError, CalendarProvider};
-use opensecond_server::services::facts::{ProjectChange, SetFact};
+use opensecond_server::services::facts::{ProjectChange, SetFact, SpaceChange};
 use opensecond_server::services::learning::LogCorrection;
 use opensecond_server::services::personal::PersonalDependencies;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
@@ -1163,25 +1167,81 @@ async fn memory_openapi_routes_cover_every_documented_status() {
     };
 
     // Unauthenticated 401 on all Memory plugin endpoints.
-    for (method, path) in [
-        ("GET", "/api/plugins/memory/summary"),
-        ("GET", "/api/plugins/memory/profile"),
-        ("POST", "/api/plugins/memory/search"),
-        ("POST", "/api/plugins/memory/config"),
-        ("POST", "/api/plugins/memory/cues"),
-        ("GET", "/api/plugins/memory/observations"),
-        ("GET", "/api/plugins/memory/grounding"),
-        ("GET", "/api/plugins/memory/revisions"),
-        ("POST", "/api/plugins/memory/conflicts/resolve"),
+    for (method, req_path, doc_path) in [
+        (
+            "GET",
+            "/api/plugins/memory/summary",
+            "/api/plugins/memory/summary",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/profile",
+            "/api/plugins/memory/profile",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/search",
+            "/api/plugins/memory/search",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/config",
+            "/api/plugins/memory/config",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/cues",
+            "/api/plugins/memory/cues",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/observations",
+            "/api/plugins/memory/observations",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/grounding",
+            "/api/plugins/memory/grounding",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/revisions",
+            "/api/plugins/memory/revisions",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/conflicts/resolve",
+            "/api/plugins/memory/conflicts/resolve",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/graph",
+            "/api/plugins/memory/graph",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/graph/links",
+            "/api/plugins/memory/graph/links",
+        ),
+        (
+            "GET",
+            "/api/plugins/memory/retention",
+            "/api/plugins/memory/retention",
+        ),
+        (
+            "POST",
+            "/api/plugins/memory/retention/sample-item/review",
+            "/api/plugins/memory/retention/{item_id}/review",
+        ),
     ] {
         let req = Request::builder()
             .method(Method::from_bytes(method.as_bytes()).unwrap())
-            .uri(path)
+            .uri(req_path)
             .body(Body::empty())
             .unwrap();
         let (st, body, _) = send_req(&router, req).await;
         assert_eq!(st, 401);
-        check(method, path, st, &body);
+        check(method, doc_path, st, &body);
     }
 
     // GET /summary 200
@@ -1403,6 +1463,136 @@ async fn memory_openapi_routes_cover_every_documented_status() {
     assert_eq!(st, 200, "{body}");
     check("POST", "/api/plugins/memory/conflicts/resolve", st, &body);
 
+    // GET /graph 200, 400, 404
+    let (st, body) = get_json(&router, "/api/plugins/memory/graph", &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    check("GET", "/api/plugins/memory/graph", st, &body);
+
+    let (st, body) = get_json(&router, "/api/plugins/memory/graph?maxHops=99", &bearer).await;
+    assert_eq!(st, 400, "{body}");
+    check("GET", "/api/plugins/memory/graph", st, &body);
+
+    let (st, body) = get_json(
+        &router,
+        "/api/plugins/memory/graph?conceptId=missing/concept",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 404, "{body}");
+    check("GET", "/api/plugins/memory/graph", st, &body);
+
+    // POST /graph/links 200, 400, 404
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": "people/openapi-seed",
+            "toConceptId": "people/openapi-target",
+            "kind": "extends",
+            "weight": 1.4,
+            "fromTitle": "OpenAPI Seed",
+            "toTitle": "OpenAPI Target",
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    check("POST", "/api/plugins/memory/graph/links", st, &body);
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": "people/openapi-seed",
+            "toConceptId": "people/openapi-target",
+            "kind": "bogus_kind",
+        }),
+    )
+    .await;
+    assert_eq!(st, 400, "{body}");
+    check("POST", "/api/plugins/memory/graph/links", st, &body);
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": "missing/left",
+            "toConceptId": "missing/right",
+            "kind": "requires",
+        }),
+    )
+    .await;
+    assert_eq!(st, 404, "{body}");
+    check("POST", "/api/plugins/memory/graph/links", st, &body);
+
+    // GET /retention 200, 400
+    let (st, body) = get_json(&router, "/api/plugins/memory/retention", &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let retention_res: MemoryRetentionResponse = serde_json::from_str(&body).unwrap();
+    assert!(!retention_res.items.is_empty(), "{retention_res:?}");
+    check("GET", "/api/plugins/memory/retention", st, &body);
+
+    let (st, body) = get_json(
+        &router,
+        "/api/plugins/memory/retention?health=bogus",
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 400, "{body}");
+    check("GET", "/api/plugins/memory/retention", st, &body);
+
+    // POST /retention/{item_id}/review 200, 400, 404
+    let encoded_item_id = retention_res.items[0].item_id.replace('/', "%2F");
+    let (st, body) = post_json(
+        &router,
+        &format!("/api/plugins/memory/retention/{encoded_item_id}/review"),
+        &bearer,
+        json!({
+            "outcome": "boost",
+            "note": "OpenAPI coverage review",
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    check(
+        "POST",
+        "/api/plugins/memory/retention/{item_id}/review",
+        st,
+        &body,
+    );
+
+    let (st, body) = post_json(
+        &router,
+        &format!("/api/plugins/memory/retention/{encoded_item_id}/review"),
+        &bearer,
+        json!({ "outcome": "bogus_outcome" }),
+    )
+    .await;
+    assert_eq!(st, 400, "{body}");
+    check(
+        "POST",
+        "/api/plugins/memory/retention/{item_id}/review",
+        st,
+        &body,
+    );
+
+    let (st, body) = post_json(
+        &router,
+        "/api/plugins/memory/retention/missing-retention-item/review",
+        &bearer,
+        json!({ "outcome": "boost" }),
+    )
+    .await;
+    assert_eq!(st, 404, "{body}");
+    check(
+        "POST",
+        "/api/plugins/memory/retention/{item_id}/review",
+        st,
+        &body,
+    );
+
     assert_eq!(observed, expected_statuses);
 }
 
@@ -1435,7 +1625,7 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     assert!(db.rooms().set_project(room_b, Some(lantern)).await.unwrap());
 
     // Room A, three days ago: the decision.
-    let earlier = now - jiff::SignedDuration::from_hours(72);
+    let earlier = now - SignedDuration::from_hours(72);
     for (author, text) in [
         (
             Author::User,
@@ -1725,7 +1915,7 @@ async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt
     assert_eq!(older_id, "preferences/coffee-drink");
 
     // External proposal stays isolated as pending at lower authority.
-    clock.advance(jiff::SignedDuration::from_secs(30));
+    clock.advance(SignedDuration::from_secs(30));
     let pending_id = state
         .facts()
         .set_fact(SetFact {
@@ -1742,7 +1932,7 @@ async fn memory_higher_authority_confirm_auto_supersedes_older_fact_with_receipt
     assert_eq!(pending_id, "preferences/coffee-drink-2");
 
     // Owner confirms the newer proposal -> auto-supersedes older assistant fact on disk + API.
-    clock.advance(jiff::SignedDuration::from_secs(30));
+    clock.advance(SignedDuration::from_secs(30));
     state.facts().confirm(&pending_id).await.unwrap();
 
     let on_disk = state.facts().facts(None).await.unwrap();
@@ -2124,4 +2314,914 @@ async fn memory_and_beliefs_both_receive_perceived_grounding_packet_and_mcp_tool
     assert!(format!("{:?}", rv_tool.content).contains("message:77"));
 
     state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+async fn create_space_with_two_channels(
+    dir: &TempDir,
+    clock: &ManualClock,
+    name: &str,
+) -> (SpaceId, RoomId, RoomId) {
+    let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = clock.now();
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: name.to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let ch_a = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: format!("{name}-alpha"),
+                space: space.id,
+                visibility: Visibility::Public,
+                agents: Vec::new(),
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let ch_b = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: format!("{name}-beta"),
+                space: space.id,
+                visibility: Visibility::Public,
+                agents: Vec::new(),
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    (space.id, ch_a.id, ch_b.id)
+}
+
+async fn init_mcp(router: &Router, bearer: &str, id: u64) {
+    let _: InitializeResult = serde_json::from_value(
+        mcp_call_at(
+            router,
+            paths::MCP_ROOM,
+            bearer,
+            id,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "memory-mnemonic-test", "version": "1.0" }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_turns() {
+    let (dir, clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let (work_space, work_room_a, work_room_b) =
+        create_space_with_two_channels(&dir, &clock, "Work").await;
+    let work_id = work_space.get();
+
+    // Create Personal-only, Work-only, identical-title per-Space, and globally shared facts.
+    let personal_fact = state
+        .facts()
+        .set_fact(SetFact {
+            category: "home".to_owned(),
+            title: "Personal Pet".to_owned(),
+            text: "Keeps a rescue greyhound named Clover in Amman".to_owned(),
+            project: ProjectChange::In("Homecare".to_owned()),
+            space: SpaceChange::Personal,
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let work_fact = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Work Oncall".to_owned(),
+            text: "Rotating Thursday pager schedule for checkout cluster".to_owned(),
+            project: ProjectChange::In("Platform".to_owned()),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let policy_personal = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Deploy Policy".to_owned(),
+            text: "Hobby apps ship whenever batteries are charged".to_owned(),
+            space: SpaceChange::Personal,
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let policy_work = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Deploy Policy".to_owned(),
+            text: "Production clusters require two approvals on Tuesday".to_owned(),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    assert_ne!(policy_personal, policy_work);
+
+    let shared_fact = state
+        .facts()
+        .set_fact(SetFact {
+            category: "preferences".to_owned(),
+            title: "Timezone".to_owned(),
+            text: "Operating on UTC+3 Asia Amman time".to_owned(),
+            space: SpaceChange::Shared,
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    // Verify GET /api/facts?spaceId=1 vs 2 and enriched Fact metadata.
+    let (st, f1_body) = get_json(&router, "/api/facts?spaceId=1", &bearer).await;
+    assert_eq!(st, 200);
+    let f1: FactsPage = serde_json::from_str(&f1_body).unwrap();
+    let f1_ids: Vec<&str> = f1.facts.iter().map(|f| f.id.as_str()).collect();
+    assert!(f1_ids.contains(&personal_fact.as_str()), "{f1_ids:?}");
+    assert!(f1_ids.contains(&policy_personal.as_str()), "{f1_ids:?}");
+    assert!(f1_ids.contains(&shared_fact.as_str()), "{f1_ids:?}");
+    assert!(!f1_ids.contains(&work_fact.as_str()), "{f1_ids:?}");
+    assert!(!f1_ids.contains(&policy_work.as_str()), "{f1_ids:?}");
+    let p_view = f1
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == personal_fact)
+        .unwrap();
+    assert_eq!(p_view.scope_id.as_deref(), Some("space:1"));
+    assert!(!p_view.shared);
+    assert_eq!(p_view.below_threshold, Some(false));
+    assert!(p_view.retention_health.is_some());
+
+    let (st, f2_body) = get_json(&router, &format!("/api/facts?spaceId={work_id}"), &bearer).await;
+    assert_eq!(st, 200);
+    let f2: FactsPage = serde_json::from_str(&f2_body).unwrap();
+    let f2_ids: Vec<&str> = f2.facts.iter().map(|f| f.id.as_str()).collect();
+    assert!(f2_ids.contains(&work_fact.as_str()), "{f2_ids:?}");
+    assert!(f2_ids.contains(&policy_work.as_str()), "{f2_ids:?}");
+    assert!(f2_ids.contains(&shared_fact.as_str()), "{f2_ids:?}");
+    assert!(!f2_ids.contains(&personal_fact.as_str()), "{f2_ids:?}");
+    assert!(!f2_ids.contains(&policy_personal.as_str()), "{f2_ids:?}");
+    // Identical titles across Spaces never collided or superseded each other!
+    let w_pol = f2
+        .facts
+        .iter()
+        .find(|f| f.id.as_str() == policy_work)
+        .unwrap();
+    assert!(w_pol.superseded_by.is_none(), "{w_pol:?}");
+    assert_eq!(w_pol.space_id, Some(work_id));
+
+    // Verify Space-scoped profiles.
+    let (st, p1_body) = get_json(&router, "/api/plugins/memory/profile?spaceId=1", &bearer).await;
+    assert_eq!(st, 200);
+    let prof1: MemoryProfileResponse = serde_json::from_str(&p1_body).unwrap();
+    assert!(prof1.profile_markdown.contains("Hobby apps ship"));
+    assert!(
+        !prof1
+            .profile_markdown
+            .contains("Production clusters require")
+    );
+    assert!(prof1.profile_markdown.contains("UTC+3"));
+
+    let (st, p2_body) = get_json(
+        &router,
+        &format!("/api/plugins/memory/profile?spaceId={work_id}"),
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let prof2: MemoryProfileResponse = serde_json::from_str(&p2_body).unwrap();
+    assert!(
+        prof2
+            .profile_markdown
+            .contains("Production clusters require")
+    );
+    assert!(!prof2.profile_markdown.contains("Hobby apps ship"));
+    assert!(prof2.profile_markdown.contains("UTC+3"));
+
+    // Add Space-scoped cues + chat messages in both Spaces and index recall.
+    let (st, _) = post_json(
+        &router,
+        "/api/plugins/memory/cues",
+        &bearer,
+        json!({
+            "action": "upsert",
+            "cueId": "cue-personal-only",
+            "title": "Personal Kitchen Reminder",
+            "content": "Clover eats kibble at 18:00",
+            "spaceId": 1,
+            "priority": 90,
+        }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, _) = post_json(
+        &router,
+        "/api/plugins/memory/cues",
+        &bearer,
+        json!({
+            "action": "upsert",
+            "cueId": "cue-work-only",
+            "title": "Work Change Window",
+            "content": "Checkout deploys freeze Fridays",
+            "spaceId": work_id,
+            "priority": 90,
+        }),
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let earlier = clock.now() - SignedDuration::from_hours(48);
+    db.messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "Household plumbing quote from Tariq is stored in garage binder".to_owned(),
+                reply_to: None,
+            },
+            earlier,
+        )
+        .await
+        .unwrap();
+    db.messages()
+        .append(
+            NewMessage {
+                room: work_room_a,
+                author: Author::User,
+                text: "Checkout cluster uses Envoy sidecars for bluegreen deploys".to_owned(),
+                reply_to: None,
+            },
+            earlier,
+        )
+        .await
+        .unwrap();
+    state.recall().index().await.unwrap();
+
+    // POST /api/plugins/memory/search enforces Space isolation across both facts and chat.
+    let (st, sr1_body) = post_json(
+        &router,
+        "/api/plugins/memory/search",
+        &bearer,
+        json!({ "query": "checkout pager schedule Envoy", "spaceId": 1 }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let sr1: MemoryRecallSearchResponse = serde_json::from_str(&sr1_body).unwrap();
+    assert!(
+        sr1.hits.is_empty(),
+        "Space 1 search leaked Space 2 items: {sr1:?}"
+    );
+
+    let (st, sr2_body) = post_json(
+        &router,
+        "/api/plugins/memory/search",
+        &bearer,
+        json!({ "query": "checkout pager schedule", "spaceId": work_id }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let sr2: MemoryRecallSearchResponse = serde_json::from_str(&sr2_body).unwrap();
+    assert!(sr2.hits.iter().any(|h| h.reference == work_fact), "{sr2:?}");
+
+    // ConceptGraph isolation + cross-Space link refusal (400).
+    let (st, g1_body) = get_json(&router, "/api/plugins/memory/graph?spaceId=1", &bearer).await;
+    assert_eq!(st, 200);
+    let g1: MemoryGraphResponse = serde_json::from_str(&g1_body).unwrap();
+    assert!(g1.nodes.iter().any(|n| n.concept_id == personal_fact));
+    assert!(g1.nodes.iter().any(|n| n.concept_id == shared_fact));
+    assert!(!g1.nodes.iter().any(|n| n.concept_id == work_fact));
+
+    let (st, cross_err) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": personal_fact,
+            "toConceptId": work_fact,
+            "kind": "requires",
+            "spaceId": 1,
+        }),
+    )
+    .await;
+    assert_eq!(st, 400, "{cross_err}");
+
+    // `before_turn_context` in RoomId::MAIN vs work_room_b isolates facts, cues, and chat episodes.
+    let personal_frame = state
+        .plugins()
+        .hooks()
+        .before_turn_context(&TurnContextInput {
+            room: RoomId::MAIN,
+            message_id: MessageId::new(20_001),
+            prompt_preview:
+                "Can we check greyhound Clover and the checkout pager schedule with Envoy sidecars?"
+                    .to_owned(),
+            active_task_id: None,
+            project: None,
+            remaining_token_budget: 2_000,
+        })
+        .await;
+    let pf_text = personal_frame
+        .into_iter()
+        .map(|f| f.content)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(pf_text.contains("Personal Kitchen Reminder"), "{pf_text}");
+    assert!(pf_text.contains("Clover"), "{pf_text}");
+    assert!(!pf_text.contains("Work Change Window"), "{pf_text}");
+    assert!(!pf_text.contains("Rotating Thursday pager"), "{pf_text}");
+    assert!(!pf_text.contains("Envoy sidecars"), "{pf_text}");
+
+    let work_frame = state
+        .plugins()
+        .hooks()
+        .before_turn_context(&TurnContextInput {
+            room: work_room_b,
+            message_id: MessageId::new(20_002),
+            prompt_preview:
+                "Please review Clover greyhound, plumbing quote binder, Envoy sidecars, and \
+                 checkout pager schedule together."
+                    .to_owned(),
+            active_task_id: None,
+            project: None,
+            remaining_token_budget: 2_000,
+        })
+        .await;
+    let wf_text = work_frame
+        .into_iter()
+        .map(|f| f.content)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(wf_text.contains("Work Change Window"), "{wf_text}");
+    assert!(wf_text.contains("Rotating Thursday pager"), "{wf_text}");
+    assert!(wf_text.contains("Envoy sidecars"), "{wf_text}");
+    assert!(!wf_text.contains("Personal Kitchen Reminder"), "{wf_text}");
+    assert!(!wf_text.contains("rescue greyhound"), "{wf_text}");
+    assert!(!wf_text.contains("plumbing quote"), "{wf_text}");
+
+    // Verify MCP tools enforce caller room's Space across `facts`, `recall`, `fact_drop`, and
+    // `memory_retention_review`.
+    let main_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let main_bearer = format!("Bearer {}", main_token.as_str());
+    init_mcp(&router, &main_bearer, 1).await;
+
+    let main_facts: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &main_bearer,
+            2,
+            "tools/call",
+            json!({ "name": "facts", "arguments": {} }),
+        )
+        .await,
+    )
+    .unwrap();
+    let main_facts_txt = format!("{:?}", main_facts.content);
+    assert!(main_facts_txt.contains("Personal Pet"), "{main_facts_txt}");
+    assert!(!main_facts_txt.contains("Work Oncall"), "{main_facts_txt}");
+
+    let cross_drop: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &main_bearer,
+            3,
+            "tools/call",
+            json!({ "name": "fact_drop", "arguments": { "id": work_fact } }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(cross_drop.is_error, Some(true), "{cross_drop:?}");
+
+    let cross_review: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &main_bearer,
+            4,
+            "tools/call",
+            json!({
+                "name": "memory_retention_review",
+                "arguments": { "itemId": work_fact, "outcome": "boost" }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(cross_review.is_error, Some(true), "{cross_review:?}");
+
+    let work_token = state.agent_tokens().for_room(work_room_a).unwrap();
+    let work_bearer = format!("Bearer {}", work_token.as_str());
+    init_mcp(&router, &work_bearer, 1).await;
+
+    let work_set: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &work_bearer,
+            2,
+            "tools/call",
+            json!({
+                "name": "fact_set",
+                "arguments": {
+                    "category": "work",
+                    "title": "Service Mesh",
+                    "text": "Istio ingress runs mTLS strict mode"
+                }
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_ne!(work_set.is_error, Some(true), "{work_set:?}");
+
+    // The newly written fact belongs automatically to Work Space, not Personal Space.
+    let (st, f1_after) = get_json(&router, "/api/facts?spaceId=1", &bearer).await;
+    assert_eq!(st, 200);
+    assert!(!f1_after.contains("Istio ingress"));
+    let (st, f2_after) = get_json(&router, &format!("/api/facts?spaceId={work_id}"), &bearer).await;
+    assert_eq!(st, 200);
+    assert!(f2_after.contains("Istio ingress"));
+
+    let work_recall: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &work_bearer,
+            3,
+            "tools/call",
+            json!({ "name": "recall", "arguments": { "q": "Clover greyhound" } }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert!(
+        !format!("{:?}", work_recall.content).contains("Clover"),
+        "{work_recall:?}"
+    );
+
+    state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space() {
+    let (dir, clock, _assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let (work_space, work_room, _work_room_b) =
+        create_space_with_two_channels(&dir, &clock, "Infra").await;
+    let work_id = work_space.get();
+
+    // Disjoint vocabulary between seed and neighbor facts in Space 2, plus a noise fact in Space 1.
+    let seed_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Outbox Relay".to_owned(),
+            text: "Transactional outbox emits events to Kafka topics".to_owned(),
+            project: ProjectChange::In("Broker".to_owned()),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let neighbor_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Quarantine Sink".to_owned(),
+            text: "Poison messages park in deadletter S3 bucket".to_owned(),
+            project: ProjectChange::In("Broker".to_owned()),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let _personal_seed = state
+        .facts()
+        .set_fact(SetFact {
+            category: "home".to_owned(),
+            title: "Mailbox Paint".to_owned(),
+            text: "Repainted the porch post in matte black".to_owned(),
+            space: SpaceChange::Personal,
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    state.recall().index().await.unwrap();
+
+    // Link seed -> neighbor inside Work Space via HTTP API.
+    let (st, link_body) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": seed_id,
+            "toConceptId": neighbor_id,
+            "kind": "requires",
+            "weight": 1.6,
+            "rationale": "Relay depends on quarantine sink for retries",
+            "spaceId": work_id,
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "{link_body}");
+    let link_view: MemoryConceptLinkView = serde_json::from_str(&link_body).unwrap();
+    assert_eq!(link_view.space_id, Some(work_id));
+
+    // Searching by only "outbox Kafka" expands and boosts the linked Quarantine Sink neighbor.
+    let (st, sr_body) = post_json(
+        &router,
+        "/api/plugins/memory/search",
+        &bearer,
+        json!({ "query": "transactional outbox Kafka", "spaceId": work_id, "limit": 8 }),
+    )
+    .await;
+    assert_eq!(st, 200, "{sr_body}");
+    let sr: MemoryRecallSearchResponse = serde_json::from_str(&sr_body).unwrap();
+    let expanded_hit = sr
+        .hits
+        .iter()
+        .find(|h| h.reference == neighbor_id)
+        .expect("linked neighbor must appear in recall results");
+    assert!(
+        expanded_hit.graph_boost.is_some_and(|b| b > 1.0),
+        "{expanded_hit:?}"
+    );
+    assert_eq!(expanded_hit.space_id, Some(work_id));
+
+    // Searching from Personal Space 1 returns nothing from Work's ConceptGraph.
+    let (st, s1_body) = post_json(
+        &router,
+        "/api/plugins/memory/search",
+        &bearer,
+        json!({ "query": "transactional outbox Kafka", "spaceId": 1, "limit": 8 }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let s1: MemoryRecallSearchResponse = serde_json::from_str(&s1_body).unwrap();
+    assert!(
+        !s1.hits.iter().any(|h| h.reference == neighbor_id),
+        "{s1:?}"
+    );
+
+    // Verify `before_turn_context` in `work_room` also expands the linked neighbor cleanly.
+    let turn_frames = state
+        .plugins()
+        .hooks()
+        .before_turn_context(&TurnContextInput {
+            room: work_room,
+            message_id: MessageId::new(21_001),
+            prompt_preview: "Inspect the Outbox Relay Kafka lag right now".to_owned(),
+            active_task_id: None,
+            project: None,
+            remaining_token_budget: 2_000,
+        })
+        .await;
+    let frame_text = turn_frames
+        .into_iter()
+        .map(|f| f.content)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(frame_text.contains("Outbox Relay"), "{frame_text}");
+    assert!(frame_text.contains("Quarantine Sink"), "{frame_text}");
+
+    // Verify MCP `memory_concept_graph` inside `work_room`.
+    let work_token = state.agent_tokens().for_room(work_room).unwrap();
+    let work_bearer = format!("Bearer {}", work_token.as_str());
+    init_mcp(&router, &work_bearer, 1).await;
+    let g_tool: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &work_bearer,
+            2,
+            "tools/call",
+            json!({ "name": "memory_concept_graph", "arguments": { "conceptId": seed_id } }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_ne!(g_tool.is_error, Some(true));
+    assert!(format!("{:?}", g_tool.content).contains("Quarantine Sink"));
+
+    state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn memory_fsrs_forgetting_curve_boost_ignore_and_restart_durability() {
+    let (dir, clock, assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let (work_space, work_room, _) =
+        create_space_with_two_channels(&dir, &clock, "Operations").await;
+    let work_id = work_space.get();
+
+    let ssl_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "SSL Renewal".to_owned(),
+            text: "Edge wildcard cert renews via acme-dns webhook".to_owned(),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    let legacy_id = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Legacy Flag".to_owned(),
+            text: "Feature toggle v1_compat kept during rollout".to_owned(),
+            space: SpaceChange::In(work_id),
+            origin: Some(origin::ASSISTANT.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let (st, init_ret_body) = get_json(
+        &router,
+        &format!("/api/plugins/memory/retention?spaceId={work_id}"),
+        &bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let init_ret: MemoryRetentionResponse = serde_json::from_str(&init_ret_body).unwrap();
+    assert_eq!(init_ret.items.len(), 2, "{init_ret:?}");
+    assert_eq!(init_ret.below_threshold_count, 0);
+
+    // Advance simulated clock 50 days so FSRS-5 forgetting curve drops both below 0.50 floor.
+    clock.advance(SignedDuration::from_hours(50 * 24));
+    let fresh_bearer = sign_in_bearer(&state).await;
+
+    let (st, decayed_body) = get_json(
+        &router,
+        &format!("/api/plugins/memory/retention?spaceId={work_id}&belowThreshold=true"),
+        &fresh_bearer,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let decayed: MemoryRetentionResponse = serde_json::from_str(&decayed_body).unwrap();
+    assert_eq!(decayed.below_threshold_count, 2, "{decayed:?}");
+    assert!(decayed.items.iter().all(|i| i.health == "due"));
+    assert!(
+        decayed
+            .items
+            .iter()
+            .all(|i| i.retrievability.is_some_and(|r| r < 0.50))
+    );
+
+    // Verify MCP `memory_decaying` surfaces the below-threshold items in `work_room`.
+    let work_token = state.agent_tokens().for_room(work_room).unwrap();
+    let work_bearer = format!("Bearer {}", work_token.as_str());
+    init_mcp(&router, &work_bearer, 1).await;
+    let dec_tool: CallToolResult = serde_json::from_value(
+        mcp_call_at(
+            &router,
+            paths::MCP_ROOM,
+            &work_bearer,
+            2,
+            "tools/call",
+            json!({ "name": "memory_decaying", "arguments": {} }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_ne!(dec_tool.is_error, Some(true));
+    assert!(format!("{:?}", dec_tool.content).contains("SSL Renewal"));
+
+    // Boost `ssl_id` back to high stability and full retrievability.
+    let ssl_encoded = ssl_id.replace('/', "%2F");
+    let (st, boost_body) = post_json(
+        &router,
+        &format!("/api/plugins/memory/retention/{ssl_encoded}/review"),
+        &fresh_bearer,
+        json!({ "outcome": "boost", "note": "Still running on edge proxies" }),
+    )
+    .await;
+    assert_eq!(st, 200, "{boost_body}");
+    let boost_res: MemoryRetentionReviewResponse = serde_json::from_str(&boost_body).unwrap();
+    assert!(!boost_res.item.below_threshold);
+    assert!(boost_res.stability_ratio.is_some_and(|r| r > 2.0));
+    assert!(boost_res.item.retrievability.is_some_and(|r| r > 0.99));
+    assert_eq!(boost_res.item.manual_boost_count, 1);
+
+    // Boost then repeatedly ignore `legacy_id` 3 times -> stability shrinks and crosses drop floor.
+    let legacy_encoded = legacy_id.replace('/', "%2F");
+    let (st, _) = post_json(
+        &router,
+        &format!("/api/plugins/memory/retention/{legacy_encoded}/review"),
+        &fresh_bearer,
+        json!({ "outcome": "boost" }),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let mut last_ignore: Option<MemoryRetentionReviewResponse> = None;
+    for idx in 1..=3 {
+        let (st, ig_body) = post_json(
+            &router,
+            &format!("/api/plugins/memory/retention/{legacy_encoded}/review"),
+            &fresh_bearer,
+            json!({ "outcome": "ignore" }),
+        )
+        .await;
+        assert_eq!(st, 200, "{ig_body}");
+        let parsed: MemoryRetentionReviewResponse = serde_json::from_str(&ig_body).unwrap();
+        assert!(
+            parsed.stability_ratio.is_some_and(|r| r < 0.7),
+            "{parsed:?}"
+        );
+        if idx < 3 {
+            assert!(!parsed.item.below_threshold, "{parsed:?}");
+        }
+        last_ignore = Some(parsed);
+    }
+    let ignored = last_ignore.unwrap();
+    assert!(ignored.item.below_threshold, "{ignored:?}");
+    assert_eq!(ignored.item.ignore_count, 3);
+    assert!(ignored.item.lapses >= 3);
+
+    // Restart cleanly against the same SQLite DB and verify FSRS-5 state + review count persist.
+    state.plugins().shutdown(Duration::from_secs(2)).await;
+    drop(state);
+
+    let reloaded = setup_app_in(&dir, Arc::clone(&clock), Arc::clone(&assistant)).await;
+    let bearer2 = sign_in_bearer(&reloaded).await;
+    let router2 = opensecond_server::app::router(reloaded.clone(), Duration::from_secs(10));
+
+    let (st, sum_body) = get_json(&router2, "/api/plugins/memory/summary", &bearer2).await;
+    assert_eq!(st, 200);
+    let sum: MemorySummaryResponse = serde_json::from_str(&sum_body).unwrap();
+    assert!(sum.mnemonic.concepts >= 2);
+    assert_eq!(sum.mnemonic.reviews_recorded, 5);
+    assert_eq!(sum.mnemonic.below_threshold_items, 1);
+
+    let (st, ret_after_body) = get_json(
+        &router2,
+        &format!("/api/plugins/memory/retention?spaceId={work_id}"),
+        &bearer2,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let ret_after: MemoryRetentionResponse = serde_json::from_str(&ret_after_body).unwrap();
+    let legacy_after = ret_after
+        .items
+        .iter()
+        .find(|i| i.item_id == legacy_id)
+        .unwrap();
+    assert!(legacy_after.below_threshold);
+    assert_eq!(legacy_after.ignore_count, 3);
+    let ssl_after = ret_after
+        .items
+        .iter()
+        .find(|i| i.item_id == ssl_id)
+        .unwrap();
+    assert!(!ssl_after.below_threshold);
+    assert_eq!(ssl_after.manual_boost_count, 1);
+
+    reloaded.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn memory_forget_and_drop_purge_mnemonic_graph_and_retention_rows() {
+    let (dir, clock, assistant, state) = setup_app().await;
+    let bearer = sign_in_bearer(&state).await;
+    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
+
+    let id_drop = state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Temp Staging Host".to_owned(),
+            text: "Ephemeral staging VM on staging-vm-04.internal".to_owned(),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    let forget_text = "Confidential cobalt allergy clinical note".to_owned();
+    let id_forget = state
+        .facts()
+        .set_fact(SetFact {
+            category: "health".to_owned(),
+            title: "Cobalt Sensitivity".to_owned(),
+            text: forget_text.clone(),
+            origin: Some(origin::OWNER.to_owned()),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    // Link them in ConceptGraph and record FSRS-5 reviews on both.
+    let (st, _) = post_json(
+        &router,
+        "/api/plugins/memory/graph/links",
+        &bearer,
+        json!({
+            "fromConceptId": id_drop,
+            "toConceptId": id_forget,
+            "kind": "contrasts_with",
+        }),
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    for item in [&id_drop, &id_forget] {
+        let encoded = item.replace('/', "%2F");
+        let (st, _) = post_json(
+            &router,
+            &format!("/api/plugins/memory/retention/{encoded}/review"),
+            &bearer,
+            json!({ "outcome": "good" }),
+        )
+        .await;
+        assert_eq!(st, 200);
+    }
+
+    // Drop the first fact and forget-everywhere the second.
+    state.facts().drop_fact(&id_drop).await.unwrap();
+    let (words, keys) = distinctive(&forget_text, |_| {
+        opensecond_core::memory::forget::Rarity::Key
+    });
+    state
+        .facts()
+        .forget(&id_forget, &words, &keys)
+        .await
+        .unwrap();
+
+    // Reboot against the same SQLite DB so any un-purged row would re-hydrate.
+    state.plugins().shutdown(Duration::from_secs(2)).await;
+    drop(state);
+
+    let reloaded = setup_app_in(&dir, Arc::clone(&clock), Arc::clone(&assistant)).await;
+    let bearer2 = sign_in_bearer(&reloaded).await;
+    let router2 = opensecond_server::app::router(reloaded.clone(), Duration::from_secs(10));
+
+    let (st, graph_body) = get_json(&router2, "/api/plugins/memory/graph", &bearer2).await;
+    assert_eq!(st, 200);
+    let graph: MemoryGraphResponse = serde_json::from_str(&graph_body).unwrap();
+    assert!(graph.nodes.is_empty(), "{graph:?}");
+    assert!(graph.links.is_empty(), "{graph:?}");
+
+    let (st, ret_body) = get_json(&router2, "/api/plugins/memory/retention", &bearer2).await;
+    assert_eq!(st, 200);
+    let ret: MemoryRetentionResponse = serde_json::from_str(&ret_body).unwrap();
+    assert!(ret.items.is_empty(), "{ret:?}");
+
+    let (st, sum_body) = get_json(&router2, "/api/plugins/memory/summary", &bearer2).await;
+    assert_eq!(st, 200);
+    let sum: MemorySummaryResponse = serde_json::from_str(&sum_body).unwrap();
+    assert_eq!(sum.mnemonic.concepts, 0);
+    assert_eq!(sum.mnemonic.links, 0);
+    assert_eq!(sum.mnemonic.retention_items, 0);
+    assert_eq!(sum.mnemonic.reviews_recorded, 0);
+
+    reloaded.plugins().shutdown(Duration::from_secs(2)).await;
 }

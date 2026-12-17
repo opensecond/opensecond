@@ -924,7 +924,8 @@ impl AppState {
             transcripts,
             zone: zone.clone(),
         })
-        .with_clock(Arc::clone(&clock));
+        .with_clock(Arc::clone(&clock))
+        .with_scopes(db.scopes());
         let recall = match memory_plugin.clone() {
             Some(plugin) => recall.with_memory(plugin),
             None => recall,

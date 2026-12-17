@@ -7,6 +7,7 @@ pub mod dto;
 pub mod facts;
 mod hooks;
 pub mod learning;
+pub mod mnemonic;
 pub mod profile;
 pub mod recall;
 mod routes;
@@ -66,6 +67,10 @@ const MEMORY_MIGRATIONS: &[MigrationMeta] = &[
         version: 2,
         name: Cow::Borrowed("memory_cognition"),
     },
+    MigrationMeta {
+        version: 3,
+        name: Cow::Borrowed("memory_mnemonic"),
+    },
 ];
 
 const MEMORY_UI_SLOTS: &[UiSlotDecl] = &[
@@ -110,6 +115,7 @@ pub const MEMORY_MANIFEST: PluginManifest = PluginManifest {
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_memory_tables.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_memory_cognition.sql");
+const MIGRATION_0003: &str = include_str!("../migrations/0003_memory_mnemonic.sql");
 
 /// Built-in OpenSecond microkernel plugin owning memory orchestration, profile synthesis,
 /// retrieval cues, and learning observations.
@@ -204,6 +210,7 @@ impl OpenSecondPlugin for MemoryPlugin {
         vec![
             PluginMigration::named(1, "memory_tables", MIGRATION_0001),
             PluginMigration::named(2, "memory_cognition", MIGRATION_0002),
+            PluginMigration::named(3, "memory_mnemonic", MIGRATION_0003),
         ]
     }
 
@@ -261,7 +268,7 @@ mod tests {
         assert!(manifest.has_hook(HookKind::OnTaskEvent));
         assert!(manifest.has_hook(HookKind::OnSignalEvent));
         assert_eq!(manifest.ui_slots.len(), 2);
-        assert_eq!(plugin.migrations().len(), 2);
+        assert_eq!(plugin.migrations().len(), 3);
     }
 
     #[tokio::test]

@@ -28,9 +28,10 @@ use opensecond_core::memory::recall::{
     Doc, EACH, Filter, Found, NewDoc, Vectors, embed_query, embed_text, match_query, normalised,
     query_words, source,
 };
-use opensecond_core::{Clock, MessageId, RoomId};
+use opensecond_core::task::TaskId;
+use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{
-    ConversationStore, DbError, IndexBatch, NoteStore, RecallStore, TranscriptOffset,
+    ConversationStore, DbError, IndexBatch, NoteStore, RecallStore, ScopeStore, TranscriptOffset,
 };
 use opensecond_plugin_memory::MemoryPlugin;
 use opensecond_plugin_memory::profile::chat_message_id;
@@ -302,6 +303,8 @@ struct Inner {
     memory: OnceLock<MemoryPlugin>,
     /// The clock recency is seen from (the system's when none is attached).
     clock: OnceLock<Arc<dyn Clock>>,
+    /// Scope store used to enforce ADR 0045 Space partition filtering.
+    scopes: OnceLock<ScopeStore>,
 }
 
 impl RecallService {
@@ -319,6 +322,7 @@ impl RecallService {
                 indexed_stamp: Mutex::new(None),
                 memory: OnceLock::new(),
                 clock: OnceLock::new(),
+                scopes: OnceLock::new(),
             }),
         }
     }
@@ -327,6 +331,13 @@ impl RecallService {
     #[must_use]
     pub fn with_clock(self, clock: Arc<dyn Clock>) -> Self {
         drop(self.inner.clock.set(clock));
+        self
+    }
+
+    /// Attaches [`ScopeStore`] so searches can enforce ADR 0045 Space isolation.
+    #[must_use]
+    pub fn with_scopes(self, scopes: ScopeStore) -> Self {
+        drop(self.inner.scopes.set(scopes));
         self
     }
 
@@ -361,17 +372,102 @@ impl RecallService {
             .collect())
     }
 
-    /// `docs`, each passing `filter` but for its room, kept to `filter`'s room's chat (all of
-    /// them without a room), in order.
+    /// `docs`, each passing `filter` for its room and ADR 0045 Space partition, in order.
     async fn in_room(&self, docs: Vec<Doc>, filter: &Filter) -> Result<Vec<Doc>, RecallError> {
-        if filter.room.is_none() {
+        if filter.room.is_none() && filter.space.is_none() {
             return Ok(docs);
         }
-        let rooms = self.rooms_of(&docs).await?;
-        Ok(docs
-            .into_iter()
-            .filter(|doc| filter.keeps_in(doc, rooms.get(&doc.id).map(|(room, _)| *room)))
-            .collect())
+        let needs_rooms = filter.room.is_some()
+            || (filter.space.is_some() && docs.iter().any(|doc| doc.source == source::CHAT));
+        let rooms = if needs_rooms {
+            self.rooms_of(&docs).await?
+        } else {
+            HashMap::new()
+        };
+
+        let Some(target_space) = filter.space else {
+            return Ok(docs
+                .into_iter()
+                .filter(|doc| filter.keeps_in(doc, rooms.get(&doc.id).map(|(room, _)| *room)))
+                .collect());
+        };
+
+        let room_spaces: HashMap<RoomId, SpaceId> = if let Some(scopes) = self.inner.scopes.get()
+            && docs.iter().any(|d| d.source == source::CHAT)
+        {
+            scopes
+                .all_meta()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| (m.room, m.space))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+
+        let visible_facts: Option<HashSet<String>> =
+            if docs.iter().any(|d| d.source == source::FACT) {
+                Some(
+                    self.inner
+                        .parts
+                        .facts
+                        .facts_in_space(None, Some(target_space))
+                        .await?
+                        .into_iter()
+                        .map(|f| f.id)
+                        .collect(),
+                )
+            } else {
+                None
+            };
+
+        let mut out = Vec::with_capacity(docs.len());
+        for doc in docs {
+            if !filter.keeps_in(&doc, rooms.get(&doc.id).map(|(room, _)| *room)) {
+                continue;
+            }
+            let space_ok = match doc.source.as_str() {
+                source::FACT => visible_facts
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&doc.reference)),
+                source::CHAT => {
+                    let hit_space = rooms.get(&doc.id).map_or(SpaceId::PERSONAL, |(r, _)| {
+                        room_spaces.get(r).copied().unwrap_or(SpaceId::PERSONAL)
+                    });
+                    hit_space == target_space
+                }
+                source::TASK => {
+                    let task_id = doc
+                        .reference
+                        .split('@')
+                        .next()
+                        .and_then(|k| k.split_once('-'))
+                        .and_then(|(_, n)| n.parse::<i64>().ok())
+                        .filter(|&id| id > 0)
+                        .map(TaskId::new);
+                    let hit_space = match task_id {
+                        Some(id) => self
+                            .inner
+                            .parts
+                            .tasks
+                            .get(id)
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|t| t.space)
+                            .unwrap_or(SpaceId::PERSONAL),
+                        None => SpaceId::PERSONAL,
+                    };
+                    hit_space == target_space
+                }
+                _ => target_space == SpaceId::PERSONAL,
+            };
+            if space_ok {
+                out.push(doc);
+            }
+        }
+        Ok(out)
     }
 
     /// Binds [`MemoryPlugin`] so searches update plugin telemetry.
@@ -1003,7 +1099,8 @@ impl RecallService {
             let narrow = filter.source.is_some()
                 || filter.since.is_some()
                 || filter.until.is_some()
-                || filter.room.is_some();
+                || filter.room.is_some()
+                || filter.space.is_some();
             let scored = Arc::clone(&vectors);
             let near = tokio::task::spawn_blocking(move || {
                 if narrow {

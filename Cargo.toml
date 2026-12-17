@@ -43,6 +43,7 @@ opensecond-focus = { git = "https://github.com/opensecond/cognition", rev = "c41
 opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-wake = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-compact = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
+opensecond-mnemonic = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-scope = { git = "https://github.com/opensecond/cognition", rev = "c413011b26eee3c047ee22f193fcd40ec9ec2d2a", default-features = false }
 opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }

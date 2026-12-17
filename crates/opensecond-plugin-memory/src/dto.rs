@@ -103,6 +103,26 @@ pub struct MemoryCognitionSummaryView {
     pub rejected_by_entrenchment: usize,
 }
 
+/// Summary counters for `opensecond-mnemonic` `ConceptGraph` and FSRS-5 retention state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryMnemonicSummaryView {
+    /// Total tracked `ConceptGraph` nodes across Spaces.
+    pub concepts: usize,
+    /// Total typed `ConceptGraph` links across Spaces.
+    pub links: usize,
+    /// Total items tracked under FSRS-5 retention scheduling.
+    pub retention_items: usize,
+    /// Items whose live FSRS-5 health is currently `due`.
+    pub due_items: usize,
+    /// Items currently below the forgetting/priority-drop threshold (`below_threshold`).
+    pub below_threshold_items: usize,
+    /// Total persisted FSRS-5 review outcomes recorded.
+    pub reviews_recorded: usize,
+    /// Whether any `requires` prerequisite subgraph currently contains a cycle.
+    pub has_prerequisite_cycle: bool,
+}
+
 /// Durable grounding provenance receipt returned by `GET /api/plugins/memory/grounding`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -328,6 +348,12 @@ pub struct MemoryCueView {
     pub fact_id: Option<String>,
     /// Optional room scope (`None` applies to all rooms).
     pub room_id: Option<i64>,
+    /// ADR 0045 Space owning this cue (`None` defaults to Personal Space unless `shared`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// Whether this cue is globally shared across all Spaces.
+    #[serde(default)]
+    pub shared: bool,
     /// Relative packing priority (`1..=100`).
     pub priority: i32,
     /// Whether this cue is active in `before_turn_context`.
@@ -341,7 +367,7 @@ pub struct MemoryCueView {
 }
 
 /// Mutation request for `POST /api/plugins/memory/cues`.
-#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryCueActionRequest {
     /// Mutation action: `upsert` or `delete`.
@@ -362,6 +388,12 @@ pub struct MemoryCueActionRequest {
     /// Optional room restriction (`None` means workspace-wide).
     #[garde(range(min = 1))]
     pub room_id: Option<i64>,
+    /// Optional ADR 0045 Space identifier (`None` defaults to Personal Space `1` unless `shared`).
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
+    /// Whether this cue is globally shared across all Spaces (defaults to `false`).
+    #[garde(skip)]
+    pub shared: Option<bool>,
     /// Optional priority (`1..=100`, defaults to `80`).
     #[garde(range(min = 1, max = 100))]
     pub priority: Option<i32>,
@@ -444,6 +476,9 @@ pub struct MemorySummaryResponse {
     /// Grounding and truth-maintenance revision telemetry.
     #[serde(default)]
     pub cognition: MemoryCognitionSummaryView,
+    /// `ConceptGraph` and FSRS-5 retention telemetry (`opensecond-mnemonic`).
+    #[serde(default)]
+    pub mnemonic: MemoryMnemonicSummaryView,
     /// Curated cues, highest priority first.
     pub active_cues: Vec<MemoryCueView>,
     /// Recent observations, newest first.
@@ -457,6 +492,9 @@ pub struct MemoryProfileQuery {
     /// Optional project name to compute the project-specific profile slice.
     #[garde(length(min = 1, max = 200))]
     pub project: Option<String>,
+    /// Optional ADR 0045 Space partition filter.
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
     /// Whether to persist a profile snapshot in `plugin_memory_profile_snapshots`.
     #[garde(skip)]
     pub persist_snapshot: Option<bool>,
@@ -507,10 +545,13 @@ pub struct MemoryRecallSearchRequest {
     /// Only the chat said in this room (its id).
     #[garde(range(min = 1))]
     pub room_id: Option<i64>,
+    /// Optional ADR 0045 Space partition filter (plus globally shared items).
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
 }
 
 /// Single ranked hit returned by `POST /api/plugins/memory/search`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryRecallHitView {
     /// Indexed document piece id.
@@ -529,10 +570,19 @@ pub struct MemoryRecallHitView {
     pub trust: String,
     /// ISO 8601 timestamp, if present.
     pub at: Option<String>,
+    /// ADR 0045 Space partition owning this hit, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
+    /// Live FSRS-5 retrievability in `[0.0, 1.0]` when the hit is tracked by retention scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrievability: Option<f64>,
+    /// `ConceptGraph` neighbor boost applied during recall re-ranking, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_boost: Option<f64>,
 }
 
 /// Response returned by `POST /api/plugins/memory/search`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryRecallSearchResponse {
     /// Executed search query.
@@ -547,4 +597,256 @@ pub struct MemoryRecallSearchResponse {
     pub latency_ms: u64,
     /// Ranked, deduplicated recall hits.
     pub hits: Vec<MemoryRecallHitView>,
+}
+
+/// Query parameters for `GET /api/plugins/memory/graph`.
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, ToSchema, Validate)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphQuery {
+    /// Optional ADR 0045 Space partition filter (includes globally shared concepts).
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
+    /// Optional focal concept identifier (`category/slug` or `concept-id`) for neighborhood extraction.
+    #[garde(length(min = 1, max = 200))]
+    pub concept_id: Option<String>,
+    /// Maximum undirected hops around `conceptId` (`1..=4`, defaults to `1`).
+    #[garde(range(min = 1, max = 4))]
+    pub max_hops: Option<usize>,
+}
+
+/// Concept node rendered by `GET /api/plugins/memory/graph`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryConceptNodeView {
+    /// Concept identifier (`category/slug` for synced facts, or custom slug).
+    pub concept_id: String,
+    /// Canonical partition scope (`"space:<id>"` or `"global"`).
+    pub scope_id: String,
+    /// ADR 0045 Space identifier owning this concept (`None` when globally shared).
+    pub space_id: Option<i64>,
+    /// Whether this concept is shared across Spaces.
+    pub shared: bool,
+    /// Linked context-folder fact id when backed by a fact.
+    pub fact_id: Option<String>,
+    /// Human-readable title.
+    pub title: String,
+    /// Core explanation or mental model.
+    pub intuition: String,
+    /// Optional formal anchor or invariant.
+    pub formal_anchor: Option<String>,
+    /// Optional boundary condition or failure mode.
+    pub where_it_breaks: Option<String>,
+    /// Topic tags.
+    pub topics: Vec<String>,
+    /// Instantaneous FSRS-5 retrievability in `[0.0, 1.0]`, if reviewed.
+    pub retrievability: Option<f64>,
+    /// FSRS-5 health band (`new`, `solid`, `fading`, `due`).
+    pub health: String,
+    /// Whether live retrievability or ignore outcomes crossed the priority-drop threshold.
+    pub below_threshold: bool,
+    /// Whether all transitive `requires` prerequisites meet the readiness floor.
+    pub prerequisites_ready: bool,
+    /// Transitive prerequisite concept ids currently below the readiness floor.
+    pub unready_prerequisites: Vec<String>,
+    /// Last modification timestamp in Unix seconds.
+    pub updated_at: i64,
+}
+
+/// Directed typed edge rendered by `GET /api/plugins/memory/graph` and `POST /api/plugins/memory/graph/links`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryConceptLinkView {
+    /// Canonical partition scope (`"space:<id>"` or `"global"`).
+    pub scope_id: String,
+    /// ADR 0045 Space identifier owning this edge (`None` when globally shared).
+    pub space_id: Option<i64>,
+    /// Whether this edge belongs to the shared global partition.
+    pub shared: bool,
+    /// Source concept identifier.
+    pub from_concept_id: String,
+    /// Target concept identifier.
+    pub to_concept_id: String,
+    /// Typed relationship (`requires`, `solves`, `contrasts_with`, `part_of`, `extends`).
+    pub kind: String,
+    /// Edge association weight (`0.1..=2.0`) used for `ConceptGraph` recall boost.
+    pub weight: f64,
+    /// Optional rationale explaining the link.
+    pub rationale: Option<String>,
+    /// Creation timestamp in Unix seconds.
+    pub created_at: i64,
+    /// Last update timestamp in Unix seconds.
+    pub updated_at: i64,
+}
+
+/// Response returned by `GET /api/plugins/memory/graph`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphResponse {
+    /// Active partition filter scope (`"space:<id>"`), if filtered by `spaceId`.
+    pub scope_id: Option<String>,
+    /// Active Space filter, if supplied.
+    pub space_id: Option<i64>,
+    /// Focal concept id when `conceptId` was supplied.
+    pub center_concept_id: Option<String>,
+    /// Whether the visible `requires` subgraph contains a directed cycle.
+    pub has_prerequisite_cycle: bool,
+    /// Concept nodes visible in the queried partition/neighborhood.
+    pub nodes: Vec<MemoryConceptNodeView>,
+    /// Directed typed links visible in the queried partition/neighborhood.
+    pub links: Vec<MemoryConceptLinkView>,
+}
+
+/// Request body for `POST /api/plugins/memory/graph/links`.
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphLinkRequest {
+    /// Origin concept identifier (`category/slug` or concept slug).
+    #[garde(length(min = 1, max = 200))]
+    pub from_concept_id: String,
+    /// Target concept identifier (`category/slug` or concept slug).
+    #[garde(length(min = 1, max = 200))]
+    pub to_concept_id: String,
+    /// Semantic link kind (`requires`, `solves`, `contrasts_with`, `part_of`, `extends`).
+    #[garde(length(min = 1, max = 32))]
+    pub kind: String,
+    /// Optional association weight (`0.1..=2.0`, defaults to `1.0`).
+    #[garde(range(min = 0.1, max = 2.0))]
+    pub weight: Option<f64>,
+    /// Optional rationale explaining why the concepts are linked.
+    #[garde(length(min = 1, max = 500))]
+    pub rationale: Option<String>,
+    /// ADR 0045 Space identifier owning this link (`None` defaults to Personal Space `1` unless `shared`).
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
+    /// Whether this link belongs to the global shared partition.
+    #[garde(skip)]
+    pub shared: Option<bool>,
+    /// Optional title to auto-create `fromConceptId` if absent in this Space.
+    #[garde(length(min = 1, max = 200))]
+    pub from_title: Option<String>,
+    /// Optional title to auto-create `toConceptId` if absent in this Space.
+    #[garde(length(min = 1, max = 200))]
+    pub to_title: Option<String>,
+}
+
+/// Query parameters for `GET /api/plugins/memory/retention`.
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, ToSchema, Validate)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRetentionQuery {
+    /// Optional ADR 0045 Space partition filter (includes globally shared items).
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
+    /// When set, filter to items above (`false`) or below (`true`) the priority-drop threshold.
+    #[garde(skip)]
+    pub below_threshold: Option<bool>,
+    /// Optional FSRS-5 health filter (`new`, `solid`, `fading`, `due`).
+    #[garde(length(min = 1, max = 32))]
+    pub health: Option<String>,
+    /// Maximum number of items returned (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    pub limit: Option<usize>,
+}
+
+/// Live FSRS-5 retention state view returned by `GET /api/plugins/memory/retention`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRetentionItemView {
+    /// Tracked item identifier (fact id or concept id).
+    pub item_id: String,
+    /// Canonical partition scope (`"space:<id>"` or `"global"`).
+    pub scope_id: String,
+    /// ADR 0045 Space identifier (`None` when globally shared).
+    pub space_id: Option<i64>,
+    /// Whether this item is globally shared across Spaces.
+    pub shared: bool,
+    /// Linked context-folder fact id, if backed by a fact.
+    pub fact_id: Option<String>,
+    /// Human-readable title.
+    pub title: String,
+    /// FSRS-5 Difficulty in `[1.0, 10.0]`, if reviewed.
+    pub difficulty: Option<f64>,
+    /// FSRS-5 Stability in days (interval at `R = 0.90`), if reviewed.
+    pub stability_days: Option<f64>,
+    /// Live FSRS-5 Retrievability in `[0.0, 1.0]` evaluated at query time.
+    pub retrievability: Option<f64>,
+    /// FSRS-5 health classification (`new`, `solid`, `fading`, `due`).
+    pub health: String,
+    /// Configured retrievability threshold below which the item drops priority.
+    pub priority_floor: f64,
+    /// Whether live retrievability or ignore outcomes crossed the drop threshold.
+    pub below_threshold: bool,
+    /// Total FSRS-5 reviews recorded for this item.
+    pub review_count: u32,
+    /// Total FSRS-5 lapses (`again` / `ignore` after initial review).
+    pub lapses: u32,
+    /// Consecutive explicit `ignore` outcomes since last positive confirmation/boost.
+    pub ignore_count: u32,
+    /// Total manual `boost` actions recorded.
+    pub manual_boost_count: u32,
+    /// Most recent outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`).
+    pub last_outcome: Option<String>,
+    /// Unix timestamp of the most recent review.
+    pub last_review_at: Option<i64>,
+    /// Projected Unix timestamp when retrievability hits desired retention (`0.90`).
+    pub next_due_at: Option<i64>,
+    /// Days overdue past `nextDueAt` (`0.0` if not overdue).
+    pub overdue_days: f64,
+}
+
+/// Response returned by `GET /api/plugins/memory/retention`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRetentionResponse {
+    /// Retention items ordered by urgency (below-threshold & lowest retrievability first).
+    pub items: Vec<MemoryRetentionItemView>,
+    /// Total matching items across the queried filter.
+    pub total: usize,
+    /// Count of matching items currently below the priority-drop threshold.
+    pub below_threshold_count: usize,
+    /// Count of matching items currently in `due` health.
+    pub due_count: usize,
+}
+
+/// Request body for `POST /api/plugins/memory/retention/{item_id}/review`.
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRetentionReviewRequest {
+    /// Review outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`).
+    #[garde(length(min = 1, max = 32))]
+    pub outcome: String,
+    /// Optional Space scope guard; when supplied, items outside this Space return 404.
+    #[garde(range(min = 1))]
+    pub space_id: Option<i64>,
+    /// Optional updated retrievability priority-drop threshold (`0.05..=0.95`).
+    #[garde(range(min = 0.05, max = 0.95))]
+    pub priority_floor: Option<f64>,
+    /// Optional concise learner/operator review note.
+    #[garde(length(min = 1, max = 500))]
+    pub note: Option<String>,
+}
+
+/// Response returned by `POST /api/plugins/memory/retention/{item_id}/review`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRetentionReviewResponse {
+    /// Recorded review audit identifier.
+    pub review_id: String,
+    /// Updated retention item state after applying the FSRS-5 review.
+    pub item: MemoryRetentionItemView,
+    /// Normalized outcome applied (`boost`, `easy`, `good`, `hard`, `again`, `ignore`).
+    pub outcome: String,
+    /// FSRS-5 grade applied (`Easy`, `Good`, `Hard`, `Again`).
+    pub rating: String,
+    /// Elapsed days since previous review (`0.0` on initial encounter).
+    pub elapsed_days: f64,
+    /// Predicted retrievability right before this review.
+    pub retrievability_before: f64,
+    /// Scheduled interval in days until retrievability reaches `0.90`.
+    pub next_interval_days: f64,
+    /// Ratio `new_stability / previous_stability`, if previously reviewed.
+    pub stability_ratio: Option<f64>,
+    /// Review timestamp in Unix seconds.
+    pub reviewed_at: i64,
 }

@@ -64,6 +64,7 @@ impl Action for FactSet {
             origin: Some(origin::OWNER.to_owned()),
             from: None,
             pending: false,
+            ..SetFact::default()
         };
         let shown = set.text.clone();
         let id = facts.set_fact(set).await.map_err(fact_error)?;

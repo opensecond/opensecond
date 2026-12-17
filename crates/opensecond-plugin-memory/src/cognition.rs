@@ -378,7 +378,15 @@ impl MemoryCognition {
             fact.confidence.as_deref(),
         );
         let source_ref = fact_source_ref(fact);
-        let scope = GroundScopeId::new(MEMORY_FACT_SCOPE);
+        let scope = GroundScopeId::new(format!("{MEMORY_FACT_SCOPE}:{}", fact.scope_key()));
+        drop(self.ground.register_attribute(
+            &scope,
+            AttributeSpec::new(
+                FACT_VALUE_ATTR,
+                "Canonical context-folder fact assertion value",
+                GroundCardinality::Functional,
+            ),
+        ));
         let mention_id = self.next("mment");
         let raw_claim_id = self.next("mraw");
 
@@ -410,7 +418,11 @@ impl MemoryCognition {
         let rev_scope = RevisionScopeId::new(MEMORY_REVISION_SCOPE);
         let slot = SlotKey::functional(
             rev_scope,
-            format!("fact/{}", grounded.slot.entity.as_str()),
+            format!(
+                "fact/{}/{}",
+                fact.scope_key(),
+                grounded.slot.entity.as_str()
+            ),
             grounded.slot.attribute.as_str(),
         );
         let slot_key = slot.to_string();
@@ -1348,7 +1360,7 @@ fn build_fact_mention(
         "preferences" | "health" | "money" | "home" => EntityType::Concept,
         _ => EntityType::Unknown,
     };
-    let subject_key = format!("{}:{}", fact.category, plain(surface));
+    let subject_key = format!("{}:{}:{}", fact.scope_key(), fact.category, plain(surface));
     let mut mention = Mention::new(
         mention_id,
         scope.clone(),

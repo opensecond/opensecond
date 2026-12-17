@@ -6,7 +6,20 @@ use opensecond_core::memory::facts::{CATEGORIES, origin};
 use serde::Deserialize;
 
 use super::{NoArgs, Tool, ToolContext, ToolError, ToolOutput};
-use crate::services::facts::{FactError, FactWriteDisposition, ProjectChange, SetFact, SetPerson};
+use crate::services::facts::{
+    FactError, FactWriteDisposition, ProjectChange, SetFact, SetPerson, SpaceChange,
+};
+
+async fn caller_room_space(ctx: &ToolContext) -> opensecond_core::SpaceId {
+    ctx.app
+        .connections()
+        .scopes()
+        .meta(ctx.room)
+        .await
+        .ok()
+        .flatten()
+        .map_or(opensecond_core::SpaceId::PERSONAL, |m| m.space)
+}
 
 /// A fact refused (its text for the agent) or failed.
 fn fact_error(error: FactError) -> ToolError {
@@ -69,10 +82,11 @@ impl Tool for Facts {
     }
 
     async fn call(&self, ctx: &ToolContext, args: FactsArgs) -> Result<ToolOutput, ToolError> {
+        let space = caller_room_space(ctx).await;
         let facts = ctx
             .app
             .facts()
-            .facts(args.category.as_deref())
+            .facts_in_space(args.category.as_deref(), Some(space))
             .await
             .map_err(fact_error)?;
         let facts: Vec<_> = facts
@@ -111,6 +125,10 @@ pub(crate) struct FactSetArgs {
     #[schema(value_type = Option<String>)]
     #[garde(skip)]
     project: ProjectChange,
+    /// When true, share this fact globally across all Spaces; default keeps it partitioned in
+    /// the calling room's Space.
+    #[garde(skip)]
+    shared: Option<bool>,
 }
 
 impl Tool for FactSetTool {
@@ -131,6 +149,24 @@ impl Tool for FactSetTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: FactSetArgs) -> Result<ToolOutput, ToolError> {
+        let room_space = caller_room_space(ctx).await;
+        if let Some(existing_id) = args.id.as_deref().filter(|id| !id.is_empty()) {
+            let visible = ctx
+                .app
+                .facts()
+                .facts_in_space(None, Some(room_space))
+                .await
+                .map_err(fact_error)?;
+            if !visible.iter().any(|f| f.id == existing_id) {
+                return Err(ToolError::refused(format!("no fact {existing_id}")));
+            }
+        }
+        let space = match args.shared {
+            Some(true) => SpaceChange::Shared,
+            None if args.id.as_deref().is_some_and(|id| !id.is_empty()) => SpaceChange::Keep,
+            Some(false) | None => SpaceChange::In(room_space.get()),
+        };
+
         // The server decides how far the fact can be trusted, from what started the turn.
         let started = ctx.app.talk().started(ctx.room);
         let by_event = ctx.worker.is_none() && started.is_some_and(|start| !start.by_owner);
@@ -144,6 +180,7 @@ impl Tool for FactSetTool {
                 text: args.text,
                 source: args.source,
                 project: args.project,
+                space,
                 origin: Some(
                     if by_event {
                         origin::MESSAGE
@@ -236,6 +273,16 @@ impl Tool for FactConfirmTool {
                  from an event.",
             ));
         }
+        let space = caller_room_space(ctx).await;
+        let visible = ctx
+            .app
+            .facts()
+            .facts_in_space(None, Some(space))
+            .await
+            .map_err(fact_error)?;
+        if !visible.iter().any(|f| f.id == args.id) {
+            return Err(ToolError::refused(format!("no fact {}", args.id)));
+        }
         ctx.app
             .facts()
             .confirm(&args.id)
@@ -269,6 +316,16 @@ impl Tool for FactDropTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: FactDropArgs) -> Result<ToolOutput, ToolError> {
+        let space = caller_room_space(ctx).await;
+        let visible = ctx
+            .app
+            .facts()
+            .facts_in_space(None, Some(space))
+            .await
+            .map_err(fact_error)?;
+        if !visible.iter().any(|f| f.id == args.id) {
+            return Err(ToolError::refused(format!("no fact {}", args.id)));
+        }
         ctx.app
             .facts()
             .drop_fact(&args.id)

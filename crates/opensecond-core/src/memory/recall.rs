@@ -469,6 +469,8 @@ pub struct Filter {
     /// Only the chat said in this room. Pieces don't hold their room, so [`Filter::keeps`]
     /// keeps every chat piece and the index's owner checks the room ([`Filter::keeps_in`]).
     pub room: Option<crate::RoomId>,
+    /// Only items visible inside this Space partition (plus globally shared items).
+    pub space: Option<crate::SpaceId>,
 }
 
 impl Filter {

@@ -10,6 +10,10 @@ use crate::dto::{
     MemoryConfigView, MemoryCueView, MemoryGroundingReceiptView, MemoryObservationView,
     MemoryRevisionReceiptView,
 };
+use crate::mnemonic::{
+    DEFAULT_PRIORITY_FLOOR, MnemonicPurgeCounts, StoredConcept, StoredConceptLink,
+    StoredRetentionReview, StoredRetentionState,
+};
 
 /// Default turn-context token ceiling when no scoped setting overrides it.
 pub(crate) const DEFAULT_CONTEXT_TOKEN_BUDGET: u32 = 640;
@@ -19,6 +23,7 @@ const MAX_CONTEXT_TOKEN_BUDGET: u32 = 1200;
 const MAX_OBSERVATIONS_KEPT: usize = 200;
 const MAX_SNAPSHOTS_KEPT: usize = 30;
 const MAX_COGNITION_RECEIPTS_KEPT: usize = 500;
+const MAX_RETENTION_REVIEWS_KEPT: usize = 1000;
 
 const KEY_TURN_CONTEXT_ENABLED: &str = "turnContextEnabled";
 const KEY_AFTER_TURN_LEARNING_ENABLED: &str = "afterTurnLearningEnabled";
@@ -128,14 +133,17 @@ impl MemoryPersistence {
         self.store
             .execute(
                 "INSERT OR REPLACE INTO plugin_memory_cues \
-                 (cue_id, title, content, fact_id, room_id, priority, include_in_context, source, created_at_secs, updated_at_secs) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (cue_id, title, content, fact_id, room_id, space_id, shared, priority, \
+                  include_in_context, source, created_at_secs, updated_at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 vec![
                     SqlParam::Text(cue.cue_id.clone()),
                     SqlParam::Text(cue.title.clone()),
                     SqlParam::Text(cue.content.clone()),
                     cue.fact_id.clone().into(),
                     cue.room_id.into(),
+                    cue.space_id.into(),
+                    SqlParam::Integer(i64::from(cue.shared)),
                     SqlParam::Integer(i64::from(cue.priority)),
                     SqlParam::Integer(i64::from(cue.include_in_context)),
                     SqlParam::Text(cue.source.clone()),
@@ -151,7 +159,8 @@ impl MemoryPersistence {
         let rows = self
             .store
             .query(
-                "SELECT cue_id, title, content, fact_id, room_id, priority, include_in_context, source, created_at_secs, updated_at_secs \
+                "SELECT cue_id, title, content, fact_id, room_id, space_id, shared, priority, \
+                 include_in_context, source, created_at_secs, updated_at_secs \
                  FROM plugin_memory_cues WHERE cue_id = ? LIMIT 1",
                 vec![SqlParam::Text(cue_id.to_owned())],
             )
@@ -173,7 +182,8 @@ impl MemoryPersistence {
         let rows = self
             .store
             .query(
-                "SELECT cue_id, title, content, fact_id, room_id, priority, include_in_context, source, created_at_secs, updated_at_secs \
+                "SELECT cue_id, title, content, fact_id, room_id, space_id, shared, priority, \
+                 include_in_context, source, created_at_secs, updated_at_secs \
                  FROM plugin_memory_cues \
                  ORDER BY priority DESC, updated_at_secs DESC, cue_id ASC \
                  LIMIT ?",
@@ -718,6 +728,274 @@ impl MemoryPersistence {
         }
         Ok(())
     }
+
+    // ---- opensecond-mnemonic ConceptGraph & FSRS-5 persistence ----
+
+    pub(crate) async fn upsert_concept(&self, concept: &StoredConcept) -> Result<(), PluginError> {
+        let topics_json = serde_json::to_string(&concept.topics).map_err(|err| {
+            PluginError::Storage(format!("failed serializing concept topics: {err}"))
+        })?;
+        let sources_json = serde_json::to_string(&concept.sources).map_err(|err| {
+            PluginError::Storage(format!("failed serializing concept sources: {err}"))
+        })?;
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_concepts \
+                 (scope_id, concept_id, space_id, shared, fact_id, title, intuition, \
+                  formal_anchor, where_it_breaks, topics_json, sources_json, created_at_secs, \
+                  updated_at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(concept.scope_id.clone()),
+                    SqlParam::Text(concept.concept_id.clone()),
+                    concept.space_id.into(),
+                    SqlParam::Integer(i64::from(concept.shared)),
+                    concept.fact_id.clone().into(),
+                    SqlParam::Text(concept.title.clone()),
+                    SqlParam::Text(concept.intuition.clone()),
+                    concept.formal_anchor.clone().into(),
+                    concept.where_it_breaks.clone().into(),
+                    SqlParam::Text(topics_json),
+                    SqlParam::Text(sources_json),
+                    SqlParam::Integer(concept.created_at),
+                    SqlParam::Integer(concept.updated_at),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn delete_concept_in_scope(
+        &self,
+        scope_id: &str,
+        concept_id: &str,
+    ) -> Result<(), PluginError> {
+        let _ = self
+            .store
+            .execute(
+                "DELETE FROM plugin_memory_concepts WHERE scope_id = ? AND concept_id = ?",
+                vec![
+                    SqlParam::Text(scope_id.to_owned()),
+                    SqlParam::Text(concept_id.to_owned()),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn load_all_concepts(&self) -> Result<Vec<StoredConcept>, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT scope_id, concept_id, space_id, shared, fact_id, title, intuition, \
+                 formal_anchor, where_it_breaks, topics_json, sources_json, created_at_secs, \
+                 updated_at_secs \
+                 FROM plugin_memory_concepts \
+                 ORDER BY updated_at_secs DESC, concept_id ASC",
+                Vec::new(),
+            )
+            .await?;
+        rows.iter().map(decode_concept).collect()
+    }
+
+    pub(crate) async fn upsert_concept_link(
+        &self,
+        link: &StoredConceptLink,
+    ) -> Result<(), PluginError> {
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_concept_links \
+                 (scope_id, from_concept_id, to_concept_id, link_kind, weight, rationale, \
+                  space_id, shared, created_at_secs, updated_at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(link.scope_id.clone()),
+                    SqlParam::Text(link.from_concept_id.clone()),
+                    SqlParam::Text(link.to_concept_id.clone()),
+                    SqlParam::Text(link.kind.clone()),
+                    SqlParam::Real(link.weight),
+                    link.rationale.clone().into(),
+                    link.space_id.into(),
+                    SqlParam::Integer(i64::from(link.shared)),
+                    SqlParam::Integer(link.created_at),
+                    SqlParam::Integer(link.updated_at),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn load_all_concept_links(
+        &self,
+    ) -> Result<Vec<StoredConceptLink>, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT scope_id, from_concept_id, to_concept_id, link_kind, weight, rationale, \
+                 space_id, shared, created_at_secs, updated_at_secs \
+                 FROM plugin_memory_concept_links \
+                 ORDER BY updated_at_secs DESC, from_concept_id ASC, to_concept_id ASC",
+                Vec::new(),
+            )
+            .await?;
+        rows.iter().map(decode_concept_link).collect()
+    }
+
+    pub(crate) async fn upsert_retention_state(
+        &self,
+        state: &StoredRetentionState,
+    ) -> Result<(), PluginError> {
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_retention_states \
+                 (item_id, scope_id, space_id, shared, fact_id, title, difficulty, stability, \
+                  last_retrievability, last_review_at_secs, next_due_at_secs, review_count, \
+                  lapses, ignore_count, manual_boost_count, priority_floor, below_threshold, \
+                  last_outcome, updated_at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(state.item_id.clone()),
+                    SqlParam::Text(state.scope_id.clone()),
+                    state.space_id.into(),
+                    SqlParam::Integer(i64::from(state.shared)),
+                    state.fact_id.clone().into(),
+                    SqlParam::Text(state.title.clone()),
+                    state.difficulty.into(),
+                    state.stability.into(),
+                    state.last_retrievability.into(),
+                    state.last_review_at.into(),
+                    state.next_due_at.into(),
+                    SqlParam::Integer(i64::from(state.review_count)),
+                    SqlParam::Integer(i64::from(state.lapses)),
+                    SqlParam::Integer(i64::from(state.ignore_count)),
+                    SqlParam::Integer(i64::from(state.manual_boost_count)),
+                    SqlParam::Real(state.priority_floor),
+                    SqlParam::Integer(i64::from(state.below_threshold)),
+                    state.last_outcome.clone().into(),
+                    SqlParam::Integer(state.updated_at),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn load_all_retention_states(
+        &self,
+    ) -> Result<Vec<StoredRetentionState>, PluginError> {
+        let rows = self
+            .store
+            .query(
+                "SELECT item_id, scope_id, space_id, shared, fact_id, title, difficulty, \
+                 stability, last_retrievability, last_review_at_secs, next_due_at_secs, \
+                 review_count, lapses, ignore_count, manual_boost_count, priority_floor, \
+                 below_threshold, last_outcome, updated_at_secs \
+                 FROM plugin_memory_retention_states \
+                 ORDER BY updated_at_secs DESC, item_id ASC",
+                Vec::new(),
+            )
+            .await?;
+        rows.iter().map(decode_retention_state).collect()
+    }
+
+    pub(crate) async fn insert_retention_review(
+        &self,
+        review: &StoredRetentionReview,
+    ) -> Result<(), PluginError> {
+        self.store
+            .execute(
+                "INSERT OR REPLACE INTO plugin_memory_retention_reviews \
+                 (review_id, item_id, scope_id, space_id, outcome, rating, elapsed_days, \
+                  retrievability_before, difficulty_after, stability_after, \
+                  scheduled_interval_days, note, reviewed_at_secs) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                vec![
+                    SqlParam::Text(review.review_id.clone()),
+                    SqlParam::Text(review.item_id.clone()),
+                    SqlParam::Text(review.scope_id.clone()),
+                    review.space_id.into(),
+                    SqlParam::Text(review.outcome.clone()),
+                    SqlParam::Text(review.rating.clone()),
+                    SqlParam::Real(review.elapsed_days),
+                    SqlParam::Real(review.retrievability_before),
+                    SqlParam::Real(review.difficulty_after),
+                    SqlParam::Real(review.stability_after),
+                    SqlParam::Real(review.scheduled_interval_days),
+                    review.note.clone().into(),
+                    SqlParam::Integer(review.reviewed_at),
+                ],
+            )
+            .await?;
+        self.prune_retention_reviews().await
+    }
+
+    pub(crate) async fn count_retention_reviews(&self) -> Result<usize, PluginError> {
+        self.count_query("SELECT COUNT(*) AS cnt FROM plugin_memory_retention_reviews")
+            .await
+    }
+
+    async fn prune_retention_reviews(&self) -> Result<(), PluginError> {
+        let offset = i64::try_from(MAX_RETENTION_REVIEWS_KEPT).unwrap_or(1000);
+        let stale = self
+            .store
+            .query(
+                "SELECT review_id FROM plugin_memory_retention_reviews \
+                 ORDER BY reviewed_at_secs DESC, review_id DESC \
+                 LIMIT 50 OFFSET ?",
+                vec![SqlParam::Integer(offset)],
+            )
+            .await?;
+        for row in stale {
+            if let Ok(id) = row_str(&row, "review_id") {
+                let _ = self
+                    .store
+                    .execute(
+                        "DELETE FROM plugin_memory_retention_reviews WHERE review_id = ?",
+                        vec![SqlParam::Text(id)],
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn delete_mnemonic_for_ids(
+        &self,
+        item_ids: &[String],
+    ) -> Result<MnemonicPurgeCounts, PluginError> {
+        let mut counts = MnemonicPurgeCounts::default();
+        for id in item_ids {
+            counts.concepts += self
+                .store
+                .execute(
+                    "DELETE FROM plugin_memory_concepts WHERE concept_id = ? OR fact_id = ?",
+                    vec![SqlParam::Text(id.clone()), SqlParam::Text(id.clone())],
+                )
+                .await?;
+            counts.links += self
+                .store
+                .execute(
+                    "DELETE FROM plugin_memory_concept_links \
+                     WHERE from_concept_id = ? OR to_concept_id = ?",
+                    vec![SqlParam::Text(id.clone()), SqlParam::Text(id.clone())],
+                )
+                .await?;
+            counts.retention_states += self
+                .store
+                .execute(
+                    "DELETE FROM plugin_memory_retention_states WHERE item_id = ? OR fact_id = ?",
+                    vec![SqlParam::Text(id.clone()), SqlParam::Text(id.clone())],
+                )
+                .await?;
+            counts.retention_reviews += self
+                .store
+                .execute(
+                    "DELETE FROM plugin_memory_retention_reviews WHERE item_id = ?",
+                    vec![SqlParam::Text(id.clone())],
+                )
+                .await?;
+        }
+        Ok(counts)
+    }
 }
 
 fn decode_cue(row: &SqlRow) -> Result<MemoryCueView, PluginError> {
@@ -728,10 +1006,71 @@ fn decode_cue(row: &SqlRow) -> Result<MemoryCueView, PluginError> {
         content: row_str(row, "content")?,
         fact_id: row_opt_str(row, "fact_id"),
         room_id: row_opt_i64(row, "room_id"),
+        space_id: row_opt_i64(row, "space_id"),
+        shared: row_i64(row, "shared") != 0,
         priority: prio,
         include_in_context: row_i64(row, "include_in_context") != 0,
         source: row_str(row, "source")?,
         created_at: row_i64(row, "created_at_secs"),
+        updated_at: row_i64(row, "updated_at_secs"),
+    })
+}
+
+fn decode_concept(row: &SqlRow) -> Result<StoredConcept, PluginError> {
+    let raw_topics = row_opt_str(row, "topics_json").unwrap_or_else(|| "[]".to_owned());
+    let raw_sources = row_opt_str(row, "sources_json").unwrap_or_else(|| "[]".to_owned());
+    Ok(StoredConcept {
+        scope_id: row_str(row, "scope_id")?,
+        concept_id: row_str(row, "concept_id")?,
+        space_id: row_opt_i64(row, "space_id"),
+        shared: row_i64(row, "shared") != 0,
+        fact_id: row_opt_str(row, "fact_id"),
+        title: row_str(row, "title")?,
+        intuition: row_str(row, "intuition")?,
+        formal_anchor: row_opt_str(row, "formal_anchor"),
+        where_it_breaks: row_opt_str(row, "where_it_breaks"),
+        topics: serde_json::from_str(&raw_topics).unwrap_or_default(),
+        sources: serde_json::from_str(&raw_sources).unwrap_or_default(),
+        created_at: row_i64(row, "created_at_secs"),
+        updated_at: row_i64(row, "updated_at_secs"),
+    })
+}
+
+fn decode_concept_link(row: &SqlRow) -> Result<StoredConceptLink, PluginError> {
+    Ok(StoredConceptLink {
+        scope_id: row_str(row, "scope_id")?,
+        from_concept_id: row_str(row, "from_concept_id")?,
+        to_concept_id: row_str(row, "to_concept_id")?,
+        kind: row_str(row, "link_kind")?,
+        weight: row_opt_f64(row, "weight").unwrap_or(1.0),
+        rationale: row_opt_str(row, "rationale"),
+        space_id: row_opt_i64(row, "space_id"),
+        shared: row_i64(row, "shared") != 0,
+        created_at: row_i64(row, "created_at_secs"),
+        updated_at: row_i64(row, "updated_at_secs"),
+    })
+}
+
+fn decode_retention_state(row: &SqlRow) -> Result<StoredRetentionState, PluginError> {
+    Ok(StoredRetentionState {
+        item_id: row_str(row, "item_id")?,
+        scope_id: row_str(row, "scope_id")?,
+        space_id: row_opt_i64(row, "space_id"),
+        shared: row_i64(row, "shared") != 0,
+        fact_id: row_opt_str(row, "fact_id"),
+        title: row_str(row, "title")?,
+        difficulty: row_opt_f64(row, "difficulty"),
+        stability: row_opt_f64(row, "stability"),
+        last_retrievability: row_opt_f64(row, "last_retrievability"),
+        last_review_at: row_opt_i64(row, "last_review_at_secs"),
+        next_due_at: row_opt_i64(row, "next_due_at_secs"),
+        review_count: row_u32(row, "review_count"),
+        lapses: row_u32(row, "lapses"),
+        ignore_count: row_u32(row, "ignore_count"),
+        manual_boost_count: row_u32(row, "manual_boost_count"),
+        priority_floor: row_opt_f64(row, "priority_floor").unwrap_or(DEFAULT_PRIORITY_FLOOR),
+        below_threshold: row_i64(row, "below_threshold") != 0,
+        last_outcome: row_opt_str(row, "last_outcome"),
         updated_at: row_i64(row, "updated_at_secs"),
     })
 }
@@ -789,6 +1128,14 @@ fn decode_revision_receipt(row: &SqlRow) -> Result<MemoryRevisionReceiptView, Pl
 
 fn row_f64(row: &SqlRow, key: &str) -> f64 {
     row.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn row_opt_f64(row: &SqlRow, key: &str) -> Option<f64> {
+    row.get(key).and_then(Value::as_f64)
+}
+
+fn row_u32(row: &SqlRow, key: &str) -> u32 {
+    u32::try_from(row_i64(row, key).max(0)).unwrap_or(0)
 }
 
 fn row_str(row: &SqlRow, key: &str) -> Result<String, PluginError> {

@@ -11,8 +11,9 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::dto::{
-    MemoryConfigUpdateRequest, MemoryCueActionRequest, MemoryGroundingQuery, MemoryProfileQuery,
-    MemoryRecallSearchRequest, MemoryRevisionsQuery,
+    MemoryConfigUpdateRequest, MemoryCueActionRequest, MemoryGraphQuery, MemoryGroundingQuery,
+    MemoryProfileQuery, MemoryRecallSearchRequest, MemoryRetentionQuery,
+    MemoryRetentionReviewRequest, MemoryRevisionsQuery,
 };
 use crate::service::{MemoryOpError, MemoryService};
 
@@ -36,8 +37,14 @@ pub(crate) fn register(
         MEMORY_TOOL_SCOPES,
         MemoryRevisionHistoryTool(service.clone()),
     )?;
+    registry.register(MEMORY_TOOL_SCOPES, MemoryConceptGraphTool(service.clone()))?;
+    registry.register(MEMORY_TOOL_SCOPES, MemoryDecayingTool(service.clone()))?;
     registry.register(&[ToolScope::Room], MemoryCueActionTool(service.clone()))?;
     registry.register(&[ToolScope::Room], MemoryConfigureTool(service.clone()))?;
+    registry.register(
+        &[ToolScope::Room],
+        MemoryRetentionReviewTool(service.clone()),
+    )?;
     Ok(())
 }
 
@@ -83,6 +90,9 @@ pub(crate) struct MemoryProfilePreviewArgs {
     /// Optional project name to include its slice.
     #[garde(length(min = 1, max = 200))]
     project: Option<String>,
+    /// Optional ADR 0045 Space partition filter (defaults to calling room's Space).
+    #[garde(range(min = 1))]
+    space_id: Option<i64>,
     /// Whether to save a snapshot row in `plugin_memory_profile_snapshots`.
     #[garde(skip)]
     persist_snapshot: Option<bool>,
@@ -105,14 +115,19 @@ impl PluginTool for MemoryProfilePreviewTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let space_id = match args.space_id {
+                Some(id) => Some(id),
+                None => Some(self.0.room_space_of(ctx.room).await),
+            };
             let profile = self
                 .0
                 .profile_view(MemoryProfileQuery {
                     project: args.project,
+                    space_id,
                     persist_snapshot: args.persist_snapshot,
                 })
                 .await
@@ -143,6 +158,9 @@ pub(crate) struct MemoryRecallSearchArgs {
     /// Only the chat said in this room (its id).
     #[garde(range(min = 1))]
     room_id: Option<i64>,
+    /// Optional ADR 0045 Space partition filter (defaults to calling room's Space).
+    #[garde(range(min = 1))]
+    space_id: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -165,6 +183,10 @@ impl PluginTool for MemoryRecallSearchTool {
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let space_id = match args.space_id {
+                Some(id) => Some(id),
+                None => Some(self.0.room_space_of(ctx.room).await),
+            };
             let res = self
                 .0
                 .search_recall(MemoryRecallSearchRequest {
@@ -175,6 +197,7 @@ impl PluginTool for MemoryRecallSearchTool {
                     until: args.until,
                     without_notes: Some(ctx.worker.is_some()),
                     room_id: args.room_id,
+                    space_id,
                 })
                 .await
                 .map_err(map_tool_err)?;
@@ -204,6 +227,12 @@ pub(crate) struct MemoryCueActionArgs {
     /// Optional room scope (`None` for workspace-wide).
     #[garde(range(min = 1))]
     room_id: Option<i64>,
+    /// Optional ADR 0045 Space partition (`None` defaults to calling room's Space unless `shared`).
+    #[garde(range(min = 1))]
+    space_id: Option<i64>,
+    /// When `true`, share this cue across all Spaces.
+    #[garde(skip)]
+    shared: Option<bool>,
     /// Priority (`1..=100`, defaults to `80`).
     #[garde(range(min = 1, max = 100))]
     priority: Option<i32>,
@@ -228,10 +257,18 @@ impl PluginTool for MemoryCueActionTool {
 
     fn call<'a>(
         &'a self,
-        _ctx: &'a PluginToolContext,
+        ctx: &'a PluginToolContext,
         args: Self::Args,
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
+            let space_id = if args.shared == Some(true) {
+                None
+            } else {
+                match args.space_id {
+                    Some(id) => Some(id),
+                    None => Some(self.0.room_space_of(ctx.room).await),
+                }
+            };
             let summary = self
                 .0
                 .mutate_cue(MemoryCueActionRequest {
@@ -241,6 +278,8 @@ impl PluginTool for MemoryCueActionTool {
                     content: args.content,
                     fact_id: args.fact_id,
                     room_id: args.room_id,
+                    space_id,
+                    shared: args.shared,
                     priority: args.priority,
                     include_in_context: args.include_in_context,
                 })
@@ -405,6 +444,176 @@ impl PluginTool for MemoryRevisionHistoryTool {
                     outcome: args.outcome,
                     limit: args.limit,
                 })
+                .await
+                .map_err(map_tool_err)?;
+            PluginToolOutput::json(&response)
+        })
+    }
+}
+
+/// Arguments for `memory_concept_graph`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+struct MemoryConceptGraphArgs {
+    /// Optional focal concept identifier (`category/slug` or slug) for local neighborhood lookup.
+    #[garde(length(min = 1, max = 200))]
+    concept_id: Option<String>,
+    /// Maximum undirected hops around `conceptId` (`1..=4`, defaults to `1`).
+    #[garde(range(min = 1, max = 4))]
+    max_hops: Option<usize>,
+    /// Optional ADR 0045 Space filter (defaults to calling room's Space).
+    #[garde(range(min = 1))]
+    space_id: Option<i64>,
+}
+
+#[derive(Debug)]
+struct MemoryConceptGraphTool(MemoryService);
+
+impl PluginTool for MemoryConceptGraphTool {
+    type Args = MemoryConceptGraphArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_concept_graph"
+    }
+
+    fn description(&self) -> &'static str {
+        "Inspect Space-partitioned ConceptGraph nodes, typed edges, prerequisite readiness, \
+         and FSRS-5 health for facts and concepts."
+    }
+
+    fn call<'a>(
+        &'a self,
+        ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let space_id = Some(match args.space_id {
+                Some(id) => id,
+                None => self.0.room_space_of(ctx.room).await,
+            });
+            let response = self
+                .0
+                .concept_graph(MemoryGraphQuery {
+                    space_id,
+                    concept_id: args.concept_id,
+                    max_hops: args.max_hops,
+                })
+                .await
+                .map_err(map_tool_err)?;
+            PluginToolOutput::json(&response)
+        })
+    }
+}
+
+/// Arguments for `memory_decaying`.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+struct MemoryDecayingArgs {
+    /// Filter to items below priority-drop threshold (defaults to `true`).
+    #[garde(skip)]
+    below_threshold: Option<bool>,
+    /// Optional FSRS-5 health filter (`new`, `solid`, `fading`, `due`).
+    #[garde(length(min = 1, max = 32))]
+    health: Option<String>,
+    /// Maximum items returned (`1..=200`, defaults to `50`).
+    #[garde(range(min = 1, max = 200))]
+    limit: Option<usize>,
+    /// Optional ADR 0045 Space filter (defaults to calling room's Space).
+    #[garde(range(min = 1))]
+    space_id: Option<i64>,
+}
+
+#[derive(Debug)]
+struct MemoryDecayingTool(MemoryService);
+
+impl PluginTool for MemoryDecayingTool {
+    type Args = MemoryDecayingArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_decaying"
+    }
+
+    fn description(&self) -> &'static str {
+        "List decaying or below-threshold memory items sorted by urgency using live FSRS-5 \
+         retrievability."
+    }
+
+    fn call<'a>(
+        &'a self,
+        ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let space_id = Some(match args.space_id {
+                Some(id) => id,
+                None => self.0.room_space_of(ctx.room).await,
+            });
+            let response = self
+                .0
+                .list_retention(MemoryRetentionQuery {
+                    space_id,
+                    below_threshold: Some(args.below_threshold.unwrap_or(true)),
+                    health: args.health,
+                    limit: args.limit,
+                })
+                .await
+                .map_err(map_tool_err)?;
+            PluginToolOutput::json(&response)
+        })
+    }
+}
+
+/// Arguments for `memory_retention_review`.
+#[derive(Clone, Debug, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+struct MemoryRetentionReviewArgs {
+    /// Target item identifier (`category/slug` or concept id).
+    #[garde(length(min = 1, max = 200))]
+    item_id: String,
+    /// Review outcome (`boost`, `easy`, `good`, `hard`, `again`, `ignore`).
+    #[garde(length(min = 1, max = 32))]
+    outcome: String,
+    /// Optional updated retrievability priority-drop floor (`0.05..=0.95`).
+    #[garde(range(min = 0.05, max = 0.95))]
+    priority_floor: Option<f64>,
+    /// Optional review note.
+    #[garde(length(min = 1, max = 500))]
+    note: Option<String>,
+}
+
+#[derive(Debug)]
+struct MemoryRetentionReviewTool(MemoryService);
+
+impl PluginTool for MemoryRetentionReviewTool {
+    type Args = MemoryRetentionReviewArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_retention_review"
+    }
+
+    fn description(&self) -> &'static str {
+        "Record an FSRS-5 retention review outcome (boost, easy, good, hard, again, ignore) \
+         to adjust stability and retrievability."
+    }
+
+    fn call<'a>(
+        &'a self,
+        ctx: &'a PluginToolContext,
+        args: Self::Args,
+    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+        Box::pin(async move {
+            let space_id = Some(self.0.room_space_of(ctx.room).await);
+            let response = self
+                .0
+                .review_retention(
+                    &args.item_id,
+                    MemoryRetentionReviewRequest {
+                        outcome: args.outcome,
+                        space_id,
+                        priority_floor: args.priority_floor,
+                        note: args.note,
+                    },
+                )
                 .await
                 .map_err(map_tool_err)?;
             PluginToolOutput::json(&response)

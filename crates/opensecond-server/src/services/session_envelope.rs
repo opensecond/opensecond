@@ -613,19 +613,21 @@ impl SessionEnvelope {
         // The Channels the default Agent can view (a private one it isn't in is left out), and
         // the owner's profile only where the Space's memory may go (no guest can read it).
         let mut space_memory = true;
+        let mut active_space = None;
         if let Some(nodes) = &self.nodes {
             if let Some(visible) = nodes.visible_to(&AgentId::MAIN).await? {
                 channels.retain(|id, _| *id == room.get() || visible.contains(&RoomId::new(*id)));
             }
-            space_memory = nodes
-                .memory_partitions(room, &AgentId::MAIN)
-                .await?
-                .iter()
-                .any(|p| matches!(p, opensecond_core::scope::MemoryPartition::Space(_)));
+            let partitions = nodes.memory_partitions(room, &AgentId::MAIN).await?;
+            active_space = partitions.iter().find_map(|p| match p {
+                opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
+                _ => None,
+            });
+            space_memory = active_space.is_some();
         }
         let profile = match &self.profile {
             Some(_) if !space_memory => None,
-            Some(profile) => match profile.for_prompt(project).await {
+            Some(profile) => match profile.for_prompt_in_space(project, active_space).await {
                 Ok(about) => Some(about),
                 Err(error) => {
                     tracing::warn!(%room, %error, "the owner's profile could not be made");

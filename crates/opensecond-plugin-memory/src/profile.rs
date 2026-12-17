@@ -27,6 +27,9 @@ use opensecond_plugin_sdk::{ContextFrame, EpisodeHit, EpisodeSearch, TurnContext
 use crate::MEMORY_PLUGIN_ID;
 use crate::cognition::FactGroundingInfo;
 use crate::dto::{MemoryConfigView, MemoryCueView};
+use crate::mnemonic::{
+    FactRetentionSnapshot, HotGraphSnapshot, PERSONAL_SPACE_ID, visible_in_space,
+};
 
 const TURN_CONTEXT_PRIORITY: u16 = 80;
 /// The most facts a turn is given.
@@ -179,9 +182,24 @@ pub struct PromptProfileRender {
 /// Builds the owner profile and `_profile.md` document for `today` (`YYYY-MM-DD`).
 #[must_use]
 pub fn build_profile(facts: &[Fact], today: &str) -> ProfileRender {
-    let body = profile::profile(facts, today);
+    build_profile_in_space(facts, today, None)
+}
+
+/// Builds the owner profile and `_profile.md` document for `today` (`YYYY-MM-DD`),
+/// optionally restricted to facts visible inside `space_id`.
+#[must_use]
+pub fn build_profile_in_space(facts: &[Fact], today: &str, space_id: Option<i64>) -> ProfileRender {
+    let scoped: Vec<Fact> = match space_id {
+        Some(space) => facts
+            .iter()
+            .filter(|fact| fact.visible_in_space(space))
+            .cloned()
+            .collect(),
+        None => facts.to_vec(),
+    };
+    let body = profile::profile(&scoped, today);
     let file_markdown = file(&body, today);
-    let eligible_facts = facts.iter().filter(|fact| eligible(fact, today)).count();
+    let eligible_facts = scoped.iter().filter(|fact| eligible(fact, today)).count();
     let estimated_tokens = if body.is_empty() { 0 } else { tokens(&body) };
     ProfileRender {
         body,
@@ -198,7 +216,27 @@ pub fn build_prompt_profile(
     project_name: Option<&str>,
     today: &str,
 ) -> PromptProfileRender {
-    let profile_render = build_profile(facts, today);
+    build_prompt_profile_in_space(facts, project_name, today, None)
+}
+
+/// Builds the full system-prompt profile block (and optional project slice) for `today`,
+/// optionally restricted to facts visible inside `space_id`.
+#[must_use]
+pub fn build_prompt_profile_in_space(
+    facts: &[Fact],
+    project_name: Option<&str>,
+    today: &str,
+    space_id: Option<i64>,
+) -> PromptProfileRender {
+    let scoped: Vec<Fact> = match space_id {
+        Some(space) => facts
+            .iter()
+            .filter(|fact| fact.visible_in_space(space))
+            .cloned()
+            .collect(),
+        None => facts.to_vec(),
+    };
+    let profile_render = build_profile_in_space(&scoped, today, None);
     let mut prompt_section = if profile_render.body.is_empty() {
         "About the user: nothing kept yet. Keep what will matter later with fact_set.".to_owned()
     } else {
@@ -211,7 +249,7 @@ pub fn build_prompt_profile(
     };
 
     let project_slice = match project_name.filter(|name| !name.trim().is_empty()) {
-        Some(name) => slice(facts, name, today),
+        Some(name) => slice(&scoped, name, today),
         None => String::new(),
     };
     if let Some(name) = project_name.filter(|name| !name.trim().is_empty())
@@ -370,19 +408,59 @@ impl FactIndex {
         ids
     }
 
+    /// The ids of the facts already carried in the Space-scoped prompt for `target_space` and
+    /// `project`.
+    #[must_use]
+    pub fn in_prompt_in_space(&self, project: Option<&str>, target_space: i64) -> HashSet<String> {
+        let scoped: Vec<Fact> = self
+            .facts
+            .iter()
+            .filter(|fact| fact.visible_in_space(target_space))
+            .cloned()
+            .collect();
+        let mut ids: HashSet<String> = profile_ids(&scoped, &self.day).into_iter().collect();
+        if let Some(name) = project.filter(|name| !name.trim().is_empty()) {
+            ids.extend(slice_ids(&scoped, name, &self.day));
+        }
+        ids
+    }
+
     /// The facts `prompt` clearly names, best first, at most [`MAX_MATCHED_FACTS`], none of
     /// those in `skip`. A fact is named by its title (a whole phrase of four letters or more),
     /// by two or more telling words (`TELLING_WEIGHT`), or by one rare word
     /// (`RARE_WORD_WEIGHT`); pinned facts first, then the best weighed.
     #[must_use]
     pub fn matching(&self, prompt: &str, skip: &HashSet<String>) -> Vec<&Fact> {
+        let empty_ret = BTreeMap::new();
+        let empty_graph = BTreeMap::new();
+        self.matching_in_space(prompt, skip, PERSONAL_SPACE_ID, &empty_ret, &empty_graph, 0)
+    }
+
+    /// Matches Space-visible facts for `prompt`, expands 1-hop `ConceptGraph` neighbors within
+    /// `target_space`, and ranks/filters candidates using live FSRS-5 retrievability at `now_secs`.
+    #[must_use]
+    pub fn matching_in_space(
+        &self,
+        prompt: &str,
+        skip: &HashSet<String>,
+        target_space: i64,
+        retention: &BTreeMap<String, FactRetentionSnapshot>,
+        graph_neighbors: &BTreeMap<String, Vec<(String, f64)>>,
+        now_secs: i64,
+    ) -> Vec<&Fact> {
         if self.facts.is_empty() {
             return Vec::new();
         }
         let prompt_folded = fold(prompt);
         let query = significant_tokens(&prompt_folded);
-        let mut scored: Vec<(f64, bool, &Fact)> = Vec::new();
+
+        let mut visible_by_id: HashMap<&str, &Fact> = HashMap::new();
+        let mut direct_raw: HashMap<&str, f64> = HashMap::new();
         for (fact, folded) in self.facts.iter().zip(&self.folded) {
+            if !fact.visible_in_space(target_space) {
+                continue;
+            }
+            visible_by_id.insert(fact.id.as_str(), fact);
             if skip.contains(&fact.id) {
                 continue;
             }
@@ -400,11 +478,65 @@ impl FactIndex {
                 rare |= gain >= RARE_WORD_WEIGHT && word.chars().count() >= RARE_WORD_CHARS;
             }
             if title_hit || telling >= 2 || rare {
-                let pinned = fact.profile.as_deref() == Some("pin");
                 let score = weight + if title_hit { 3.0 } else { 0.0 };
-                scored.push((score, pinned, fact));
+                direct_raw.insert(fact.id.as_str(), score);
             }
         }
+
+        if direct_raw.is_empty() {
+            return Vec::new();
+        }
+
+        let mut candidates: HashMap<&str, (f64, bool)> = direct_raw
+            .iter()
+            .map(|(&id, &score)| (id, (score, true)))
+            .collect();
+
+        // Expand 1-hop ConceptGraph neighbors visible inside `target_space`.
+        for (&seed_id, &parent_score) in &direct_raw {
+            let Some(neighbors) = graph_neighbors.get(seed_id) else {
+                continue;
+            };
+            for (neighbor_id, edge_weight) in neighbors {
+                let nid = neighbor_id.as_str();
+                if skip.contains(nid) || !visible_by_id.contains_key(nid) {
+                    continue;
+                }
+                let neighbor_score = (parent_score * 0.45 * edge_weight).max(0.5);
+                candidates
+                    .entry(nid)
+                    .and_modify(|(score, is_direct)| {
+                        if !*is_direct && neighbor_score > *score {
+                            *score = neighbor_score;
+                        }
+                    })
+                    .or_insert((neighbor_score, false));
+            }
+        }
+
+        let mut scored: Vec<(f64, bool, &Fact)> = Vec::new();
+        for (id, (raw_score, is_direct)) in candidates {
+            let Some(&fact) = visible_by_id.get(id) else {
+                continue;
+            };
+            let pinned = fact.profile.as_deref() == Some("pin");
+            let adjusted = if let Some(snap) = retention.get(id) {
+                let live_r = snap.live_retrievability(now_secs).unwrap_or(1.0);
+                let below = snap.is_below_threshold_at(now_secs);
+                if below && !pinned {
+                    if !is_direct || snap.ignore_count >= 3 {
+                        continue;
+                    }
+                    raw_score * 0.15
+                } else {
+                    raw_score * (0.5 + 0.5 * live_r)
+                }
+            } else {
+                raw_score
+            };
+            scored.push((adjusted, pinned, fact));
+        }
+
         scored.sort_by(|a, b| {
             b.1.cmp(&a.1)
                 .then_with(|| b.0.total_cmp(&a.0))
@@ -591,6 +723,14 @@ pub struct TurnMemory<'a> {
     pub facts: &'a FactIndex,
     /// Cached cognition provenance by fact id, when available.
     pub fact_grounding: &'a BTreeMap<String, FactGroundingInfo>,
+    /// Cached FSRS-5 retention snapshots by fact id.
+    pub fact_retention: &'a BTreeMap<String, FactRetentionSnapshot>,
+    /// Precomputed Space-scoped `ConceptGraph` 1-hop adjacency.
+    pub graph: &'a HotGraphSnapshot,
+    /// ADR 0045 Space identifier owning the room receiving this turn.
+    pub room_space: i64,
+    /// Current evaluation clock in Unix seconds for live FSRS-5 retrievability.
+    pub now_secs: i64,
     /// The room's project's name.
     pub project_name: Option<&'a str>,
     /// The pieces of past conversations chosen for the turn ([`select_episodes`]).
@@ -617,10 +757,19 @@ pub fn build_turn_context_frame(
         return None;
     }
 
-    let active_cues = active_cues(memory.cues, input.room.get());
+    let active_cues = active_cues(memory.cues, input.room.get(), memory.room_space);
     let matched_facts = if config.auto_match_facts {
-        let in_prompt = memory.facts.in_prompt(memory.project_name);
-        memory.facts.matching(&input.prompt_preview, &in_prompt)
+        let in_prompt = memory
+            .facts
+            .in_prompt_in_space(memory.project_name, memory.room_space);
+        memory.facts.matching_in_space(
+            &input.prompt_preview,
+            &in_prompt,
+            memory.room_space,
+            memory.fact_retention,
+            memory.graph.neighbors_for_space(memory.room_space),
+            memory.now_secs,
+        )
     } else {
         Vec::new()
     };
@@ -698,11 +847,16 @@ pub fn build_turn_context_frame(
     })
 }
 
-/// The cues for room `room` (theirs and every room's), the most important first.
-fn active_cues(cues: &[MemoryCueView], room: i64) -> Vec<&MemoryCueView> {
+/// The cues for room `room` inside `target_space` (plus globally shared cues), the most
+/// important first.
+fn active_cues(cues: &[MemoryCueView], room: i64, target_space: i64) -> Vec<&MemoryCueView> {
     let mut active: Vec<&MemoryCueView> = cues
         .iter()
-        .filter(|cue| cue.include_in_context && cue.room_id.is_none_or(|id| id == room))
+        .filter(|cue| {
+            cue.include_in_context
+                && cue.room_id.is_none_or(|id| id == room)
+                && visible_in_space(cue.space_id, cue.shared, target_space)
+        })
         .collect();
     active.sort_by(|a, b| {
         b.priority
@@ -840,6 +994,8 @@ mod tests {
 
     fn frame(prompt: &str, facts: &FactIndex, project: Option<&str>) -> Option<ContextFrame> {
         let empty_grounding = BTreeMap::new();
+        let empty_retention = BTreeMap::new();
+        let empty_graph = HotGraphSnapshot::default();
         build_turn_context_frame(
             &input(prompt),
             &default_config(),
@@ -847,6 +1003,10 @@ mod tests {
                 cues: &[],
                 facts,
                 fact_grounding: &empty_grounding,
+                fact_retention: &empty_retention,
+                graph: &empty_graph,
+                room_space: PERSONAL_SPACE_ID,
+                now_secs: 0,
                 project_name: project,
                 episodes: &[],
             },
@@ -887,6 +1047,8 @@ mod tests {
             content: "Keep status replies under 4 lines".to_owned(),
             fact_id: None,
             room_id: None,
+            space_id: None,
+            shared: false,
             priority: 90,
             include_in_context: true,
             source: "manual".to_owned(),
@@ -901,10 +1063,16 @@ mod tests {
             snippet: "something".to_owned(),
         };
         let empty_grounding = BTreeMap::new();
+        let empty_retention = BTreeMap::new();
+        let empty_graph = HotGraphSnapshot::default();
         let memory = TurnMemory {
             cues: std::slice::from_ref(&cue),
             facts: &empty,
             fact_grounding: &empty_grounding,
+            fact_retention: &empty_retention,
+            graph: &empty_graph,
+            room_space: PERSONAL_SPACE_ID,
+            now_secs: 0,
             project_name: None,
             episodes: std::slice::from_ref(&episode),
         };
@@ -1140,10 +1308,16 @@ mod tests {
         let episodes = vec![episode; 3];
         let empty = FactIndex::default();
         let empty_grounding = BTreeMap::new();
+        let empty_retention = BTreeMap::new();
+        let empty_graph = HotGraphSnapshot::default();
         let memory = TurnMemory {
             cues: &[],
             facts: &empty,
             fact_grounding: &empty_grounding,
+            fact_retention: &empty_retention,
+            graph: &empty_graph,
+            room_space: PERSONAL_SPACE_ID,
+            now_secs: 0,
             project_name: None,
             episodes: &episodes,
         };
@@ -1207,5 +1381,310 @@ mod tests {
             line_contested.contains("[contested; assistant: chat #12 (fact:people/dr-rami)]"),
             "{line_contested}"
         );
+    }
+
+    #[test]
+    fn space_partitions_isolate_profiles_cues_and_turn_matches() {
+        let mut f_personal = fact("home/garden", "Backyard Herbs", "Mint and rosemary", None);
+        f_personal.space_id = None;
+        f_personal.shared = false;
+
+        let mut f_work = fact(
+            "work/runbook",
+            "On-Call Runbook",
+            "Page primary on PagerDuty",
+            None,
+        );
+        f_work.space_id = Some(2);
+        f_work.shared = false;
+
+        let mut f_shared = fact("preferences/tz", "Timezone", "Lives in UTC+3", None);
+        f_shared.shared = true;
+
+        let all_facts = vec![f_personal.clone(), f_work.clone(), f_shared.clone()];
+        let p1 = build_profile_in_space(&all_facts, DAY, Some(1));
+        assert!(p1.body.contains("Backyard Herbs"), "{}", p1.body);
+        assert!(p1.body.contains("Lives in UTC+3"), "{}", p1.body);
+        assert!(!p1.body.contains("On-Call Runbook"), "{}", p1.body);
+
+        let p2 = build_profile_in_space(&all_facts, DAY, Some(2));
+        assert!(p2.body.contains("On-Call Runbook"), "{}", p2.body);
+        assert!(p2.body.contains("Lives in UTC+3"), "{}", p2.body);
+        assert!(!p2.body.contains("Backyard Herbs"), "{}", p2.body);
+
+        // Turn-context isolation with project-scoped facts and Space-scoped cues.
+        let mut turn_personal = f_personal;
+        turn_personal.project = Some("Ops".to_owned());
+        let mut turn_work = f_work;
+        turn_work.project = Some("Ops".to_owned());
+        let mut turn_shared = f_shared;
+        turn_shared.project = Some("Ops".to_owned());
+        let index = FactIndex::build(vec![turn_personal, turn_work, turn_shared], DAY);
+
+        let cues = vec![
+            MemoryCueView {
+                cue_id: "cue-personal".to_owned(),
+                title: "Personal Tone".to_owned(),
+                content: "Casual household tone".to_owned(),
+                fact_id: None,
+                room_id: None,
+                space_id: Some(1),
+                shared: false,
+                priority: 90,
+                include_in_context: true,
+                source: "manual".to_owned(),
+                created_at: 1,
+                updated_at: 1,
+            },
+            MemoryCueView {
+                cue_id: "cue-work".to_owned(),
+                title: "Work Escalation".to_owned(),
+                content: "Include severity tag in work rooms".to_owned(),
+                fact_id: None,
+                room_id: None,
+                space_id: Some(2),
+                shared: false,
+                priority: 90,
+                include_in_context: true,
+                source: "manual".to_owned(),
+                created_at: 1,
+                updated_at: 1,
+            },
+            MemoryCueView {
+                cue_id: "cue-global".to_owned(),
+                title: "Global Brevity".to_owned(),
+                content: "Keep replies concise".to_owned(),
+                fact_id: None,
+                room_id: None,
+                space_id: None,
+                shared: true,
+                priority: 85,
+                include_in_context: true,
+                source: "manual".to_owned(),
+                created_at: 1,
+                updated_at: 1,
+            },
+        ];
+
+        let empty_grounding = BTreeMap::new();
+        let empty_retention = BTreeMap::new();
+        let empty_graph = HotGraphSnapshot::default();
+        let prompt = input("Check rosemary herbs and PagerDuty runbook status");
+
+        let frame_s1 = build_turn_context_frame(
+            &prompt,
+            &default_config(),
+            &TurnMemory {
+                cues: &cues,
+                facts: &index,
+                fact_grounding: &empty_grounding,
+                fact_retention: &empty_retention,
+                graph: &empty_graph,
+                room_space: 1,
+                now_secs: 0,
+                project_name: None,
+                episodes: &[],
+            },
+        )
+        .unwrap();
+        assert!(frame_s1.content.contains("Personal Tone"));
+        assert!(frame_s1.content.contains("Global Brevity"));
+        assert!(frame_s1.content.contains("Backyard Herbs"));
+        assert!(!frame_s1.content.contains("Work Escalation"));
+        assert!(!frame_s1.content.contains("On-Call Runbook"));
+
+        let frame_s2 = build_turn_context_frame(
+            &prompt,
+            &default_config(),
+            &TurnMemory {
+                cues: &cues,
+                facts: &index,
+                fact_grounding: &empty_grounding,
+                fact_retention: &empty_retention,
+                graph: &empty_graph,
+                room_space: 2,
+                now_secs: 0,
+                project_name: None,
+                episodes: &[],
+            },
+        )
+        .unwrap();
+        assert!(frame_s2.content.contains("Work Escalation"));
+        assert!(frame_s2.content.contains("Global Brevity"));
+        assert!(frame_s2.content.contains("On-Call Runbook"));
+        assert!(!frame_s2.content.contains("Personal Tone"));
+        assert!(!frame_s2.content.contains("Backyard Herbs"));
+    }
+
+    #[test]
+    fn concept_graph_neighbors_expand_within_space_and_respect_fsrs_threshold() {
+        let mut f_canary = fact(
+            "work/canary",
+            "Canary Rollout",
+            "Canary stage serves 5 percent traffic",
+            Some("Deploy"),
+        );
+        f_canary.space_id = Some(2);
+
+        let mut f_rollback = fact(
+            "work/rollback",
+            "Rollback Drill",
+            "Flip circuit breaker switch immediately",
+            Some("Deploy"),
+        );
+        f_rollback.space_id = Some(2);
+
+        let mut f_personal = fact(
+            "home/finch",
+            "Canary Bird",
+            "Yellow finch perches in the sunroom",
+            Some("Deploy"),
+        );
+        f_personal.space_id = None;
+
+        let index = FactIndex::build(vec![f_canary, f_rollback, f_personal], DAY);
+
+        let mut graph = HotGraphSnapshot::default();
+        graph.per_space.entry(2).or_default().insert(
+            "work/canary".to_owned(),
+            vec![("work/rollback".to_owned(), 1.5)],
+        );
+
+        let day0 = 1_765_000_000_i64;
+        let skip = HashSet::new();
+        let ret_map = BTreeMap::new();
+
+        // In Space 2, naming "canary" expands 1-hop neighbor `work/rollback` without leaking `home/finch`.
+        let hits_s2: Vec<&str> = index
+            .matching_in_space(
+                "How is the canary rollout looking today?",
+                &skip,
+                2,
+                &ret_map,
+                graph.neighbors_for_space(2),
+                day0,
+            )
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert!(hits_s2.contains(&"work/canary"), "{hits_s2:?}");
+        assert!(hits_s2.contains(&"work/rollback"), "{hits_s2:?}");
+        assert!(!hits_s2.contains(&"home/finch"), "{hits_s2:?}");
+
+        // In Space 1, only `home/finch` is visible; neither Space 2 fact nor Space 2 edge appears.
+        let hits_s1: Vec<&str> = index
+            .matching_in_space(
+                "How is the canary bird looking?",
+                &skip,
+                1,
+                &ret_map,
+                graph.neighbors_for_space(1),
+                day0,
+            )
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(hits_s1, vec!["home/finch"]);
+
+        // Decayed neighbor (50 days with stability 3.17d -> R < 0.50) is gated out of expansion.
+        let day50 = day0 + 50 * 86_400;
+        let mut decayed_ret = BTreeMap::new();
+        decayed_ret.insert(
+            "work/rollback".to_owned(),
+            FactRetentionSnapshot {
+                item_id: "work/rollback".to_owned(),
+                scope_id: "space:2".to_owned(),
+                space_id: Some(2),
+                shared: false,
+                difficulty: Some(5.0),
+                stability_days: Some(3.173),
+                last_review_at: Some(day0),
+                retrievability: None,
+                health: "due".to_owned(),
+                priority_floor: 0.50,
+                below_threshold: true,
+                ignore_count: 0,
+            },
+        );
+        let hits_decayed: Vec<&str> = index
+            .matching_in_space(
+                "Check the canary stage",
+                &skip,
+                2,
+                &decayed_ret,
+                graph.neighbors_for_space(2),
+                day50,
+            )
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert!(hits_decayed.contains(&"work/canary"));
+        assert!(!hits_decayed.contains(&"work/rollback"), "{hits_decayed:?}");
+
+        // 3 consecutive ignores also suppresses `work/rollback` even immediately after review.
+        let mut ignored_ret = BTreeMap::new();
+        ignored_ret.insert(
+            "work/rollback".to_owned(),
+            FactRetentionSnapshot {
+                item_id: "work/rollback".to_owned(),
+                scope_id: "space:2".to_owned(),
+                space_id: Some(2),
+                shared: false,
+                difficulty: Some(8.0),
+                stability_days: Some(0.5),
+                last_review_at: Some(day0),
+                retrievability: Some(0.99),
+                health: "solid".to_owned(),
+                priority_floor: 0.50,
+                below_threshold: true,
+                ignore_count: 3,
+            },
+        );
+        let hits_ignored: Vec<&str> = index
+            .matching_in_space(
+                "Check the canary stage",
+                &skip,
+                2,
+                &ignored_ret,
+                graph.neighbors_for_space(2),
+                day0,
+            )
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert!(!hits_ignored.contains(&"work/rollback"), "{hits_ignored:?}");
+
+        // Manual boost restores `work/rollback` back above threshold.
+        let mut boosted_ret = BTreeMap::new();
+        boosted_ret.insert(
+            "work/rollback".to_owned(),
+            FactRetentionSnapshot {
+                item_id: "work/rollback".to_owned(),
+                scope_id: "space:2".to_owned(),
+                space_id: Some(2),
+                shared: false,
+                difficulty: Some(4.0),
+                stability_days: Some(15.69),
+                last_review_at: Some(day50),
+                retrievability: Some(1.0),
+                health: "solid".to_owned(),
+                priority_floor: 0.50,
+                below_threshold: false,
+                ignore_count: 0,
+            },
+        );
+        let hits_boosted: Vec<&str> = index
+            .matching_in_space(
+                "Check the canary stage",
+                &skip,
+                2,
+                &boosted_ret,
+                graph.neighbors_for_space(2),
+                day50,
+            )
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert!(hits_boosted.contains(&"work/rollback"), "{hits_boosted:?}");
     }
 }

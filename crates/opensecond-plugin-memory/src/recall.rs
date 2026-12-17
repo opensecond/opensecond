@@ -282,6 +282,9 @@ pub fn format_search_response(
                 place: doc.place,
                 trust: trust_label,
                 at: doc.at.map(iso),
+                space_id: None,
+                retrievability: None,
+                graph_boost: None,
             }
         })
         .collect();

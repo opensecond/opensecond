@@ -20,7 +20,7 @@ use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, EventStore};
 use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::facts::{
-    FORGOTTEN, FactWriteDisposition, ProjectChange, SetFact, SetPerson, fact_to_api,
+    FORGOTTEN, FactWriteDisposition, ProjectChange, SetFact, SetPerson, SpaceChange, fact_to_api,
 };
 use opensecond_plugin_memory::facts::{
     agent_category_of, find_person_by_chat, is_agent_category, plan_fact_write, plan_person_write,
@@ -111,6 +111,23 @@ impl FactService {
         let root = self.root.clone();
         let category = category.map(str::to_owned);
         blocking(move || read_all(&root, category.as_deref())).await
+    }
+
+    /// Every fact visible inside `space` (`None` returns all Spaces), most recently changed first.
+    ///
+    /// # Errors
+    ///
+    /// [`FactError::Folder`].
+    pub async fn facts_in_space(
+        &self,
+        category: Option<&str>,
+        space: Option<opensecond_core::SpaceId>,
+    ) -> Result<Vec<Fact>, FactError> {
+        let mut facts = self.facts(category).await?;
+        if let Some(target) = space {
+            facts.retain(|fact| fact.visible_in_space(target.get()));
+        }
+        Ok(facts)
     }
 
     /// What changes whenever a fact is written, moved or forgotten (for recall, to read the

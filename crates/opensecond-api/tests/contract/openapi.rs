@@ -291,6 +291,11 @@ fn schemas_use_the_wire_names() {
         "authority",
         "groundingStatus",
         "groundingReceiptId",
+        "spaceId",
+        "shared",
+        "scopeId",
+        "retentionHealth",
+        "belowThreshold",
     ] {
         assert!(properties(&document, "Fact").contains_key(key), "{key}");
     }
@@ -551,6 +556,21 @@ fn onboarding_and_message_block_schemas_use_the_wire_names() {
         "HostingChoicesBlock",
         "PhonePairQrBlock",
         "HowTasksWorkBlock",
+    ] {
+        assert!(
+            document["components"]["schemas"].get(schema_name).is_some(),
+            "{schema_name}"
+        );
+    }
+    for schema_name in [
+        "MemoryGraphResponse",
+        "MemoryConceptNodeView",
+        "MemoryConceptLinkView",
+        "MemoryGraphLinkRequest",
+        "MemoryRetentionResponse",
+        "MemoryRetentionItemView",
+        "MemoryRetentionReviewRequest",
+        "MemoryRetentionReviewResponse",
     ] {
         assert!(
             document["components"]["schemas"].get(schema_name).is_some(),

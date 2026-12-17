@@ -3648,6 +3648,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-mnemonic"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "opensecond-perceive"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
@@ -3814,6 +3823,7 @@ dependencies = [
  "opensecond-api",
  "opensecond-core",
  "opensecond-ground",
+ "opensecond-mnemonic",
  "opensecond-plugin-sdk",
  "opensecond-revision",
  "serde",
