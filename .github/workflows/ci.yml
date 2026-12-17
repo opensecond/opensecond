@@ -27,9 +27,10 @@ defaults:
     # bash -eo pipefail: a failing command in a pipe fails the step.
     shell: bash
 
-# Runners: GitHub's hosted runners, Ubuntu 24.04, macOS 15 (Apple silicon) and Windows Server 2025. The workflow uses
-# no secrets and a read-only token, so pull requests from forks run it too, once a maintainer
-# approves an outside contributor's first run.
+# Runners: GitHub's hosted runners (Ubuntu 24.04, macOS 15 Apple silicon, Windows Server 2025) are the default;
+# internal repository runs route Linux Rust jobs (clippy, test, build, coverage) to self-hosted Linux runners
+# when vars.SELF_HOSTED_LINUX_RUNNER is 'true'. Pull requests from forks always run on GitHub's hosted runners
+# (the workflow uses no secrets and a read-only token, once a maintainer approves an outside contributor's first run).
 
 env:
   CARGO_TERM_COLOR: always
@@ -52,6 +53,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       os: ${{ steps.os.outputs.os }}
+      linux_runner: ${{ steps.os.outputs.linux_runner }}
       rust: ${{ steps.os.outputs.rust }}
       build: ${{ steps.os.outputs.build }}
       js: ${{ steps.os.outputs.js }}
@@ -73,9 +75,24 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
           MANUAL_MACOS: ${{ inputs.macos }}
+          SELF_HOSTED_ENABLED: ${{ vars.SELF_HOSTED_LINUX_RUNNER }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
         run: |
           all='["linux","macos","windows"]'
           out() { echo "$1" >> "$GITHUB_OUTPUT"; }
+          if [ "${SELF_HOSTED_ENABLED:-}" = "true" ] && {
+            [ "$EVENT" = "push" ] ||
+            [ "$EVENT" = "schedule" ] ||
+            [ "$EVENT" = "workflow_dispatch" ] ||
+            { [ "$EVENT" = "pull_request" ] && [ -n "${HEAD_REPO:-}" ] && [ "${HEAD_REPO:-}" = "${THIS_REPO:-}" ]; }
+          }; then
+            linux_runner='["self-hosted","linux","x64","opensecond-linux"]'
+          else
+            linux_runner='"ubuntu-24.04"'
+          fi
+          out "linux_runner=$linux_runner"
+          echo "linux_runner=$linux_runner"
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
             # Nightly schedule and manual runs: every job, release builds, coverage and cross-OS legs.
             for k in rust build js desktop mobile extension deny machete coverage; do out "$k=true"; done
@@ -162,7 +179,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || fromJSON(needs.changes.outputs.linux_runner) }}
     timeout-minutes: ${{ matrix.os == 'windows' && 60 || 40 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,7 +205,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || fromJSON(needs.changes.outputs.linux_runner) }}
     timeout-minutes: ${{ matrix.os == 'windows' && 75 || matrix.os == 'macos' && 60 || 40 }}
     env:
       # macOS ld64 has a 16 MB compact-unwind (`__eh_frame`) limit; opt-level 1 on workspace
@@ -209,7 +226,7 @@ jobs:
       - run: cargo nextest run --workspace --all-features --locked --profile ci
       # The memory eval's recall@8 tables (crates/opensecond-server/tests/memory_eval), on the run's page.
       - if: always()
-        run: cat target/tmp/memory-eval/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cat "${CARGO_TARGET_DIR:-target}"/tmp/memory-eval/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - run: cargo test --workspace --all-features --doc --locked
       # The command line end to end (crates/opensecond-cli/tests/end_to_end.rs): the built
       # `opensecond` against a real opensecond-server on a throwaway database, a scripted agent
@@ -217,8 +234,8 @@ jobs:
       - name: the CLI against a real server (Linux)
         if: runner.os == 'Linux'
         run: |
-          cargo build -p opensecond-server --locked
-          OPENSECOND_SERVER_BIN="$PWD/target/debug/opensecond-server" cargo nextest run -p opensecond-cli --all-features --locked --profile ci --run-ignored only
+          cargo build -p opensecond-server --all-features --locked
+          OPENSECOND_SERVER_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/opensecond-server" cargo nextest run -p opensecond-cli --all-features --locked --profile ci --run-ignored only
 
   build:
     name: build (${{ matrix.os }}, release)
@@ -228,7 +245,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os == 'macos' && 'macos-15' || matrix.os == 'windows' && 'windows-2025' || fromJSON(needs.changes.outputs.linux_runner) }}
     timeout-minutes: ${{ matrix.os == 'windows' && 60 || 40 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -247,7 +264,7 @@ jobs:
     name: coverage (libraries)
     needs: changes
     if: needs.changes.outputs.coverage == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.linux_runner) }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
