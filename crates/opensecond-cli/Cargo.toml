@@ -37,6 +37,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # Relative times ("5m ago") from the server's RFC 3339 timestamps.
 time = { workspace = true, features = ["std", "parsing", "formatting"] }
+zeroize = { workspace = true }
 
 # The OS keychain each platform has: the session is kept there, and in a 0600 file only where
 # there is none (or it can't be reached, as over SSH without a desktop session).

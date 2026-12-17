@@ -18,6 +18,7 @@ use opensecond_api::live::{
     RoomStreamEvent, SNAPSHOT_EVENT, STEP_EVENT, SUBAGENT_EVENT, THINK_EVENT, TURN_END_EVENT,
 };
 use opensecond_api::onboarding::ONBOARDING_CHANGED_EVENT;
+use opensecond_api::provisioning::PROVISIONING_EVENT;
 use opensecond_api::room_context::{ROOM_CONTEXT_EVENT, RoomContextEvent};
 use opensecond_api::room_notifications::{ROOM_NOTIFICATIONS_EVENT, RoomNotificationsEvent};
 use opensecond_api::rooms::{ROOMS_EVENT, RoomsEvent};
@@ -70,6 +71,7 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveVersion {
 /// a `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;
 /// a `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;
 /// an `onboarding_changed` event (`OnboardingChangedEvent`) when onboarding progress changes;
+/// a `provision` event (`ProvisionProgressEvent`) when a provisioning run changes stage;
 /// and a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or
 /// the server stops.
 #[utoipa::path(
@@ -92,7 +94,8 @@ impl<S: Send + Sync> FromRequestParts<S> for LiveVersion {
                 task worker starts, updates its activity step, or ends; an event named \
                 plugin_event carries a PluginLiveEvent emitted by a plugin or the kernel; an \
                 event named onboarding_changed carries an OnboardingChangedEvent whenever live \
-                onboarding readiness or step overrides change",
+                onboarding readiness or step overrides change; an event named provision carries \
+                a ProvisionProgressEvent when a self-hosted server provisioning run advances",
             content_type = "text/event-stream",
             body = LiveEvent
         ),
@@ -172,11 +175,19 @@ pub(super) async fn live(
             app.stopping().clone(),
         ),
     );
-    let events = futures_util::stream::select(
+    let live_with_onboarding = futures_util::stream::select(
         live_with_plugins,
         broadcast_json_events(
             app.live().subscribe_onboarding_changed(),
             ONBOARDING_CHANGED_EVENT,
+            app.stopping().clone(),
+        ),
+    );
+    let events = futures_util::stream::select(
+        live_with_onboarding,
+        broadcast_json_events(
+            app.live().subscribe_provisioning_progress(),
+            PROVISIONING_EVENT,
             app.stopping().clone(),
         ),
     );

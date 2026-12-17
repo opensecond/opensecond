@@ -12,6 +12,13 @@ use opensecond_api::health::Health;
 use opensecond_api::ids::{DeviceId, MessageId, RoomId, TaskId};
 use opensecond_api::live::LiveEvent;
 use opensecond_api::machines::MachinesPage;
+use opensecond_api::provisioning::{
+    CreateProvisionRunRequest, DeleteProvisionRunResponse, DestroyProvisionRunRequest,
+    DestroyProvisionRunResponse, MintedJoinTransfer, ProvisionArchitecture, ProvisionProgressEvent,
+    ProvisionProgressKind, ProvisionProvider, ProvisionProviderCatalog, ProvisionProvidersResponse,
+    ProvisionRegionOption, ProvisionRunSnapshot, ProvisionRunsPage, ProvisionSizeOption,
+    ProvisionSpecSummary, ProvisionStage, RenderProvisionRequest, RenderProvisionResponse,
+};
 use opensecond_api::runner::pairing::{RunnerCode, RunnerSource, RunnersPage};
 use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
@@ -68,6 +75,12 @@ pub(crate) struct Inner {
     pub(crate) started_migrations: Vec<StartMigrationRequest>,
     /// Streamed workspace migration events returned by `follow_workspace_migration`.
     pub(crate) migration_events: Vec<WorkspaceMigrationEvent>,
+    /// Non-secret summaries of provisioning runs started against this fake server.
+    pub(crate) started_provisions: Vec<ProvisionSpecSummary>,
+    /// Streamed provisioning progress events returned by `follow_provisioning_run`.
+    pub(crate) provision_events: Vec<ProvisionProgressEvent>,
+    /// Recorded provisioning destroy/delete calls `(run_id, delete_record)`.
+    pub(crate) destroyed_provisions: Vec<(String, bool)>,
 }
 
 /// The fake hut; its clones share one [`Inner`].
@@ -101,6 +114,9 @@ impl FakeHut {
             live: Vec::new(),
             started_migrations: Vec::new(),
             migration_events: default_migration_events(),
+            started_provisions: Vec::new(),
+            provision_events: default_provision_events(),
+            destroyed_provisions: Vec::new(),
         })))
     }
 
@@ -418,6 +434,291 @@ impl Hut for FakeHut {
         }
         Ok(last)
     }
+
+    fn provisioning_providers(&self) -> Result<ProvisionProvidersResponse, Error> {
+        Ok(sample_provision_providers())
+    }
+
+    fn render_provisioning(
+        &self,
+        request: &RenderProvisionRequest,
+    ) -> Result<RenderProvisionResponse, Error> {
+        let code = if request.join_primary {
+            Some("oswt_fake_join_12345678".to_owned())
+        } else {
+            request.join_primary_code.clone()
+        };
+        let join_transfer = request.join_primary.then(|| MintedJoinTransfer {
+            expires_at: "2099-01-01T00:00:00Z".to_owned(),
+            source_url: "https://hut.example.com".to_owned(),
+            fingerprint: "0123456789abcdef".to_owned(),
+            include_machine_key: request.include_machine_key,
+        });
+        let install_command = (request.provider == ProvisionProvider::GenericLinux).then(|| {
+            let suffix = code
+                .as_deref()
+                .map_or_else(String::new, |c| format!(" -s -- --join-primary '{c}'"));
+            format!(
+                "curl -fsSL --proto '=https' --tlsv1.2 'https://github.com/opensecond/opensecond/releases/latest/download/install-server.sh' | sudo sh{suffix}"
+            )
+        });
+        let cloud_init = (request.provider != ProvisionProvider::GenericLinux
+            || request.hostname.is_some())
+        .then(|| {
+            let host = request
+                .hostname
+                .as_deref()
+                .unwrap_or("opensecond.example.com");
+            let join_line = code.as_deref().map_or_else(String::new, |c| {
+                format!("\n# OPENSECOND_JOIN_PRIMARY='{c}'")
+            });
+            format!("#cloud-config\nhostname: \"{host}\"\nssh_pwauth: false{join_line}\n")
+        });
+        Ok(RenderProvisionResponse {
+            provider: request.provider,
+            cloud_init_bytes: cloud_init.as_ref().map(String::len),
+            cloud_init,
+            install_command,
+            open_tcp_ports: vec![22, 80, 443],
+            join_transfer,
+        })
+    }
+
+    fn start_provisioning_run(
+        &self,
+        request: &CreateProvisionRunRequest,
+    ) -> Result<ProvisionRunSnapshot, Error> {
+        let summary = ProvisionSpecSummary {
+            provider: request.provider,
+            region: request.region.clone(),
+            size: request.size.clone(),
+            hostname: request.hostname.clone(),
+            ssh_key_count: request.ssh_public_keys.len(),
+            join_primary: request.join_primary || request.join_primary_code.is_some(),
+            enable_encrypted_data_volume: request.enable_encrypted_data_volume,
+            enable_backups: request.enable_backups,
+            opensecond_version: request.opensecond_version.clone(),
+            auto_delete_on_failure: request.auto_delete_on_failure.unwrap_or(true),
+        };
+        self.inner().started_provisions.push(summary.clone());
+        Ok(sample_provision_snapshot(
+            "prov_fake_1",
+            summary,
+            ProvisionStage::Validating,
+            false,
+        ))
+    }
+
+    fn provisioning_runs(&self) -> Result<ProvisionRunsPage, Error> {
+        let summary = sample_provision_summary();
+        Ok(ProvisionRunsPage {
+            runs: vec![sample_provision_snapshot(
+                "prov_fake_1",
+                summary,
+                ProvisionStage::Ready,
+                false,
+            )],
+        })
+    }
+
+    fn provisioning_run(&self, id: &str) -> Result<ProvisionRunSnapshot, Error> {
+        Ok(sample_provision_snapshot(
+            id,
+            sample_provision_summary(),
+            ProvisionStage::Ready,
+            false,
+        ))
+    }
+
+    fn follow_provisioning_run(
+        &self,
+        _id: &str,
+        on_event: &mut dyn FnMut(ProvisionProgressEvent),
+    ) -> Result<Option<ProvisionProgressEvent>, Error> {
+        let events = self.inner().provision_events.clone();
+        let mut last = None;
+        for ev in events {
+            last = Some(ev.clone());
+            on_event(ev);
+        }
+        Ok(last)
+    }
+
+    fn destroy_provisioning_run(
+        &self,
+        id: &str,
+        _request: &DestroyProvisionRunRequest,
+    ) -> Result<DestroyProvisionRunResponse, Error> {
+        self.inner()
+            .destroyed_provisions
+            .push((id.to_owned(), false));
+        Ok(DestroyProvisionRunResponse {
+            id: id.to_owned(),
+            destroyed: true,
+            canceled: false,
+            server_id: Some("9001".to_owned()),
+            run: sample_provision_snapshot(
+                id,
+                sample_provision_summary(),
+                ProvisionStage::Ready,
+                true,
+            ),
+        })
+    }
+
+    fn delete_provisioning_run(
+        &self,
+        id: &str,
+        _api_token: Option<&str>,
+    ) -> Result<DeleteProvisionRunResponse, Error> {
+        self.inner()
+            .destroyed_provisions
+            .push((id.to_owned(), true));
+        Ok(DeleteProvisionRunResponse {
+            id: id.to_owned(),
+            deleted: true,
+            destroyed_server_id: Some("9001".to_owned()),
+        })
+    }
+}
+
+fn sample_provision_summary() -> ProvisionSpecSummary {
+    ProvisionSpecSummary {
+        provider: ProvisionProvider::Hetzner,
+        region: "ash".to_owned(),
+        size: "cpx21".to_owned(),
+        hostname: "opensecond.example.com".to_owned(),
+        ssh_key_count: 1,
+        join_primary: false,
+        enable_encrypted_data_volume: true,
+        enable_backups: false,
+        opensecond_version: None,
+        auto_delete_on_failure: true,
+    }
+}
+
+fn sample_provision_snapshot(
+    id: &str,
+    spec: ProvisionSpecSummary,
+    stage: ProvisionStage,
+    destroyed: bool,
+) -> ProvisionRunSnapshot {
+    ProvisionRunSnapshot {
+        id: id.to_owned(),
+        spec,
+        stage,
+        server_id: Some("9001".to_owned()),
+        ipv4: Some("203.0.113.10".to_owned()),
+        destroyed,
+        started_at: "2026-12-17T12:00:00Z".to_owned(),
+        updated_at: "2026-12-17T12:00:03Z".to_owned(),
+        finished_at: stage
+            .is_terminal()
+            .then(|| "2026-12-17T12:00:03Z".to_owned()),
+        destroyed_at: destroyed.then(|| "2026-12-17T12:00:04Z".to_owned()),
+        error: None,
+        rollback: None,
+        join_transfer: None,
+        events: Vec::new(),
+    }
+}
+
+fn sample_provision_providers() -> ProvisionProvidersResponse {
+    ProvisionProvidersResponse {
+        providers: vec![
+            ProvisionProviderCatalog {
+                provider: ProvisionProvider::DigitalOcean,
+                display_name: "DigitalOcean".to_owned(),
+                has_api: true,
+                default_image: Some("ubuntu-24-04-x64".to_owned()),
+                token_env_var: Some("DO_API_TOKEN".to_owned()),
+                regions: vec![ProvisionRegionOption {
+                    id: "nyc3".to_owned(),
+                    name: "New York 3".to_owned(),
+                    available: true,
+                }],
+                sizes: vec![ProvisionSizeOption {
+                    id: "s-2vcpu-4gb".to_owned(),
+                    name: "Basic 2 vCPU / 4 GiB".to_owned(),
+                    vcpus: 2,
+                    memory_mb: 4096,
+                    disk_gb: 80,
+                    architecture: ProvisionArchitecture::X86_64,
+                    regions: vec!["nyc3".to_owned()],
+                    available: true,
+                }],
+            },
+            ProvisionProviderCatalog {
+                provider: ProvisionProvider::Hetzner,
+                display_name: "Hetzner Cloud".to_owned(),
+                has_api: true,
+                default_image: Some("ubuntu-24.04".to_owned()),
+                token_env_var: Some("HCLOUD_TOKEN".to_owned()),
+                regions: vec![ProvisionRegionOption {
+                    id: "ash".to_owned(),
+                    name: "Ashburn, VA".to_owned(),
+                    available: true,
+                }],
+                sizes: vec![ProvisionSizeOption {
+                    id: "cpx21".to_owned(),
+                    name: "CPX21".to_owned(),
+                    vcpus: 3,
+                    memory_mb: 4096,
+                    disk_gb: 80,
+                    architecture: ProvisionArchitecture::X86_64,
+                    regions: vec!["ash".to_owned()],
+                    available: true,
+                }],
+            },
+            ProvisionProviderCatalog {
+                provider: ProvisionProvider::GenericLinux,
+                display_name: "Generic Linux".to_owned(),
+                has_api: false,
+                default_image: None,
+                token_env_var: None,
+                regions: Vec::new(),
+                sizes: Vec::new(),
+            },
+        ],
+        open_tcp_ports: vec![22, 80, 443],
+        max_user_data_bytes: 32 * 1024,
+        supported_ssh_key_types: vec!["ssh-ed25519".to_owned()],
+    }
+}
+
+fn default_provision_events() -> Vec<ProvisionProgressEvent> {
+    vec![
+        ProvisionProgressEvent {
+            run_id: "prov_fake_1".to_owned(),
+            sequence: 0,
+            stage: ProvisionStage::Validating,
+            elapsed_ms: 0,
+            server_id: None,
+            ipv4: None,
+            event: ProvisionProgressKind::Entered,
+            timestamp: "2026-12-17T12:00:00Z".to_owned(),
+        },
+        ProvisionProgressEvent {
+            run_id: "prov_fake_1".to_owned(),
+            sequence: 1,
+            stage: ProvisionStage::CreatingServer,
+            elapsed_ms: 50,
+            server_id: None,
+            ipv4: None,
+            event: ProvisionProgressKind::Entered,
+            timestamp: "2026-12-17T12:00:01Z".to_owned(),
+        },
+        ProvisionProgressEvent {
+            run_id: "prov_fake_1".to_owned(),
+            sequence: 2,
+            stage: ProvisionStage::Ready,
+            elapsed_ms: 300,
+            server_id: Some("9001".to_owned()),
+            ipv4: Some("203.0.113.10".to_owned()),
+            event: ProvisionProgressKind::Entered,
+            timestamp: "2026-12-17T12:00:03Z".to_owned(),
+        },
+    ]
 }
 
 fn default_migration_events() -> Vec<WorkspaceMigrationEvent> {

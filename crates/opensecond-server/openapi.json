@@ -2176,6 +2176,486 @@
         ]
       }
     },
+    "/api/provisioning/providers": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "List supported open-core self-hosting providers (`DigitalOcean`, Hetzner, and generic Linux)\nalong with allow-listed regions, sizes, open firewall ports, and SSH key rules.",
+        "operationId": "providers",
+        "responses": {
+          "200": {
+            "description": "Curated self-hosting provider catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionProvidersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/provisioning/render": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Render deterministic hardened cloud-init YAML and/or a one-line `curl ... | sudo sh` command,\noptionally minting a single-use Wave 3A `--join-primary` transfer code.",
+        "operationId": "render",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenderProvisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered cloud-init and/or generic Linux install command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderProvisionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid provisioning specification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/provisioning/runs": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "List non-secret provisioning runs ordered newest-first.",
+        "operationId": "list_runs",
+        "responses": {
+          "200": {
+            "description": "Non-secret provisioning runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionRunsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Validate a provisioning specification, optionally mint a Wave 3A single-use transfer ticket,\nand launch an asynchronous rollback-first provisioning run.",
+        "operationId": "start_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProvisionRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Provisioning run started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionRunSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid spec, unsupported provider, or rejected API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/provisioning/runs/{id}": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Read the current non-secret snapshot of a provisioning run.",
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Provisioning run identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current provisioning run snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionRunSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Provisioning run not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Remove a provisioning run record, optionally passing `x-provider-api-token` to destroy an\nactive server before deleting the record.",
+        "operationId": "delete_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Provisioning run identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-provider-api-token",
+            "in": "header",
+            "description": "Provider API token to destroy an active server before deleting",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provisioning run record deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteProvisionRunResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed provider API token header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Provisioning run not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Provisioned server is still active and no token was supplied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider API refused or failed server destruction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/provisioning/runs/{id}/events": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Stream structured provisioning progress events over Server-Sent Events (`event: provision`).",
+        "operationId": "run_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Provisioning run identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream of structured provisioning progress events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionProgressEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Provisioning run not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/provisioning/runs/{id}/destroy": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Cancel an active provisioning run (triggering rollback) or destroy the cloud server created\nby a finished or kept run.",
+        "operationId": "destroy_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Provisioning run identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestroyProvisionRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Provisioning run cancelled and/or server destroyed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestroyProvisionRunResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid provider API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Provisioning run not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider API refused or failed server destruction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/pair/new": {
       "post": {
         "tags": [
@@ -2828,7 +3308,7 @@
         "tags": [
           "live"
         ],
-        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\na `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;\nan `onboarding_changed` event (`OnboardingChangedEvent`) when onboarding progress changes;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
+        "summary": "The room's live stream: the room as it is now, then each change, each event's data a\n`LiveEvent` (a `Live` object while the assistant works, `null` when its turn ends) — or,\nwith `?v=2`, sequenced named events (`snapshot`, `delta`, `think`, `step`, `chat_message`,\n`turn_end`, and `queue` with the room's queued messages whenever they change); an `approvals` event (`ApprovalsEvent`) when an approval request changes; a\n`room_notifications` event (`RoomNotificationsEvent`) when room notification preferences\nchange; a `room_context` event (`RoomContextEvent`) when this room's context usage updates or\nresets; a `rooms` event (`RoomsEvent`) when a room is created, updated, archived, or restored;\na `task_live` event (`TaskLiveEvent`) when a task worker starts, updates its activity, or ends;\na `goals` event (`GoalsEvent`) when a goal, its links or its nudge snooze change;\nan `onboarding_changed` event (`OnboardingChangedEvent`) when onboarding progress changes;\na `provision` event (`ProvisionProgressEvent`) when a provisioning run changes stage;\nand a `: ping` comment every 15 s on a quiet stream. Open until the client leaves or\nthe server stops.",
         "operationId": "live",
         "parameters": [
           {
@@ -2854,7 +3334,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A text/event-stream whose every unnamed event's data is a LiveEvent: a Live object while the assistant works, null when its turn has ended; an event named approvals carries an ApprovalsEvent when an approval request changes; an event named room_notifications carries a RoomNotificationsEvent when per-room notification preferences change; an event named room_context carries a RoomContextEvent when this room's conversation context usage updates or resets; an event named rooms carries a RoomsEvent when a room is created, updated, archived, or restored; an event named task_live carries a TaskLiveEvent when a task worker starts, updates its activity step, or ends; an event named plugin_event carries a PluginLiveEvent emitted by a plugin or the kernel; an event named onboarding_changed carries an OnboardingChangedEvent whenever live onboarding readiness or step overrides change",
+            "description": "A text/event-stream whose every unnamed event's data is a LiveEvent: a Live object while the assistant works, null when its turn has ended; an event named approvals carries an ApprovalsEvent when an approval request changes; an event named room_notifications carries a RoomNotificationsEvent when per-room notification preferences change; an event named room_context carries a RoomContextEvent when this room's conversation context usage updates or resets; an event named rooms carries a RoomsEvent when a room is created, updated, archived, or restored; an event named task_live carries a TaskLiveEvent when a task worker starts, updates its activity step, or ends; an event named plugin_event carries a PluginLiveEvent emitted by a plugin or the kernel; an event named onboarding_changed carries an OnboardingChangedEvent whenever live onboarding readiness or step overrides change; an event named provision carries a ProvisionProgressEvent when a self-hosted server provisioning run advances",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -26908,6 +27388,93 @@
           }
         }
       },
+      "CreateProvisionRunRequest": {
+        "type": "object",
+        "description": "`POST /api/provisioning/runs`: request to create and bootstrap a cloud server.",
+        "required": [
+          "provider",
+          "apiToken",
+          "region",
+          "size",
+          "hostname",
+          "sshPublicKeys"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProvisionProvider",
+            "description": "Cloud provider (`digital_ocean` or `hetzner`)."
+          },
+          "apiToken": {
+            "type": "string",
+            "description": "Provider API token (used transiently for this run; never logged or persisted)."
+          },
+          "region": {
+            "type": "string",
+            "description": "Allow-listed provider region slug (`nyc3`, `ash`, ...)."
+          },
+          "size": {
+            "type": "string",
+            "description": "Allow-listed provider size slug (`s-2vcpu-4gb`, `cpx21`, ...)."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Lowercase RFC 1123 hostname (`opensecond-1` or `opensecond.example.com`)."
+          },
+          "sshPublicKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "OpenSSH public keys authorized for root login (at least one required)."
+          },
+          "joinPrimary": {
+            "type": "boolean",
+            "description": "Mint a single-use Wave 3A transfer code on this server so the new host joins as primary."
+          },
+          "joinPrimaryCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit single-use join code from another primary (mutually exclusive with `joinPrimary`)."
+          },
+          "joinPrimaryTtlSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional lifetime in seconds (`60..=3600`) when minting a Wave 3A join code.",
+            "minimum": 0
+          },
+          "includeMachineKey": {
+            "type": "boolean",
+            "description": "Include `machine.key` continuity envelope when minting a Wave 3A transfer ticket."
+          },
+          "enableEncryptedDataVolume": {
+            "type": "boolean",
+            "description": "Put `/var/lib/opensecond` on a LUKS2-encrypted data volume."
+          },
+          "enableBackups": {
+            "type": "boolean",
+            "description": "Turn on provider automatic backups."
+          },
+          "opensecondVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional OpenSecond release version (`0.1.0-alpha.19`); omitted installs latest."
+          },
+          "autoDeleteOnFailure": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Automatically delete the server if any step after creation fails (defaults to `true`)."
+          }
+        }
+      },
       "CurrentStep": {
         "type": "object",
         "description": "The step a task is on: the first one being worked on, else the first not started.",
@@ -27530,6 +28097,31 @@
           }
         }
       },
+      "DeleteProvisionRunResponse": {
+        "type": "object",
+        "description": "`DELETE /api/provisioning/runs/{id}`: run record removal result.",
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Deleted provisioning run identifier."
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "Always `true`."
+          },
+          "destroyedServerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Server id destroyed prior to deleting the record, if any."
+          }
+        }
+      },
       "Density": {
         "type": "string",
         "description": "One of: compact, comfortable, spacious. A newer server may send another word; clients keep it as it is.",
@@ -27585,6 +28177,54 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "DestroyProvisionRunRequest": {
+        "type": "object",
+        "description": "`POST /api/provisioning/runs/{id}/destroy`: cancel an active run or destroy a server.",
+        "properties": {
+          "apiToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider API token; required when destroying a finished or kept server, optional when\ncancelling an in-progress run whose background task holds the token."
+          }
+        }
+      },
+      "DestroyProvisionRunResponse": {
+        "type": "object",
+        "description": "`POST /api/provisioning/runs/{id}/destroy`: teardown result.",
+        "required": [
+          "id",
+          "destroyed",
+          "canceled",
+          "run"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Provisioning run identifier."
+          },
+          "destroyed": {
+            "type": "boolean",
+            "description": "`true` once no server from this run remains running."
+          },
+          "canceled": {
+            "type": "boolean",
+            "description": "`true` if an active in-progress run was cancelled as part of teardown."
+          },
+          "serverId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider server id that was destroyed, if a server had been created."
+          },
+          "run": {
+            "$ref": "#/components/schemas/ProvisionRunSnapshot",
+            "description": "Updated run snapshot."
           }
         }
       },
@@ -38926,6 +39566,33 @@
           "rolled_back"
         ]
       },
+      "MintedJoinTransfer": {
+        "type": "object",
+        "description": "Non-secret metadata returned when provisioning mints a Wave 3A transfer ticket.",
+        "required": [
+          "expiresAt",
+          "sourceUrl",
+          "fingerprint"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "description": "When the single-use transfer ticket expires (RFC 3339 UTC timestamp)."
+          },
+          "sourceUrl": {
+            "type": "string",
+            "description": "Reachable source server URL embedded in the transfer flow."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Key confirmation fingerprint (16 lowercase hex chars)."
+          },
+          "includeMachineKey": {
+            "type": "boolean",
+            "description": "Whether `machine.key` continuity material is bundled."
+          }
+        }
+      },
       "ModeChoice": {
         "type": "object",
         "description": "An access mode in the footer, and whether it can be picked for an instance.",
@@ -44287,6 +44954,673 @@
           }
         }
       },
+      "ProvisionArchitecture": {
+        "type": "string",
+        "description": "CPU architecture of a server size option.",
+        "enum": [
+          "x86_64",
+          "arm64"
+        ]
+      },
+      "ProvisionProgressEvent": {
+        "type": "object",
+        "description": "One SSE progress event for a provisioning run (`event: provision`).",
+        "required": [
+          "runId",
+          "sequence",
+          "stage",
+          "elapsedMs",
+          "event",
+          "timestamp"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "Provisioning run identifier (`prov_...`)."
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Zero-based sequence number within this run (monotonic).",
+            "minimum": 0
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ProvisionStage",
+            "description": "Stage the run is in after this event."
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Elapsed milliseconds since the run began.",
+            "minimum": 0
+          },
+          "serverId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider server id once created."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Assigned public IPv4 address once known."
+          },
+          "event": {
+            "$ref": "#/components/schemas/ProvisionProgressKind",
+            "description": "Event payload."
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "When this event was emitted (RFC 3339 UTC timestamp)."
+          }
+        }
+      },
+      "ProvisionProgressKind": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The run entered [`ProvisionProgressEvent::stage`].",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "entered"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A poll in the current stage observed a non-terminal state.",
+            "required": [
+              "attempt",
+              "observed",
+              "kind"
+            ],
+            "properties": {
+              "attempt": {
+                "type": "integer",
+                "format": "int32",
+                "description": "One-based poll count inside the stage.",
+                "minimum": 0
+              },
+              "observed": {
+                "type": "string",
+                "description": "Non-secret status summary observed by the poll."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A rollback destroy attempt hit a transient error and will retry.",
+            "required": [
+              "attempt",
+              "error",
+              "kind"
+            ],
+            "properties": {
+              "attempt": {
+                "type": "integer",
+                "format": "int32",
+                "description": "One-based failed attempt number.",
+                "minimum": 0
+              },
+              "error": {
+                "type": "string",
+                "description": "Redacted error summary."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "retrying_destroy"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The run ended in [`ProvisionStage::Failed`].",
+            "required": [
+              "failedStage",
+              "error",
+              "rollback",
+              "kind"
+            ],
+            "properties": {
+              "failedStage": {
+                "$ref": "#/components/schemas/ProvisionStage",
+                "description": "Stage during which the failure occurred."
+              },
+              "error": {
+                "type": "string",
+                "description": "Redacted failure reason."
+              },
+              "rollback": {
+                "$ref": "#/components/schemas/ProvisionRollbackOutcome",
+                "description": "Rollback action taken for any created server."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The provisioned server was explicitly destroyed after the run finished.",
+            "required": [
+              "serverId",
+              "kind"
+            ],
+            "properties": {
+              "serverId": {
+                "type": "string",
+                "description": "Destroyed cloud server id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "destroyed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Kind of event carried by [`ProvisionProgressEvent`]."
+      },
+      "ProvisionProvider": {
+        "type": "string",
+        "description": "Supported self-hosting provisioning targets.",
+        "enum": [
+          "digital_ocean",
+          "hetzner",
+          "generic_linux"
+        ]
+      },
+      "ProvisionProviderCatalog": {
+        "type": "object",
+        "description": "Metadata and allow-listed options for one self-hosting provider.",
+        "required": [
+          "provider",
+          "displayName",
+          "hasApi",
+          "regions",
+          "sizes"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProvisionProvider",
+            "description": "Provider identifier."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display name (`DigitalOcean`, `Hetzner Cloud`, `Generic Linux`)."
+          },
+          "hasApi": {
+            "type": "boolean",
+            "description": "Whether server creation/teardown runs via a provider API."
+          },
+          "defaultImage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default base OS image slug/name when `hasApi` is `true`."
+          },
+          "tokenEnvVar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Conventional environment variable for the CLI (`DO_API_TOKEN`, `HCLOUD_TOKEN`)."
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionRegionOption"
+            },
+            "description": "Allow-listed regions (`empty` for `generic_linux`)."
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionSizeOption"
+            },
+            "description": "Allow-listed sizes (`empty` for `generic_linux`)."
+          }
+        }
+      },
+      "ProvisionProvidersResponse": {
+        "type": "object",
+        "description": "`GET /api/provisioning/providers`: self-hosting provider catalog and hardening constraints.",
+        "required": [
+          "providers",
+          "openTcpPorts",
+          "maxUserDataBytes",
+          "supportedSshKeyTypes"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionProviderCatalog"
+            },
+            "description": "Supported providers and their allow-listed regions and sizes."
+          },
+          "openTcpPorts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "TCP ports left open by the firewall (`[22, 80, 443]`)."
+          },
+          "maxUserDataBytes": {
+            "type": "integer",
+            "description": "Maximum cloud-init user-data size in bytes (`32768`).",
+            "minimum": 0
+          },
+          "supportedSshKeyTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Supported SSH public key prefixes."
+          }
+        }
+      },
+      "ProvisionRegionOption": {
+        "type": "object",
+        "description": "Allow-listed region option for a cloud provider.",
+        "required": [
+          "id",
+          "name",
+          "available"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Provider region slug (`nyc3`, `ash`, `fsn1`, ...)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable location label."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether this region is currently selectable."
+          }
+        }
+      },
+      "ProvisionRollbackOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Failure happened before a server was created.",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "not_needed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The created server was destroyed cleanly.",
+            "required": [
+              "serverId",
+              "outcome"
+            ],
+            "properties": {
+              "serverId": {
+                "type": "string",
+                "description": "Destroyed cloud server id."
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "destroyed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The server was kept running because `autoDeleteOnFailure` was disabled.",
+            "required": [
+              "serverId",
+              "outcome"
+            ],
+            "properties": {
+              "serverId": {
+                "type": "string",
+                "description": "Kept cloud server id."
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "kept_by_request"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Automatic rollback could not destroy the server; operator intervention is needed.",
+            "required": [
+              "serverId",
+              "error",
+              "outcome"
+            ],
+            "properties": {
+              "serverId": {
+                "type": "string",
+                "description": "Cloud server id that remains active."
+              },
+              "error": {
+                "type": "string",
+                "description": "Redacted error summary."
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "destroy_failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`create_server` lost its connection before returning a server id.",
+            "required": [
+              "name",
+              "outcome"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Server hostname/name to look up under the `opensecond-provisioner` tag or label."
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "create_outcome_unknown"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Result of rollback handling after a failed provisioning run."
+      },
+      "ProvisionRunSnapshot": {
+        "type": "object",
+        "description": "Snapshot of a provisioning run (`GET /api/provisioning/runs/{id}`).",
+        "required": [
+          "id",
+          "spec",
+          "stage",
+          "startedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Provisioning run identifier (`prov_...`)."
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ProvisionSpecSummary",
+            "description": "Non-secret spec summary (no API token, no SSH key material, no join code)."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/ProvisionStage",
+            "description": "Current lifecycle stage."
+          },
+          "serverId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider server id once created."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Assigned public IPv4 address once known."
+          },
+          "destroyed": {
+            "type": "boolean",
+            "description": "Whether the created server has been destroyed (via rollback or explicit destroy)."
+          },
+          "startedAt": {
+            "type": "string",
+            "description": "When the run started (RFC 3339 UTC timestamp)."
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "When the run last changed state (RFC 3339 UTC timestamp)."
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the run reached a terminal stage (`ready` or `failed`), if finished."
+          },
+          "destroyedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the server was destroyed, if destroyed."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Redacted failure description when `stage` is `failed`."
+          },
+          "rollback": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProvisionRollbackOutcome",
+                "description": "Rollback outcome when `stage` is `failed`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "joinTransfer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MintedJoinTransfer",
+                "description": "Metadata for the Wave 3A transfer ticket minted for this run, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionProgressEvent"
+            },
+            "description": "Timeline of recorded progress events for this run."
+          }
+        }
+      },
+      "ProvisionRunsPage": {
+        "type": "object",
+        "description": "`GET /api/provisioning/runs`: list of non-secret provisioning run snapshots.",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionRunSnapshot"
+            },
+            "description": "Provisioning runs ordered newest-first."
+          }
+        }
+      },
+      "ProvisionSizeOption": {
+        "type": "object",
+        "description": "Allow-listed hardware size option for a cloud provider.",
+        "required": [
+          "id",
+          "name",
+          "vcpus",
+          "memoryMb",
+          "diskGb",
+          "architecture",
+          "regions",
+          "available"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Provider size slug (`s-2vcpu-4gb`, `cpx21`, ...)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable size description."
+          },
+          "vcpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Virtual CPU count.",
+            "minimum": 0
+          },
+          "memoryMb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in MiB.",
+            "minimum": 0
+          },
+          "diskGb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Root disk capacity in GB.",
+            "minimum": 0
+          },
+          "architecture": {
+            "$ref": "#/components/schemas/ProvisionArchitecture",
+            "description": "CPU architecture."
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allow-listed region ids where this size is offered."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether this size is currently selectable."
+          }
+        }
+      },
+      "ProvisionSpecSummary": {
+        "type": "object",
+        "description": "Non-secret summary of the spec used for a provisioning run.",
+        "required": [
+          "provider",
+          "region",
+          "size",
+          "hostname",
+          "sshKeyCount",
+          "joinPrimary",
+          "enableEncryptedDataVolume",
+          "enableBackups",
+          "autoDeleteOnFailure"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProvisionProvider",
+            "description": "Target cloud provider."
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug."
+          },
+          "size": {
+            "type": "string",
+            "description": "Size slug."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Hostname."
+          },
+          "sshKeyCount": {
+            "type": "integer",
+            "description": "Number of SSH public keys embedded in cloud-init.",
+            "minimum": 0
+          },
+          "joinPrimary": {
+            "type": "boolean",
+            "description": "Whether the server was configured to join an existing primary."
+          },
+          "enableEncryptedDataVolume": {
+            "type": "boolean",
+            "description": "Whether LUKS2 data volume encryption was enabled."
+          },
+          "enableBackups": {
+            "type": "boolean",
+            "description": "Whether provider automatic backups were enabled."
+          },
+          "opensecondVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pinned OpenSecond release version, if any."
+          },
+          "autoDeleteOnFailure": {
+            "type": "boolean",
+            "description": "Whether automatic rollback deletion on failure was enabled."
+          }
+        }
+      },
+      "ProvisionStage": {
+        "type": "string",
+        "description": "Lifecycle stage of a provisioning run.",
+        "enum": [
+          "validating",
+          "creating_server",
+          "waiting_for_ip",
+          "bootstrapping",
+          "waiting_for_health",
+          "ready",
+          "rolling_back",
+          "failed"
+        ]
+      },
       "PushRegistration": {
         "type": "object",
         "description": "`POST /api/devices`: a phone's push address.",
@@ -44929,6 +46263,149 @@
               {
                 "$ref": "#/components/schemas/RoomId",
                 "description": "Its Channel (`null`: none); a Channel in another Space moves it to that Space too."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RenderProvisionRequest": {
+        "type": "object",
+        "description": "`POST /api/provisioning/render`: inputs for rendering deterministic cloud-init YAML and/or\na generic Linux install command.",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProvisionProvider",
+            "description": "Target provider (`digital_ocean`, `hetzner`, or `generic_linux`)."
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider region slug (required for cloud-init rendering on API providers)."
+          },
+          "size": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider size slug (required for cloud-init rendering on API providers)."
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase RFC 1123 hostname (required for cloud-init; optional for `generic_linux` command)."
+          },
+          "sshPublicKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "OpenSSH public keys authorized for root login."
+          },
+          "joinPrimary": {
+            "type": "boolean",
+            "description": "Mint a single-use Wave 3A transfer code on this server and embed it as `--join-primary`."
+          },
+          "joinPrimaryCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit single-use join code from an existing primary (mutually exclusive with `joinPrimary`)."
+          },
+          "joinPrimaryTtlSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional lifetime in seconds (`60..=3600`) when minting a Wave 3A join code.",
+            "minimum": 0
+          },
+          "includeMachineKey": {
+            "type": "boolean",
+            "description": "Include `machine.key` continuity envelope when minting a Wave 3A transfer ticket."
+          },
+          "enableEncryptedDataVolume": {
+            "type": "boolean",
+            "description": "Put `/var/lib/opensecond` on a LUKS2-encrypted volume in cloud-init."
+          },
+          "enableBackups": {
+            "type": "boolean",
+            "description": "Enable provider automatic backups."
+          },
+          "opensecondVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional OpenSecond release version (`0.1.0-alpha.19`); omitted uses latest."
+          },
+          "installerUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional custom HTTPS installer URL mirror for `generic_linux`."
+          }
+        }
+      },
+      "RenderProvisionResponse": {
+        "type": "object",
+        "description": "`POST /api/provisioning/render`: deterministic cloud-init YAML and/or generic Linux command.",
+        "required": [
+          "provider",
+          "openTcpPorts"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProvisionProvider",
+            "description": "Target provider."
+          },
+          "cloudInit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rendered cloud-init YAML when requested/applicable."
+          },
+          "cloudInitBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Size of `cloudInit` in bytes when present.",
+            "minimum": 0
+          },
+          "installCommand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rendered `curl ... | sudo sh` command when `provider` is `generic_linux`."
+          },
+          "openTcpPorts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "TCP ports left open by the firewall (`[22, 80, 443]`)."
+          },
+          "joinTransfer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MintedJoinTransfer",
+                "description": "Metadata for the single-use Wave 3A transfer ticket minted during render, if requested."
               },
               {
                 "type": "null"
@@ -54725,6 +56202,10 @@
     {
       "name": "workspace",
       "description": "Sealed workspace export, atomic restore, primary handover, and migration progress"
+    },
+    {
+      "name": "provisioning",
+      "description": "Self-hosted server provisioning for DigitalOcean, Hetzner, and generic Linux"
     },
     {
       "name": "threads",

@@ -91,6 +91,7 @@ pub mod pools;
 pub mod projects;
 pub mod proposals;
 pub mod providers;
+pub mod provisioning;
 pub mod push;
 pub mod relay;
 pub mod releases;

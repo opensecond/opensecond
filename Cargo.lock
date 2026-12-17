@@ -72,6 +72,7 @@ checksum = "0fca89247609239eeb6915e6991111866b92d7b31025e69302bbf430cc4d2c38"
 dependencies = [
  "cfg-if",
  "const-random",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -3245,6 +3246,7 @@ dependencies = [
  "thiserror",
  "unicode-segmentation",
  "utoipa",
+ "zeroize",
 ]
 
 [[package]]
@@ -3282,6 +3284,7 @@ dependencies = [
  "time",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
+ "zeroize",
 ]
 
 [[package]]
@@ -3904,6 +3907,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-provisioner"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "opensecond-rebac"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=97bca58e92301be2ecfc44ec5e51297e580329be#97bca58e92301be2ecfc44ec5e51297e580329be"
@@ -4103,6 +4118,7 @@ dependencies = [
  "opensecond-plugin-perceive",
  "opensecond-plugin-sdk",
  "opensecond-plugin-wake",
+ "opensecond-provisioner",
  "opensecond-rebac",
  "opensecond-relay",
  "opensecond-runner",
@@ -5915,7 +5931,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

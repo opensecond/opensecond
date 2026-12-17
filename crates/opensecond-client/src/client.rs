@@ -372,6 +372,14 @@ impl Client {
         self.send(|bearer| self.http.delete(path, bearer))
     }
 
+    pub(crate) fn delete_with_headers(
+        &self,
+        path: &str,
+        extra: &[(http::HeaderName, http::HeaderValue)],
+    ) -> Result<Answer, Error> {
+        self.send(|bearer| self.http.delete_with_headers(path, bearer, extra))
+    }
+
     /// A `POST` whose answer is an event stream, refused unless it answers 2xx.
     pub(crate) fn post_events<B: Serialize>(&self, path: &str, body: &B) -> Result<Answer, Error> {
         let body = exchange::encode(body)?;

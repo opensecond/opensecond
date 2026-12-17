@@ -221,6 +221,20 @@ impl Http {
         self.send(request(Method::DELETE, path, "", bearer)?, self.request)
     }
 
+    /// A `DELETE` of a route with extra headers, signed when there is a token.
+    pub(crate) fn delete_with_headers(
+        &self,
+        path: &str,
+        bearer: Option<&AccessToken>,
+        extra: &[(HeaderName, HeaderValue)],
+    ) -> Result<Answer, Error> {
+        let mut req = request(Method::DELETE, path, "", bearer)?;
+        for (name, value) in extra {
+            req = req.with_header(name.clone(), value.clone());
+        }
+        self.send(req, self.request)
+    }
+
     /// A `POST` of a JSON body whose answer is a stream: no overall timeout, and as long as
     /// an upload's for each read (a model may think quietly for minutes before it writes).
     pub(crate) fn post_stream(

@@ -79,6 +79,7 @@ mod exchange;
 mod file_store;
 mod live;
 mod providers;
+mod provisioning;
 mod releases;
 mod renewal;
 pub mod routes;

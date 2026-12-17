@@ -90,6 +90,7 @@ mod openapi;
 mod openapi_common;
 mod plugins;
 mod probe;
+mod provisioning;
 mod push_apns;
 mod secret_links;
 mod settings;

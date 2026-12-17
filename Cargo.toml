@@ -56,6 +56,7 @@ opensecond-connector-imap = { git = "https://github.com/opensecond/connectors", 
 opensecond-connector-slack = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-outlook = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-runtime-identity = { git = "https://github.com/opensecond/runtime", rev = "97bca58e92301be2ecfc44ec5e51297e580329be", default-features = false }
+opensecond-provisioner = { git = "https://github.com/opensecond/runtime", rev = "97bca58e92301be2ecfc44ec5e51297e580329be", default-features = false }
 opensecond-install = { git = "https://github.com/opensecond/runtime", rev = "97bca58e92301be2ecfc44ec5e51297e580329be", default-features = false }
 opensecond-agent-turn = { git = "https://github.com/opensecond/runtime", rev = "97bca58e92301be2ecfc44ec5e51297e580329be", default-features = false }
 opensecond-capability = { git = "https://github.com/opensecond/runtime", rev = "97bca58e92301be2ecfc44ec5e51297e580329be", default-features = false }

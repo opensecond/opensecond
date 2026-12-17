@@ -16,6 +16,7 @@ use opensecond_api::live::{
 };
 use opensecond_api::onboarding::OnboardingChangedEvent;
 use opensecond_api::plugins::PluginLiveEvent;
+use opensecond_api::provisioning::ProvisionProgressEvent;
 use opensecond_api::time::Timestamp as ApiTimestamp;
 use opensecond_core::RoomId;
 use tokio::sync::{broadcast, watch};
@@ -191,16 +192,19 @@ pub struct LiveHub {
     rooms: Arc<Mutex<HashMap<RoomId, RoomLive>>>,
     plugin_events: broadcast::Sender<PluginLiveEvent>,
     onboarding_events: broadcast::Sender<OnboardingChangedEvent>,
+    provisioning_events: broadcast::Sender<ProvisionProgressEvent>,
 }
 
 impl Default for LiveHub {
     fn default() -> Self {
         let (plugin_events, _) = broadcast::channel(STREAM_CAPACITY);
         let (onboarding_events, _) = broadcast::channel(STREAM_CAPACITY);
+        let (provisioning_events, _) = broadcast::channel(STREAM_CAPACITY);
         Self {
             rooms: Arc::default(),
             plugin_events,
             onboarding_events,
+            provisioning_events,
         }
     }
 }
@@ -741,6 +745,17 @@ impl LiveHub {
     #[must_use]
     pub fn subscribe_onboarding_changed(&self) -> broadcast::Receiver<OnboardingChangedEvent> {
         self.onboarding_events.subscribe()
+    }
+
+    /// Broadcasts a dedicated `provision` SSE frame to active `/api/live` subscribers.
+    pub fn publish_provisioning_progress(&self, event: ProvisionProgressEvent) {
+        drop(self.provisioning_events.send(event));
+    }
+
+    /// Subscribes to live `provision` broadcasts on `/api/live`.
+    #[must_use]
+    pub fn subscribe_provisioning_progress(&self) -> broadcast::Receiver<ProvisionProgressEvent> {
+        self.provisioning_events.subscribe()
     }
 
     fn edit(

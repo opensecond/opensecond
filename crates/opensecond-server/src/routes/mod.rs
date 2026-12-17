@@ -63,6 +63,7 @@ mod plugins_external;
 mod pools;
 mod proposals;
 mod providers;
+mod provisioning;
 mod push;
 mod room_notifications;
 mod room_target;
@@ -109,6 +110,7 @@ const BEARER: &str = "bearer";
         opensecond_api::rooms::RoomsChangeKind,
         opensecond_api::task_live::TaskLiveEvent,
         opensecond_api::workspace::WorkspaceMigrationEvent,
+        opensecond_api::provisioning::ProvisionProgressEvent,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -134,6 +136,7 @@ const BEARER: &str = "bearer";
         (name = "mac", description = "The owner's Mac, through its helper"),
         (name = "backup", description = "The server's backup"),
         (name = "workspace", description = "Sealed workspace export, atomic restore, primary handover, and migration progress"),
+        (name = "provisioning", description = "Self-hosted server provisioning for DigitalOcean, Hetzner, and generic Linux"),
         (name = "threads", description = "The coding-thread app's threads"),
         (name = "tasks", description = "Tasks, what they produced, and what is scheduled"),
         (name = "goals", description = "The Goals Compass: ranked goals, what serves them, their momentum and drift nudges"),
@@ -230,11 +233,22 @@ fn workspace_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(workspace::migration_events))
 }
 
+#[inline(never)]
+fn provisioning_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(provisioning::providers))
+        .routes(routes!(provisioning::render))
+        .routes(routes!(provisioning::list_runs, provisioning::start_run))
+        .routes(routes!(provisioning::get_run, provisioning::delete_run))
+        .routes(routes!(provisioning::run_events))
+        .routes(routes!(provisioning::destroy_run))
+}
+
 /// Every route, with its document.
 #[expect(clippy::too_many_lines, reason = "every route, a line each")]
 fn api() -> OpenApiRouter<AppState> {
-    let router = workspace_routes(connection_routes(OpenApiRouter::with_openapi(
-        ApiDoc::openapi(),
+    let router = provisioning_routes(workspace_routes(connection_routes(
+        OpenApiRouter::with_openapi(ApiDoc::openapi()),
     )))
     .routes(routes!(auth::pair_new))
     .routes(routes!(auth::pair))
