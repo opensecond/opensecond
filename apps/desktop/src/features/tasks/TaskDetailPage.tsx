@@ -19,6 +19,7 @@ import {
   Textarea,
   useToast,
   Icon,
+  cn,
   type IconName,
 } from "@/design-system/index.ts";
 import { XReplyCard } from "@/features/chat/XReplyCard.tsx";
@@ -41,7 +42,7 @@ import { assistantName } from "@/features/shell/channels.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
-import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary, ParallelRun } from "./ThreadHero.tsx";
+import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary, ParallelRun, stepOf } from "./ThreadHero.tsx";
 import { MediaGallery } from "./MediaGallery.tsx";
 import { groupResultRounds } from "./resultRounds.ts";
 import { HtmlPreviewCard, OutputFiles } from "./TaskOutputs.tsx";
@@ -440,7 +441,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   };
   // Outputs first, in every state: the summary shows whenever there are words to show, or the work is over.
   // While a run streams into the thread, its latest reply is already in the conversation below.
-  const showSummary = (Boolean(resultText) && !(isLiveRunning && latestReply)) || status.state === "ready" || status.state === "done";
+  const showSummary = isLiveRunning || Boolean(resultText) || status.state === "ready" || status.state === "done";
   const shownDialogue = showSummary && !latestReply && latestMoment ? dialogueMoments.filter((m) => m !== latestMoment) : dialogueMoments;
   const otherRuns = (task.runs ?? []).filter((r) => !r.session);
   const activityCount = traceMoments.length + outputs.logs.length + otherRuns.length;
@@ -781,7 +782,11 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
 
   const metaBits = [
     task.project && task.project !== backLabel ? task.project : null,
-    task.decision?.asked ? `Asked ${formatRelativeTime(task.decision.asked)}` : `Updated ${formatRelativeTime(task.updated)}`,
+    task.decision?.asked
+      ? `Asked ${formatRelativeTime(task.decision.asked)}`
+      : isLiveRunning && (task.live?.since ?? task.live?.run?.started)
+        ? `Started ${formatRelativeTime(task.live?.since ?? task.live?.run?.started)}`
+        : `Updated ${formatRelativeTime(task.updated)}`,
     task.decideBy ? `Decide by ${shortDay(task.decideBy)}` : task.deadline ? `Due ${shortDay(task.deadline)}` : null,
   ].filter((b): b is string => Boolean(b));
 
@@ -815,7 +820,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           setTitleDraft(task.title);
           setRenaming(true);
         }}
-        className="group/title inline-flex items-center gap-2 text-left text-page-title font-semibold tracking-[-0.02em] text-[var(--eh-text)] hover:text-[var(--eh-text)] focus-visible:outline-none focus-visible:underline"
+        className="group/title inline-flex max-w-[760px] items-center gap-2 text-left text-screen-title leading-[1.25] font-semibold tracking-[-0.02em] text-[var(--eh-text)] hover:text-[var(--eh-text)] focus-visible:outline-none focus-visible:underline"
       >
         <span>{task.title}</span>
         <Icon
@@ -865,7 +870,18 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       )}
 
       {showSummary && (
-        <OutputSummary status={status} emberName={emberName} text={resultText} at={resultAt} onOpenExternal={onOpenExternal} />
+        <OutputSummary
+          status={status}
+          emberName={emberName}
+          text={isLiveRunning && latestReply ? null : resultText}
+          at={resultAt}
+          live={
+            isLiveRunning
+              ? [stepTitle, status.planTotal ? `step ${stepOf(status)} of ${status.planTotal}` : null].filter(Boolean).join(" · ")
+              : null
+          }
+          onOpenExternal={onOpenExternal}
+        />
       )}
 
       {outputs.preview && <HtmlPreviewCard artifact={outputs.preview} onOpen={() => openArtifact(outputs.preview!)} />}
@@ -948,7 +964,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         <section
           data-testid="task-rail-surface"
           data-state={status.state}
-          className="flex flex-col gap-4 rounded-[12px] bg-[var(--eh-soft-1)] p-4"
+          className="flex flex-col gap-3 rounded-[14px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] p-5"
         >
           {waitingNow &&
             (task.decision ? (
@@ -990,6 +1006,37 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               since={task.live?.since ?? task.live?.run?.started ?? null}
               emberName={emberName}
               eta={task.plan?.eta ?? task.fullPlan?.summary.eta ?? null}
+              actions={
+                confirmStop ? (
+                  <>
+                    <span className="mr-auto self-center text-caption font-medium text-[var(--eh-text)]">Pause this run?</span>
+                    <Button size="lg" variant="ghost" onClick={() => setConfirmStop(false)}>
+                      Keep going
+                    </Button>
+                    <Button size="lg" variant="secondary" data-testid="task-stop-confirm" onClick={() => fireAndForget(handleStopWorker())}>
+                      Pause
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button size="lg" variant="secondary" data-testid="task-primary-action" onClick={() => setConfirmStop(true)}>
+                      Pause
+                    </Button>
+                    {isPreview && (
+                      <Button
+                        size="lg"
+                        variant="secondary"
+                        data-testid="task-take-over"
+                        onClick={() =>
+                          pushToast({ tone: "info", title: "Take over", description: "Taking over a live run comes with the server work." })
+                        }
+                      >
+                        Take over
+                      </Button>
+                    )}
+                  </>
+                )
+              }
             />
           )}
           {ultraRun && (
@@ -1013,11 +1060,11 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         />
       )}
 
-      <div data-testid="task-folds" className="border-t border-[var(--eh-border-subtle)]">
+      <div data-testid="task-folds" className="mt-1">
         <Disclosure label="Brief" testId="task-brief-fold" defaultOpen={editingBody} key={editingBody ? "editing" : "reading"}>
           {briefBlock}
         </Disclosure>
-        <Disclosure label="Activity & logs" count={activityCount} aside="Kept out of the conversation" testId="task-trace">
+        <Disclosure label="Activity & logs" count={activityCount} testId="task-trace" defaultOpen={isLiveRunning}>
           <div className="flex flex-col gap-3">
             <ExecutionTrace moments={traceMoments} />
             {outputs.logs.map((art) => (
@@ -1131,6 +1178,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     sending: sendingReply,
     onSend: () => fireAndForget(handleSendReply()),
     onStop: isLiveRunning ? () => setConfirmStop(true) : undefined,
+    note: isLiveRunning ? "Your message waits until this step ends" : null,
     hint: replyRun ? `Replying to ${replyRun.title && replyRun.title !== replyRun.id ? replyRun.title : "a run"}` : null,
   };
 
@@ -1162,7 +1210,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       {/* One header row: where it sits, its key and state, a few facts, and the actions. */}
       <div
         data-testid="task-header"
-        className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-5 py-2"
+        className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-8 py-4"
       >
         {docked ? (
           <span data-testid="task-split-title" className="flex min-w-0 shrink items-center gap-1.5 text-caption">
@@ -1171,78 +1219,90 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             <span className="truncate font-semibold text-[var(--eh-text)]">{task.title}</span>
           </span>
         ) : (
-          <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-caption">
+          <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-list">
             <button
               type="button"
               data-testid="task-back-home"
               onClick={goBackToHome}
-              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+              className="inline-flex min-w-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
             >
-              <Icon name="arrow-left" className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <Icon name="chevron-left" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{backLabel}</span>
             </button>
             {crumbs.map((crumb, idx) => (
               <span key={`${crumb.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
-                <Icon name="chevron-right" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                <Icon name="chevron-right" className="mx-1 h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
                 {crumb.room != null || crumb.task != null ? (
                   <button
                     type="button"
                     data-testid={crumb.room != null ? "task-breadcrumb-room" : `task-breadcrumb-task-${crumb.task}`}
                     onClick={() => openCrumb(idx)}
-                    className="truncate rounded-[var(--eh-radius-sm)] px-1 py-0.5 font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+                    className="truncate rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
                   >
                     {crumb.label}
                   </button>
                 ) : (
-                  <span className="px-1 font-mono font-semibold text-[var(--eh-text)]">{crumb.label}</span>
+                  <span className="font-semibold text-[var(--eh-text)]">{crumb.label}</span>
                 )}
               </span>
             ))}
           </nav>
         )}
 
-        <Badge
+        <span
           data-testid="task-status-badge"
           data-state={status.state}
-          className="shrink-0"
-          tone={
-            status.state === "done"
-              ? "success"
-              : status.state === "running"
-                ? "info"
-                : status.state === "waiting"
-                  ? "warn"
-                  : status.state === "failed"
-                    ? "danger"
-                    : status.complete
-                      ? "focal"
-                      : "neutral"
-          }
-          dot={status.state === "running"}
+          className={cn(
+            "inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium whitespace-nowrap",
+            status.state === "waiting"
+              ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
+              : status.state === "running" || status.state === "done"
+                ? "border-[var(--eh-border)] text-[var(--eh-text)]"
+                : "border-[var(--eh-border)] text-[var(--eh-text-muted)]",
+          )}
         >
+          {status.state === "running" && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />}
+          {status.state === "waiting" && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />}
+          {status.state === "done" && <Icon name="check" className="h-3 w-3" aria-hidden="true" />}
           {status.label}
-        </Badge>
+        </span>
+        {isPreview && status.state === "running" && (
+          <span className="inline-flex h-[26px] shrink-0 items-center rounded-full border border-[var(--eh-border)] px-2.5 text-caption font-medium text-[var(--eh-text-muted)]">
+            Focus · 60%
+          </span>
+        )}
         <PluginSlot slot="task.badge" inline context={{ taskId: task.id, task }} />
-        <span data-testid="task-meta" className="min-w-0 flex-1 truncate text-caption text-[var(--eh-text-faint)]">
+        <span data-testid="task-meta" className="ml-1 min-w-0 flex-1 truncate text-caption text-[var(--eh-text-faint)]">
           {docked ? null : metaBits.join(" · ")}
         </span>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
+          {isPreview && !docked && status.state === "running" && (
+            <Button
+              size="lg"
+              variant="secondary"
+              data-testid="task-watch-browser"
+              onClick={() =>
+                pushToast({ tone: "info", title: "Watch in browser", description: "The live browser view comes with the server work." })
+              }
+            >
+              Watch in browser
+            </Button>
+          )}
           {/* One click docks this task beside its room's chat; the strip's ◫ and ⌥-click do the same. */}
           {!docked && backRoomId != null && status.state !== "done" && (
             <Button
-              size="sm"
+              size="lg"
               variant="secondary"
               data-testid="task-split-with-chat"
-              title="Split beside Chat (⌥-click its tab)"
-              iconLeft={<Icon name="columns" className="h-3.5 w-3.5" aria-hidden="true" />}
+              title="Split beside chat (⌥-click its tab)"
               onClick={() => {
                 const s = store.getState();
                 openSplit(backRoomId, task.id, { open: s.sidebarOpen, setOpen: (open) => s.setSidebarOpen(open) });
                 s.selectRoom(backRoomId);
               }}
             >
-              Split with Chat
+              Split with chat
             </Button>
           )}
 
@@ -1259,29 +1319,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           )}
 
           {/* One action, the one this state calls for; a decision is answered in the rail. */}
-          {status.state === "running" ? (
-            confirmStop ? (
-              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-control-fill)] px-2 py-1">
-                <span className="text-caption font-medium text-[var(--eh-text)]">Stop this run?</span>
-                <Button size="sm" variant="danger" data-testid="task-stop-confirm" onClick={() => fireAndForget(handleStopWorker())}>
-                  Stop
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirmStop(false)}>
-                  Keep going
-                </Button>
-              </div>
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="task-primary-action"
-                iconLeft={<Icon name="square" className="h-3 w-3" aria-hidden="true" />}
-                onClick={() => setConfirmStop(true)}
-              >
-                Stop
-              </Button>
-            )
-          ) : primary ? (
+          {status.state === "running" ? null : primary ? (
             <Button
               size="sm"
               variant={primary.variant}
@@ -1385,28 +1423,29 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       <div ref={bodyRef} data-testid="task-workspace" data-layout={wide ? "split" : "stacked"} className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={canvasScrollRef} data-testid="task-canvas-scroll" className="min-h-0 flex-1 overflow-y-auto">
-            <div data-testid="task-canvas" className="mx-auto flex max-w-[800px] flex-col gap-6 px-8 pb-10 pt-6">
+            <div data-testid="task-canvas" className="flex max-w-[840px] flex-col gap-6 px-10 pt-7 pb-10">
               {titleBlock}
               {canvas}
               {!wide && rail}
               {conversation}
             </div>
           </div>
-          <Composer
-            roomId={threadRoomId}
-            roomName={task.title}
-            isMac={isMac}
-            isWorking={isLiveRunning}
-            voiceSupported={voiceSupported}
-            placeholder={status.state === "running" ? "Steer this task..." : "Ask for a revision or follow up..."}
-            target={composerTarget}
-          />
+          <div className="max-w-[840px] px-6">
+            <Composer
+              roomId={threadRoomId}
+              roomName={task.title}
+              isMac={isMac}
+              isWorking={isLiveRunning}
+              voiceSupported={voiceSupported}
+              placeholder={status.state === "running" ? "Add something while it works…" : "Ask for a revision or follow up..."}
+              target={composerTarget}
+            />
+          </div>
         </div>
         {wide && (
           <aside
             aria-label="Decision and details"
-            className="min-h-0 shrink-0 overflow-y-auto border-l border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-5 pb-7 pt-5"
-            style={{ width: "36%", minWidth: 340, maxWidth: 480 }}
+            className="min-h-0 w-[420px] shrink-0 overflow-y-auto border-l border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-6"
           >
             {rail}
           </aside>
