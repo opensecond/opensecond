@@ -275,15 +275,12 @@ export function SystemHealthPopover() {
             data-testid="system-health-trigger"
             aria-label={`System Health: ${issuePillLabel}`}
             onClick={toggle}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]",
-              hasDanger ? "bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)]" : "bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]",
-            )}
+            className="inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-full border border-[var(--eh-border)] px-2 text-micro font-medium whitespace-nowrap text-[var(--eh-text-muted)] hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
             {...aria}
           >
             <span
               aria-hidden="true"
-              className={cn("h-1.5 w-1.5 rounded-full", hasDanger ? "bg-[var(--eh-danger)]" : "bg-[var(--eh-warn)]")}
+              className={cn("h-1.5 w-1.5 rounded-full", hasDanger ? "bg-[var(--eh-danger)]" : "bg-[var(--eh-text)]")}
             />
             <span>{issuePillLabel}</span>
           </button>
