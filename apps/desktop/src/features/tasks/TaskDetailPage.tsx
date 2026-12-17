@@ -35,6 +35,7 @@ import {
   formatRelativeTime,
   resolvePreviewTaskPage,
   usePhase3Client,
+  todayIsoDay,
 } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -967,7 +968,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           className="flex flex-col gap-3 rounded-[14px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] p-5"
         >
           {waitingNow &&
-            (task.decision ? (
+            (task.decision && task.decision.kind !== "do" ? (
               <div id={`task-decision-${task.id}`}>
                 <DecisionCard
                   flat
@@ -988,15 +989,75 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                 />
               </div>
             ) : (
-              <section data-testid="task-waiting-ask" className="flex flex-col gap-1">
-                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-[var(--eh-text)]">
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+              <section data-testid="task-waiting-ask" className="flex flex-col gap-3">
+                <span className="inline-flex items-center gap-2 text-caption font-semibold text-[var(--eh-text)]">
+                  <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-text)]" />
                   Needs you
+                  {task.decideBy ? ` · ${task.decideBy === todayIsoDay() ? "today" : `by ${shortDay(task.decideBy)}`}` : ""}
                 </span>
-                <p className="text-list font-semibold leading-snug text-[var(--eh-text)]">
-                  {task.action ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
+                <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+                  {task.action ?? task.decision?.question ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
                 </p>
-                <span className="text-caption text-[var(--eh-text-faint)]">Reply in the conversation</span>
+                {task.decision?.context && <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">{task.decision.context}</p>}
+                {(Boolean(task.decision?.brief?.length) || task.decision?.kind === "do") && (
+                  <div
+                    data-testid="task-staged"
+                    className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5"
+                  >
+                    {Boolean(task.decision?.brief?.length) && (
+                      <>
+                        <span className="text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
+                          Already staged
+                        </span>
+                        {task.decision!.brief!.map((line) => (
+                          <span key={line} className="flex gap-2.5 text-caption leading-[1.5] text-[var(--eh-text)]">
+                            <Icon name="check" className="mt-0.5 h-[15px] w-[15px] shrink-0" aria-hidden="true" />
+                            {line}
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    {task.decision?.kind === "do" && (
+                      <span
+                        className={cn(
+                          "flex gap-2.5 text-caption leading-[1.5] text-[var(--eh-text-muted)]",
+                          Boolean(task.decision.brief?.length) && "border-t border-[var(--eh-border-subtle)] pt-2.5",
+                        )}
+                      >
+                        <Icon name="lock" className="mt-0.5 h-[15px] w-[15px] shrink-0" aria-hidden="true" />
+                        Only you can do this step. Your assistant waits until you hand it back.
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap justify-end gap-2">
+                  {isPreview && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      data-testid="task-block-time"
+                      onClick={() =>
+                        pushToast({
+                          tone: "info",
+                          title: "Block time",
+                          description: "Putting it in your calendar comes with the server work.",
+                        })
+                      }
+                    >
+                      Block time
+                    </Button>
+                  )}
+                  <Button size="lg" variant="secondary" data-testid="task-later" onClick={() => fireAndForget(handlePark())}>
+                    Later
+                  </Button>
+                  <Button size="lg" variant="primary" data-testid="task-needs-done" onClick={() => fireAndForget(handleToggleDone())}>
+                    Done
+                  </Button>
+                </div>
+                <div className="flex justify-between text-caption text-[var(--eh-text-faint)]">
+                  <span>Or reply in the conversation</span>
+                  {task.decision?.asked && <span>Asked {formatRelativeTime(task.decision.asked)}</span>}
+                </div>
               </section>
             ))}
           {isLiveRunning && (
@@ -1266,9 +1327,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           {status.state === "done" && <Icon name="check" className="h-3 w-3" aria-hidden="true" />}
           {status.label}
         </span>
-        {isPreview && status.state === "running" && (
+        {isPreview && (status.state === "running" || status.state === "waiting") && (
           <span className="inline-flex h-[26px] shrink-0 items-center rounded-full border border-[var(--eh-border)] px-2.5 text-caption font-medium text-[var(--eh-text-muted)]">
-            Focus · 60%
+            Focus · {status.state === "waiting" ? "100" : "60"}%
           </span>
         )}
         <PluginSlot slot="task.badge" inline context={{ taskId: task.id, task }} />
@@ -1437,7 +1498,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               isMac={isMac}
               isWorking={isLiveRunning}
               voiceSupported={voiceSupported}
-              placeholder={status.state === "running" ? "Add something while it works…" : "Ask for a revision or follow up..."}
+              placeholder={status.state === "running" ? "Add something while it works…" : "Ask for a change or a follow-up…"}
               target={composerTarget}
             />
           </div>

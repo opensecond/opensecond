@@ -122,7 +122,9 @@ export function LiveActivityCard(props: {
       )}
       {props.actions && <div className="flex flex-wrap justify-end gap-2">{props.actions}</div>}
       {elapsed && (
-        <div className="text-caption text-[var(--eh-text-faint)]">{elapsed === "now" ? "Just started" : `Started ${elapsed} ago`}</div>
+        <div className="text-caption text-[var(--eh-text-faint)]">
+          {elapsed === "now" ? "Just started" : `Started ${elapsed.replace(/^(\d+)m$/, "$1 min")} ago`}
+        </div>
       )}
     </section>
   );
@@ -266,12 +268,14 @@ export function OutputSummary(props: {
 /** The machine's bookkeeping, kept out of the dialogue. */
 export function ExecutionTrace({ moments }: { moments: readonly TaskMoment[] }) {
   return (
-    <ol data-testid="task-execution-trace" className="flex flex-col gap-1 border-l border-[var(--eh-border-subtle)] pl-3">
+    <ol data-testid="task-execution-trace" className="flex flex-col">
       {moments.length === 0 && <li className={MUTED}>No trace yet.</li>}
       {moments.map((m, i) => (
-        <li key={i} className={`flex gap-2 ${MUTED}`}>
-          <span className="flex-1">{m.text}</span>
-          <span className="text-micro text-[var(--eh-text-faint)]">{formatRelativeTime(m.at)}</span>
+        <li key={i} className="flex gap-3 py-[3px] text-caption leading-[1.5] text-[var(--eh-text-muted)]">
+          <time dateTime={m.at} title={formatRelativeTime(m.at)} className="w-[38px] shrink-0 text-[var(--eh-text-faint)] tabular-nums">
+            {new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}
+          </time>
+          <span className="min-w-0 flex-1">{m.text}</span>
         </li>
       ))}
     </ol>
