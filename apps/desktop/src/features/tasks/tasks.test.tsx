@@ -110,8 +110,9 @@ describe("TasksPage & TaskDetailPage UI", () => {
     const store = createWorkspaceStore({ demoMode: null });
     renderWithProviders(<TasksPage />, store);
 
-    // Today: pinned, due today and late personal tasks, and never the assistant's work.
+    // Today: what the assistant is running sits on its own, above the person's due and late tasks.
     expect(screen.getByTestId("tasks-page")).toHaveAttribute("data-view", "today");
+    expect(screen.getByTestId("running-task-301")).toHaveTextContent("Assistant working");
     expect(screen.getByTestId("personal-task-310")).toBeInTheDocument();
     expect(screen.getByTestId("personal-task-312")).toBeInTheDocument();
     for (const agentId of [204, 301, 302, 303]) expect(screen.queryByTestId(`personal-task-${agentId}`)).not.toBeInTheDocument();
@@ -143,6 +144,7 @@ describe("TasksPage & TaskDetailPage UI", () => {
     const store = createWorkspaceStore({ demoMode: null });
     renderWithProviders(<TasksPage />, store);
 
+    fireEvent.click(screen.getByTestId("tasks-new"));
     fireEvent.click(screen.getByRole("button", { name: "Effort medium" }));
     const input = screen.getByLabelText("Add a personal task");
     fireEvent.change(input, { target: { value: "Water the plants" } });

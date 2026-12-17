@@ -1,6 +1,5 @@
 import type { Issue, Project } from "@/api/types.ts";
 import { DropdownMenu, Icon, IconButton, cn, type DropdownMenuProps } from "@/design-system/index.ts";
-import { goalDotVar } from "@/features/phase3Data.ts";
 import { type DateChoice, deadlineLabel, deadlineTone, effortOf, taskDay } from "./personalTasks.ts";
 
 type MenuEntry = DropdownMenuProps["items"][number];
@@ -27,7 +26,9 @@ const SCHEDULE_CHOICES: readonly { id: DateChoice; label: string; icon: "sun" | 
   { id: "none", label: "No date", icon: "calendar-off" },
 ];
 
-/** The round completion box: an empty ring, filled with a check once done. */
+const EFFORT_LABEL = { S: "Small", M: "Medium", L: "Large" } as const;
+
+/** The completion box: an empty ring, filled with a check once done. */
 function CompletionBox({ done, label, onToggle }: { done: boolean; label: string; onToggle: () => void }) {
   return (
     <button
@@ -40,7 +41,7 @@ function CompletionBox({ done, label, onToggle }: { done: boolean; label: string
         onToggle();
       }}
       className={cn(
-        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform] duration-150 active:scale-90",
+        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border-[1.5px] transition-[background-color,border-color,transform] duration-150 active:scale-90",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
         done
           ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-cta-fg)]"
@@ -93,56 +94,27 @@ export function PersonalTaskRow({
   return (
     <div
       data-testid={`personal-task-${task.id}`}
-      className="group flex min-h-[40px] items-center gap-3 rounded-[var(--eh-radius-md)] px-3 py-1.5 transition-colors hover:bg-[var(--eh-hover)] focus-within:bg-[var(--eh-hover)]"
+      className="group flex items-center gap-3.5 border-t border-[var(--eh-border-subtle)] px-4 py-3 transition-colors first:border-t-0 focus-within:bg-[var(--eh-surface-raised)] hover:bg-[var(--eh-surface-raised)]"
     >
       <CompletionBox done={done} label={done ? `Reopen ${task.title}` : `Complete ${task.title}`} onToggle={onToggleDone} />
 
-      <button
-        type="button"
-        onClick={onOpen}
-        className={cn(
-          "min-w-0 flex-1 truncate text-left text-list transition-colors focus-visible:underline focus-visible:outline-none",
-          done ? "text-[var(--eh-text-faint)] line-through decoration-[var(--eh-text-faint)]" : "text-[var(--eh-text)]",
+      <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left focus-visible:underline focus-visible:outline-none">
+        <span
+          className={cn(
+            "block truncate text-body leading-[1.35] transition-colors",
+            done ? "text-[var(--eh-text-faint)] line-through decoration-[var(--eh-border-heavy)]" : "text-[var(--eh-text)]",
+          )}
+        >
+          {task.title}
+        </span>
+        {((projectName && !hideProject) || effort) && (
+          <span className="mt-0.5 flex items-center gap-1 truncate text-caption text-[var(--eh-text-faint)]">
+            {projectName && !hideProject && <span data-testid={`personal-task-project-${task.id}`}>{projectName}</span>}
+            {projectName && !hideProject && effort && <span aria-hidden="true">·</span>}
+            {effort && <span data-testid={`personal-task-effort-${task.id}`}>{EFFORT_LABEL[effort]}</span>}
+          </span>
         )}
-      >
-        {task.title}
       </button>
-
-      <div className="flex shrink-0 items-center gap-2 text-caption">
-        {projectName && !hideProject && (
-          <span
-            data-testid={`personal-task-project-${task.id}`}
-            className="inline-flex max-w-[150px] items-center gap-1.5 text-[var(--eh-text-faint)]"
-          >
-            <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: goalDotVar(project?.goal) }} />
-            <span className="truncate">{projectName}</span>
-          </span>
-        )}
-        {day && tone && !done && (
-          <span
-            data-testid={`personal-task-deadline-${task.id}`}
-            data-tone={tone}
-            className={cn(
-              "inline-flex h-[20px] items-center gap-1 rounded-full px-2 font-medium tabular-nums",
-              tone === "upcoming"
-                ? "bg-[var(--eh-control-fill)] text-[var(--eh-text-muted)]"
-                : "bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]",
-            )}
-          >
-            <Icon name={tone === "upcoming" ? "calendar" : "clock"} className="h-2.5 w-2.5" aria-hidden="true" />
-            {deadlineLabel(day, today)}
-          </span>
-        )}
-        {effort && (
-          <span
-            data-testid={`personal-task-effort-${task.id}`}
-            title={effort === "S" ? "Small" : effort === "M" ? "Medium" : "Large"}
-            className="inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[6px] border border-[var(--eh-border-subtle)] px-1 font-mono text-micro font-semibold text-[var(--eh-text-faint)]"
-          >
-            {effort}
-          </span>
-        )}
-      </div>
 
       {!done && (
         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -198,6 +170,13 @@ export function PersonalTaskRow({
           />
         </div>
       )}
+
+      <span
+        className="min-w-16 shrink-0 text-right text-caption text-[var(--eh-text-faint)] tabular-nums"
+        {...(day && tone && !done ? { "data-testid": `personal-task-deadline-${task.id}`, "data-tone": tone } : {})}
+      >
+        {day && !done ? deadlineLabel(day, today) : ""}
+      </span>
     </div>
   );
 }
