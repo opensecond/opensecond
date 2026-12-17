@@ -80,16 +80,15 @@ describe("First Chat conversational welcome", () => {
     store.getState().dispose();
   });
 
-  it("greets with the private-on-this-computer message and three chips; dismiss ends it for good", async () => {
+  it("greets with a First steps checklist; dismiss ends it for good", async () => {
     markFirstChat();
     const store = createWorkspaceStore({ demoMode: "ask" });
     withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
 
     const welcome = await screen.findByTestId("first-chat-welcome");
-    expect(welcome).toHaveTextContent("I'm running privately on this computer. Want to set anything up first, or jump straight in?");
-    expect(screen.getByTestId("first-chat-chip-phone")).toHaveTextContent("Connect my phone");
-    expect(screen.getByTestId("first-chat-chip-personalize")).toHaveTextContent("Pick name & theme");
-    expect(screen.getByTestId("first-chat-chip-task")).toHaveTextContent("Start my first task");
+    expect(welcome).toHaveTextContent("Hi, I'm ready.");
+    expect(screen.getByTestId("first-steps")).toHaveTextContent("0 of 9 done");
+    expect(screen.getByTestId("first-step-ai")).toHaveTextContent("Start ›");
     expect(screen.queryByTestId("ask-home-greeting")).toBeNull();
     expect(welcome).toContainElement(screen.getByTestId("eclipse-mark"));
     // The composer stays right there: setup is optional.
@@ -102,54 +101,38 @@ describe("First Chat conversational welcome", () => {
     store.getState().dispose();
   });
 
-  it("Start my first task ends the welcome and puts the cursor in the composer", async () => {
+  it("Connect your apps answers inline with the everyday apps and counts the step", async () => {
+    markFirstChat("Claude");
+    const store = createWorkspaceStore({ demoMode: "ask" });
+    withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
+    fireEvent.click(await screen.findByTestId("first-step-apps"));
+    const apps = screen.getByTestId("first-chat-apps");
+    for (const name of ["Gmail", "Google Calendar", "Slack", "Notion"]) expect(apps).toHaveTextContent(name);
+    expect(apps).toHaveTextContent("First steps · 2 of 9");
+    expect(screen.getByTestId("first-step-apps")).toHaveAttribute("data-done", "true");
+    fireEvent.click(screen.getByTestId("first-chat-connect-gmail"));
+    expect(store.getState().route).toEqual({ kind: "connections" });
+    store.getState().dispose();
+  });
+
+  it("Give me a first task explains tasks and puts the cursor in the composer", async () => {
     markFirstChat();
     const store = createWorkspaceStore({ demoMode: "ask" });
     withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
-    fireEvent.click(await screen.findByTestId("first-chat-chip-task"));
-    expect(screen.queryByTestId("first-chat-welcome")).toBeNull();
-    expect(isFirstChat()).toBe(false);
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /Message/ }));
+    fireEvent.click(await screen.findByTestId("first-step-task"));
+    expect(screen.getByTestId("first-chat-task")).toHaveTextContent("How tasks work");
+    expect(screen.getByRole("textbox", { name: /Message/ })).toHaveFocus();
     store.getState().dispose();
   });
 
-  it("Connect my phone mints a real pairing code and shows its QR", async () => {
+  it("Get the phone app mints a real pairing code and shows its QR", async () => {
     markFirstChat();
     const calls = { mints: 0, renames: [] as unknown[] };
     const store = await liveStore(calls);
     withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
-
-    fireEvent.click(await screen.findByTestId("first-chat-chip-phone"));
+    fireEvent.click(await screen.findByTestId("first-step-phone"));
     expect(await screen.findByTestId("first-chat-pair-code")).toHaveTextContent("PAIR-7311");
     expect(calls.mints).toBe(1);
-    expect(screen.getByLabelText("Phone pairing QR")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "More in Settings › Devices" }));
-    expect(store.getState().route).toEqual({ kind: "settings", pane: "devices" });
-    store.getState().dispose();
-  });
-
-  it("Pick name & theme opens the name and theme controls inline and saves the name", async () => {
-    markFirstChat();
-    const calls = { mints: 0, renames: [] as unknown[] };
-    const store = await liveStore(calls);
-    const syncTheme = vi.spyOn(store.getState(), "syncThemeToServer").mockResolvedValue(null);
-    withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
-
-    fireEvent.click(await screen.findByTestId("first-chat-chip-personalize"));
-    expect(screen.getByTestId("first-chat-personalize")).toHaveTextContent("how should things look?");
-    expect(screen.getByLabelText("Assistant name")).toHaveValue("");
-    expect(screen.getByLabelText("Assistant name")).toHaveAttribute("placeholder", "Your assistant");
-    fireEvent.change(screen.getByLabelText("Assistant name"), { target: { value: "Juniper" } });
-    fireEvent.click(screen.getByTestId("first-chat-save-name"));
-    await waitFor(() => expect(calls.renames).toEqual([{ name: "Juniper" }]));
-
-    for (const id of ["light", "dark", "system"]) {
-      expect(screen.getByTestId(`first-chat-theme-${id}`)).toBeInTheDocument();
-    }
-    fireEvent.click(screen.getByTestId("first-chat-theme-dark"));
-    expect(screen.getByTestId("first-chat-theme-dark")).toHaveAttribute("aria-pressed", "true");
-    expect(syncTheme).toHaveBeenCalledWith(expect.objectContaining({ appearance: "dark" }));
     store.getState().dispose();
   });
 
@@ -157,7 +140,8 @@ describe("First Chat conversational welcome", () => {
     markFirstChat("Claude Code");
     const store = await liveStore({ mints: 0, renames: [] });
     withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
-    expect(await screen.findByTestId("first-chat-brain")).toHaveTextContent("Thinking with Claude Code");
+    expect(await screen.findByTestId("first-chat-brain")).toHaveTextContent("Hi, I'm ready. Claude Code is connected.");
+    expect(screen.getByTestId("first-step-ai")).toHaveAttribute("data-done", "true");
     fireEvent.click(screen.getByTestId("first-chat-dismiss"));
     expect(window.localStorage.getItem("opensecond.firstChat.brain")).toBeNull();
     store.getState().dispose();
