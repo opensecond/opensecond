@@ -2893,7 +2893,7 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
     assert_eq!(expanded_hit.space_id, Some(work_id));
 
     // Searching from Personal Space 1 returns nothing from Work's ConceptGraph.
-    let (st, s1_body) = post_json(
+    let (st, personal_body) = post_json(
         &router,
         "/api/plugins/memory/search",
         &bearer,
@@ -2901,10 +2901,10 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
     )
     .await;
     assert_eq!(st, 200);
-    let s1: MemoryRecallSearchResponse = serde_json::from_str(&s1_body).unwrap();
+    let personal_res: MemoryRecallSearchResponse = serde_json::from_str(&personal_body).unwrap();
     assert!(
-        !s1.hits.iter().any(|h| h.reference == neighbor_id),
-        "{s1:?}"
+        !personal_res.hits.iter().any(|h| h.reference == neighbor_id),
+        "{personal_res:?}"
     );
 
     // Verify `before_turn_context` in `work_room` also expands the linked neighbor cleanly.

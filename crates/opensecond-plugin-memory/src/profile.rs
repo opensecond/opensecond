@@ -1383,9 +1383,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn space_partitions_isolate_profiles_cues_and_turn_matches() {
-        let mut f_personal = fact("home/garden", "Backyard Herbs", "Mint and rosemary", None);
+    fn test_cue(
+        cue_id: &str,
+        title: &str,
+        content: &str,
+        space_id: Option<i64>,
+        shared: bool,
+        priority: i32,
+    ) -> MemoryCueView {
+        MemoryCueView {
+            cue_id: cue_id.to_owned(),
+            title: title.to_owned(),
+            content: content.to_owned(),
+            fact_id: None,
+            room_id: None,
+            space_id,
+            shared,
+            priority,
+            include_in_context: true,
+            source: "manual".to_owned(),
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    fn space_facts(project: Option<&str>) -> Vec<Fact> {
+        let mut f_personal = fact(
+            "home/garden",
+            "Backyard Herbs",
+            "Mint and rosemary",
+            project,
+        );
         f_personal.space_id = None;
         f_personal.shared = false;
 
@@ -1393,15 +1421,20 @@ mod tests {
             "work/runbook",
             "On-Call Runbook",
             "Page primary on PagerDuty",
-            None,
+            project,
         );
         f_work.space_id = Some(2);
         f_work.shared = false;
 
-        let mut f_shared = fact("preferences/tz", "Timezone", "Lives in UTC+3", None);
+        let mut f_shared = fact("preferences/tz", "Timezone", "Lives in UTC+3", project);
         f_shared.shared = true;
 
-        let all_facts = vec![f_personal.clone(), f_work.clone(), f_shared.clone()];
+        vec![f_personal, f_work, f_shared]
+    }
+
+    #[test]
+    fn space_partitions_isolate_profiles_cues_and_turn_matches() {
+        let all_facts = space_facts(None);
         let p1 = build_profile_in_space(&all_facts, DAY, Some(1));
         assert!(p1.body.contains("Backyard Herbs"), "{}", p1.body);
         assert!(p1.body.contains("Lives in UTC+3"), "{}", p1.body);
@@ -1412,103 +1445,58 @@ mod tests {
         assert!(p2.body.contains("Lives in UTC+3"), "{}", p2.body);
         assert!(!p2.body.contains("Backyard Herbs"), "{}", p2.body);
 
-        // Turn-context isolation with project-scoped facts and Space-scoped cues.
-        let mut turn_personal = f_personal;
-        turn_personal.project = Some("Ops".to_owned());
-        let mut turn_work = f_work;
-        turn_work.project = Some("Ops".to_owned());
-        let mut turn_shared = f_shared;
-        turn_shared.project = Some("Ops".to_owned());
-        let index = FactIndex::build(vec![turn_personal, turn_work, turn_shared], DAY);
-
+        let index = FactIndex::build(space_facts(Some("Ops")), DAY);
         let cues = vec![
-            MemoryCueView {
-                cue_id: "cue-personal".to_owned(),
-                title: "Personal Tone".to_owned(),
-                content: "Casual household tone".to_owned(),
-                fact_id: None,
-                room_id: None,
-                space_id: Some(1),
-                shared: false,
-                priority: 90,
-                include_in_context: true,
-                source: "manual".to_owned(),
-                created_at: 1,
-                updated_at: 1,
-            },
-            MemoryCueView {
-                cue_id: "cue-work".to_owned(),
-                title: "Work Escalation".to_owned(),
-                content: "Include severity tag in work rooms".to_owned(),
-                fact_id: None,
-                room_id: None,
-                space_id: Some(2),
-                shared: false,
-                priority: 90,
-                include_in_context: true,
-                source: "manual".to_owned(),
-                created_at: 1,
-                updated_at: 1,
-            },
-            MemoryCueView {
-                cue_id: "cue-global".to_owned(),
-                title: "Global Brevity".to_owned(),
-                content: "Keep replies concise".to_owned(),
-                fact_id: None,
-                room_id: None,
-                space_id: None,
-                shared: true,
-                priority: 85,
-                include_in_context: true,
-                source: "manual".to_owned(),
-                created_at: 1,
-                updated_at: 1,
-            },
+            test_cue(
+                "cue-personal",
+                "Personal Tone",
+                "Casual household tone",
+                Some(1),
+                false,
+                90,
+            ),
+            test_cue(
+                "cue-work",
+                "Work Escalation",
+                "Include severity tag in work rooms",
+                Some(2),
+                false,
+                90,
+            ),
+            test_cue(
+                "cue-global",
+                "Global Brevity",
+                "Keep replies concise",
+                None,
+                true,
+                85,
+            ),
         ];
 
         let empty_grounding = BTreeMap::new();
         let empty_retention = BTreeMap::new();
         let empty_graph = HotGraphSnapshot::default();
         let prompt = input("Check rosemary herbs and PagerDuty runbook status");
+        let turn_for = |room_space| TurnMemory {
+            cues: &cues,
+            facts: &index,
+            fact_grounding: &empty_grounding,
+            fact_retention: &empty_retention,
+            graph: &empty_graph,
+            room_space,
+            now_secs: 0,
+            project_name: None,
+            episodes: &[],
+        };
 
-        let frame_s1 = build_turn_context_frame(
-            &prompt,
-            &default_config(),
-            &TurnMemory {
-                cues: &cues,
-                facts: &index,
-                fact_grounding: &empty_grounding,
-                fact_retention: &empty_retention,
-                graph: &empty_graph,
-                room_space: 1,
-                now_secs: 0,
-                project_name: None,
-                episodes: &[],
-            },
-        )
-        .unwrap();
+        let frame_s1 = build_turn_context_frame(&prompt, &default_config(), &turn_for(1)).unwrap();
         assert!(frame_s1.content.contains("Personal Tone"));
         assert!(frame_s1.content.contains("Global Brevity"));
         assert!(frame_s1.content.contains("Backyard Herbs"));
         assert!(!frame_s1.content.contains("Work Escalation"));
         assert!(!frame_s1.content.contains("On-Call Runbook"));
 
-        let frame_s2 = build_turn_context_frame(
-            &prompt,
-            &default_config(),
-            &TurnMemory {
-                cues: &cues,
-                facts: &index,
-                fact_grounding: &empty_grounding,
-                fact_retention: &empty_retention,
-                graph: &empty_graph,
-                room_space: 2,
-                now_secs: 0,
-                project_name: None,
-                episodes: &[],
-            },
-        )
-        .unwrap();
+        let frame_s2 = build_turn_context_frame(&prompt, &default_config(), &turn_for(2)).unwrap();
         assert!(frame_s2.content.contains("Work Escalation"));
         assert!(frame_s2.content.contains("Global Brevity"));
         assert!(frame_s2.content.contains("On-Call Runbook"));
@@ -1516,8 +1504,7 @@ mod tests {
         assert!(!frame_s2.content.contains("Backyard Herbs"));
     }
 
-    #[test]
-    fn concept_graph_neighbors_expand_within_space_and_respect_fsrs_threshold() {
+    fn canary_graph_fixture() -> (FactIndex, HotGraphSnapshot) {
         let mut f_canary = fact(
             "work/canary",
             "Canary Rollout",
@@ -1543,14 +1530,50 @@ mod tests {
         f_personal.space_id = None;
 
         let index = FactIndex::build(vec![f_canary, f_rollback, f_personal], DAY);
-
         let mut graph = HotGraphSnapshot::default();
         graph.per_space.entry(2).or_default().insert(
             "work/canary".to_owned(),
             vec![("work/rollback".to_owned(), 1.5)],
         );
+        (index, graph)
+    }
 
-        let day0 = 1_765_000_000_i64;
+    fn rollback_snapshot(
+        stability_days: f64,
+        last_review_at: i64,
+        retrievability: Option<f64>,
+        below_threshold: bool,
+        ignore_count: u32,
+    ) -> BTreeMap<String, FactRetentionSnapshot> {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "work/rollback".to_owned(),
+            FactRetentionSnapshot {
+                item_id: "work/rollback".to_owned(),
+                scope_id: "space:2".to_owned(),
+                space_id: Some(2),
+                shared: false,
+                difficulty: Some(5.0),
+                stability_days: Some(stability_days),
+                last_review_at: Some(last_review_at),
+                retrievability,
+                health: if below_threshold {
+                    "due".to_owned()
+                } else {
+                    "solid".to_owned()
+                },
+                priority_floor: 0.50,
+                below_threshold,
+                ignore_count,
+            },
+        );
+        map
+    }
+
+    #[test]
+    fn concept_graph_neighbors_expand_within_space() {
+        let (index, graph) = canary_graph_fixture();
+        let initial_ts = 1_765_000_000_i64;
         let skip = HashSet::new();
         let ret_map = BTreeMap::new();
 
@@ -1562,7 +1585,7 @@ mod tests {
                 2,
                 &ret_map,
                 graph.neighbors_for_space(2),
-                day0,
+                initial_ts,
             )
             .into_iter()
             .map(|f| f.id.as_str())
@@ -1579,112 +1602,49 @@ mod tests {
                 1,
                 &ret_map,
                 graph.neighbors_for_space(1),
-                day0,
+                initial_ts,
             )
             .into_iter()
             .map(|f| f.id.as_str())
             .collect();
         assert_eq!(hits_s1, vec!["home/finch"]);
+    }
+
+    #[test]
+    fn concept_graph_neighbors_respect_fsrs_threshold() {
+        let (index, graph) = canary_graph_fixture();
+        let initial_ts = 1_765_000_000_i64;
+        let after_fifty_days = initial_ts + 50 * 86_400;
+        let skip = HashSet::new();
+        let matched_ids = |ret: &BTreeMap<String, FactRetentionSnapshot>, eval_ts: i64| {
+            index
+                .matching_in_space(
+                    "Check the canary stage",
+                    &skip,
+                    2,
+                    ret,
+                    graph.neighbors_for_space(2),
+                    eval_ts,
+                )
+                .into_iter()
+                .map(|f| f.id.as_str())
+                .collect::<Vec<_>>()
+        };
 
         // Decayed neighbor (50 days with stability 3.17d -> R < 0.50) is gated out of expansion.
-        let day50 = day0 + 50 * 86_400;
-        let mut decayed_ret = BTreeMap::new();
-        decayed_ret.insert(
-            "work/rollback".to_owned(),
-            FactRetentionSnapshot {
-                item_id: "work/rollback".to_owned(),
-                scope_id: "space:2".to_owned(),
-                space_id: Some(2),
-                shared: false,
-                difficulty: Some(5.0),
-                stability_days: Some(3.173),
-                last_review_at: Some(day0),
-                retrievability: None,
-                health: "due".to_owned(),
-                priority_floor: 0.50,
-                below_threshold: true,
-                ignore_count: 0,
-            },
-        );
-        let hits_decayed: Vec<&str> = index
-            .matching_in_space(
-                "Check the canary stage",
-                &skip,
-                2,
-                &decayed_ret,
-                graph.neighbors_for_space(2),
-                day50,
-            )
-            .into_iter()
-            .map(|f| f.id.as_str())
-            .collect();
+        let decayed_ret = rollback_snapshot(3.173, initial_ts, None, true, 0);
+        let hits_decayed = matched_ids(&decayed_ret, after_fifty_days);
         assert!(hits_decayed.contains(&"work/canary"));
         assert!(!hits_decayed.contains(&"work/rollback"), "{hits_decayed:?}");
 
         // 3 consecutive ignores also suppresses `work/rollback` even immediately after review.
-        let mut ignored_ret = BTreeMap::new();
-        ignored_ret.insert(
-            "work/rollback".to_owned(),
-            FactRetentionSnapshot {
-                item_id: "work/rollback".to_owned(),
-                scope_id: "space:2".to_owned(),
-                space_id: Some(2),
-                shared: false,
-                difficulty: Some(8.0),
-                stability_days: Some(0.5),
-                last_review_at: Some(day0),
-                retrievability: Some(0.99),
-                health: "solid".to_owned(),
-                priority_floor: 0.50,
-                below_threshold: true,
-                ignore_count: 3,
-            },
-        );
-        let hits_ignored: Vec<&str> = index
-            .matching_in_space(
-                "Check the canary stage",
-                &skip,
-                2,
-                &ignored_ret,
-                graph.neighbors_for_space(2),
-                day0,
-            )
-            .into_iter()
-            .map(|f| f.id.as_str())
-            .collect();
+        let ignored_ret = rollback_snapshot(0.5, initial_ts, Some(0.99), true, 3);
+        let hits_ignored = matched_ids(&ignored_ret, initial_ts);
         assert!(!hits_ignored.contains(&"work/rollback"), "{hits_ignored:?}");
 
         // Manual boost restores `work/rollback` back above threshold.
-        let mut boosted_ret = BTreeMap::new();
-        boosted_ret.insert(
-            "work/rollback".to_owned(),
-            FactRetentionSnapshot {
-                item_id: "work/rollback".to_owned(),
-                scope_id: "space:2".to_owned(),
-                space_id: Some(2),
-                shared: false,
-                difficulty: Some(4.0),
-                stability_days: Some(15.69),
-                last_review_at: Some(day50),
-                retrievability: Some(1.0),
-                health: "solid".to_owned(),
-                priority_floor: 0.50,
-                below_threshold: false,
-                ignore_count: 0,
-            },
-        );
-        let hits_boosted: Vec<&str> = index
-            .matching_in_space(
-                "Check the canary stage",
-                &skip,
-                2,
-                &boosted_ret,
-                graph.neighbors_for_space(2),
-                day50,
-            )
-            .into_iter()
-            .map(|f| f.id.as_str())
-            .collect();
+        let boosted_ret = rollback_snapshot(15.69, after_fifty_days, Some(1.0), false, 0);
+        let hits_boosted = matched_ids(&boosted_ret, after_fifty_days);
         assert!(hits_boosted.contains(&"work/rollback"), "{hits_boosted:?}");
     }
 }
