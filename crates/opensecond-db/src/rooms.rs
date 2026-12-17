@@ -677,6 +677,7 @@ pub(crate) async fn owners_rows<C: ConnectionTrait>(conn: &C) -> Result<Vec<room
     Ok(room::Entity::find()
         .filter(room::Column::Id.is_not_in(family))
         .filter(room::Column::Task.is_null())
+        .filter(room::Column::Kind.ne("bounded"))
         .order_by_asc(room::Column::Id)
         .all(conn)
         .await?)

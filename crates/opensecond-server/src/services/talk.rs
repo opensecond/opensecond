@@ -1396,14 +1396,16 @@ impl TalkService {
         if lines.is_empty() && routed.starts.is_empty() && routed.listening.is_empty() {
             return;
         }
+        let had_own = routed.own_answers;
+        let had_starts = !routed.starts.is_empty();
         let service = self.clone();
         let said = said.clone();
         self.inner.tracker.spawn(async move {
             for line in lines {
                 service.note_line(room, line).await;
             }
-            for start in routed.starts {
-                service.spawn_lane_turn(start);
+            for (idx, start) in routed.starts.into_iter().enumerate() {
+                service.spawn_lane_turn(start, !had_own && idx == 0);
             }
             if routed.listening.is_empty() {
                 return;
@@ -1412,9 +1414,11 @@ impl TalkService {
                 return;
             };
             match turns.listen(room, &said, &routed.listening).await {
-                Ok(starts) => starts
-                    .into_iter()
-                    .for_each(|start| service.spawn_lane_turn(start)),
+                Ok(starts) => {
+                    for (idx, start) in starts.into_iter().enumerate() {
+                        service.spawn_lane_turn(start, !had_own && !had_starts && idx == 0);
+                    }
+                }
                 Err(error) => tracing::warn!(%room, %error, "the listening Agents weren't routed"),
             }
         });
@@ -1445,17 +1449,25 @@ impl TalkService {
     }
 
     /// Runs another Agent's turn on its own lane, then the turns it leads to.
-    fn spawn_lane_turn(&self, start: crate::services::agent_turns::LaneStart) {
+    fn spawn_lane_turn(
+        &self,
+        start: crate::services::agent_turns::LaneStart,
+        run_plugin_context: bool,
+    ) {
         let service = self.clone();
         self.inner
             .tracker
-            .spawn(async move { service.lane_turn(start).await });
+            .spawn(async move { service.lane_turn(start, run_plugin_context).await });
     }
 
     /// One turn of another Agent than the room's own, on its own lane (ADR 0045): it reads its
     /// unread slice, its reply (if it has one) goes in the chat at its hop, and its cursor moves
     /// only when it replied or said `NO_REPLY` (a failed or cut-off turn is read again).
-    async fn lane_turn(&self, start: crate::services::agent_turns::LaneStart) {
+    async fn lane_turn(
+        &self,
+        start: crate::services::agent_turns::LaneStart,
+        run_plugin_context: bool,
+    ) {
         use opensecond_agent_turn::TurnOutcome;
 
         let Some(turns) = self.inner.agent_turns.get().cloned() else {
@@ -1463,6 +1475,12 @@ impl TalkService {
         };
         let room = start.room;
         let prompt = self.lane_prompt(&turns, &start).await;
+        let prompt = if run_plugin_context {
+            self.with_plugin_context(room, start.trigger.id, start.trigger.text.clone(), prompt)
+                .await
+        } else {
+            prompt
+        };
         let turn = Turn {
             room,
             said: start.trigger.clone(),
@@ -1495,6 +1513,7 @@ impl TalkService {
             .spawn(async move { assistant.respond(turn, sink).await })
             .await;
         let mut replied = None;
+        let mut reply_meta = None;
         let outcome = match answered {
             Ok(Ok(Some(text))) if !text.trim().is_empty() && text.trim() != NO_REPLY => {
                 match self
@@ -1502,6 +1521,8 @@ impl TalkService {
                     .await
                 {
                     Ok(reply) => {
+                        reply_meta =
+                            Some((reply, opensecond_core::message::preview(text.trim(), 240)));
                         replied = Some(crate::convert::message_to_api(reply));
                         TurnOutcome::Replied
                     }
@@ -1528,10 +1549,50 @@ impl TalkService {
         self.inner
             .live
             .end_lane_turn(room, &agent.id, lane_turn, reason, replied);
+        if run_plugin_context {
+            self.emit_lane_after_turn(room, start.trigger.id, reply_meta, outcome);
+        }
         match turns.finish(&start.key, outcome).await {
-            Ok(next) => next.into_iter().for_each(|next| self.spawn_lane_turn(next)),
+            Ok(next) => next
+                .into_iter()
+                .for_each(|next| self.spawn_lane_turn(next, false)),
             Err(error) => tracing::warn!(%room, %error, "an Agent's lane wasn't freed"),
         }
+    }
+
+    fn emit_lane_after_turn(
+        &self,
+        room: RoomId,
+        prompt_message_id: MessageId,
+        reply: Option<(MessageId, String)>,
+        outcome: opensecond_agent_turn::TurnOutcome,
+    ) {
+        let plugin_outcome = match outcome {
+            opensecond_agent_turn::TurnOutcome::Replied => {
+                opensecond_plugin_sdk::TurnOutcome::Replied
+            }
+            opensecond_agent_turn::TurnOutcome::NoReply => {
+                opensecond_plugin_sdk::TurnOutcome::NoReply
+            }
+            opensecond_agent_turn::TurnOutcome::Interrupted => {
+                opensecond_plugin_sdk::TurnOutcome::Stopped
+            }
+            opensecond_agent_turn::TurnOutcome::Failed => {
+                opensecond_plugin_sdk::TurnOutcome::Failed
+            }
+        };
+        let (reply_id, reply_preview) = match reply {
+            Some((id, preview)) => (Some(id), (!preview.is_empty()).then_some(preview)),
+            None => (None, None),
+        };
+        self.emit_after_turn(
+            room,
+            prompt_message_id,
+            reply_id,
+            plugin_outcome,
+            reply_preview,
+            0,
+        );
     }
 
     /// The prompt of a lane turn: its slice, each line with who wrote it.

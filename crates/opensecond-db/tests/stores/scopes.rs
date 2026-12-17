@@ -8,7 +8,7 @@ use opensecond_core::scope::{
 };
 use opensecond_core::task::{ProjectId, Who};
 use opensecond_core::{MessageId, RoomId, SpaceId};
-use opensecond_db::{NewChannel, NewExternal, NewTask, ScopeStoreError};
+use opensecond_db::{NewChannel, NewExternal, NewSpace, NewTask, ScopeStoreError};
 
 use crate::common::{at, database};
 
@@ -358,5 +358,91 @@ async fn session_scope_defaults_to_per_channel() {
             .set_session_scope(&agent("nobody"), LanePolicy::PerAgent)
             .await
             .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn create_thread_and_guest_agents_in_space_track_active_thread_guests() {
+    let (_dir, db) = database().await;
+    let scopes = db.scopes();
+    let spaces = db.spaces();
+    let eng = spaces
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let eng_channel = scopes
+        .create_channel(
+            NewChannel {
+                name: "eng-general".to_owned(),
+                space: eng.id,
+                visibility: Visibility::Public,
+                agents: Vec::new(),
+                by: None,
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+    let thread = scopes
+        .create_thread(eng_channel.id, "Partner Sync", at(3))
+        .await
+        .unwrap();
+    let meta = scopes.meta(thread.id).await.unwrap().unwrap();
+    assert_eq!(meta.space, eng.id);
+    assert_eq!(meta.lifetime, ScopeLifetime::Bounded);
+    assert_eq!(meta.parent, Some(eng_channel.id));
+    assert_eq!(meta.task, None);
+    // Bounded non-task Threads do not show up in top-level owner rooms.
+    assert!(
+        !db.rooms()
+            .owners()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.id == thread.id)
+    );
+
+    let guest_agent = agent("northwind-liaison");
+    scopes
+        .put_agent(
+            thread.id,
+            &RosterEntry {
+                agent: guest_agent.clone(),
+                mode: AgentMode::Mention,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::ThreadGuest,
+                added_by: Some("owner".to_owned()),
+                added_at: at(4),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        scopes.guest_agents_in_space(eng.id).await.unwrap(),
+        vec![guest_agent]
+    );
+    assert_eq!(
+        scopes
+            .guest_agents_in_space(SpaceId::PERSONAL)
+            .await
+            .unwrap(),
+        Vec::<AgentId>::new()
+    );
+
+    // Archiving the thread removes the guest from active guests in that Space.
+    db.rooms()
+        .set_archived(thread.id, Some(at(5)))
+        .await
+        .unwrap();
+    assert_eq!(
+        scopes.guest_agents_in_space(eng.id).await.unwrap(),
+        Vec::<AgentId>::new()
     );
 }

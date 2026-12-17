@@ -20,10 +20,12 @@ mod trusted;
 pub(crate) use channel::is_slack_id;
 pub(crate) use id::is_slug;
 
+pub use crate::compute::{AgentPrincipalKind, PrincipalKind};
 pub use accounts::{ACCOUNT_ENV_PREFIX, AgentAccount, validate_accounts};
 pub use agent::{
-    Agent, Currency, DEFAULT_NAME, DEFAULT_PRINCIPAL, NAME_MAX, PERSONA_MAX, PRINCIPAL_MAX,
-    SpendCap, check_delete,
+    Agent, Currency, DEFAULT_NAME, DEFAULT_PRINCIPAL, NAME_MAX, PERSONA_MAX,
+    PRINCIPAL_EXTERNAL_PRINCIPAL, PRINCIPAL_INTERNAL_SPECIALIST, PRINCIPAL_MAX, SpendCap,
+    check_delete, parse_principal_kind, principal_kind_as_str,
 };
 pub use channel::{Channel, ChannelKind, validate_channels};
 pub use error::AgentError;

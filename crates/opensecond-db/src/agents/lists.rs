@@ -377,6 +377,8 @@ mod tests {
                     persona: None,
                     principal: "Example Ltd".to_owned(),
                     room: opensecond_core::RoomId::MAIN,
+                    home_space: opensecond_core::SpaceId::PERSONAL,
+                    principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
                     project: None,
                     spend_cap: None,
                     enabled: true,

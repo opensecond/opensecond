@@ -72,6 +72,7 @@ mod m20261223_000001_inbound_clients_and_requests;
 mod m20261224_000001_message_blocks;
 mod m20261224_000002_device_platform;
 mod m20261225_000001_compute_cutover;
+mod m20261226_000001_space_scoped_agents;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -144,6 +145,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261224_000001_message_blocks::Migration),
             Box::new(m20261224_000002_device_platform::Migration),
             Box::new(m20261225_000001_compute_cutover::Migration),
+            Box::new(m20261226_000001_space_scoped_agents::Migration),
         ]
     }
 }
@@ -619,7 +621,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(12)).await.unwrap();
+        Migrator::down(&conn, Some(13)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -639,6 +641,7 @@ mod tests {
                 "m20261224_000001_message_blocks",
                 "m20261224_000002_device_platform",
                 "m20261225_000001_compute_cutover",
+                "m20261226_000001_space_scoped_agents",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -706,7 +709,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(10)).await.unwrap();
+        Migrator::down(&conn, Some(11)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -786,7 +789,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -841,7 +844,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(8)).await.unwrap();
+        Migrator::down(&conn, Some(9)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -870,7 +873,7 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(7)).await.unwrap();
+        Migrator::down(&conn, Some(8)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
@@ -882,7 +885,7 @@ mod tests {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
         // Back to before tasks had Spaces, with tasks made then.
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_column("issues", "space_id").await.unwrap());
         assert!(!manager.has_table("goal_links").await.unwrap());
@@ -953,7 +956,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(6)).await.unwrap();
+        Migrator::down(&conn, Some(7)).await.unwrap();
         assert!(!manager.has_table("goal_links").await.unwrap());
         assert!(
             manager.has_column("issues", "area").await.unwrap(),
@@ -969,7 +972,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("compute_policies").await.unwrap());
         conn.execute_unprepared(
@@ -993,7 +996,7 @@ mod tests {
             .unwrap();
         assert!(rows.iter().all(|r| r.key != "roomAccount:1"));
         assert!(rows.iter().any(|r| r.key == "keepMe"));
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         for table in [
             "compute_policies",
             "space_compute_configs",
@@ -1004,5 +1007,92 @@ mod tests {
             assert!(!manager.has_table(table).await.unwrap(), "{table}");
         }
         Migrator::up(&conn, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn space_scoped_agents_migration_backfills_home_space_and_goes_down_and_up() {
+        use sea_orm::{EntityTrait as _, Statement};
+
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        for col in ["home_space", "principal_kind"] {
+            assert!(!manager.has_column("configured_agents", col).await.unwrap());
+        }
+
+        for sql in [
+            "INSERT INTO spaces (id, name, kind, created_at) VALUES (2, 'Engineering', 'shared', 1)",
+            "INSERT INTO spaces (id, name, kind, created_at) VALUES (3, 'Client Northwind', 'agent', 1)",
+            "INSERT INTO rooms (id, name, created_at, parent, space_id) VALUES (2, 'eng-lead', 10, 1, 2)",
+            "INSERT INTO rooms (id, name, created_at, parent, space_id) VALUES (3, 'northwind-liaison', 10, 1, 3)",
+            "INSERT INTO rooms (id, name, created_at, parent, space_id) VALUES (4, 'personal-helper', 10, 1, 1)",
+            "INSERT INTO configured_agents (id, name, principal, room_id, enabled, worker_shell, made_room, created_at, updated_at) \
+             VALUES ('eng-lead', 'Engineering Lead', 'owner', 2, 1, 0, 1, 10, 10)",
+            "INSERT INTO configured_agents (id, name, principal, room_id, enabled, worker_shell, made_room, created_at, updated_at) \
+             VALUES ('northwind-liaison', 'Northwind Liaison', 'Northwind Corp', 3, 1, 0, 1, 10, 10)",
+            "INSERT INTO configured_agents (id, name, principal, room_id, enabled, worker_shell, made_room, created_at, updated_at) \
+             VALUES ('personal-helper', 'Personal Helper', 'owner', 4, 1, 0, 1, 10, 10)",
+        ] {
+            conn.execute_unprepared(sql).await.unwrap();
+        }
+
+        Migrator::up(&conn, None).await.unwrap();
+        for col in ["home_space", "principal_kind"] {
+            assert!(manager.has_column("configured_agents", col).await.unwrap());
+        }
+        assert!(
+            manager
+                .has_index("configured_agents", "idx_configured_agents_home_space")
+                .await
+                .unwrap()
+        );
+
+        let rows = crate::entity::configured_agent::Entity::find()
+            .all(&conn)
+            .await
+            .unwrap();
+        for (id, space, kind) in [
+            ("main", 1, "internal_specialist"),
+            ("eng-lead", 2, "internal_specialist"),
+            ("northwind-liaison", 3, "external_principal"),
+            ("personal-helper", 1, "internal_specialist"),
+        ] {
+            let row = rows.iter().find(|r| r.id == id).unwrap();
+            assert_eq!(
+                (row.home_space, row.principal_kind.as_str()),
+                (space, kind),
+                "{id}"
+            );
+        }
+
+        // Re-running up is idempotent.
+        m20261226_000001_space_scoped_agents::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+
+        // Down drops index first and removes both columns cleanly.
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        for col in ["home_space", "principal_kind"] {
+            assert!(!manager.has_column("configured_agents", col).await.unwrap());
+        }
+        assert!(
+            conn.query_one_raw(Statement::from_string(
+                conn.get_database_backend(),
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_configured_agents_home_space'",
+            ))
+            .await
+            .unwrap()
+            .is_none()
+        );
+
+        Migrator::up(&conn, None).await.unwrap();
+        assert!(
+            manager
+                .has_column("configured_agents", "home_space")
+                .await
+                .unwrap()
+        );
     }
 }

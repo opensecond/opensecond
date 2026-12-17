@@ -40,6 +40,10 @@ pub(crate) struct Model {
     /// When it last changed.
     pub(crate) updated_at: i64,
     pub(crate) session_scope: String,
+    /// Its owning Space (`1` for the Personal Space).
+    pub(crate) home_space: i64,
+    /// Principal classification (`internal_specialist` or `external_principal`).
+    pub(crate) principal_kind: String,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

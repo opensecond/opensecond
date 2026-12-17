@@ -360,3 +360,281 @@ pub(crate) async fn exemptions_are_kept_and_the_fixed_core_is_refused() {
         404
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of space-scoped agents, validation errors, and guest visibility"
+)]
+pub(crate) async fn space_scoped_agent_filtering_and_validation() {
+    use opensecond_core::SpaceId;
+    use opensecond_db::{Database, NewChannel, NewSpace};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    let eng = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let northwind = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Client Northwind".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    // 422: External-principal agent cannot target Personal Space (explicitly or by default).
+    for body in [
+        json!({
+            "id": "ext-personal-default",
+            "name": "External Default",
+            "principal": "Northwind Corp",
+            "principalKind": "external_principal"
+        }),
+        json!({
+            "id": "ext-personal-explicit",
+            "name": "External Explicit",
+            "principal": "Northwind Corp",
+            "homeSpace": 1,
+            "principalKind": "external_principal"
+        }),
+    ] {
+        let resp = app
+            .call(Call::post("/api/agents").token(&session).json(&body))
+            .await;
+        assert_eq!(resp.status, 422, "{}", resp.text);
+        assert_eq!(
+            resp.json()["code"],
+            "external_principal_personal_space_forbidden"
+        );
+    }
+
+    // 403: Initial brain target lacking grant in homeSpace is denied cleanly without creating agent.
+    let denied_brain = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "eng-denied-brain",
+            "name": "Denied Brain",
+            "principal": "owner",
+            "homeSpace": eng.id.get(),
+            "principalKind": "internal_specialist",
+            "brain": {
+                "primary": {
+                    "device": "missing-box",
+                    "instanceId": "ungranted",
+                    "driver": "claude",
+                    "continuationFamily": "claude",
+                    "model": "claude-sonnet-4-6"
+                }
+            }
+        })))
+        .await;
+    assert_eq!(denied_brain.status, 403, "{}", denied_brain.text);
+    assert_eq!(denied_brain.json()["code"], "space_compute_denied");
+    assert_eq!(
+        app.call(Call::get("/api/agents/eng-denied-brain").token(&session))
+            .await
+            .status,
+        404
+    );
+
+    // Create internal specialist & disabled specialist in Engineering, plus external principal in Client Northwind.
+    let eng_lead = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "eng-lead",
+            "name": "Engineering Lead",
+            "principal": "owner",
+            "homeSpace": eng.id.get(),
+            "principalKind": "internal_specialist"
+        })))
+        .await;
+    assert_eq!(eng_lead.status, 200, "{}", eng_lead.text);
+    assert_eq!(eng_lead.json()["agent"]["homeSpace"], eng.id.get());
+    assert_eq!(
+        eng_lead.json()["agent"]["principalKind"],
+        "internal_specialist"
+    );
+
+    let eng_disabled = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "eng-disabled",
+            "name": "Disabled Specialist",
+            "principal": "owner",
+            "homeSpace": eng.id.get(),
+            "enabled": false
+        })))
+        .await;
+    assert_eq!(eng_disabled.status, 200, "{}", eng_disabled.text);
+
+    let liaison = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "northwind-liaison",
+            "name": "Northwind Liaison",
+            "principal": "Northwind Corp",
+            "homeSpace": northwind.id.get(),
+            "principalKind": "external_principal"
+        })))
+        .await;
+    assert_eq!(liaison.status, 200, "{}", liaison.text);
+    assert_eq!(liaison.json()["agent"]["homeSpace"], northwind.id.get());
+    assert_eq!(
+        liaison.json()["agent"]["principalKind"],
+        "external_principal"
+    );
+
+    // Create personal helper, then attempt PATCH to external_principal -> 422.
+    let helper = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "personal-helper",
+            "name": "Personal Helper",
+            "principal": "owner"
+        })))
+        .await;
+    assert_eq!(helper.status, 200, "{}", helper.text);
+    let patch_ext = app
+        .call(
+            Call::patch("/api/agents/personal-helper")
+                .token(&session)
+                .json(&json!({ "principalKind": "external_principal" })),
+        )
+        .await;
+    assert_eq!(patch_ext.status, 422, "{}", patch_ext.text);
+    assert_eq!(
+        patch_ext.json()["code"],
+        "external_principal_personal_space_forbidden"
+    );
+
+    // GET /api/agents?space=<eng> isolates Engineering (no main, no northwind-liaison, no disabled unless requested).
+    let eng_list = app
+        .call(
+            Call::get("/api/agents")
+                .query(&format!("space={}", eng.id.get()))
+                .token(&session),
+        )
+        .await;
+    assert_eq!(eng_list.status, 200, "{}", eng_list.text);
+    let eng_body = eng_list.json();
+    let eng_ids: Vec<&str> = eng_body["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(eng_ids, ["eng-lead"]);
+    assert_eq!(eng_body["agents"][0]["relation"], "home");
+
+    let eng_with_disabled = app
+        .call(
+            Call::get("/api/agents")
+                .query(&format!("space={}&includeDisabled=true", eng.id.get()))
+                .token(&session),
+        )
+        .await;
+    assert_eq!(eng_with_disabled.status, 200);
+    let eng_disabled_body = eng_with_disabled.json();
+    let all_eng_ids: Vec<&str> = eng_disabled_body["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(all_eng_ids, ["eng-disabled", "eng-lead"]);
+
+    // Filter by principalKind.
+    let ext_only = app
+        .call(
+            Call::get("/api/agents")
+                .query("principalKind=external_principal")
+                .token(&session),
+        )
+        .await;
+    assert_eq!(ext_only.status, 200);
+    let ext_body = ext_only.json();
+    let ext_ids: Vec<&str> = ext_body["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ext_ids, ["northwind-liaison"]);
+
+    // Invite northwind-liaison to a bounded Thread in Personal Space -> only appears when includeGuests=true.
+    let personal_ch = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                name: "personal-ops".to_owned(),
+                space: SpaceId::PERSONAL,
+                visibility: opensecond_core::scope::Visibility::Private,
+                agents: vec![],
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let thread = db
+        .scopes()
+        .create_thread(personal_ch.id, "Northwind Check-In", now)
+        .await
+        .unwrap();
+    let invite = app
+        .call(
+            Call::post(&format!("/api/rooms/{}/guests", thread.id.get()))
+                .token(&session)
+                .json(&json!({ "agent": "northwind-liaison" })),
+        )
+        .await;
+    assert_eq!(invite.status, 200, "{}", invite.text);
+
+    let personal_no_guests = app
+        .call(Call::get("/api/agents").query("space=1").token(&session))
+        .await;
+    assert_eq!(personal_no_guests.status, 200);
+    assert!(
+        !personal_no_guests.json()["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "northwind-liaison")
+    );
+
+    let personal_with_guests = app
+        .call(
+            Call::get("/api/agents")
+                .query("space=1&includeGuests=true")
+                .token(&session),
+        )
+        .await;
+    assert_eq!(personal_with_guests.status, 200);
+    let guest_entry = personal_with_guests.json()["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "northwind-liaison")
+        .unwrap()
+        .clone();
+    assert_eq!(guest_entry["relation"], "guest");
+
+    // 400 validation on bad query params.
+    for bad in ["space=0", "principalKind=bogus"] {
+        let resp = app
+            .call(Call::get("/api/agents").query(bad).token(&session))
+            .await;
+        assert_eq!(resp.status, 400, "{bad}: {}", resp.text);
+    }
+}

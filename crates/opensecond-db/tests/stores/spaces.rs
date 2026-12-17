@@ -145,3 +145,49 @@ async fn spaces_are_made_changed_and_deleted_but_never_the_personal_one() {
         vec![("connection:chrome:1".to_owned(), SpaceId::PERSONAL)]
     );
 }
+
+#[tokio::test]
+async fn spaces_with_configured_agents_cannot_be_deleted() {
+    use opensecond_core::agents::{Agent, AgentId};
+    use opensecond_core::compute::PrincipalKind;
+    use opensecond_db::{NewSpace, SpaceRemoval};
+
+    let (_dir, db) = database().await;
+    let spaces = db.spaces();
+    let agent_space = spaces
+        .create(
+            &NewSpace {
+                name: "Client Space".to_owned(),
+                ..NewSpace::default()
+            },
+            at(5),
+        )
+        .await
+        .unwrap();
+    let liaison = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("client-liaison").unwrap(),
+                name: "Client Liaison".to_owned(),
+                persona: None,
+                principal: "Northwind".to_owned(),
+                room: RoomId::MAIN,
+                home_space: agent_space.id,
+                principal_kind: PrincipalKind::ExternalPrincipal,
+                project: None,
+                spend_cap: None,
+                enabled: true,
+                worker_shell: false,
+            },
+            at(6),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        spaces.delete(agent_space.id).await,
+        Err(SpaceRemoval::HasAgents(1))
+    ));
+    assert!(db.agents().delete(&liaison.id).await.unwrap());
+    assert!(spaces.delete(agent_space.id).await.unwrap());
+}

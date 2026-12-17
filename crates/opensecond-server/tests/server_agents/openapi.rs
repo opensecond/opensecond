@@ -493,6 +493,13 @@ const COVERED: &[Covered] = &[
     Covered {
         method: "GET",
         path: "/api/agents",
+        status: 400,
+        name: "space_scoped_agent_filtering_and_validation",
+        test: crate::agents_routes::space_scoped_agent_filtering_and_validation,
+    },
+    Covered {
+        method: "GET",
+        path: "/api/agents",
         status: 401,
         name: "every_owner_route_needs_a_signed_in_device",
         test: crate::agents_routes::every_owner_route_needs_a_signed_in_device,
@@ -521,6 +528,20 @@ const COVERED: &[Covered] = &[
     Covered {
         method: "POST",
         path: "/api/agents",
+        status: 403,
+        name: "space_scoped_agent_filtering_and_validation",
+        test: crate::agents_routes::space_scoped_agent_filtering_and_validation,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/agents",
+        status: 422,
+        name: "space_scoped_agent_filtering_and_validation",
+        test: crate::agents_routes::space_scoped_agent_filtering_and_validation,
+    },
+    Covered {
+        method: "POST",
+        path: "/api/agents",
         status: 401,
         name: "every_owner_route_needs_a_signed_in_device",
         test: crate::agents_routes::every_owner_route_needs_a_signed_in_device,
@@ -566,6 +587,13 @@ const COVERED: &[Covered] = &[
         status: 404,
         name: "agents_are_made_changed_and_deleted",
         test: crate::agents_routes::agents_are_made_changed_and_deleted,
+    },
+    Covered {
+        method: "PATCH",
+        path: "/api/agents/{id}",
+        status: 422,
+        name: "space_scoped_agent_filtering_and_validation",
+        test: crate::agents_routes::space_scoped_agent_filtering_and_validation,
     },
     Covered {
         method: "PATCH",

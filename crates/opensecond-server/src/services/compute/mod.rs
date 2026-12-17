@@ -575,8 +575,32 @@ impl ComputeService {
         write: &AgentBrainWrite,
     ) -> Result<AgentBrainView, ComputeError> {
         let home_space = self.agent_home_space(agent_id).await?;
-        let brain = convert::brain_from_write(agent_id, write)?;
+        let brain = self
+            .validate_agent_brain_for_space(agent_id, home_space, write)
+            .await?;
 
+        let saved = self
+            .parts
+            .db
+            .compute()
+            .set_brain(&brain, self.parts.clock.now())
+            .await?;
+        Ok(convert::brain_to_api(agent_id, Some(&saved)))
+    }
+
+    /// Validates `write` for an Agent residing in `home_space` (before or after Agent creation).
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::Invalid`], [`ComputeError::SpaceComputeDenied`],
+    /// [`ComputeError::NotFound`], or [`ComputeError::Database`].
+    pub(crate) async fn validate_agent_brain_for_space(
+        &self,
+        agent_id: &str,
+        home_space: SpaceId,
+        write: &AgentBrainWrite,
+    ) -> Result<AgentBrain, ComputeError> {
+        let brain = convert::brain_from_write(agent_id, write)?;
         if let Some(primary) = &brain.primary {
             validate_target(primary)?;
             self.ensure_target_permitted_in_space(home_space, primary)
@@ -595,14 +619,7 @@ impl ComputeService {
                 "Compute policy `{policy_id}` was not found."
             )));
         }
-
-        let saved = self
-            .parts
-            .db
-            .compute()
-            .set_brain(&brain, self.parts.clock.now())
-            .await?;
-        Ok(convert::brain_to_api(agent_id, Some(&saved)))
+        Ok(brain)
     }
 
     /// Read-only simulation of `select_compute` and `decide_swarm_mode` (`POST /api/compute/preview`).
@@ -1126,7 +1143,7 @@ impl ComputeService {
                 "Agent `{agent_id}` was not found."
             )));
         };
-        self.room_space_id(agent.room).await
+        Ok(agent.home_space)
     }
 
     async fn room_space_id(&self, room_id: RoomId) -> Result<SpaceId, ComputeError> {

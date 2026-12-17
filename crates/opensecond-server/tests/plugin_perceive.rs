@@ -22,8 +22,9 @@ use jiff::Timestamp;
 use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsList};
 use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKind, PluginsPage};
+use opensecond_core::agents::{Agent, AgentId, PrincipalKind};
 use opensecond_core::approvals::Sha256Digest;
-use opensecond_core::scope::Visibility;
+use opensecond_core::scope::{AgentMode, Visibility};
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace};
 use opensecond_plugin_beliefs::BeliefsPlugin;
@@ -1267,6 +1268,22 @@ async fn perceive_live_chat_grounding_feeds_beliefs_and_space_partitioned_memory
         )
         .await
         .unwrap();
+    let eng_lead = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("eng-lead").unwrap(),
+                name: "Engineering Lead".to_owned(),
+                principal: "owner".to_owned(),
+                room: RoomId::MAIN,
+                home_space: work_space.id,
+                principal_kind: PrincipalKind::InternalSpecialist,
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap();
     let work_room = db
         .scopes()
         .create_channel(
@@ -1274,7 +1291,7 @@ async fn perceive_live_chat_grounding_feeds_beliefs_and_space_partitioned_memory
                 name: "eng-oncall".to_owned(),
                 space: work_space.id,
                 visibility: Visibility::Public,
-                agents: Vec::new(),
+                agents: vec![(eng_lead.id, AgentMode::Active)],
                 by: None,
             },
             now,

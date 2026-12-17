@@ -14,12 +14,12 @@ use opensecond_api::paths;
 use opensecond_api::scopes::{ExternalConnection, ScopeView};
 use opensecond_api::state::State;
 use opensecond_api::task_message::{MessageTo, TaskMessageReply};
-use opensecond_core::RoomId;
-use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::session::Session;
 use opensecond_core::task::Who;
-use opensecond_db::{Database, NewTask};
+use opensecond_core::{RoomId, SpaceId};
+use opensecond_db::{Database, NewSpace, NewTask};
 use opensecond_server::services::agent_turns::SessionLane;
 use serde_json::json;
 
@@ -703,4 +703,287 @@ async fn the_rooms_own_turn_names_its_agent_on_the_stream() {
     }
     assert!(seen.iter().any(|(name, _)| name == "step"), "{seen:#?}");
     app.settle().await;
+}
+
+async fn make_space_agent(
+    db: &Database,
+    id: &str,
+    name: &str,
+    home_space: SpaceId,
+    principal_kind: AgentPrincipalKind,
+    now: jiff::Timestamp,
+) -> Agent {
+    db.agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse(id).unwrap(),
+                name: name.to_owned(),
+                principal: if principal_kind == AgentPrincipalKind::ExternalPrincipal {
+                    "Northwind Corp".to_owned()
+                } else {
+                    "owner".to_owned()
+                },
+                room: RoomId::MAIN,
+                home_space,
+                principal_kind,
+                ..Agent::main()
+            },
+            now,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+pub(crate) async fn space_scoped_roster_and_thread_guest_isolation() {
+    let app = TestApp::new().await;
+    // Unauthenticated callers are refused with 401 on canonical roster and guest endpoints.
+    for call in [
+        Call::put("/api/rooms/1/roster").json(&json!({ "agents": [] })),
+        Call::post("/api/rooms/1/guests").json(&json!({ "agent": "eng-lead" })),
+    ] {
+        assert_eq!(app.call(call).await.status, 401);
+    }
+
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let eng = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Engineering".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let northwind = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Client Northwind".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let helper = make_space_agent(
+        &db,
+        "personal-helper",
+        "Personal Helper",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let eng_lead = make_space_agent(
+        &db,
+        "eng-lead",
+        "Engineering Lead",
+        eng.id,
+        AgentPrincipalKind::InternalSpecialist,
+        now,
+    )
+    .await;
+    let liaison = make_space_agent(
+        &db,
+        "northwind-liaison",
+        "Northwind Liaison",
+        northwind.id,
+        AgentPrincipalKind::ExternalPrincipal,
+        now,
+    )
+    .await;
+
+    // Unknown rooms return 404.
+    assert_eq!(
+        app.call(
+            Call::put("/api/rooms/999/roster")
+                .token(&session)
+                .json(&json!({ "agents": [] }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/rooms/999/guests")
+                .token(&session)
+                .json(&json!({ "agent": "eng-lead" }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // POST /api/channels rejects cross-Space and external-principal agents with 403.
+    let bad_personal_ch = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "bad-personal",
+            "agents": [{ "agent": eng_lead.id.as_str() }]
+        })))
+        .await;
+    assert_eq!(bad_personal_ch.status, 403, "{}", bad_personal_ch.text);
+    assert_eq!(
+        bad_personal_ch.json()["code"],
+        "cross_space_agent_forbidden"
+    );
+
+    let bad_eng_ch = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "bad-eng",
+            "spaceId": eng.id.get(),
+            "agents": [{ "agent": liaison.id.as_str() }]
+        })))
+        .await;
+    assert_eq!(bad_eng_ch.status, 403, "{}", bad_eng_ch.text);
+    assert_eq!(
+        bad_eng_ch.json()["code"],
+        "external_principal_channel_forbidden"
+    );
+
+    // Same-Space internal channel succeeds with Agent metadata populated.
+    let eng_ch: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "eng-general",
+            "spaceId": eng.id.get(),
+            "agents": [{ "agent": eng_lead.id.as_str(), "mode": "active" }]
+        })))
+        .await
+        .read_as();
+    assert_eq!(eng_ch.space, eng.id.get());
+    assert_eq!(eng_ch.agents[0].home_space, Some(eng.id.get()));
+
+    let personal_ch: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "personal-desk",
+            "agents": [{ "agent": "main" }, { "agent": helper.id.as_str(), "mode": "mention" }]
+        })))
+        .await
+        .read_as();
+    let roster_path = paths::room_roster(personal_ch.room);
+    let legacy_path = format!("/api/rooms/{}/agents", personal_ch.room.get());
+    let guests_path = paths::room_guests(personal_ch.room);
+
+    // Reject cross-Space internal on PUT /api/rooms/{id}/roster -> 403 + atomic no-op.
+    let cross_reject = app
+        .call(Call::put(&roster_path).token(&session).json(&json!({
+            "agents": [{ "agent": "main" }, { "agent": eng_lead.id.as_str() }]
+        })))
+        .await;
+    assert_eq!(cross_reject.status, 403, "{}", cross_reject.text);
+    assert_eq!(cross_reject.json()["code"], "cross_space_agent_forbidden");
+
+    // Reject external principal on both /roster and /agents -> 403.
+    for path in [&roster_path, &legacy_path] {
+        let ext_reject = app
+            .call(Call::put(path).token(&session).json(&json!({
+                "agents": [{ "agent": liaison.id.as_str() }]
+            })))
+            .await;
+        assert_eq!(ext_reject.status, 403, "{path}: {}", ext_reject.text);
+        assert_eq!(
+            ext_reject.json()["code"],
+            "external_principal_channel_forbidden"
+        );
+    }
+
+    // Reject thread_guest role or guest invite on ongoing Channel -> 400 (guest_in_channel).
+    let guest_in_ch = app
+        .call(Call::put(&roster_path).token(&session).json(&json!({
+            "agents": [{ "agent": liaison.id.as_str(), "role": "thread_guest" }]
+        })))
+        .await;
+    assert_eq!(guest_in_ch.status, 400, "{}", guest_in_ch.text);
+    assert_eq!(guest_in_ch.json()["code"], "guest_in_channel");
+
+    let post_guest_in_ch = app
+        .call(
+            Call::post(&guests_path)
+                .token(&session)
+                .json(&json!({ "agent": liaison.id.as_str() })),
+        )
+        .await;
+    assert_eq!(post_guest_in_ch.status, 400, "{}", post_guest_in_ch.text);
+    assert_eq!(post_guest_in_ch.json()["code"], "guest_in_channel");
+
+    // Same-Space update on /roster succeeds (`200`).
+    let ok_update = app
+        .call(Call::put(&roster_path).token(&session).json(&json!({
+            "agents": [{ "agent": "main" }, { "agent": helper.id.as_str(), "mode": "listen" }]
+        })))
+        .await;
+    assert_eq!(ok_update.status, 200, "{}", ok_update.text);
+
+    // Non-task bounded Thread accepts cross-Space and external guests via POST /api/rooms/{id}/guests & PUT /roster.
+    let thread = db
+        .scopes()
+        .create_thread(
+            RoomId::new(personal_ch.room.get()),
+            "Northwind Partner Thread",
+            now,
+        )
+        .await
+        .unwrap();
+    let thread_guests_url = paths::room_guests(opensecond_api::ids::RoomId::new(thread.id.get()));
+    let invited = app
+        .call(
+            Call::post(&thread_guests_url)
+                .token(&session)
+                .json(&json!({ "agent": liaison.id.as_str() })),
+        )
+        .await;
+    assert_eq!(invited.status, 200, "{}", invited.text);
+    let invited_view: ScopeView = invited.read_as();
+    let guest_row = invited_view
+        .agents
+        .iter()
+        .find(|a| a.agent == liaison.id.as_str())
+        .unwrap();
+    assert_eq!(guest_row.role, "thread_guest");
+    assert_eq!(guest_row.lane_policy, "per_channel");
+    assert_eq!(guest_row.home_space, Some(northwind.id.get()));
+    assert_eq!(
+        guest_row.principal_kind,
+        Some(opensecond_api::agents::AgentPrincipalKind::ExternalPrincipal)
+    );
+
+    // Task Thread accepts PUT /api/rooms/{id}/roster mixing member + thread_guest, but rejects per_agent on guests.
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Engineering Joint Review".to_owned(),
+                room: Some(RoomId::new(eng_ch.room.get())),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let task_room = db.rooms().of_task(task.id).await.unwrap().unwrap();
+    let task_roster_url = paths::room_roster(opensecond_api::ids::RoomId::new(task_room.id.get()));
+    assert_eq!(
+        app.call(Call::put(&task_roster_url).token(&session).json(&json!({
+            "agents": [{ "agent": liaison.id.as_str(), "role": "thread_guest", "lanePolicy": "per_agent" }]
+        })))
+        .await
+        .status,
+        400
+    );
+    let task_updated = app
+        .call(Call::put(&task_roster_url).token(&session).json(&json!({
+            "agents": [
+                { "agent": eng_lead.id.as_str(), "mode": "active" },
+                { "agent": liaison.id.as_str(), "role": "thread_guest", "mode": "mention" }
+            ]
+        })))
+        .await;
+    assert_eq!(task_updated.status, 200, "{}", task_updated.text);
 }

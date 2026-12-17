@@ -8,13 +8,14 @@
 //! approvers or trusted requesters.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentPage, AgentsPage, Approver, ApproverChange, ApproversPage,
-    ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest, ToolsRequest,
-    TrustedRequestersPage,
+    AccountsRequest, AgentChange, AgentPage, AgentsPage, AgentsQuery, Approver, ApproverChange,
+    ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest,
+    ToolsRequest, TrustedRequestersPage,
 };
 use opensecond_api::error::ErrorBody;
 
@@ -23,6 +24,7 @@ use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid};
 use crate::services::agents::AgentServiceError;
 use crate::services::approvals::ApprovalError;
+use crate::services::compute::ComputeError;
 
 /// Why an agents' or approvals' request failed: its status and `{ error }`, or the API's own
 /// answer (no session, a body the route doesn't take). A server fault is logged and answered
@@ -85,18 +87,24 @@ pub(super) fn approval_status(error: &ApprovalError) -> StatusCode {
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        let (status, error) = match self {
+        let (status, error, code): (StatusCode, String, Option<&'static str>) = match self {
             Self::Api(error) => return error.into_response(),
-            Self::Agents(error) => (
-                match &error {
-                    AgentServiceError::Refused(_) => StatusCode::BAD_REQUEST,
-                    AgentServiceError::NotFound(_) => StatusCode::NOT_FOUND,
-                    AgentServiceError::Conflict(_) => StatusCode::CONFLICT,
-                    _ => StatusCode::INTERNAL_SERVER_ERROR,
-                },
-                error.to_string(),
-            ),
-            Self::Approvals(error) => (approval_status(&error), error.to_string()),
+            Self::Agents(error) => match error {
+                AgentServiceError::Refused(msg) => (StatusCode::BAD_REQUEST, msg, None),
+                AgentServiceError::RefusedCode { message, code } => {
+                    (StatusCode::BAD_REQUEST, message, Some(code))
+                }
+                AgentServiceError::Forbidden { message, code } => {
+                    (StatusCode::FORBIDDEN, message, Some(code))
+                }
+                AgentServiceError::Unprocessable { message, code } => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, message, Some(code))
+                }
+                AgentServiceError::NotFound(msg) => (StatusCode::NOT_FOUND, msg, None),
+                AgentServiceError::Conflict(msg) => (StatusCode::CONFLICT, msg, None),
+                other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string(), None),
+            },
+            Self::Approvals(error) => (approval_status(&error), error.to_string(), None),
         };
         if status.is_server_error() {
             tracing::error!(%error, "an agents or approvals request failed");
@@ -106,7 +114,27 @@ impl IntoResponse for Failure {
             )
                 .into_response();
         }
-        (status, Json(ErrorBody::new(error))).into_response()
+        let body = match code {
+            Some(code) => ErrorBody::with_code(error, code),
+            None => ErrorBody::new(error),
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+fn map_compute_error(err: ComputeError) -> Failure {
+    match err {
+        ComputeError::SpaceComputeDenied(message) => {
+            Failure::Agents(AgentServiceError::Forbidden {
+                message,
+                code: crate::services::compute::code::SPACE_COMPUTE_DENIED,
+            })
+        }
+        ComputeError::Invalid(message) | ComputeError::NotFound(message) => {
+            Failure::Agents(AgentServiceError::Refused(message))
+        }
+        ComputeError::Database(db) => Failure::Agents(AgentServiceError::Db(db)),
+        other => Failure::Agents(AgentServiceError::Refused(other.to_string())),
     }
 }
 
@@ -121,23 +149,33 @@ fn signed_in_with<T>(
     Ok(body)
 }
 
-/// Every agent, the default agent first, with how many of its requests wait on an answer.
+/// Every agent, or agents scoped to a Space (`?space=`), filtered by principal kind and guest
+/// invitations, with how many of each agent's requests wait on an answer.
 #[utoipa::path(
     get,
     path = "/api/agents",
     tag = "agents",
     security(("bearer" = [])),
+    params(AgentsQuery),
     responses(
-        (status = 200, description = "Every agent", body = AgentsPage),
+        (status = 200, description = "Matching agents", body = AgentsPage),
+        (status = 400, description = "Invalid query parameters or non-positive Space id", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
     )
 )]
 pub(super) async fn list(
     State(app): State<AppState>,
     device: Result<SignedIn, ApiError>,
+    query: Result<Query<AgentsQuery>, QueryRejection>,
 ) -> Result<Json<AgentsPage>, Failure> {
     SignedIn::acting(device)?;
-    Ok(Json(app.agents().list().await?))
+    let Query(query) = query.map_err(|err| {
+        Failure::Agents(AgentServiceError::RefusedCode {
+            message: err.body_text(),
+            code: "invalid_query",
+        })
+    })?;
+    Ok(Json(app.agents().list_filtered(&query).await?))
 }
 
 /// Makes an agent, in the room it names or in a new room of its own.
@@ -149,9 +187,11 @@ pub(super) async fn list(
     request_body = NewAgent,
     responses(
         (status = 200, description = "The agent, with its (empty) lists", body = AgentPage),
-        (status = 400, description = "Not an agent: a field breaks a rule, Main as its room, a room or project that isn't there", body = ErrorBody),
+        (status = 400, description = "Not an agent: a field breaks a rule, Main as its room, or a space, room, policy or project that isn't there", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 403, description = "Requested initial compute Brain target is denied for homeSpace (`space_compute_denied`)", body = ErrorBody),
         (status = 409, description = "The id is taken, or the room is another agent's", body = ErrorBody),
+        (status = 422, description = "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)", body = ErrorBody),
     )
 )]
 pub(super) async fn create(
@@ -160,7 +200,23 @@ pub(super) async fn create(
     body: Result<Valid<NewAgent>, Invalid>,
 ) -> Result<Json<AgentPage>, Failure> {
     let body = signed_in_with(device, body)?;
-    let page = app.agents().create(&body).await?;
+    if let Some(brain_write) = &body.brain {
+        let target_space = app.agents().resolve_new_agent_home_space(&body).await?;
+        let _ = app
+            .compute()
+            .validate_agent_brain_for_space(body.id.as_str(), target_space, brain_write)
+            .await
+            .map_err(map_compute_error)?;
+    }
+    let mut page = app.agents().create(&body).await?;
+    if let Some(brain_write) = &body.brain {
+        let saved = app
+            .compute()
+            .set_agent_brain(page.agent.id.as_str(), brain_write)
+            .await
+            .map_err(map_compute_error)?;
+        page.agent.brain = Some(saved);
+    }
     app.notify_onboarding_changed().await;
     Ok(Json(page))
 }
@@ -201,6 +257,7 @@ pub(super) async fn page(
         (status = 400, description = "A change the rules refuse", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such agent", body = ErrorBody),
+        (status = 422, description = "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)", body = ErrorBody),
     )
 )]
 pub(super) async fn change(

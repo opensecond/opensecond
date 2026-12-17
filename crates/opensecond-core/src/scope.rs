@@ -15,12 +15,13 @@ use opensecond_rebac::{
     TupleKey, TypeName,
 };
 
-use crate::agents::AgentId;
+use crate::agents::{Agent, AgentId, PrincipalKind};
 use crate::ids::{RoomId, SpaceId};
 use crate::rebac::{
     AccessError, REL_ADMIN, REL_BANNED, REL_MEMBER, REL_OWNER, REL_PARENT, SpaceAccess, TYPE_AGENT,
-    TYPE_SPACE, TYPE_USER,
+    TYPE_SPACE, TYPE_USER, parse_agent_ref,
 };
+use crate::space::SpaceKind;
 use crate::task::TaskId;
 use crate::wire::wire_enum;
 
@@ -328,6 +329,55 @@ pub enum ScopeRefusal {
     /// a member.
     #[error("a guest can only join a Thread or a Task; add them to the Channel as a member")]
     GuestInChannel,
+    /// An Agent from another Space cannot join this Scope as a member.
+    #[error(
+        "agent '{agent}' belongs to space {agent_space} and cannot join scope {scope} in space {scope_space} as a member"
+    )]
+    CrossSpaceAgent {
+        /// The rejected Agent.
+        agent: AgentId,
+        /// The Agent's owning Space.
+        agent_space: SpaceId,
+        /// The target Scope id.
+        scope: RoomId,
+        /// The target Scope's Space.
+        scope_space: SpaceId,
+    },
+    /// An external-principal Agent cannot join a Personal Scope or an ongoing Channel outside its Space.
+    #[error(
+        "agent '{agent}' is an external_principal for space {agent_space} and cannot join scope {scope} in space {scope_space}"
+    )]
+    ExternalPrincipalChannel {
+        /// The rejected Agent.
+        agent: AgentId,
+        /// The Agent's owning Space.
+        agent_space: SpaceId,
+        /// The target Scope id.
+        scope: RoomId,
+        /// The target Scope's Space.
+        scope_space: SpaceId,
+    },
+}
+
+impl ScopeRefusal {
+    /// Machine-readable error code for this refusal.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::GuestInChannel => "guest_in_channel",
+            Self::CrossSpaceAgent { .. } => "cross_space_agent_forbidden",
+            Self::ExternalPrincipalChannel { .. } => "external_principal_channel_forbidden",
+        }
+    }
+
+    /// Whether this refusal represents a `403 Forbidden` isolation violation.
+    #[must_use]
+    pub const fn is_forbidden(&self) -> bool {
+        matches!(
+            self,
+            Self::CrossSpaceAgent { .. } | Self::ExternalPrincipalChannel { .. }
+        )
+    }
 }
 
 /// Checks that `role` may be held in a Scope of `lifetime`.
@@ -338,6 +388,54 @@ pub enum ScopeRefusal {
 pub fn check_role(lifetime: ScopeLifetime, role: ScopeRole) -> Result<(), ScopeRefusal> {
     if lifetime == ScopeLifetime::Ongoing && role == ScopeRole::ThreadGuest {
         return Err(ScopeRefusal::GuestInChannel);
+    }
+    Ok(())
+}
+
+/// Validates whether `agent` may join `scope` (in a Space of `scope_space_kind`) with `role`
+/// against `access` (`opensecond-rebac`).
+///
+/// - `ThreadGuest` is refused on ongoing Channels (`ScopeRefusal::GuestInChannel`) and allowed on
+///   bounded Threads and Tasks.
+/// - `Member` requires `agent#home_space@space:<scope.space>` AND rejects `ExternalPrincipal`
+///   agents from Personal Scopes or Scopes outside their owning Space (`403`).
+///
+/// # Errors
+///
+/// [`ScopeRefusal`] explaining why the membership is refused.
+pub fn check_agent_roster_membership(
+    access: &SpaceAccess,
+    agent: &Agent,
+    scope: &ScopeMeta,
+    scope_space_kind: SpaceKind,
+    role: ScopeRole,
+) -> Result<(), ScopeRefusal> {
+    check_role(scope.lifetime, role)?;
+    if role == ScopeRole::ThreadGuest {
+        return Ok(());
+    }
+    let in_scope_space = access
+        .agent_belongs_to_space(&agent.id, scope.space, None)
+        .unwrap_or(false);
+    let is_external = access
+        .agent_is_external_principal(&agent.id, agent.home_space, None)
+        .unwrap_or(agent.principal_kind == PrincipalKind::ExternalPrincipal)
+        || agent.principal_kind == PrincipalKind::ExternalPrincipal;
+    if is_external && (scope_space_kind == SpaceKind::Personal || !in_scope_space) {
+        return Err(ScopeRefusal::ExternalPrincipalChannel {
+            agent: agent.id.clone(),
+            agent_space: agent.home_space,
+            scope: scope.room,
+            scope_space: scope.space,
+        });
+    }
+    if !in_scope_space {
+        return Err(ScopeRefusal::CrossSpaceAgent {
+            agent: agent.id.clone(),
+            agent_space: agent.home_space,
+            scope: scope.room,
+            scope_space: scope.space,
+        });
     }
     Ok(())
 }
@@ -410,6 +508,7 @@ pub struct Audience {
     viewers: BTreeMap<RoomId, BTreeSet<SubjectRef>>,
     guests: BTreeSet<RoomId>,
     meta: BTreeMap<RoomId, ScopeMeta>,
+    bound_agents: BTreeSet<AgentId>,
 }
 
 impl Audience {
@@ -429,8 +528,24 @@ impl Audience {
         nodes: impl IntoIterator<Item = ScopeNode>,
         space_members: impl IntoIterator<Item = (SpaceId, SubjectRef)>,
     ) -> Result<Self, AccessError> {
+        Self::build_with_agents(nodes, space_members, std::iter::empty::<&Agent>())
+    }
+
+    /// Builds the access tuples for `nodes` together with every configured `agent`'s Space
+    /// binding (`home_space` and optional `external_principal`), and computes every Scope's
+    /// viewers.
+    ///
+    /// # Errors
+    ///
+    /// [`AccessError`] when a tuple can't be written or an agent binding violates isolation.
+    pub fn build_with_agents<'a>(
+        nodes: impl IntoIterator<Item = ScopeNode>,
+        space_members: impl IntoIterator<Item = (SpaceId, SubjectRef)>,
+        agents: impl IntoIterator<Item = &'a Agent>,
+    ) -> Result<Self, AccessError> {
         let nodes: Vec<ScopeNode> = nodes.into_iter().collect();
         let mut access = SpaceAccess::new()?;
+        let bound_agents = bind_agents_in_access(&mut access, agents)?;
         let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
         let mut adds = Vec::new();
         let spaces: BTreeSet<SpaceId> = nodes.iter().map(|n| n.meta.space).collect();
@@ -453,80 +568,24 @@ impl Audience {
         let ids: BTreeSet<RoomId> = nodes.iter().map(|n| n.meta.room).collect();
         let mut guests = BTreeSet::new();
         for node in &nodes {
-            let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
-            let space =
-                SubjectRef::Direct(space_object(node.meta.space).map_err(RebacError::from)?);
-            match (node.meta.lifetime, node.meta.parent) {
-                (ScopeLifetime::Bounded, Some(parent)) if ids.contains(&parent) => {
-                    let parent = SubjectRef::Direct(scope_ref(parent).map_err(RebacError::from)?);
-                    adds.push(TupleKey::new(
-                        scope.clone(),
-                        rel(REL_PARENT)?,
-                        parent.clone(),
-                    ));
-                    adds.push(TupleKey::new(scope.clone(), rel(REL_BOUNDED_IN)?, parent));
-                }
-                _ => {
-                    adds.push(TupleKey::new(
-                        scope.clone(),
-                        rel(REL_PARENT)?,
-                        space.clone(),
-                    ));
-                    if node.meta.visibility == Visibility::Public {
-                        adds.push(TupleKey::new(scope.clone(), rel(REL_PUBLIC_IN)?, space));
-                    }
-                }
-            }
-            for participant in &node.participants {
-                let (subject, role) = match participant {
-                    Participant::Agent(agent, role) => {
-                        (agent_scope_subject(agent).map_err(RebacError::from)?, *role)
-                    }
-                    Participant::External(id, role) => {
-                        (external_subject(*id).map_err(RebacError::from)?, *role)
-                    }
-                };
-                if check_role(node.meta.lifetime, role).is_err() {
-                    continue;
-                }
-                let relation = match role {
-                    ScopeRole::Member => REL_MEMBER,
-                    ScopeRole::ThreadGuest => {
-                        guests.insert(node.meta.room);
-                        REL_THREAD_GUEST
-                    }
-                };
-                adds.push(TupleKey::new(
-                    scope.clone(),
-                    rel(relation)?,
-                    subject.clone(),
-                ));
-                subjects.insert(subject);
-            }
+            collect_node_tuples(node, &ids, &mut adds, &mut subjects, &mut guests)?;
         }
         access.write_tuples(adds, [])?;
-        let can_view = rel(REL_SCOPE_CAN_VIEW)?;
-        let mut viewers = BTreeMap::new();
-        for node in &nodes {
-            let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
-            let mut seen = BTreeSet::new();
-            for subject in &subjects {
-                if access
-                    .check_relation(subject, &can_view, &scope, None)?
-                    .allowed
-                {
-                    seen.insert(subject.clone());
-                }
-            }
-            viewers.insert(node.meta.room, seen);
-        }
+        let viewers = collect_scope_viewers(&access, &nodes, &subjects)?;
         let meta = nodes.into_iter().map(|n| (n.meta.room, n.meta)).collect();
         Ok(Self {
             access,
             viewers,
             guests,
             meta,
+            bound_agents,
         })
+    }
+
+    /// Underlying `ReBAC` engine with Scope and Agent Space-binding tuples.
+    #[must_use]
+    pub const fn access(&self) -> &SpaceAccess {
+        &self.access
     }
 
     /// Everyone who can view `scope`; none for a Scope it doesn't know.
@@ -580,11 +639,27 @@ impl Audience {
         if self.has_guests(scope) {
             return false;
         }
+        let Some(scope_meta) = self.meta.get(&scope) else {
+            return false;
+        };
         self.viewers.get(&scope).is_some_and(|viewers| {
             viewers.iter().all(|subject| match subject {
                 SubjectRef::Direct(object) => {
-                    !(object.ty.as_str() == TYPE_USER
-                        && object.id.as_str().starts_with(EXTERNAL_USER_PREFIX))
+                    if object.ty.as_str() == TYPE_USER
+                        && object.id.as_str().starts_with(EXTERNAL_USER_PREFIX)
+                    {
+                        return false;
+                    }
+                    if object.ty.as_str() == TYPE_AGENT
+                        && let Some(agent_id) = parse_agent_ref(object)
+                        && self.bound_agents.contains(&agent_id)
+                    {
+                        return self
+                            .access
+                            .agent_belongs_to_space(&agent_id, scope_meta.space, None)
+                            .unwrap_or(false);
+                    }
+                    true
                 }
                 _ => true,
             })
@@ -632,6 +707,101 @@ impl Audience {
             .map(|(scope, _)| *scope)
             .collect()
     }
+}
+
+fn bind_agents_in_access<'a>(
+    access: &mut SpaceAccess,
+    agents: impl IntoIterator<Item = &'a Agent>,
+) -> Result<BTreeSet<AgentId>, AccessError> {
+    let mut bound = BTreeSet::new();
+    for agent in agents {
+        access.bind_agent_space(&agent.id, agent.home_space, agent.principal_kind)?;
+        bound.insert(agent.id.clone());
+    }
+    Ok(bound)
+}
+
+fn collect_node_tuples(
+    node: &ScopeNode,
+    ids: &BTreeSet<RoomId>,
+    adds: &mut Vec<TupleKey>,
+    subjects: &mut BTreeSet<SubjectRef>,
+    guests: &mut BTreeSet<RoomId>,
+) -> Result<(), AccessError> {
+    let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
+    let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
+    let space = SubjectRef::Direct(space_object(node.meta.space).map_err(RebacError::from)?);
+    match (node.meta.lifetime, node.meta.parent) {
+        (ScopeLifetime::Bounded, Some(parent)) if ids.contains(&parent) => {
+            let parent = SubjectRef::Direct(scope_ref(parent).map_err(RebacError::from)?);
+            adds.push(TupleKey::new(
+                scope.clone(),
+                rel(REL_PARENT)?,
+                parent.clone(),
+            ));
+            adds.push(TupleKey::new(scope.clone(), rel(REL_BOUNDED_IN)?, parent));
+        }
+        _ => {
+            adds.push(TupleKey::new(
+                scope.clone(),
+                rel(REL_PARENT)?,
+                space.clone(),
+            ));
+            if node.meta.visibility == Visibility::Public {
+                adds.push(TupleKey::new(scope.clone(), rel(REL_PUBLIC_IN)?, space));
+            }
+        }
+    }
+    for participant in &node.participants {
+        let (subject, role) = match participant {
+            Participant::Agent(agent, role) => {
+                (agent_scope_subject(agent).map_err(RebacError::from)?, *role)
+            }
+            Participant::External(id, role) => {
+                (external_subject(*id).map_err(RebacError::from)?, *role)
+            }
+        };
+        if check_role(node.meta.lifetime, role).is_err() {
+            continue;
+        }
+        let relation = match role {
+            ScopeRole::Member => REL_MEMBER,
+            ScopeRole::ThreadGuest => {
+                guests.insert(node.meta.room);
+                REL_THREAD_GUEST
+            }
+        };
+        adds.push(TupleKey::new(
+            scope.clone(),
+            rel(relation)?,
+            subject.clone(),
+        ));
+        subjects.insert(subject);
+    }
+    Ok(())
+}
+
+fn collect_scope_viewers(
+    access: &SpaceAccess,
+    nodes: &[ScopeNode],
+    subjects: &BTreeSet<SubjectRef>,
+) -> Result<BTreeMap<RoomId, BTreeSet<SubjectRef>>, AccessError> {
+    let can_view = RelationName::new(REL_SCOPE_CAN_VIEW).map_err(RebacError::from)?;
+    let mut viewers = BTreeMap::new();
+    for node in nodes {
+        let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
+        let mut seen = BTreeSet::new();
+        for subject in subjects {
+            if access
+                .check_relation(subject, &can_view, &scope, None)?
+                .allowed
+            {
+                seen.insert(subject.clone());
+            }
+        }
+        viewers.insert(node.meta.room, seen);
+    }
+    Ok(viewers)
 }
 
 #[cfg(test)]
@@ -862,6 +1032,162 @@ mod tests {
         assert_eq!(
             ScopeLifetime::parse("bounded"),
             Some(ScopeLifetime::Bounded)
+        );
+    }
+
+    fn test_agent(id: &str, home_space: i64, principal_kind: PrincipalKind) -> Agent {
+        Agent {
+            id: agent(id),
+            name: id.to_owned(),
+            persona: None,
+            principal: "team".to_owned(),
+            room: RoomId::new(100 + home_space),
+            project: None,
+            spend_cap: None,
+            enabled: true,
+            worker_shell: false,
+            home_space: SpaceId::new(home_space),
+            principal_kind,
+        }
+    }
+
+    #[test]
+    fn roster_membership_enforces_space_and_principal_isolation() {
+        let main = Agent::main();
+        let eng_lead = test_agent("eng-lead", 2, PrincipalKind::InternalSpecialist);
+        let liaison = test_agent("northwind-liaison", 3, PrincipalKind::ExternalPrincipal);
+
+        let mut access = SpaceAccess::new().unwrap();
+        for a in [&main, &eng_lead, &liaison] {
+            access
+                .bind_agent_space(&a.id, a.home_space, a.principal_kind)
+                .unwrap();
+        }
+
+        let personal_channel = channel(10, Visibility::Private, &[]).meta;
+        let eng_channel = in_space(channel(20, Visibility::Public, &[]), 2).meta;
+        let client_channel = in_space(channel(30, Visibility::Public, &[]), 3).meta;
+        let personal_thread = thread(11, 10, vec![]).meta;
+        let client_thread = in_space(thread(31, 30, vec![]), 3).meta;
+
+        for (who, scope, kind, role) in [
+            (
+                &main,
+                &personal_channel,
+                SpaceKind::Personal,
+                ScopeRole::Member,
+            ),
+            (
+                &eng_lead,
+                &eng_channel,
+                SpaceKind::Shared,
+                ScopeRole::Member,
+            ),
+            (
+                &liaison,
+                &client_channel,
+                SpaceKind::Shared,
+                ScopeRole::Member,
+            ),
+            (
+                &eng_lead,
+                &client_thread,
+                SpaceKind::Shared,
+                ScopeRole::ThreadGuest,
+            ),
+            (
+                &liaison,
+                &personal_thread,
+                SpaceKind::Personal,
+                ScopeRole::ThreadGuest,
+            ),
+        ] {
+            assert_eq!(
+                check_agent_roster_membership(&access, who, scope, kind, role),
+                Ok(())
+            );
+        }
+
+        for (who, scope, kind, role, expected_code, forbidden) in [
+            (
+                &liaison,
+                &personal_channel,
+                SpaceKind::Personal,
+                ScopeRole::Member,
+                "external_principal_channel_forbidden",
+                true,
+            ),
+            (
+                &liaison,
+                &eng_channel,
+                SpaceKind::Shared,
+                ScopeRole::Member,
+                "external_principal_channel_forbidden",
+                true,
+            ),
+            (
+                &eng_lead,
+                &personal_channel,
+                SpaceKind::Personal,
+                ScopeRole::Member,
+                "cross_space_agent_forbidden",
+                true,
+            ),
+            (
+                &eng_lead,
+                &client_channel,
+                SpaceKind::Shared,
+                ScopeRole::ThreadGuest,
+                "guest_in_channel",
+                false,
+            ),
+        ] {
+            let err = check_agent_roster_membership(&access, who, scope, kind, role).unwrap_err();
+            assert_eq!(err.code(), expected_code);
+            assert_eq!(err.is_forbidden(), forbidden);
+        }
+    }
+
+    #[test]
+    fn audience_with_agents_blocks_cross_space_space_memory_and_parent_cards() {
+        let main = Agent::main();
+        let eng_lead = test_agent("eng-lead", 2, PrincipalKind::InternalSpecialist);
+        let liaison = test_agent("northwind-liaison", 3, PrincipalKind::ExternalPrincipal);
+
+        let personal_channel = channel(1, Visibility::Private, &["main"]);
+        let client_channel = in_space(channel(30, Visibility::Public, &["northwind-liaison"]), 3);
+        let guest_thread = in_space(
+            thread(
+                31,
+                30,
+                vec![Participant::Agent(
+                    agent("eng-lead"),
+                    ScopeRole::ThreadGuest,
+                )],
+            ),
+            3,
+        );
+        let audience = Audience::build_with_agents(
+            [personal_channel, client_channel, guest_thread],
+            [],
+            [&main, &eng_lead, &liaison],
+        )
+        .unwrap();
+
+        assert!(
+            audience
+                .access()
+                .agent_belongs_to_space(&eng_lead.id, SpaceId::new(2), None)
+                .unwrap()
+        );
+        assert!(!audience.contains(RoomId::new(31), RoomId::new(30)));
+        assert!(!audience.space_memory_allowed(RoomId::new(31)));
+        assert_eq!(
+            audience.memory_partitions(RoomId::new(31), &eng_lead.id),
+            [
+                MemoryPartition::Agent(eng_lead.id),
+                MemoryPartition::Scope(RoomId::new(31)),
+            ]
         );
     }
 }

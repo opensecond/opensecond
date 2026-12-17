@@ -9,11 +9,13 @@ pub(crate) mod rows;
 mod threads;
 
 use jiff::Timestamp;
-use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentError, AgentId, check_delete};
 use opensecond_core::approvals::{ApproverError, ApproverId, ExemptionError, PolicyError};
+use opensecond_core::scope::{ScopeLifetime, Visibility};
+use opensecond_core::space::SpaceKind;
 use opensecond_core::task::ProjectId;
 use opensecond_core::tree::MAX_TREE_DEPTH;
+use opensecond_core::{RoomId, SpaceId};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
@@ -26,7 +28,7 @@ pub(crate) use lists::{
 };
 pub use threads::{AgentThread, ThreadPlace};
 
-use crate::entity::{approval_request, configured_agent, issue, message, project, room};
+use crate::entity::{approval_request, configured_agent, issue, message, project, room, space};
 use crate::time::millis;
 use crate::{DbError, begin_write};
 
@@ -55,6 +57,19 @@ pub enum AgentStoreError {
     /// There is no such room.
     #[error("no room {0}")]
     NoRoom(RoomId),
+    /// There is no such Space.
+    #[error("no space {0}")]
+    NoSpace(SpaceId),
+    /// The agent's room belongs to a different Space than `agent.home_space`.
+    #[error("room {room} belongs to space {room_space}, not space {agent_space}")]
+    RoomSpaceMismatch {
+        /// The room.
+        room: RoomId,
+        /// The Space the room belongs to.
+        room_space: SpaceId,
+        /// The agent's owning Space.
+        agent_space: SpaceId,
+    },
     /// The room is another agent's.
     #[error("room {room} is agent {agent}'s")]
     RoomTaken {
@@ -117,6 +132,26 @@ impl AgentStore {
     /// [`DbError`], [`DbError::CorruptValue`] for a row that isn't an agent.
     pub async fn list(&self) -> Result<Vec<Agent>, DbError> {
         let mut agents = configured_agent::Entity::find()
+            .order_by_asc(configured_agent::Column::Name)
+            .order_by_asc(configured_agent::Column::Id)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(rows::agent)
+            .collect::<Result<Vec<_>, _>>()?;
+        agents.sort_by_key(|agent| !agent.id.is_main());
+        Ok(agents)
+    }
+
+    /// Every agent whose home Space is `space`: the default agent first when present, then by
+    /// name.
+    ///
+    /// # Errors
+    ///
+    /// As [`AgentStore::list`].
+    pub async fn list_in_space(&self, space: SpaceId) -> Result<Vec<Agent>, DbError> {
+        let mut agents = configured_agent::Entity::find()
+            .filter(configured_agent::Column::HomeSpace.eq(space.get()))
             .order_by_asc(configured_agent::Column::Name)
             .order_by_asc(configured_agent::Column::Id)
             .all(&self.conn)
@@ -218,10 +253,14 @@ impl AgentStore {
         {
             return Err(AgentStoreError::AgentExists(agent.id.clone()));
         }
+        check_space(&txn, agent).await?;
         let room = room::ActiveModel {
             name: Set(agent.name.clone()),
             created_at: Set(millis(now)),
             parent: Set(Some(RoomId::MAIN.get())),
+            space_id: Set(agent.home_space.get()),
+            visibility: Set(Visibility::Private.as_str().to_owned()),
+            kind: Set(ScopeLifetime::Ongoing.as_str().to_owned()),
             ..Default::default()
         }
         .insert(&txn)
@@ -254,6 +293,13 @@ impl AgentStore {
         else {
             return Err(AgentStoreError::NoAgent(agent.id.clone()));
         };
+        if old.home_space != agent.home_space.get() {
+            return Err(AgentStoreError::Invalid(AgentError::HomeSpaceImmutable {
+                agent: agent.id.clone(),
+                current: SpaceId::new(old.home_space),
+                requested: agent.home_space,
+            }));
+        }
         check_room_and_project(&txn, agent).await?;
         let mut row = rows::agent_row(agent, old.created_at, now);
         if old.room_id != agent.room.get() {
@@ -340,17 +386,36 @@ pub(crate) async fn create_in(
     Ok(())
 }
 
-/// Refuses a room that isn't there or is another agent's, and a project that isn't there.
+/// Refuses a home Space that doesn't exist or violates principal kind rules.
+async fn check_space(conn: &impl ConnectionTrait, agent: &Agent) -> Result<(), AgentStoreError> {
+    let Some(space_row) = space::Entity::find_by_id(agent.home_space.get())
+        .one(conn)
+        .await?
+    else {
+        return Err(AgentStoreError::NoSpace(agent.home_space));
+    };
+    let kind = SpaceKind::parse(&space_row.kind)
+        .ok_or_else(|| rows::corrupt("spaces.kind", &space_row.kind))?;
+    agent.validate_home_space_kind(kind)?;
+    Ok(())
+}
+
+/// Refuses a room that isn't there, is in another Space, or is another agent's, and a project
+/// that isn't there.
 async fn check_room_and_project(
     conn: &impl ConnectionTrait,
     agent: &Agent,
 ) -> Result<(), AgentStoreError> {
-    if room::Entity::find_by_id(agent.room.get())
-        .one(conn)
-        .await?
-        .is_none()
-    {
+    check_space(conn, agent).await?;
+    let Some(room_row) = room::Entity::find_by_id(agent.room.get()).one(conn).await? else {
         return Err(AgentStoreError::NoRoom(agent.room));
+    };
+    if room_row.space_id != agent.home_space.get() {
+        return Err(AgentStoreError::RoomSpaceMismatch {
+            room: agent.room,
+            room_space: SpaceId::new(room_row.space_id),
+            agent_space: agent.home_space,
+        });
     }
     let owner = configured_agent::Entity::find()
         .filter(configured_agent::Column::RoomId.eq(agent.room.get()))

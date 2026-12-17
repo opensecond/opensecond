@@ -1,8 +1,9 @@
-//! Scopes (ADR 0045): making a `#` public or `🔒` private Channel with its Agents
+//! Scopes (ADR 0045, 0047): making a `#` public or `🔒` private Channel with its Agents
 //! (`POST /api/channels`), a room as a Scope (`GET /api/rooms/{id}/scope`), its roster of
-//! Agents and their modes (`PUT /api/rooms/{id}/agents`), the person's star on it
-//! (`PUT`/`DELETE /api/rooms/{id}/star`), and the people from outside its Space let into it
-//! (`POST /api/rooms/{id}/external`, `DELETE /api/external/{id}`).
+//! Agents with Space + principal isolation (`PUT /api/rooms/{id}/roster` and legacy alias
+//! `PUT /api/rooms/{id}/agents`), explicit bounded-Thread Agent guests (`POST
+//! /api/rooms/{id}/guests`), the person's star on it (`PUT`/`DELETE /api/rooms/{id}/star`), and
+//! external people let into it (`POST /api/rooms/{id}/external`, `DELETE /api/external/{id}`).
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
@@ -11,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::{ErrorBody, OkReply};
 use opensecond_api::scopes::{
-    ExternalConnection, NewChannel, NewExternalConnection, RosterChange, ScopeView,
+    ExternalConnection, NewChannel, NewExternalConnection, NewThreadGuest, RosterChange, ScopeView,
 };
 use opensecond_core::RoomId;
 
@@ -39,6 +40,11 @@ use crate::services::scopes::ScopeError;
         (
             status = 401,
             description = "No signed-in device: making a Channel needs one in either mode",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "An initial Agent belongs to another Space or is an external-principal Agent barred from this Channel",
             body = ErrorBody
         ),
     )
@@ -89,9 +95,9 @@ pub(super) async fn get(
     answer(app.scope_routes().view(room).await)
 }
 
-/// Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`)
-/// and lane policy; and, with `visibility`, makes a Channel `#` public or `🔒` private. An Agent
-/// that joins starts reading from now on, not the history.
+/// Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`),
+/// role (`member` or `thread_guest`) and lane policy; and, with `visibility`, makes a Channel `#`
+/// public or `🔒` private. An Agent that joins starts reading from now on, not the history.
 #[utoipa::path(
     put,
     path = "/api/rooms/{id}/agents",
@@ -103,8 +109,8 @@ pub(super) async fn get(
         (status = 200, description = "The Scope with its new roster", body = ScopeView),
         (
             status = 400,
-            description = "An unknown Agent, mode, lane policy or visibility, a shared lane in a \
-                private Channel, or a malformed body",
+            description = "An unknown Agent, mode, role, lane policy or visibility, a guest in a \
+                Channel, a shared lane in a private Channel, or a malformed body",
             body = ErrorBody
         ),
         (
@@ -112,11 +118,108 @@ pub(super) async fn get(
             description = "No signed-in device: changing a roster needs one in either mode",
             body = ErrorBody
         ),
+        (
+            status = 403,
+            description = "An Agent belongs to another Space or is an external-principal Agent barred from this Channel",
+            body = ErrorBody
+        ),
         (status = 404, description = "No such room", body = ErrorBody),
     )
 )]
 pub(super) async fn set_agents(
     State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    update_roster(app, device, path, body).await
+}
+
+/// Replaces a Scope's roster with strict Space and principal isolation (`PUT /api/rooms/{id}/roster`).
+#[utoipa::path(
+    put,
+    path = "/api/rooms/{id}/roster",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The room's id")),
+    request_body = RosterChange,
+    responses(
+        (status = 200, description = "The Scope with its new roster", body = ScopeView),
+        (
+            status = 400,
+            description = "An unknown Agent, mode, role, lane policy or visibility, a guest in a \
+                Channel, a shared lane in a private Channel, or a malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: changing a roster needs one in either mode",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "An Agent belongs to another Space or is an external-principal Agent barred from this Channel",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn set_roster(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    update_roster(app, device, path, body).await
+}
+
+/// Explicitly invites an Agent (including cross-Space internal specialists and external-principal
+/// agents) into a bounded Thread or Task as an isolated `thread_guest`.
+#[utoipa::path(
+    post,
+    path = "/api/rooms/{id}/guests",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The bounded Thread or Task room's id")),
+    request_body = NewThreadGuest,
+    responses(
+        (status = 200, description = "The Scope with the invited guest", body = ScopeView),
+        (
+            status = 400,
+            description = "Ongoing Channel (`guest_in_channel`), unknown Agent, invalid mode, or malformed body",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: inviting a guest needs one in either mode",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn invite_guest(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let Some(new) = parse::<NewThreadGuest>(body) else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "say who to invite: { agent, mode }",
+        );
+    };
+    answer(app.scope_routes().invite_guest(room, new).await)
+}
+
+async fn update_roster(
+    app: AppState,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<i64>, PathRejection>,
     body: Result<JsonBody, Invalid>,
@@ -292,6 +395,10 @@ fn refusal(status: StatusCode, text: impl Into<String>) -> Response {
     (status, Json(ErrorBody::new(text))).into_response()
 }
 
+fn refusal_coded(status: StatusCode, text: impl Into<String>, code: &'static str) -> Response {
+    (status, Json(ErrorBody::with_code(text, code))).into_response()
+}
+
 fn not_found() -> Response {
     refusal(StatusCode::NOT_FOUND, "no such room")
 }
@@ -306,7 +413,17 @@ fn answer<T: serde::Serialize>(result: Result<T, ScopeError>) -> Response {
 fn failure(error: ScopeError) -> Response {
     match error {
         ScopeError::NotFound => not_found(),
-        ScopeError::Refused(why) => refusal(StatusCode::BAD_REQUEST, why),
+        ScopeError::Refused {
+            message,
+            code: Some(code),
+        } => refusal_coded(StatusCode::BAD_REQUEST, message, code),
+        ScopeError::Refused {
+            message,
+            code: None,
+        } => refusal(StatusCode::BAD_REQUEST, message),
+        ScopeError::Forbidden { message, code } => {
+            refusal_coded(StatusCode::FORBIDDEN, message, code)
+        }
         ScopeError::Database(error) => {
             tracing::error!(%error, "a Scope route failed");
             ApiError::Internal.into_response()

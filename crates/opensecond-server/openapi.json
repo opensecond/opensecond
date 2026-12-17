@@ -5335,6 +5335,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An initial Agent belongs to another Space or is an external-principal Agent barred from this Channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5407,7 +5417,7 @@
         "tags": [
           "rooms"
         ],
-        "summary": "Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`)\nand lane policy; and, with `visibility`, makes a Channel `#` public or `🔒` private. An Agent\nthat joins starts reading from now on, not the history.",
+        "summary": "Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`),\nrole (`member` or `thread_guest`) and lane policy; and, with `visibility`, makes a Channel `#`\npublic or `🔒` private. An Agent that joins starts reading from now on, not the history.",
         "operationId": "set_agents",
         "parameters": [
           {
@@ -5443,7 +5453,7 @@
             }
           },
           "400": {
-            "description": "An unknown Agent, mode, lane policy or visibility, a shared lane in a private Channel, or a malformed body",
+            "description": "An unknown Agent, mode, role, lane policy or visibility, a guest in a Channel, a shared lane in a private Channel, or a malformed body",
             "content": {
               "application/json": {
                 "schema": {
@@ -5454,6 +5464,182 @@
           },
           "401": {
             "description": "No signed-in device: changing a roster needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An Agent belongs to another Space or is an external-principal Agent barred from this Channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/roster": {
+      "put": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Replaces a Scope's roster with strict Space and principal isolation (`PUT /api/rooms/{id}/roster`).",
+        "operationId": "set_roster",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RosterChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Scope with its new roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown Agent, mode, role, lane policy or visibility, a guest in a Channel, a shared lane in a private Channel, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: changing a roster needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An Agent belongs to another Space or is an external-principal Agent barred from this Channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{id}/guests": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Explicitly invites an Agent (including cross-Space internal specialists and external-principal\nagents) into a bounded Thread or Task as an isolated `thread_guest`.",
+        "operationId": "invite_guest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The bounded Thread or Task room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewThreadGuest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The Scope with the invited guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ongoing Channel (`guest_in_channel`), unknown Agent, invalid mode, or malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: inviting a guest needs one in either mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -15430,15 +15616,64 @@
         "tags": [
           "agents"
         ],
-        "summary": "Every agent, the default agent first, with how many of its requests wait on an answer.",
+        "summary": "Every agent, or agents scoped to a Space (`?space=`), filtered by principal kind and guest\ninvitations, with how many of each agent's requests wait on an answer.",
         "operationId": "list",
+        "parameters": [
+          {
+            "name": "space",
+            "in": "query",
+            "description": "Restrict to Agents belonging to this Space (`home_space` relation in `opensecond-rebac`),\nplus active bounded-Thread guests when `includeGuests` is true.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "principalKind",
+            "in": "query",
+            "description": "Restrict to `internal_specialist` or `external_principal` Agents.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AgentPrincipalKind"
+            }
+          },
+          {
+            "name": "includeGuests",
+            "in": "query",
+            "description": "When `space` is set, also include Agents holding an active bounded-Thread guest\ninvitation in that Space (`relation = \"guest\"`). Defaults to `false`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "includeDisabled",
+            "in": "query",
+            "description": "Whether disabled Agents are returned. Defaults to `false` when filtering by `space`,\nand `true` when listing all Agents across Spaces.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Every agent",
+            "description": "Matching agents",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AgentsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters or non-positive Space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -15488,7 +15723,7 @@
             }
           },
           "400": {
-            "description": "Not an agent: a field breaks a rule, Main as its room, a room or project that isn't there",
+            "description": "Not an agent: a field breaks a rule, Main as its room, or a space, room, policy or project that isn't there",
             "content": {
               "application/json": {
                 "schema": {
@@ -15507,8 +15742,28 @@
               }
             }
           },
+          "403": {
+            "description": "Requested initial compute Brain target is denied for homeSpace (`space_compute_denied`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The id is taken, or the room is another agent's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15716,6 +15971,16 @@
           },
           "404": {
             "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22401,6 +22666,37 @@
             "$ref": "#/components/schemas/RoomId",
             "description": "Its own room."
           },
+          "homeSpace": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id (`1` for the Personal Space)."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Principal classification (`internal_specialist` or `external_principal`)."
+          },
+          "relation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentSpaceRelation",
+                "description": "Relation to the queried Space when filtering `GET /api/agents?space=...`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brain": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBrainView",
+                "description": "Compute brain configuration for this Team Lead, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project": {
             "oneOf": [
               {
@@ -22627,6 +22923,17 @@
               "null"
             ],
             "description": "Lets its tasks' workers run shell commands, or stops that."
+          },
+          "principalKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentPrincipalKind",
+                "description": "Principal classification (`internal_specialist` or `external_principal`). Changing a\nPersonal Space Agent to `external_principal` is refused (`422`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -22882,6 +23189,14 @@
           }
         }
       },
+      "AgentPrincipalKind": {
+        "type": "string",
+        "description": "Security boundary classification of a persistent Agent.",
+        "enum": [
+          "internal_specialist",
+          "external_principal"
+        ]
+      },
       "AgentProvider": {
         "type": "object",
         "description": "What the server holds of the agent's provider, without the key: the answer of `GET`, `PUT`\nand `DELETE /api/agent/provider`.",
@@ -22996,6 +23311,15 @@
             "$ref": "#/components/schemas/RoomId",
             "description": "Its room."
           },
+          "homeSpace": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owning Space id (`1` for the Personal Space)."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/AgentPrincipalKind",
+            "description": "Principal classification (`internal_specialist` or `external_principal`)."
+          },
           "enabled": {
             "type": "boolean",
             "description": "Whether it takes turns."
@@ -23007,6 +23331,14 @@
             "minimum": 0
           }
         }
+      },
+      "AgentSpaceRelation": {
+        "type": "string",
+        "description": "How a returned Agent relates to a queried Space (`GET /api/agents?space=...`).",
+        "enum": [
+          "home",
+          "guest"
+        ]
       },
       "AgentState": {
         "type": "string",
@@ -42972,6 +43304,36 @@
               }
             ]
           },
+          "homeSpace": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Owning Space id (`1` = Personal Space when omitted; inferred from `room` when `room` is\ngiven without `homeSpace`)."
+          },
+          "principalKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentPrincipalKind",
+                "description": "Principal classification (`internal_specialist` by default). External-principal Agents\ncannot target the Personal Space."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brain": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentBrainWrite",
+                "description": "Optional initial compute Brain binding validated against `homeSpace`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project": {
             "oneOf": [
               {
@@ -43014,6 +43376,14 @@
           "name": {
             "type": "string",
             "description": "Its name."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Owning Space id; `1` (Personal Space) when left out."
           },
           "visibility": {
             "type": [
@@ -43350,6 +43720,26 @@
           "pinned": {
             "type": "boolean",
             "description": "Pinned to the top of Tasks."
+          }
+        }
+      },
+      "NewThreadGuest": {
+        "type": "object",
+        "description": "`POST /api/rooms/{id}/guests`: invite an Agent into a bounded Thread or Task as an isolated\n`thread_guest`.",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "description": "The Agent's id."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`active`, `listen` or `mention`; `mention` when left out."
           }
         }
       },
@@ -50818,6 +51208,13 @@
               "null"
             ],
             "description": "`per_channel` or `per_agent`; `per_channel` when left out."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`member` (default) or `thread_guest` (for bounded Threads and Tasks only)."
           }
         }
       },
@@ -51658,6 +52055,25 @@
           "role": {
             "type": "string",
             "description": "`member`, or `thread_guest` (in this one Thread or Task only)."
+          },
+          "homeSpace": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Agent's owning Space id when known."
+          },
+          "principalKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentPrincipalKind",
+                "description": "The Agent's principal classification when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

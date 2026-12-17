@@ -24,6 +24,12 @@ pub struct ScopeAgent {
     pub lane_policy: String,
     /// `member`, or `thread_guest` (in this one Thread or Task only).
     pub role: String,
+    /// The Agent's owning Space id when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_space: Option<i64>,
+    /// The Agent's principal classification when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_kind: Option<crate::agents::AgentPrincipalKind>,
 }
 
 /// A person from outside a Space, let into one of its Scopes.
@@ -88,6 +94,9 @@ pub struct RosterAgent {
     /// `per_channel` or `per_agent`; `per_channel` when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_policy: Option<String>,
+    /// `member` (default) or `thread_guest` (for bounded Threads and Tasks only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// `POST /api/channels`: a new Channel.
@@ -97,6 +106,9 @@ pub struct RosterAgent {
 pub struct NewChannel {
     /// Its name.
     pub name: String,
+    /// Owning Space id; `1` (Personal Space) when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<i64>,
     /// `public` or `private`; private when left out (the Personal Space's default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
@@ -131,4 +143,17 @@ pub struct NewExternalConnection {
     /// `thread_guest` (the default, for a Thread or a Task) or `member` (of a Channel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+}
+
+/// `POST /api/rooms/{id}/guests`: invite an Agent into a bounded Thread or Task as an isolated
+/// `thread_guest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewThreadGuest {
+    /// The Agent's id.
+    pub agent: String,
+    /// `active`, `listen` or `mention`; `mention` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }

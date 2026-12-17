@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use opensecond_agent_turn as turns;
-use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::scope::{
     AgentMode, LanePolicy, RosterEntry, ScopeLifetime, ScopeMeta, ScopeRole, Visibility,
@@ -657,8 +657,12 @@ impl AgentTurns {
     }
 
     /// An entry's lane policy, with its Agent's session scope: an Agent that opted in to one
-    /// session across Channels runs `per_agent` wherever the router allows it.
+    /// session across Channels runs `per_agent` wherever the router allows it, except bounded-Thread
+    /// guests which are always confined `per_channel`.
     async fn lane_policy(&self, entry: &RosterEntry) -> Result<turns::LanePolicy, DbError> {
+        if entry.role == ScopeRole::ThreadGuest {
+            return Ok(turns::LanePolicy::PerChannel);
+        }
         let scope = self
             .inner
             .scopes
@@ -694,6 +698,64 @@ impl AgentTurns {
         verdicts
     }
 
+    /// Applies any router invitations (`ThreadGuest` or ask lines), enforcing explicit bounded
+    /// invitations for cross-Space and external-principal agents.
+    async fn apply_invitations(
+        &self,
+        request: &Request,
+        room: RoomId,
+        invitations: &[turns::Invitation],
+        asks: &mut Vec<String>,
+    ) {
+        for invitation in invitations {
+            let Ok(agent) = AgentId::parse(invitation.agent.as_str()) else {
+                continue;
+            };
+            let is_cross_space = request
+                .agents
+                .iter()
+                .find(|a| a.id == agent)
+                .is_some_and(|a| {
+                    a.home_space != request.meta.space
+                        || (a.principal_kind == AgentPrincipalKind::ExternalPrincipal
+                            && request.meta.space == SpaceId::PERSONAL)
+                });
+            match invitation.kind {
+                turns::InvitationKind::ThreadGuest if is_cross_space => {
+                    asks.push(format!(
+                        "@{agent} belongs to another Space. Explicitly invite it to this \
+                         Thread as a guest to have it answer here."
+                    ));
+                }
+                turns::InvitationKind::ThreadGuest => {
+                    let entry = RosterEntry {
+                        agent,
+                        mode: AgentMode::Mention,
+                        lane_policy: LanePolicy::PerChannel,
+                        role: ScopeRole::ThreadGuest,
+                        added_by: Some(OWNER_PERSON.to_owned()),
+                        added_at: self.inner.clock.now(),
+                    };
+                    if let Err(error) = self.inner.scopes.store().put_agent(room, &entry).await {
+                        tracing::warn!(%room, %error, "a thread guest wasn't let in");
+                    }
+                }
+                turns::InvitationKind::AskToAddMember if is_cross_space => {
+                    asks.push(format!(
+                        "@{agent} belongs to another Space and can only be invited as a \
+                         guest in a bounded Thread."
+                    ));
+                }
+                turns::InvitationKind::AskToAddMember => asks.push(format!(
+                    "@{agent} isn't in this Channel. Add it to the Channel to have it answer here."
+                )),
+                turns::InvitationKind::AskToAddGuest => asks.push(format!(
+                    "@{agent} isn't in this conversation. Invite it to have it answer here."
+                )),
+            }
+        }
+    }
+
     /// Turns the router's answer into lane starts, thread guests and lines for the person.
     async fn decided(
         &self,
@@ -708,32 +770,8 @@ impl AgentTurns {
             pause_line: routing.show_pause_line,
             ..Routed::default()
         };
-        for invitation in &routing.invitations {
-            let Ok(agent) = AgentId::parse(invitation.agent.as_str()) else {
-                continue;
-            };
-            match invitation.kind {
-                turns::InvitationKind::ThreadGuest => {
-                    let entry = RosterEntry {
-                        agent,
-                        mode: AgentMode::Mention,
-                        lane_policy: LanePolicy::PerChannel,
-                        role: ScopeRole::ThreadGuest,
-                        added_by: Some(OWNER_PERSON.to_owned()),
-                        added_at: self.inner.clock.now(),
-                    };
-                    if let Err(error) = self.inner.scopes.store().put_agent(room, &entry).await {
-                        tracing::warn!(%room, %error, "a thread guest wasn't let in");
-                    }
-                }
-                turns::InvitationKind::AskToAddMember => routed.asks.push(format!(
-                    "@{agent} isn't in this Channel. Add it to the Channel to have it answer here."
-                )),
-                turns::InvitationKind::AskToAddGuest => routed.asks.push(format!(
-                    "@{agent} isn't in this conversation. Invite it to have it answer here."
-                )),
-            }
-        }
+        self.apply_invitations(request, room, &routing.invitations, &mut routed.asks)
+            .await;
         for decision in &routing.decisions {
             match decision {
                 // The room's own pipeline runs it; the router's lane ends with it
@@ -953,6 +991,8 @@ mod tests {
             persona: persona.map(str::to_owned),
             principal: "owner".to_owned(),
             room: RoomId::new(9),
+            home_space: SpaceId::PERSONAL,
+            principal_kind: AgentPrincipalKind::InternalSpecialist,
             project: None,
             spend_cap: None,
             enabled: true,

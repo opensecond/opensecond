@@ -4,7 +4,7 @@
 //! from outside a Space let into its Scopes (`external_connections`), and each configured
 //! Agent's session scope (`configured_agents.session_scope`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use opensecond_core::agents::AgentId;
@@ -15,10 +15,10 @@ use opensecond_core::scope::{
 };
 use opensecond_core::task::TaskId;
 use opensecond_core::{MessageId, RoomId, SpaceId};
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{Expr, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    EntityTrait, ExprTrait, IntoActiveModel, QueryFilter, QueryOrder,
 };
 
 use crate::entity::{
@@ -197,6 +197,50 @@ impl ScopeStore {
         Ok(from_row(inserted)?)
     }
 
+    /// Makes a bounded Thread under `parent` (without creating a Task): inherits `parent`'s
+    /// Space and visibility, with `kind = "bounded"` and `task = None`.
+    ///
+    /// # Errors
+    ///
+    /// [`ScopeStoreError::NotFound`] when `parent` does not exist, [`ScopeStoreError::Room`]
+    /// for a blank name, or [`DbError`].
+    pub async fn create_thread(
+        &self,
+        parent: RoomId,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<Room, ScopeStoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(ScopeStoreError::Db(DbError::CorruptValue {
+                column: "rooms.name",
+                value: name.to_owned(),
+            }));
+        }
+        let Some(parent_row) = room::Entity::find_by_id(parent.get())
+            .one(&self.conn)
+            .await?
+        else {
+            return Err(ScopeStoreError::NotFound(parent));
+        };
+        let inserted = room::ActiveModel {
+            name: Set(trimmed.to_owned()),
+            created_at: Set(millis(now)),
+            parent: Set(Some(parent.get())),
+            project_id: Set(parent_row.project_id),
+            task: Set(None),
+            anchor: Set(None),
+            archived_at: Set(None),
+            space_id: Set(parent_row.space_id),
+            visibility: Set(parent_row.visibility),
+            kind: Set(ScopeLifetime::Bounded.as_str().to_owned()),
+            ..Default::default()
+        }
+        .insert(&self.conn)
+        .await?;
+        Ok(from_row(inserted)?)
+    }
+
     /// Makes `id` `#` public or `🔒` private.
     ///
     /// # Errors
@@ -283,6 +327,33 @@ impl ScopeStore {
             .exec(&self.conn)
             .await?;
         Ok(deleted.rows_affected > 0)
+    }
+
+    /// Distinct [`AgentId`]s holding an active `thread_guest` invitation in any non-archived
+    /// bounded Scope belonging to `space`, sorted ascending.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn guest_agents_in_space(&self, space: SpaceId) -> Result<Vec<AgentId>, DbError> {
+        let bounded_scopes = Query::select()
+            .column(room::Column::Id)
+            .from(room::Entity)
+            .and_where(Expr::col(room::Column::SpaceId).eq(space.get()))
+            .and_where(Expr::col(room::Column::Kind).eq(ScopeLifetime::Bounded.as_str()))
+            .and_where(Expr::col(room::Column::ArchivedAt).is_null())
+            .to_owned();
+        let rows = scope_agent::Entity::find()
+            .filter(scope_agent::Column::Role.eq(ScopeRole::ThreadGuest.as_str()))
+            .filter(Expr::col(scope_agent::Column::ScopeId).in_subquery(bounded_scopes))
+            .order_by_asc(scope_agent::Column::Agent)
+            .all(&self.conn)
+            .await?;
+        let mut seen = BTreeSet::new();
+        for row in rows {
+            seen.insert(agent_id(&row.agent, "scope_agents.agent")?);
+        }
+        Ok(seen.into_iter().collect())
     }
 
     /// Every stored read cursor.
