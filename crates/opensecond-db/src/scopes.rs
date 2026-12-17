@@ -121,6 +121,24 @@ impl ScopeStore {
             .collect()
     }
 
+    /// The names of the rooms in `space` that aren't archived, by id: what the suggestions
+    /// read the Space's work from.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn room_names_in(&self, space: SpaceId) -> Result<Vec<String>, DbError> {
+        Ok(room::Entity::find()
+            .filter(room::Column::SpaceId.eq(space.get()))
+            .filter(room::Column::ArchivedAt.is_null())
+            .order_by_asc(room::Column::Id)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(|row| row.name)
+            .collect())
+    }
+
     /// Makes a Channel: a top-level room in `new.space`, `#` or `🔒`, with its Agents.
     ///
     /// # Errors

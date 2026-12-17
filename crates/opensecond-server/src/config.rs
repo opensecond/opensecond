@@ -208,6 +208,17 @@ pub struct ServeConfig {
     /// for the links the server makes. Left out, `http://` and the listen address.
     #[arg(long = "public-url", env = "OPENSECOND_PUBLIC_URL")]
     pub public_url: Option<PublicUrl>,
+    /// The account's authorization server, whose access tokens for `/mcp/external` (audience
+    /// exactly `<public url>/mcp/external`) outside AI clients may call with, besides the client
+    /// grants made in Connections. Left out: the account's sign-in issuer when this build has
+    /// one, else client grants only.
+    #[arg(
+        long = "inbound-issuer",
+        env = "OPENSECOND_INBOUND_ISSUER",
+        value_name = "URL",
+        default_value = option_env!("OPENSECOND_ACCOUNT_ISSUER").filter(|value| !value.is_empty())
+    )]
+    pub inbound_issuer: Option<url::Url>,
     /// iPhone pushes.
     #[command(flatten)]
     pub apns: ApnsSettings,

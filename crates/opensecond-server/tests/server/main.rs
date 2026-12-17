@@ -24,6 +24,7 @@ mod common;
 mod connections;
 mod connections_apps;
 mod connections_dependencies;
+mod connections_ecosystem;
 mod connections_mcp;
 mod ember_name_route;
 mod engine_setup_route;

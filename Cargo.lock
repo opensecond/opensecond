@@ -72,7 +72,6 @@ checksum = "0fca89247609239eeb6915e6991111866b92d7b31025e69302bbf430cc4d2c38"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -2052,6 +2051,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashify"
+version = "0.2.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd1246c0e5493286aeb2dde35b1f4eb9c4ce00e628641210a5e553fc001a1f26"
+dependencies = [
+ "indexmap",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "hashlink"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2759,6 +2770,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mail-parser"
+version = "0.11.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ec00bda90c6e645a54506c630c2820cd6b1890cfd2b0a169b50f74b2b8c7c86"
+dependencies = [
+ "hashify",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3354,6 +3374,41 @@ dependencies = [
  "serde_json",
  "thiserror",
  "url",
+]
+
+[[package]]
+name = "opensecond-connector-google-drive"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
+dependencies = [
+ "base64 0.22.1",
+ "httpdate",
+ "opensecond-connector-core",
+ "opensecond-connector-oauth",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "url",
+]
+
+[[package]]
+name = "opensecond-connector-imap"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/connectors?rev=7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08#7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08"
+dependencies = [
+ "base64 0.22.1",
+ "httpdate",
+ "mail-parser",
+ "opensecond-connector-core",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -3992,14 +4047,18 @@ dependencies = [
  "http-body-util",
  "jiff",
  "jsonschema",
+ "jsonwebtoken",
  "opensecond-acp",
  "opensecond-agent-turn",
  "opensecond-api",
  "opensecond-capability",
  "opensecond-client",
  "opensecond-connector-core",
+ "opensecond-connector-github",
  "opensecond-connector-gmail",
  "opensecond-connector-google-calendar",
+ "opensecond-connector-google-drive",
+ "opensecond-connector-imap",
  "opensecond-connector-mcp",
  "opensecond-connector-oauth",
  "opensecond-connector-outlook",
@@ -4528,7 +4587,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5831,7 +5890,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

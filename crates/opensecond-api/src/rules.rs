@@ -340,3 +340,34 @@ pub(crate) fn accent_opt(value: &Option<String>, _context: &()) -> garde::Result
         Err(garde::Error::new("a colour as #rrggbb"))
     }
 }
+
+/// An optional `https://` address with a host, up to 500 characters, on one line.
+pub(crate) fn https_url_opt(value: &Option<String>, _context: &()) -> garde::Result {
+    let Some(value) = value.as_deref() else {
+        return Ok(());
+    };
+    let rest = value.trim().strip_prefix("https://").unwrap_or_default();
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if value.chars().count() > 500
+        || host.is_empty()
+        || value.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(garde::Error::new(
+            "an https:// address with a host, up to 500 characters",
+        ));
+    }
+    Ok(())
+}
+
+/// An optional catalog category ([`crate::connection_catalog::CATEGORIES`]).
+pub(crate) fn catalog_category_opt(value: &Option<String>, _context: &()) -> garde::Result {
+    match value.as_deref() {
+        Some(category) if !crate::connection_catalog::CATEGORIES.contains(&category) => {
+            Err(garde::Error::new(format!(
+                "one of {}",
+                crate::connection_catalog::CATEGORIES.join(", ")
+            )))
+        }
+        _ => Ok(()),
+    }
+}

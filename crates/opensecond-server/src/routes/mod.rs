@@ -34,6 +34,7 @@ mod calendar;
 mod calls;
 mod connect;
 mod connections;
+mod connections_browse;
 mod dark;
 mod document;
 mod ember_name;
@@ -45,6 +46,7 @@ mod goals;
 mod health;
 mod health_data;
 mod history;
+mod inbound;
 mod jobs;
 mod lab;
 mod link;
@@ -193,6 +195,21 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         .routes(routes!(connections::flow))
         .routes(routes!(connections::mcp_probe))
         .routes(routes!(connections::mcp_add))
+        .routes(routes!(connections_browse::catalog))
+        .routes(routes!(connections_browse::suggestions))
+        .routes(routes!(
+            connections_browse::requests,
+            connections_browse::request
+        ))
+        .routes(routes!(connections_browse::withdraw))
+        .routes(routes!(inbound::list, inbound::create))
+        .routes(routes!(inbound::revoke))
+        .routes(routes!(inbound::protected_resource))
+        .routes(routes!(inbound::protected_resource_mcp))
+        .routes({
+            let (schemas, paths, method) = routes!(inbound::mcp_external);
+            (schemas, paths, method.fallback(mcp::post_only))
+        })
 }
 
 /// Every route, with its document.

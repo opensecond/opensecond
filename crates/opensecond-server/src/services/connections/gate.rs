@@ -49,6 +49,8 @@ pub struct GateCall {
     pub self_asks: bool,
     /// The call's arguments: only their digest is kept.
     pub payload: Value,
+    /// The outside client that called through `/mcp/external`, with its limits.
+    pub inbound: Option<super::inbound::InboundGate>,
 }
 
 /// What the policy step decided.
@@ -259,6 +261,7 @@ pub const GATED: [&str; 12] = [
 
 /// The connection, group and Space of `tool` called with `args` by `ctx`'s session, if it
 /// touches one.
+#[expect(clippy::too_many_lines, reason = "every bound tool, in one match")]
 pub(crate) async fn bind(tool: &str, args: &Value, ctx: &ToolContext) -> Option<GateCall> {
     let task = args
         .get("task_id")
@@ -363,12 +366,16 @@ pub(crate) async fn bind(tool: &str, args: &Value, ctx: &ToolContext) -> Option<
             .map_or_else(|| "assistant".to_owned(), |t| format!("worker:{}", t.key())),
         self_asks,
         payload: args.clone(),
+        inbound: None,
     })
 }
 
 /// The calling Scope and its Space: a worker's task's Scope, else the calling room; the
 /// Personal Space when the database doesn't say.
 pub(crate) async fn caller_space(ctx: &ToolContext) -> (SpaceId, Option<RoomId>) {
+    if let Some(space) = ctx.inbound_space {
+        return (space, None);
+    }
     let scopes = ctx.app.connections().scopes();
     if let Some(task) = ctx.worker
         && let Ok(all) = scopes.all_meta().await
@@ -397,6 +404,7 @@ mod tests {
             agent: "assistant".to_owned(),
             self_asks: false,
             payload: serde_json::json!({ "ref": "e1" }),
+            inbound: None,
         }
     }
 
