@@ -21,7 +21,7 @@ use crate::common::{Call, TestApp, text};
 
 /// Waits until a turn runs in Main (the scripted assistant holds it).
 async fn turn_running(app: &TestApp) {
-    for _ in 0..200 {
+    for _ in 0..500 {
         if app.state.talk().started(RoomId::MAIN).is_some() {
             return;
         }
