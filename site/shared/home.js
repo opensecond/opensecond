@@ -15,8 +15,10 @@
   if (!still) { let n = 0; const step = () => { show(n); n = n >= 4 ? 0 : n + 1; setTimeout(step, n === 0 ? 5200 : 1400); }; setTimeout(step, 3200); }
   // showcase tabs: auto-advance every 6s, click to choose
   const tabs = [...document.querySelectorAll('.ft')], scenes = [...document.querySelectorAll('.scene')], st = document.getElementById('stitle');
-  let cur = 0, timer;
-  const pick = (i) => { cur = i; tabs.forEach((t,k) => { t.classList.remove('on'); void t.offsetWidth; t.classList.toggle('on', k === i); }); scenes.forEach((s,k) => s.classList.toggle('on', k === i)); st.textContent = scenes[i].dataset.t; clearTimeout(timer); timer = setTimeout(() => pick((cur + 1) % tabs.length), 6000); };
-  tabs.forEach((t,i) => { t.addEventListener('click', () => pick(i)); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(i); } }); });
+  let cur = 0, timer, auto = !still;
+  const pick = (i) => { cur = i; tabs.forEach((t,k) => { t.classList.remove('on'); void t.offsetWidth; t.classList.toggle('on', k === i); }); scenes.forEach((s,k) => s.classList.toggle('on', k === i)); st.textContent = scenes[i].dataset.t; clearTimeout(timer); if (auto) timer = setTimeout(() => pick((cur + 1) % tabs.length), 6000); };
+  // a tab the visitor chose stays chosen
+  const choose = (i) => { auto = false; pick(i); };
+  tabs.forEach((t,i) => { t.addEventListener('click', () => choose(i)); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(i); } }); });
   pick(0);
 })();

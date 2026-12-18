@@ -222,8 +222,20 @@ a.ul:hover{text-decoration-color:currentColor}
   h1{font-size:40px!important}
   .h2{font-size:28px!important}
   .row{padding:56px 0!important}
-  .tbl{display:block;overflow-x:auto}
-  .tbl th,.tbl td{min-width:150px}
+  .tbl thead{display:none}
+  .tbl tr{display:block;padding:14px 16px;border-bottom:1px solid var(--color-line)}
+  .tbl td{display:block;position:relative;padding:4px 0!important;border:0!important;width:auto!important}
+  .tbl td[data-l]{padding-left:130px!important}
+  .tbl td:first-child{color:var(--color-ink)!important;font-weight:600;padding-bottom:8px!important}
+  .tbl td[data-l]::before{content:attr(data-l);position:absolute;left:0;width:118px;color:var(--color-ink-faint)}
+  /* nav: the links become a scrolling row under the logo */
+  .sn{flex-wrap:wrap;height:auto;padding:12px 20px 8px}
+  .sn .sn-links{display:flex;order:3;width:100%;margin:10px 0 0 -12px;overflow-x:auto;scrollbar-width:none}
+  /* features */
+  .row>*{min-width:0}
+  .m-chip{left:10px}
+  .m-upd{flex-wrap:wrap}
+  .m-acct .a span:not(.bar){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .sf{padding:40px 20px 24px}
   .sf-bot{flex-direction:column;gap:8px}
   section[style*="padding-top:140px"],section[style*="margin-top:140px"]{margin-top:80px!important}
@@ -238,7 +250,7 @@ a.ul:hover{text-decoration-color:currentColor}
   .hub{top:56px!important}
   .node{position:static!important;transform:none!important}
   .acct{width:100%!important;max-width:300px}
-  [style*="padding:64px"]{padding:28px!important;gap:36px!important}
+  [style*="padding:64px"]{padding:28px!important;gap:36px!important;overflow:hidden}
   .vault{width:240px;height:240px}
   .vault .r2{inset:36px}
   .vault .core{inset:80px}
