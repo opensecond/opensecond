@@ -1,16 +1,15 @@
 ---
-// Starlight's sidebar, with the site's two sections first on phones, where the sidebar is the menu.
+// Starlight's sidebar, with the site's sections first on phones, where the sidebar is the menu.
 import MobileMenuFooter from "virtual:starlight/components/MobileMenuFooter";
 import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
 import SidebarSublist from "@astrojs/starlight/components/SidebarSublist.astro";
 
 const { sidebar } = Astro.locals.starlightRoute;
-const research = Astro.url.pathname.startsWith("/research");
 ---
 
 <nav class="md:sl-hidden eh-menu-sections" aria-label="Sections">
-  <a href="/docs/" aria-current={research ? undefined : "page"}>Docs</a>
-  <a href="/research/" aria-current={research ? "page" : undefined}>Research</a>
+  <a href="/docs/" aria-current="page">Docs</a>
+  <a href="https://opensecond.github.io/">Research</a>
 </nav>
 <SidebarPersister><SidebarSublist sublist={sidebar} /></SidebarPersister>
 <div class="md:sl-hidden"><MobileMenuFooter /></div>

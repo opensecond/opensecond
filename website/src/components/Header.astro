@@ -1,10 +1,8 @@
 ---
-// The site's nav, with the docs' search in the middle and the two sections beside the brand.
+// The site's nav, with the docs' search in the middle and the sections beside the brand (the research lives on its own site).
 import Search from "virtual:starlight/components/Search";
 import { REPO_URL } from "../lib/paths.mjs";
 
-const path = Astro.url.pathname;
-const section = path.startsWith("/research") ? "research" : "docs";
 ---
 
 <div class="eh-header">
@@ -18,8 +16,8 @@ const section = path.startsWith("/research") ? "research" : "docs";
     <span class="alpha-tag" title="OpenSecond is in alpha">Alpha</span>
   </a>
   <nav class="eh-sections" aria-label="Sections">
-    <a href="/docs/" aria-current={section === "docs" ? "page" : undefined}>Docs</a>
-    <a href="/research/" aria-current={section === "research" ? "page" : undefined}>Research</a>
+    <a href="/docs/" aria-current="page">Docs</a>
+    <a href="https://opensecond.github.io/">Research</a>
   </nav>
   <div class="eh-search print:hidden"><Search /></div>
   <div class="eh-right print:hidden">

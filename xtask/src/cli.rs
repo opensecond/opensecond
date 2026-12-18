@@ -29,7 +29,7 @@ pub(crate) enum Task {
     /// update key, the Mac's part, and synced mobile builds (docs/releasing.md).
     Release(ReleaseArgs),
 
-    /// Research pieces for opensecond.ai/research: `research new "<title>"` starts one from the
+    /// Research pieces in research/: `research new "<title>"` starts one from the
     /// template, filled in and marked as a draft (docs/writing.md).
     Research(ResearchArgs),
 }

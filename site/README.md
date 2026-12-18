@@ -2,8 +2,9 @@
 
 The public website's hand-written pages, served at [opensecond.ai](https://opensecond.ai): the marketing pages (home, features,
 security, pricing, download), the apps page, the privacy/terms/trademarks pages, the pairing page, the OAuth callback handoff, and the 404 page. The docs
-(`/docs/`, from `docs/`) and the research (`/research/`, from `research/`) are built around these pages by
-`website/`, which publishes this folder beside them; see [website/README.md](../website/README.md).
+(`/docs/`, from `docs/`) are built around these pages by `website/`, which publishes this folder beside them; see
+[website/README.md](../website/README.md). The research is its own site, [opensecond.github.io](https://opensecond.github.io/):
+`/research/` redirects there (`_redirects`).
 
 It's hand-written HTML and CSS with a few small ES modules, no build step and no third-party scripts: fonts,
 images, scripts and release metadata all load from this site, and nothing tracks visitors.
@@ -35,6 +36,7 @@ shared/
   logos/                third-party service logos, unaltered from each brand's published files
   theme.js              dark by default; an optional light switch kept in localStorage
 _headers                response headers: strict CSP (scripts and connections to this site only), HSTS, caching
+_redirects              redirects: moved docs pages, and /research/ and everything under it to the research site
 favicon.svg, favicon.ico, apple-touch-icon.png, og.png, robots.txt, sitemap.xml
 ```
 

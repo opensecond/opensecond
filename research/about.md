@@ -49,6 +49,5 @@ this page changes that.
 
 ## Following along
 
-New pieces are listed on the [research page](https://opensecond.ai/research/), newest first, and in the
-[RSS feed](https://opensecond.ai/research/rss.xml). Questions and corrections are welcome as
+New pieces are listed on the [research site](https://opensecond.github.io/). Questions and corrections are welcome as
 [GitHub issues](https://github.com/opensecond/opensecond/issues).

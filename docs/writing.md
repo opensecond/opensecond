@@ -1,20 +1,19 @@
 ---
-description: How to add a page to the docs or a piece to the research, preview it, and get it on opensecond.ai.
+description: How to add a page to the docs or a piece to the research, preview it, and get it published.
 ---
 
 # Writing docs and research
 
-The docs and the research are Markdown files in this repository. A pull request that adds or changes one gets a
+The docs and the research are Markdown files in this repository. A pull request that adds or changes a doc gets a
 preview link; merging it to `main` puts it on [opensecond.ai](https://opensecond.ai) a few minutes later. You never
-touch the website's code to write.
+touch the website's code to write. The research is published on its own site, [opensecond.github.io](https://opensecond.github.io/), and
+`opensecond.ai/research/` redirects there.
 
 | You write | It appears at |
 | --- | --- |
 | `docs/getting-started.md` | `opensecond.ai/docs/getting-started/` |
 | `docs/adr/0001-workspace-and-quality-bar.md` | `opensecond.ai/docs/adr/0001-workspace-and-quality-bar/` |
 | `docs/README.md` | `opensecond.ai/docs/` |
-| `research/2026-11-template/index.md` | `opensecond.ai/research/2026-11-template/` |
-| `research/about.md` | `opensecond.ai/research/about/` |
 
 ## Add a doc
 
@@ -65,8 +64,8 @@ See [Memory](memory.md) and [ADR 0016](adr/0016-memory-and-recall.md#recall).
 The server's settings are in [config.rs](../crates/opensecond-server/src/config.rs).
 ```
 
-A link to a doc or a research piece goes to its page on the site; a link to anything else in the repository goes to
-that file on GitHub. A link to a file that doesn't exist, or to a heading that isn't there, fails the build, so a
+A link to a doc goes to its page on the site, a link to the research folder goes to the research site, and a link to
+anything else in the repository goes to that file on GitHub. A link to a file that doesn't exist, or to a heading that isn't there, fails the build, so a
 broken link never goes live.
 
 ### Writing well here
@@ -81,11 +80,12 @@ broken link never goes live.
 
 [How to write a research piece](../research/how-to-write.md) has it all: starting one with
 `cargo xtask research new "<title>"`, the folder, the front matter, figures for light and dark paper, math,
-diagrams, citations, and how it goes live. Math, Mermaid diagrams, figures and footnotes work the same in the docs.
+diagrams and citations. Published pieces are on [opensecond.github.io](https://opensecond.github.io/). Math, Mermaid diagrams, figures and
+footnotes work the same in the docs.
 
 ## Preview
 
-Every pull request that touches `docs/`, `research/`, `site/`, `website/` or `CONTRIBUTING.md` gets a comment with a preview link, built
+Every pull request that touches `docs/`, `site/`, `website/` or `CONTRIBUTING.md` gets a comment with a preview link, built
 from the pull request's own commits, and the link updates on each push. Check the page there: the text, the sidebar,
 the figures in light and dark paper (the footer's "Dark paper" button), and on a phone.
 
@@ -94,7 +94,7 @@ To preview on your own computer (Node 22.23.4 or newer, and pnpm):
 ```sh
 pnpm --dir website install
 pnpm --dir website exec playwright install chromium   # once: Mermaid diagrams are drawn with it
-pnpm --dir website dev                                # http://localhost:4321/docs/ and /research/
+pnpm --dir website dev                                # http://localhost:4321/docs/
 ```
 
 `pnpm --dir website build` builds the whole site into `website/dist/` and fails on a broken link, as the pull
@@ -103,7 +103,7 @@ request's check does.
 ## Publish
 
 Merge the pull request. Every push to `main` that touches the site builds it and publishes it to opensecond.ai, docs,
-research, feed, search and all.
+release feeds, search and all.
 
 ## See also
 

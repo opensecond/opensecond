@@ -1,3 +1,4 @@
+# Cloudflare Pages redirects.
 # Docs pages that moved to a new address.
 /docs/huts   /docs/servers/ 302
 /docs/huts/  /docs/servers/ 302
@@ -5,3 +6,7 @@
 /docs/rooms   /docs/channels/ 302
 /docs/rooms/  /docs/channels/ 302
 /docs/rooms/* /docs/channels/ 302
+# The research lives on its own site.
+/research   https://opensecond.github.io/ 302
+/research/  https://opensecond.github.io/ 302
+/research/* https://opensecond.github.io/ 302

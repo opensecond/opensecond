@@ -8,6 +8,7 @@ import { filterPlugins } from "../../site/shared/plugins.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SITE_DIR = path.join(ROOT, "site");
+const WEBSITE_DIR = path.join(ROOT, "website");
 
 function walkFiles(dir, ext, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -157,7 +158,7 @@ test("site HTML enforces strict CSP, Direction 4 dark default, OpenSecond brandi
   assert.ok(indexHtml.includes("https://github.com/opensecond/opensecond"));
   assert.ok(indexHtml.includes("/download/"));
   assert.ok(indexHtml.includes("/docs/"));
-  assert.ok(indexHtml.includes("/research/"));
+  assert.ok(indexHtml.includes('href="https://opensecond.github.io/">Research</a>'));
   assert.ok(indexHtml.includes('href="/apps/"'));
   assert.ok(!indexHtml.includes("opensecond://connect"));
 
@@ -319,19 +320,19 @@ test("docs pages that moved redirect to their new address, and nothing links to 
   assert.deepEqual(leftovers, []);
 });
 
-test("opensecond.ai credits Calico: the About page, the docs and research header and footer, and the license", () => {
+test("opensecond.ai credits Calico: the About page, the docs header and footer, and the license", () => {
   const about = fs.readFileSync(path.join(ROOT, "research/about.md"), "utf8");
   assert.ok(about.includes("OpenSecond is a research project by Calico, built in the open."), "research/about.md credits Calico");
   const header = fs.readFileSync(path.join(ROOT, "website/src/components/Header.astro"), "utf8");
-  assert.ok(header.includes(">by Calico<"), "the docs and research header says by Calico");
+  assert.ok(header.includes(">by Calico<"), "the docs header says by Calico");
   const footer = fs.readFileSync(path.join(ROOT, "website/src/components/SiteFooter.astro"), "utf8");
-  assert.ok(footer.includes("© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0."), "the docs and research footer credits Calico");
+  assert.ok(footer.includes("© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0."), "the docs footer credits Calico");
   assert.ok(fs.readFileSync(path.join(ROOT, "LICENSE-MIT"), "utf8").includes("Copyright (c) 2026 Calico"), "LICENSE-MIT names Calico");
 
-  // After `pnpm --dir website build`, every built docs and research page carries the same header and footer.
+  // After `pnpm --dir website build`, every built docs page carries the same header and footer.
   const dist = path.join(ROOT, "website/dist");
   if (!fs.existsSync(dist)) return;
-  const built = ["docs", "research"].flatMap((d) => walkFiles(path.join(dist, d), ".html"));
+  const built = walkFiles(path.join(dist, "docs"), ".html");
   assert.ok(built.length > 0);
   for (const file of built) {
     const html = fs.readFileSync(file, "utf8");
@@ -340,6 +341,50 @@ test("opensecond.ai credits Calico: the About page, the docs and research header
     assert.ok(html.includes(">by Calico<"), `${rel}: header says by Calico`);
     assert.ok(html.includes("© 2026 Calico."), `${rel}: footer credits Calico`);
   }
-  const aboutHtml = fs.readFileSync(path.join(dist, "research/about/index.html"), "utf8");
-  assert.ok(aboutHtml.includes("research project by Calico"), "/research/about/ credits Calico");
+});
+
+test("research: every link goes to its own site, and /research/ redirects there", () => {
+  const research = "https://opensecond.github.io/";
+  const researchLinks = (page) => [...page.matchAll(/<a\b[^>]*\bhref="([^"]*)"[^>]*>\s*Research\s*<\/a>/g)].map((m) => m[1]);
+  let linked = 0;
+  for (const file of walkFiles(SITE_DIR, ".html")) {
+    const page = fs.readFileSync(file, "utf8");
+    const rel = path.relative(SITE_DIR, file);
+    assert.ok(!/href="\/research[/"]/.test(page), `${rel}: no link to /research/`);
+    for (const href of researchLinks(page)) {
+      assert.equal(href, research, `${rel}: the Research link goes to the research site`);
+      linked++;
+    }
+  }
+  assert.ok(linked >= 12, `every site page footer links Research (${linked})`);
+  for (const name of ["Header.astro", "Sidebar.astro", "SiteFooter.astro"]) {
+    const component = fs.readFileSync(path.join(WEBSITE_DIR, "src/components", name), "utf8");
+    assert.ok(component.includes(`href="${research}">Research</a>`), `${name} links the research site`);
+    assert.ok(!component.includes('href="/research/"'), `${name}: no link to /research/`);
+  }
+  assert.ok(!fs.readFileSync(path.join(SITE_DIR, "sitemap.xml"), "utf8").includes("/research"));
+  // Cloudflare Pages serves a file before a redirect, so nothing may be built under /research/.
+  assert.ok(!fs.existsSync(path.join(WEBSITE_DIR, "src/pages/research")));
+  const dist = path.join(WEBSITE_DIR, "dist");
+  if (fs.existsSync(dist)) {
+    assert.ok(!fs.existsSync(path.join(dist, "research")), "dist/research/ is not built");
+    for (const file of walkFiles(dist, ".html")) {
+      const page = fs.readFileSync(file, "utf8");
+      assert.ok(!/href="(?:https:\/\/opensecond\.ai)?\/research[/"]/.test(page), `dist/${path.relative(dist, file)}: no link to /research/`);
+      for (const href of researchLinks(page)) assert.equal(href, research, `dist/${path.relative(dist, file)}: Research link`);
+    }
+    assert.equal(fs.readFileSync(path.join(dist, "_redirects"), "utf8"), fs.readFileSync(path.join(SITE_DIR, "_redirects"), "utf8"));
+  }
+
+  const rules = fs
+    .readFileSync(path.join(SITE_DIR, "_redirects"), "utf8")
+    .split("\n")
+    .filter((l) => l.trim() && !l.startsWith("#"))
+    .map((l) => l.trim().split(/\s+/))
+    .filter(([from]) => from.startsWith("/research"));
+  assert.deepEqual(rules, [
+    ["/research", research, "302"],
+    ["/research/", research, "302"],
+    ["/research/*", research, "302"],
+  ]);
 });

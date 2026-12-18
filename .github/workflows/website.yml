@@ -1,6 +1,7 @@
 name: Website
 
-# Builds opensecond.ai (website/README.md): the pages in site/, the docs from docs/ and the research from research/.
+# Builds opensecond.ai (website/README.md): the pages in site/ and the docs from docs/. /research/ redirects to the
+# research site (site/_redirects).
 # A pull request gets a preview at pr-<number>.opensecond.pages.dev, linked in a comment; a push to main publishes.
 # The build runs the pull request's code with no secrets; the deploy job only uploads the built files, and runs only
 # for branches of this repository (pull requests from forks don't get the deploy token, so they're built, not
@@ -11,7 +12,6 @@ on:
     paths:
       - "site/**"
       - "docs/**"
-      - "research/**"
       - "website/**"
       - "CONTRIBUTING.md"
       - ".github/workflows/website.yml"
@@ -20,7 +20,6 @@ on:
     paths:
       - "site/**"
       - "docs/**"
-      - "research/**"
       - "website/**"
       - "CONTRIBUTING.md"
       - ".github/workflows/website.yml"
@@ -130,7 +129,7 @@ jobs:
         run: |
           marker='<!-- website-preview -->'
           body="$marker
-          **Preview:** $ALIAS/docs/ · [research]($ALIAS/research/) · [home]($ALIAS/)
+          **Preview:** $ALIAS/docs/ · [research redirect]($ALIAS/research/) · [home]($ALIAS/)
 
           Built from ${SHA:0:7}. This exact build: $URL"
           id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n1)

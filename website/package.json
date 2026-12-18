@@ -2,7 +2,7 @@
   "name": "@opensecond/website",
   "private": true,
   "type": "module",
-  "description": "opensecond.ai: the hand-written pages in site/, with the docs and the research built by Astro and Starlight",
+  "description": "opensecond.ai: the hand-written pages in site/, with the docs built by Astro and Starlight",
   "license": "MIT OR Apache-2.0",
   "packageManager": "pnpm@12.23.0",
   "engines": {
@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.10",
-    "@astrojs/rss": "^4.0.19",
     "@astrojs/starlight": "0.43.2",
     "astro": "7.4.13",
     "katex": "0.16.47",
