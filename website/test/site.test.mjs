@@ -121,7 +121,6 @@ test("site HTML enforces strict CSP, Direction 4 dark default, OpenSecond brandi
     // The hand-written pages show the mark as images, the marketing pages (shared/web.css) draw it inline.
     const mark = (html.includes("mark.svg") && html.includes("mark-light.svg")) || html.includes("M14 -35A35 35 0 0 1 14 35");
     assert.ok(mark, `${rel} must show the OpenSecond mark`);
-    assert.ok(!/by\s+Symploc/i.test(html), `${rel} must not include parent badge "by Symploc"`);
 
     for (const m of html.matchAll(/\?v=([0-9a-f]+)/gi)) {
       hashes.add(m[1]);
@@ -318,4 +317,29 @@ test("docs pages that moved redirect to their new address, and nothing links to 
     }
   }
   assert.deepEqual(leftovers, []);
+});
+
+test("opensecond.ai credits Calico: the About page, the docs and research header and footer, and the license", () => {
+  const about = fs.readFileSync(path.join(ROOT, "research/about.md"), "utf8");
+  assert.ok(about.includes("OpenSecond is a research project by Calico, built in the open."), "research/about.md credits Calico");
+  const header = fs.readFileSync(path.join(ROOT, "website/src/components/Header.astro"), "utf8");
+  assert.ok(header.includes(">by Calico<"), "the docs and research header says by Calico");
+  const footer = fs.readFileSync(path.join(ROOT, "website/src/components/SiteFooter.astro"), "utf8");
+  assert.ok(footer.includes("© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0."), "the docs and research footer credits Calico");
+  assert.ok(fs.readFileSync(path.join(ROOT, "LICENSE-MIT"), "utf8").includes("Copyright (c) 2026 Calico"), "LICENSE-MIT names Calico");
+
+  // After `pnpm --dir website build`, every built docs and research page carries the same header and footer.
+  const dist = path.join(ROOT, "website/dist");
+  if (!fs.existsSync(dist)) return;
+  const built = ["docs", "research"].flatMap((d) => walkFiles(path.join(dist, d), ".html"));
+  assert.ok(built.length > 0);
+  for (const file of built) {
+    const html = fs.readFileSync(file, "utf8");
+    const rel = path.relative(dist, file);
+    if (!html.includes('class="eh-header"')) continue; // redirect stubs
+    assert.ok(html.includes(">by Calico<"), `${rel}: header says by Calico`);
+    assert.ok(html.includes("© 2026 Calico."), `${rel}: footer credits Calico`);
+  }
+  const aboutHtml = fs.readFileSync(path.join(dist, "research/about/index.html"), "utf8");
+  assert.ok(aboutHtml.includes("research project by Calico"), "/research/about/ credits Calico");
 });

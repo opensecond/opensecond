@@ -9,7 +9,7 @@ rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/opensecond/opensecond"
 homepage = "https://opensecond.ai"
-authors = ["Symploc, LLC"]
+authors = ["Calico"]
 publish = false
 
 # Dependencies used by more than one crate are declared once here, with no features; each crate

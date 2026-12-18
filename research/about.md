@@ -3,7 +3,7 @@ title: About this research
 description: What OpenSecond's research studies, how a piece is written and checked, and how data from real use is handled.
 ---
 
-OpenSecond is a research project of [Symploc](https://symploc.com), built in the open. Besides making a personal
+OpenSecond is a research project by Calico, built in the open. Besides making a personal
 assistant people can run themselves, it exists to learn how agent harnesses behave in daily use: the programs that
 wrap a language model with tools, memory, approvals and the machines it runs on. This page explains what we study,
 how a piece is written, and what we will and won't publish.

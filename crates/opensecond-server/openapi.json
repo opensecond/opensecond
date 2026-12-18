@@ -4,7 +4,7 @@
     "title": "opensecond",
     "description": "The HTTP/SSE API the OpenSecond apps talk to. See docs/api.md.",
     "contact": {
-      "name": "Symploc, LLC"
+      "name": "Calico"
     },
     "license": {
       "name": "MIT OR Apache-2.0",

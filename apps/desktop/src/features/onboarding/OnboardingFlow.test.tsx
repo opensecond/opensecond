@@ -227,7 +227,7 @@ describe("OnboardingFlow · Step 1 zero-card welcome", () => {
     expect(onMintLocalPairCode).not.toHaveBeenCalled();
     expect(onSaveSession).not.toHaveBeenCalled();
     expect(store.getState().connectionMode).not.toBe("live");
-    expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut|symploc)\b/i);
+    expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut)\b/i);
     store.getState().dispose();
   });
 
@@ -310,7 +310,7 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
     fireEvent.click(screen.getByTestId("onboarding-pair-toggle"));
     expect(screen.getByTestId("onboarding-pair-connect")).toBeDisabled();
     expect(screen.getByLabelText("Server address")).toHaveValue("");
-    expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut|symploc)\b/i);
+    expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut)\b/i);
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "https://home.example.test/" } });
     fireEvent.change(screen.getByLabelText("Pairing code"), { target: { value: "PAIR-5150" } });
     fireEvent.click(screen.getByTestId("onboarding-pair-connect"));
