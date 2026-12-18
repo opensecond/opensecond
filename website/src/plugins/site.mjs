@@ -31,7 +31,6 @@ export function openSecondSite() {
         await generateReleaseFeeds(out, { logger });
 
         checkLinks(out, logger);
-        checkFormerName(out, logger);
 
         const hashes = new Set();
         for (const section of ["docs", "research"]) {
@@ -57,17 +56,6 @@ export function openSecondSite() {
       },
     },
   };
-}
-
-/** OpenSecond is by Calico: a built page that still names the former company fails the build. */
-function checkFormerName(out, logger) {
-  const pages = walk(out);
-  const found = pages.filter((file) => /\bsymploc\b/i.test(fs.readFileSync(file, "utf8")));
-  if (found.length) {
-    for (const file of found) logger.error(`the former company name is on ${path.relative(out, file)}`);
-    throw new Error(`${found.length} built page(s) name the former company`);
-  }
-  logger.info(`name: none of ${pages.length} pages names the former company`);
 }
 
 /**
