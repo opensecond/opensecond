@@ -1,24 +1,29 @@
-// Home page motion: scroll reveals, the overnight story card and the feature tabs.
-(() => {
+// Home page motion: the desktop and phone layouts each reveal on scroll; the chat replays, the swipe dots follow.
+((root) => {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  // reveal on scroll
-  const rv = [...document.querySelectorAll('.rv')];
-  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
-  rv.forEach(el => still ? el.classList.add('in') : io.observe(el));
-  const tilt = document.getElementById('tilt');
-  // the night card: clock runs, rows arrive and finish, then the ask lands; loops
-  const evs = [...document.querySelectorAll('.ev')], ask = document.querySelector('.askw'), clock = document.getElementById('clock'), bar = document.getElementById('nbar');
-  const times = ['11:48 PM','1:40 AM','2:14 AM','6:58 AM','7:00 AM'];
-  const show = (n) => { evs.forEach((e,i) => { e.classList.toggle('on', i < n); e.classList.toggle('done', i < n - 1 || n > 3); }); ask.classList.toggle('on', n > 3); clock.textContent = n > 3 ? 'Today, 7:00 AM' : times[n]; bar.style.width = (n / 4 * 100) + '%'; };
-  // the page loads on the story's last frame (what a still render or reduced motion shows), then replays it
-  show(4);
-  if (!still) { let n = 0; const step = () => { show(n); n = n >= 4 ? 0 : n + 1; setTimeout(step, n === 0 ? 5200 : 1400); }; setTimeout(step, 3200); }
-  // showcase tabs: auto-advance every 6s, click to choose
-  const tabs = [...document.querySelectorAll('.ft')], scenes = [...document.querySelectorAll('.scene')], st = document.getElementById('stitle');
-  let cur = 0, timer, auto = !still;
-  const pick = (i) => { cur = i; tabs.forEach((t,k) => { t.classList.remove('on'); void t.offsetWidth; t.classList.toggle('on', k === i); }); scenes.forEach((s,k) => s.classList.toggle('on', k === i)); st.textContent = scenes[i].dataset.t; clearTimeout(timer); if (auto) timer = setTimeout(() => pick((cur + 1) % tabs.length), 6000); };
-  // a tab the visitor chose stays chosen
-  const choose = (i) => { auto = false; pick(i); };
-  tabs.forEach((t,i) => { t.addEventListener('click', () => choose(i)); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(i); } }); });
-  pick(0);
-})();
+  // fade up each block the first time it scrolls into view; siblings follow one another
+  const picks = [...root.querySelectorAll('section.wrap>.eb, section.wrap>h2, .step, .use, .safe, .tk, .price, .cost .big, .plans, .st, .faq>div>h2, .qa, .end h2, .end .big, .end .cta')];
+  const seen = new Map();
+  picks.forEach((el) => { const i = seen.get(el.parentElement) ?? 0; seen.set(el.parentElement, i + 1); el.dataset.mi = i; el.classList.add('rv'); });
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) return;
+    io.unobserve(e.target);
+    e.target.style.transitionDelay = Math.min(+e.target.dataset.mi, 6) * 0.1 + 's';
+    e.target.classList.add('in');
+  }), { rootMargin: '0px 0px -8% 0px' });
+  picks.forEach((el) => (still ? el.classList.add('in') : io.observe(el)));
+  // replay the chat: ask, answer, tap, booked
+  if (still) return;
+  let chat = root.querySelector('.chat');
+  setInterval(() => { const c = chat.cloneNode(true); c.style.animation = 'none'; chat.replaceWith(c); chat = c; }, 11000);
+})(document.querySelector('#main > .d-only'));
+((root) => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const picks = [...root.querySelectorAll('section:not(.hero)>*:not(.swipe):not(.marq), .card, .sp, .tk, details')];
+  picks.forEach((el) => el.classList.add('rv'));
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); e.target.classList.add('in'); } }), { rootMargin: '0px 0px -8% 0px' });
+  picks.forEach((el) => (still ? el.classList.add('in') : io.observe(el)));
+  // the dots follow the swipe
+  const sw = root.querySelector('.swipe'), dots = [...root.querySelectorAll('.dots i')];
+  sw.addEventListener('scroll', () => { const i = Math.round(sw.scrollLeft / 284); dots.forEach((d, k) => d.style.cssText = k === i ? 'width:18px;background:var(--color-ink)' : 'width:6px;background:var(--color-line-3)'); }, { passive: true });
+})(document.querySelector('#main > .p-only'));

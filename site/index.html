@@ -3,305 +3,706 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenSecond by Calico: wake up to work already done</title>
-<meta name="description" content="Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters. Free and open source, on the AI you already pay for.">
+<title>OpenSecond by Calico: an assistant that notices what needs doing</title>
+<meta name="description" content="OpenSecond keeps an eye on your email, calendar and chats, gets the small jobs done, even overnight, and asks before anything important. Free and open source.">
 <link rel="canonical" href="https://opensecond.ai/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OpenSecond">
-<meta property="og:title" content="OpenSecond by Calico: wake up to work already done">
-<meta property="og:description" content="Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters. Free and open source, on the AI you already pay for.">
+<meta property="og:title" content="OpenSecond by Calico: an assistant that notices what needs doing">
+<meta property="og:description" content="OpenSecond keeps an eye on your email, calendar and chats, gets the small jobs done, even overnight, and asks before anything important. Free and open source.">
 <meta property="og:url" content="https://opensecond.ai/">
 <meta property="og:image" content="https://opensecond.ai/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#121212">
-<script src="/shared/theme.js?v=60af47e665"></script>
+<script src="/shared/theme.js?v=9cef7b7a28"></script>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/shared/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/shared/web.css?v=60af47e665">
-<style>
-*{margin:0;box-sizing:border-box}
-body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased;overflow-x:hidden}
-:root{--ease:cubic-bezier(.2,.7,.2,1);--serif:"Instrument Serif",Georgia,serif}
-.wrap{max-width:1200px;margin:0 auto;padding:0 40px}
-.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
-.h2{font-size:44px;font-weight:600;letter-spacing:-.035em;line-height:1.06}
-em.s{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.1em}
-.lead{font-size:var(--text-section);line-height:1.5;color:var(--color-ink-muted)}
-.body{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}
-.logo{width:20px;height:20px;display:block}
-.mono{background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+<link rel="stylesheet" href="/shared/web.css?v=9cef7b7a28">
+<style>:root{--ease:cubic-bezier(.2,.7,.2,1)}
+@keyframes d-up{from{opacity:0;transform:translateY(18px)}}
+@keyframes d-tap{40%{transform:scale(.92);box-shadow:0 0 0 6px rgba(255,255,255,.18)}}
+@keyframes d-draw{0%{transform:scaleX(0);opacity:1}45%,80%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes d-lit{0%,100%{background:transparent;color:var(--color-ink)}6%,55%{background:var(--color-cta-bg);color:var(--color-cta-fg);border-color:transparent}}
+@keyframes d-cyc{0%{opacity:0;transform:translateY(6px)}6%,30%{opacity:1;transform:none}36%,100%{opacity:0}}
+@keyframes d-rot{to{transform:rotate(360deg)}}
+@keyframes d-bob{0%,100%{transform:none;background:var(--color-card-2)}50%{transform:translateY(-4px);background:var(--color-line-3)}}
+@keyframes d-wig{25%{transform:rotate(-12deg)}75%{transform:rotate(10deg)}}
+@keyframes d-shine{from{background-position:130% 0}to{background-position:-130% 0}}
+@keyframes d-float{50%{transform:translateY(-6px)}}
+@keyframes d-breathe{0%,100%{transform:scale(.92)}50%{transform:scale(1.06)}}
+@keyframes d-hit{0%,45%{border-color:var(--color-line-2);transform:none}55%,92%{border-color:var(--color-ink);transform:translateY(-4px);box-shadow:0 10px 24px -10px rgba(0,0,0,.8)}}
+@keyframes d-lens{0%{transform:translateX(0)}25%{transform:translateX(200px)}50%,90%{transform:translateX(104px) translateY(4px)}100%{transform:translateX(0)}}
+@keyframes d-fillin{0%{transform:scaleX(0)}20%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes d-stamp{0%,40%{transform:scale(0)}48%,90%{transform:scale(1)}100%{transform:scale(0)}}
+@keyframes d-drop{0%{transform:translateY(-30px);opacity:0}12%,100%{transform:none;opacity:1}}
+@keyframes d-press{0%,48%{background:var(--color-cta-bg)}52%,100%{background:var(--color-ok)}}
+@keyframes d-tapd{0%,40%{opacity:0;transform:scale(1.8) translateY(30px)}48%{opacity:1;transform:scale(1)}56%,100%{opacity:0;transform:scale(2.2)}}
+@keyframes d-pulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,.12)}}
+@keyframes d-sortin{0%{opacity:0;transform:translateX(-24px)}10%,88%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes d-chart{0%{stroke-dashoffset:300}45%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:300}}
+@keyframes d-dotin{0%,44%{opacity:0}50%,90%{opacity:1}100%{opacity:0}}
+@keyframes d-rise{0%{transform:translateY(40px);opacity:.3}50%,100%{transform:none;opacity:1}}
+@keyframes d-buzz{0%,70%,100%{transform:none}72%,76%,80%{transform:rotate(-4deg)}74%,78%{transform:rotate(4deg)}}
+@keyframes d-orbit{from{transform:rotate(0) translateX(56px) rotate(0)}to{transform:rotate(360deg) translateX(56px) rotate(-360deg)}}
+@keyframes d-pop{to{opacity:1;transform:none}}
+@keyframes d-hide{to{display:none;opacity:0;height:0;padding:0}}
+@keyframes d-dot{50%{transform:translateY(-3px);opacity:.5}}
+@keyframes d-fill{0%{transform:scaleX(0)}60%,100%{transform:scaleX(1)}}
+@keyframes d-inflow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes d-tilep{0%,100%{border-color:var(--color-line-2)}10%{border-color:var(--color-ink-faint)}}
+@keyframes d-fdlit{0%,30%{border-color:var(--color-ink-faint);transform:translateX(6px);color:var(--color-ink)}36%,100%{border-color:var(--color-line);transform:none}}
+.d-only{
+/* hero comes in line by line */
+.hero>div:first-child>*{animation:d-up 1s var(--ease) both}
+.hero>div:first-child>*:nth-child(2){animation-delay:.1s}.hero>div:first-child>*:nth-child(3){animation-delay:.2s}.hero>div:first-child>*:nth-child(4){animation-delay:.3s}
+.chat{animation:d-up 1.1s .25s var(--ease) both}
 
-/* scroll reveal: fades up the first time it enters the view */
-.rv{opacity:0;transform:translateY(18px);transition:opacity .9s var(--ease),transform .9s var(--ease)}
+/* the chat finishes the job */
+.tap{animation:d-tap .5s 4.3s var(--ease)}
+
+.booked{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;border:1px solid var(--color-line-2);font-size:15px;line-height:1.45;color:var(--color-ink-muted);opacity:0;transform:translateY(8px);animation:d-pop .6s 4.9s var(--ease) forwards}
+.booked svg{flex:none;margin-top:3px;color:var(--color-ok)}
+.booked b{color:var(--color-ink);font-weight:600}
+/* scroll reveals */
+.rv{opacity:0;transform:translateY(22px);transition:opacity .9s var(--ease),transform .8s var(--ease)}
 .rv.in{opacity:1;transform:none}
-.rv.d1{transition-delay:.08s}.rv.d2{transition-delay:.16s}.rv.d3{transition-delay:.24s}
+/* steps: a line runs 1 → 2 → 3 and each number lights as it arrives */
+.steps{position:relative;margin-top:84px}
+.link{position:absolute;left:16.6%;right:16.6%;top:-34px;height:1px;background:var(--color-line-2)}
+.link::before,.link::after{content:"";position:absolute;top:-3px;width:7px;height:7px;border-radius:50%;background:var(--color-line-3)}
+.link::before{left:-3px}.link::after{right:-3px}
+.link i{position:absolute;inset:0;background:var(--color-ink);transform-origin:left;animation:d-draw 6s var(--ease) infinite}
+.link i::after{content:"";position:absolute;right:-5px;top:-4px;width:9px;height:9px;border-radius:50%;background:var(--color-ink);box-shadow:0 0 14px rgba(255,255,255,.7)}
 
-/* hero entrance */
-.up{animation:up 1s var(--ease) both}
-@keyframes up{from{opacity:0;transform:translateY(16px)}}
+.step .n{animation:d-lit 6s infinite}
+.step:nth-of-type(3) .n{animation-delay:1.35s}.step:nth-of-type(4) .n{animation-delay:2.7s}
 
-/* the orb behind the night card: breathes */
-.orb{position:absolute;inset:-120px -80px auto auto;width:560px;height:560px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.10),rgba(255,255,255,.04) 45%,transparent 70%);filter:blur(6px);animation:breathe 7s ease-in-out infinite;pointer-events:none}
-@keyframes breathe{0%,100%{transform:scale(.94);opacity:.7}50%{transform:scale(1.05);opacity:1}}
+.cyc{display:grid}
+.cyc span{grid-area:1/1;display:flex;align-items:center;gap:8px;opacity:0;animation:d-cyc 6s infinite}
+.cyc span:nth-child(2){animation-delay:2s}.cyc span:nth-child(3){animation-delay:4s}
+.cyc .ok{color:var(--color-ok)}
 
-/* the night card: rows arrive one by one, the clock runs, the ask lands last */
-.night{position:relative;background:var(--color-card);border:1px solid var(--color-line-2);border-radius:var(--radius-lg);padding:22px;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
-.clock{font-variant-numeric:tabular-nums}
-.ev{display:flex;align-items:center;gap:12px;padding:13px 0;border-top:1px solid var(--color-line)}
-.ev .st{width:18px;height:18px;flex:none;position:relative}
-.ev .spin{position:absolute;inset:2px;border-radius:50%;border:1.5px solid var(--color-line-3);border-top-color:var(--color-ink);animation:spin .9s linear infinite}
-.ev .tick{position:absolute;inset:0;opacity:0;transform:scale(.6);transition:opacity .3s,transform .4s var(--ease);color:var(--color-ok)}
-.ev.done .spin{opacity:0;transition:opacity .2s}
-.ev.done .tick{opacity:1;transform:none}
-.ev .t{font-size:var(--text-body);font-weight:500}
-.ev .d{font-size:var(--text-caption);color:var(--color-ink-faint);margin-top:2px}
-.ev .tm{margin-left:auto;font-size:var(--text-caption);color:var(--color-ink-faint);font-variant-numeric:tabular-nums}
-.ev,.askw{opacity:0;transform:translateY(10px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
-.ev.on,.askw.on{opacity:1;transform:none}
-.askw.on .ring{animation:ring 2.4s ease-in-out 1s infinite}
-.ring{position:absolute;inset:-1px;border-radius:14px;border:1px solid var(--color-ink);opacity:0;pointer-events:none}
-@keyframes ring{0%,100%{opacity:0}50%{opacity:.5}}
-@keyframes spin{to{transform:rotate(360deg)}}
-.bar{height:2px;background:var(--color-line);border-radius:2px;overflow:hidden;margin-top:14px}
-.bar i{display:block;height:100%;width:0;background:var(--color-ink);transition:width .6s linear}
+.spin{width:11px;height:11px;flex:none;border-radius:50%;border:1.5px solid var(--color-line-3);border-top-color:var(--color-ink);animation:d-rot .8s linear infinite}
 
-/* logos drift in */
-.ww span{animation:up .8s var(--ease) both}
-.ww span:nth-child(2){animation-delay:.55s}.ww span:nth-child(3){animation-delay:.65s}.ww span:nth-child(4){animation-delay:.75s}.ww span:nth-child(5){animation-delay:.85s}.ww span:nth-child(1){animation-delay:.45s}
+/* everyday jobs: icons breathe in turn, and wiggle on hover */
+.use .ic{animation:d-bob 5s ease-in-out infinite}
+.use:nth-child(2) .ic{animation-delay:-.8s}.use:nth-child(3) .ic{animation-delay:-1.6s}.use:nth-child(4) .ic{animation-delay:-2.4s}.use:nth-child(5) .ic{animation-delay:-3.2s}.use:nth-child(6) .ic{animation-delay:-4s}
 
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv,.ev,.askw{opacity:1;transform:none}}
+.use.in{transition:transform .4s var(--ease),border-color .3s}
+.use:hover{border-color:var(--color-line-3)}
+.use:hover .ic svg{animation:d-wig .6s var(--ease)}
 
-.tiltw{perspective:1800px;margin-top:88px}
-.tilt{transform:rotateX(14deg) scale(.94);transform-origin:50% 0;transition:transform 1.4s var(--ease);position:relative}
-.tilt.in{transform:none}
-.float{position:absolute;background:color-mix(in srgb,var(--color-card) 88%,transparent);backdrop-filter:blur(10px);border:1px solid var(--color-line-2);border-radius:14px;padding:12px 14px;box-shadow:0 24px 50px -24px rgba(0,0,0,.7);font-size:var(--text-caption);animation:bob 6s ease-in-out infinite}
-@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
-.pulse-dot{width:7px;height:7px;border-radius:50%;background:var(--color-ok);display:inline-block;animation:pd 1.6s ease-in-out infinite}
-@keyframes pd{0%,100%{box-shadow:0 0 0 0 rgba(120,200,160,.45)}50%{box-shadow:0 0 0 6px rgba(120,200,160,0)}}
-.prog{height:3px;border-radius:3px;background:var(--color-line-2);overflow:hidden;margin-top:8px;width:180px}
-.prog i{display:block;height:100%;width:60%;background:var(--color-ink);animation:grow 5s var(--ease) infinite}
-@keyframes grow{0%{width:40%}70%,100%{width:60%}}
+/* safety: each tick draws itself */
+.tk path{stroke-dasharray:16;stroke-dashoffset:16;transition:stroke-dashoffset .7s .35s var(--ease)}
+.tk.in path{stroke-dashoffset:0}
+/* cost: a light runs across "Free." and the plans float */
+.price em{background:linear-gradient(100deg,var(--color-ink) 42%,var(--color-ink-faint) 50%,var(--color-ink) 58%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:d-shine 5s linear infinite}
 
+.plans span{animation:d-float 6s ease-in-out infinite}
+.plans span:nth-child(2){animation-delay:-2s}.plans span:nth-child(3){animation-delay:-4s}
 
-.show{display:grid;grid-template-columns:340px 1fr;gap:56px;align-items:center;margin-top:56px}
-.ft{position:relative;padding:20px 0 21px;border-top:1px solid var(--color-line);cursor:pointer}
-.ft:last-child{border-bottom:1px solid var(--color-line)}
-.ft h3{font-size:17px;font-weight:500;letter-spacing:-.015em;color:var(--color-ink-faint);transition:color .3s}
-.ft:hover h3{color:var(--color-ink-muted)}
-.ft.on h3{color:var(--color-ink)}
-.ft .fd{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .5s var(--ease),opacity .4s}
-.ft .fd>p{min-height:0;overflow:hidden;font-size:14px;line-height:1.55;color:var(--color-ink-muted)}
-.ft .fd>p::before{content:"";display:block;height:8px}
-.ft.on .fd{grid-template-rows:1fr;opacity:1}
-.ft .fb{position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--color-ink);transform:scaleX(0);transform-origin:left}
-.ft.on .fb{animation:run 6s linear both}
-@keyframes run{to{transform:scaleX(1)}}
-.stage{position:relative;aspect-ratio:16/10;border-radius:20px;border:1px solid var(--color-line-2);background:var(--color-card);overflow:hidden;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
-.stage .bar3{height:34px;display:flex;align-items:center;gap:6px;padding:0 14px;border-bottom:1px solid var(--color-line);font-size:var(--text-caption);color:var(--color-ink-faint)}
-.stage .bar3 i{width:9px;height:9px;border-radius:50%;background:var(--color-line-2)}
-.scene{position:absolute;inset:34px 0 0;opacity:0;transition:opacity .7s var(--ease)}
-.scene.on{opacity:1}
-.scene img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block;transform:scale(1.04);transition:transform 6s linear}
-.scene.on img{transform:scale(1)}
-.callout{position:absolute;padding:10px 13px;border-radius:12px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-size:var(--text-caption);font-weight:600;box-shadow:0 20px 40px -20px rgba(0,0,0,.8);opacity:0;transform:translateY(8px);transition:opacity .5s var(--ease) .6s,transform .5s var(--ease) .6s}
-.scene.on .callout{opacity:1;transform:none}
+.qa{transition:padding .3s var(--ease)}
+.qa:hover{padding-left:10px}
+/* the end: the mark breathes */
+.glow{position:relative;width:120px;height:120px;margin:0 auto 34px;display:grid;place-items:center}
+.glow::before{content:"";position:absolute;inset:-60px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.14),transparent 70%);animation:d-breathe 6s ease-in-out infinite}
+.glow svg{position:relative;animation:d-float 6s ease-in-out infinite}
 
+/* pictures */
+.vis{position:relative;height:150px;border-radius:16px;background:var(--color-card-2);overflow:hidden;display:grid;place-items:center;margin:-8px -8px 22px}
+.use .ic{display:none}
+.use .vis{height:132px;margin:-10px -10px 18px}
+.card-mini{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.35}
+.card-mini b{display:block;font-size:13px;font-weight:600;color:var(--color-ink)}
+.card-mini small{color:var(--color-ink-faint);font-size:11px}
+.ln{display:block;height:6px;border-radius:3px;background:var(--color-line-3);margin-top:6px}
+/* step 1: a lens moves over your things and stops on the passport */
+.v-notice{grid-template-columns:repeat(3,92px);gap:10px;place-content:center}
+.v-notice .card-mini{height:74px}
+.v-notice .hit{animation:d-hit 6s infinite}
 
-.net{position:relative;height:250px;margin-top:40px}
-.net>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.wire{fill:none;stroke:var(--color-line-3);stroke-width:1;stroke-dasharray:1;pathLength:1;animation:draw 1.4s var(--ease) both}
-.pls{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-linecap:round;stroke-dasharray:.05 .95;animation:travel 2.6s linear infinite}
-@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-@keyframes travel{0%{stroke-dashoffset:.05;opacity:0}10%,88%{opacity:1}100%{stroke-dashoffset:-.95;opacity:0}}
-.node{z-index:2;position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:999px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);font-weight:500;white-space:nowrap}
-.hub{z-index:2;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:96px;height:96px;border-radius:50%;display:grid;place-items:center;background:var(--color-card-2);border:1px solid var(--color-line-2)}
-.hub::before,.hub::after{content:"";position:absolute;inset:-14px;border-radius:50%;border:1px solid var(--color-line-2);animation:ripple 3.2s var(--ease) infinite}
-.hub::after{animation-delay:1.6s}
-@keyframes ripple{from{transform:scale(.8);opacity:1}to{transform:scale(1.5);opacity:0}}
-.lift{transition:transform .4s var(--ease),border-color .3s}
-.lift:hover{transform:translateY(-6px)}
+.lens{position:absolute;width:46px;height:46px;border-radius:50%;border:2px solid var(--color-ink);top:38px;left:30px;animation:d-lens 6s var(--ease) infinite;box-shadow:0 0 0 999px rgba(0,0,0,.0)}
+.lens::after{content:"";position:absolute;width:16px;height:2px;background:var(--color-ink);right:-13px;bottom:-4px;transform:rotate(45deg)}
+
+/* step 2: the form fills itself */
+.v-work .card-mini{width:220px;display:grid;grid-template-columns:52px 1fr;gap:9px 10px;align-items:center;padding:14px}
+.v-work .card-mini span{color:var(--color-ink-faint);font-size:11px}
+.v-work .f{height:8px;border-radius:4px;background:var(--color-line-2);overflow:hidden}
+.v-work .f i{display:block;height:100%;width:var(--w);background:var(--color-ink);transform-origin:left;transform:scaleX(0);animation:d-fillin 6s var(--ease) infinite}
+.v-work .f:nth-of-type(2) i{animation-delay:.7s}.v-work .f:nth-of-type(3) i{animation-delay:1.4s}
+
+.v-work .stamp{position:absolute;right:28px;bottom:18px;width:34px;height:34px;border-radius:50%;background:var(--color-ok);display:grid;place-items:center;color:#0b0b0b;transform:scale(0);animation:d-stamp 6s var(--ease) infinite}
+
+/* step 3: a phone, a question, a tap */
+.ph{width:96px;height:168px;border-radius:20px;border:2px solid var(--color-line-3);background:var(--color-paper);position:relative;margin-top:40px;padding:22px 7px}
+.ph::before{content:"";position:absolute;top:7px;left:50%;width:26px;height:5px;border-radius:3px;background:var(--color-line-3);transform:translateX(-50%)}
+.ph .card-mini{padding:7px;font-size:10px;text-align:center;animation:d-drop 6s var(--ease) infinite}
+.ph .card-mini b{font-size:10.5px}
+.ph .y{display:block;margin-top:6px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-weight:600;padding:4px 0;animation:d-press 6s infinite}
 
 
-.mini{background:var(--color-card);border:1px solid var(--color-line);border-radius:var(--radius-lg);padding:28px;display:flex;flex-direction:column;gap:22px}
-.mstage{height:190px;border-radius:14px;background:var(--color-card-2);border:1px solid var(--color-line);position:relative;overflow:hidden;display:grid;place-items:center}
-.acct{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);width:300px}
-.acct .lim{margin-left:auto;font-size:var(--text-micro);color:var(--color-ink-faint)}
-.acct .meter{height:3px;border-radius:3px;background:var(--color-line-2);width:70px;overflow:hidden}
-.acct .meter i{display:block;height:100%;background:var(--color-ink);width:30%}
-.a1 .meter i{animation:fill 7s var(--ease) infinite}
-.a1{animation:dim 7s var(--ease) infinite}
-.a2{animation:wake 7s var(--ease) infinite}
-@keyframes fill{0%{width:55%}35%,100%{width:100%}}
-@keyframes dim{0%,38%{opacity:1;border-color:var(--color-line-3)}48%,100%{opacity:.45;border-color:var(--color-line-2)}}
-@keyframes wake{0%,40%{opacity:.45;border-color:var(--color-line-2)}50%,100%{opacity:1;border-color:var(--color-line-3)}}
-.sw{font-family:var(--serif);font-style:italic;font-size:15px;color:var(--color-ink-muted);animation:swin 7s var(--ease) infinite}
-@keyframes swin{0%,42%{opacity:0;transform:translateY(4px)}52%,92%{opacity:1;transform:none}100%{opacity:0}}
-.note{width:300px;padding:14px 16px;border-radius:12px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);line-height:1.5}
-.old{position:relative;color:var(--color-ink-faint)}
-.old::after{content:"";position:absolute;left:0;right:0;top:55%;height:1px;background:currentColor;transform:scaleX(0);transform-origin:left;animation:strike 8s var(--ease) infinite}
-@keyframes strike{0%,30%{transform:scaleX(0)}40%,100%{transform:scaleX(1)}}
-.new{display:inline-block;font-weight:600;animation:newin 8s var(--ease) infinite}
-@keyframes newin{0%,40%{opacity:0;transform:translateY(4px)}50%,100%{opacity:1;transform:none}}
-.mail{position:absolute;top:18px;left:50%;transform:translateX(-50%);font-size:var(--text-caption);color:var(--color-ink-faint);padding:6px 12px;border-radius:999px;border:1px solid var(--color-line-2);background:var(--color-card);white-space:nowrap;animation:mailin 8s var(--ease) infinite}
-@keyframes mailin{0%{opacity:0;transform:translate(-50%,-8px)}12%,85%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
+.tapdot{position:absolute;left:50%;top:84px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:rgba(255,255,255,.5);opacity:0;animation:d-tapd 6s infinite}
+
+/* use cards */
+.bill{width:170px}
+.bill .amt{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;font-size:20px;font-weight:600;color:var(--color-ink)}
+.bill .up{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--color-ink);animation:d-pulse 2.4s ease-in-out infinite}
+
+.inbox{display:flex;flex-direction:column;gap:6px;width:200px}
+.inbox .card-mini{display:flex;align-items:center;gap:8px;padding:7px 10px;opacity:0;animation:d-sortin 7s var(--ease) infinite}
+.inbox .card-mini:nth-child(2){animation-delay:.5s}.inbox .card-mini:nth-child(3){animation-delay:1s}
+.inbox .tag{margin-left:auto;font-size:10px;color:var(--color-ink-faint)}
+.inbox .tag.d{color:var(--color-ok)}
+
+.moon{position:absolute;top:14px;right:18px;width:18px;height:18px;border-radius:50%;box-shadow:-5px 3px 0 0 var(--color-ink-muted);transform:rotate(-20deg)}
+.chart{width:210px;height:96px}
+.chart path{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-dasharray:300;stroke-dashoffset:300;animation:d-chart 6s var(--ease) infinite}
+.chart circle{fill:var(--color-ok);opacity:0;animation:d-dotin 6s infinite}
 
 
-.vault{position:relative;width:300px;height:300px;margin:0 auto}
-.vault .r{position:absolute;border-radius:50%;border:1px solid var(--color-line-2)}
-.vault .r1{inset:0;border-style:dashed;border-color:var(--color-line-3);animation:rot 40s linear infinite}
-.vault .r2{inset:46px;animation:rot 26s linear infinite reverse}
-.vault .r2::before{content:"";position:absolute;top:-4px;left:calc(50% - 3.5px);width:7px;height:7px;border-radius:50%;background:var(--color-ink)}
-.vault .r1::before{content:"";position:absolute;bottom:18px;right:38px;width:6px;height:6px;border-radius:50%;background:var(--color-ink-muted)}
-.vault .core{position:absolute;inset:100px;border-radius:50%;background:var(--color-card-2);border:1px solid var(--color-line-2);display:grid;place-items:center;animation:breathe 6s ease-in-out infinite}
-@keyframes rot{to{transform:rotate(360deg)}}
-.hcard{transition:transform .4s var(--ease)}
-.hcard:hover{transform:translateY(-6px)}
-.cta-orb{width:120px;height:120px;margin:0 auto;border-radius:50%;display:grid;place-items:center;position:relative}
-.cta-orb::before{content:"";position:absolute;inset:-60px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.12),transparent 70%);animation:breathe 6s ease-in-out infinite}
+.held{position:absolute;right:20px;bottom:16px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);opacity:0;animation:d-dotin 6s infinite}
+.tags{display:flex;gap:14px;align-items:center}
+.ptag{padding:10px 14px 10px 20px;border-radius:6px 12px 12px 6px;border:1px solid var(--color-line-3);background:var(--color-card);font-weight:600;font-size:17px;position:relative}
+.ptag::before{content:"";position:absolute;left:7px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--color-line-3)}
+.ptag.old{color:var(--color-ink-faint);text-decoration:line-through}
+.ptag.new{border-color:var(--color-ink);animation:d-float 3s ease-in-out infinite}
+.ptag.new small{display:block;font-size:10px;font-weight:500;color:var(--color-ok)}
+.sun{position:absolute;bottom:-34px;left:50%;width:86px;height:86px;margin-left:-43px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.55),rgba(255,255,255,.08) 60%,transparent 70%);animation:d-rise 6s var(--ease) infinite}
 
-.net:not(.in) .wire,.net:not(.in) .pls{animation-play-state:paused}</style>
-<script type="module" src="/shared/download.js?v=60af47e665"></script>
-<script defer src="/shared/home.js?v=60af47e665"></script>
+.brief{position:relative;z-index:1;width:180px;margin-bottom:18px}
+.buzz{animation:d-buzz 4s infinite}
+
+.v-ph .ph{margin-top:28px;height:120px;width:78px;padding:20px 6px}
+/* loops start mid-story, so the first frame already tells it */
+.lens,.v-notice .hit,.chart path,.chart circle,.held,.ph .card-mini,.ph .y,.tapdot,.sun{animation-delay:-4s}
+.v-work .f:nth-of-type(1) i{animation-delay:-3s}.v-work .f:nth-of-type(2) i{animation-delay:-2.6s}.v-work .f:nth-of-type(3) i{animation-delay:-2.2s}
+.v-work .stamp{animation-delay:-3.5s}
+.inbox .card-mini:nth-child(1){animation-delay:-3s}.inbox .card-mini:nth-child(2){animation-delay:-2.5s}.inbox .card-mini:nth-child(3){animation-delay:-2s}
+/* safety picture: your things stay inside your house */
+.home-pic{position:relative;height:250px;margin-top:34px}
+.home-pic svg.h{position:absolute;left:0;top:0;width:250px;height:250px;color:var(--color-line-3)}
+.home-pic .dot{position:absolute;left:125px;top:150px;width:8px;height:8px;margin:-4px;border-radius:50%;background:var(--color-ink);animation:d-orbit 5s linear infinite}
+.home-pic .dot:nth-of-type(2){animation-delay:-1.7s}.home-pic .dot:nth-of-type(3){animation-delay:-3.3s}
+
+.home-pic .lap{position:absolute;left:101px;top:136px;width:48px;height:30px;border:2px solid var(--color-ink);border-radius:4px 4px 0 0}
+.home-pic .lap::after{content:"";position:absolute;left:-10px;right:-10px;bottom:-6px;height:4px;border-radius:2px;background:var(--color-ink)}
+.home-pic .cloud{position:absolute;left:300px;top:40px;font-size:13px;color:var(--color-ink-faint);text-align:center}
+.home-pic .cloud svg{display:block;margin:0 auto 6px;color:var(--color-line-3)}
+.home-pic .cloud::after{content:"";position:absolute;left:4px;right:4px;top:24px;height:2px;background:var(--color-ink-muted);transform:rotate(-24deg)}
+.home-pic .lbl2{position:absolute;left:0;width:250px;top:258px;text-align:center;font-size:13px;color:var(--color-ink-muted)}
+@media (prefers-reduced-motion:reduce){.rv{opacity:1;transform:none}.inbox .card-mini,.held,.chart circle{opacity:1}.chart path{stroke-dashoffset:0}.v-work .f i{transform:none}.v-work .stamp{transform:none}.booked{opacity:1;transform:none}.cyc span{opacity:0}.cyc span.ok{opacity:1}.link i{transform:none}.tk path{stroke-dashoffset:0}.price em{color:var(--color-ink);background:none}}
+
+
+
+
+em.s{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.08em}
+.wrap{max-width:1120px;margin:0 auto;padding:0 40px}
+.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
+h2{font-size:44px;font-weight:600;letter-spacing:-.035em;line-height:1.1;margin-top:12px}
+.big{font-size:20px;line-height:1.6;color:var(--color-ink-muted)}
+section.wrap{padding-top:150px}
+.cta .btn,.cta>*{flex:none}
+.hero .cta{flex-wrap:wrap}
+.hero .cta small{flex-basis:100%;margin:4px 0 0 4px}
+/* hero */
+.hero{display:grid;grid-template-columns:1fr 460px;gap:72px;align-items:center;padding-top:110px}
+.hero h1{font-size:68px;font-weight:600;letter-spacing:-.045em;line-height:1.04}
+.hero .big{margin-top:24px;max-width:540px}
+.cta{display:flex;gap:12px;margin-top:34px;align-items:center}
+.cta small{font-size:var(--text-list);color:var(--color-ink-faint);margin-left:6px}
+.chat{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:22px;padding:22px;display:flex;flex-direction:column;gap:14px;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
+.msg{max-width:84%;padding:13px 16px;border-radius:18px;font-size:16px;line-height:1.45;opacity:0;transform:translateY(8px);animation:d-pop .6s var(--ease) forwards}
+.msg.me{align-self:flex-end;background:var(--color-cta-bg);color:var(--color-cta-fg);border-bottom-right-radius:6px}
+.msg.it{align-self:flex-start;background:var(--color-card-2);border-bottom-left-radius:6px}
+.msg.it b{font-weight:600}
+.m2{animation-delay:1.4s}.m3{animation-delay:2.6s}
+.typing{align-self:flex-start;display:flex;gap:5px;padding:14px 16px;border-radius:18px;background:var(--color-card-2);animation:d-hide .1s 1.4s forwards}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--color-ink-faint);animation:d-dot 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+.acts{display:flex;gap:8px;opacity:0;animation:d-pop .6s 3.4s var(--ease) forwards}
+.chip{height:38px;padding:0 16px;border-radius:999px;display:inline-flex;align-items:center;font-size:var(--text-list);font-weight:600;border:1px solid var(--color-line-2)}
+.chip.p{background:var(--color-cta-bg);color:var(--color-cta-fg);border-color:transparent}
+.chat .lbl{font-size:var(--text-caption);color:var(--color-ink-faint);display:flex;align-items:center;gap:8px}
+.chat .lbl b{width:7px;height:7px;border-radius:50%;background:var(--color-ok)}
+
+
+
+/* how */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:48px}
+.step{background:var(--color-card);border:1px solid var(--color-line);border-radius:22px;padding:32px}
+.step .n{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--color-line-3);font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:24px}
+.step h3{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-top:22px}
+.step p{font-size:16px;line-height:1.6;color:var(--color-ink-muted);margin-top:10px}
+.step q{display:block;margin-top:18px;padding:12px 14px;border-radius:14px;background:var(--color-card-2);font-size:var(--text-list);color:var(--color-ink);quotes:none}
+/* uses */
+.uses{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:48px}
+.use{padding:28px;border-radius:22px;border:1px solid var(--color-line);background:var(--color-card);transition:transform .4s var(--ease)}
+.use:hover{transform:translateY(-6px)}
+.use .ic{width:42px;height:42px;border-radius:12px;background:var(--color-card-2);display:grid;place-items:center}
+.use h3{font-size:18px;font-weight:600;margin-top:18px}
+.use p{font-size:15px;line-height:1.55;color:var(--color-ink-muted);margin-top:6px}
+.use p i{font-style:normal;color:var(--color-ink)}
+/* safe */
+.safe{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:56px;border-radius:28px;border:1px solid var(--color-line-2);background:var(--color-card)}
+.ticks{display:flex;flex-direction:column;gap:18px}
+.tk{display:flex;gap:14px;align-items:flex-start;font-size:17px;line-height:1.5}
+.tk svg{flex:none;margin-top:3px;color:var(--color-ok)}
+.tk span{color:var(--color-ink-muted)}
+.tk b{display:block;color:var(--color-ink);font-weight:600}
+/* cost */
+.cost{text-align:center}
+.cost .price{font-size:120px;font-weight:600;letter-spacing:-.06em;line-height:1;margin-top:18px}
+.cost .big{max-width:640px;margin:18px auto 0}
+.plans{display:flex;justify-content:center;gap:10px;margin-top:28px;flex-wrap:wrap}
+.plans span{display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;border:1px solid var(--color-line-2);font-size:var(--text-list)}
+.plans img{width:16px;height:16px}
+.mono{display:block;width:16px;height:16px;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+.cost .note{font-size:var(--text-list);color:var(--color-ink-faint);margin-top:18px}
+/* start */
+.start{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:48px;border:1px solid var(--color-line-2);border-radius:22px;overflow:hidden}
+.st{padding:30px;border-right:1px solid var(--color-line)}
+.st:last-child{border-right:0}
+.st small{font-size:var(--text-caption);color:var(--color-ink-faint);font-variant-numeric:tabular-nums}
+.st h3{font-size:20px;font-weight:600;margin-top:12px}
+.st p{font-size:15px;line-height:1.55;color:var(--color-ink-muted);margin-top:6px}
+.bar{height:3px;background:var(--color-line-2);margin-top:22px;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--color-ink);transform-origin:left;animation:d-fill 6s var(--ease) infinite}
+.st:nth-child(2) .bar i{animation-delay:-4s}.st:nth-child(3) .bar i{animation-delay:-2s}
+
+/* faq */
+.faq{display:grid;grid-template-columns:380px 1fr;gap:72px}
+.qa{padding:24px 0;border-top:1px solid var(--color-line)}
+.qa:last-child{border-bottom:1px solid var(--color-line)}
+.qa h4{font-size:18px;font-weight:600}
+.qa p{font-size:16px;line-height:1.6;color:var(--color-ink-muted);margin-top:8px}
+.end{text-align:center;padding:160px 0 150px}
+.end h2{font-size:56px}
+.end .cta{justify-content:center}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.msg,.acts{opacity:1;transform:none}.typing{display:none}}
+
+
+.apps{display:grid;grid-template-columns:500px 1fr;gap:80px;align-items:center}
+.ring{position:relative;width:500px;height:500px}
+.ring svg.w{position:absolute;inset:0}
+.ring .wl{stroke:var(--color-line-2);stroke-width:1}
+.ring .fl{fill:none;stroke:var(--color-ink);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:.07 .93;animation:d-inflow 2.8s linear infinite}
+
+.ring .orbit{fill:none;stroke:var(--color-line);stroke-dasharray:3 6}
+.tile{position:absolute;width:68px;margin:-34px 0 0 -34px;text-align:center;font-size:12px;color:var(--color-ink-muted)}
+.tile span{display:grid;place-items:center;width:68px;height:68px;border-radius:20px;background:var(--color-card);border:1px solid var(--color-line-2);margin-bottom:8px;box-shadow:0 16px 30px -18px rgba(0,0,0,.9);animation:d-tilep 2.8s ease-in-out infinite}
+.tile img{width:32px;height:32px}
+
+.core{position:absolute;left:250px;top:250px;width:128px;height:128px;margin:-64px;border-radius:50%;background:var(--color-paper);border:1px solid var(--color-line-3);display:grid;place-items:center;text-align:center;font-size:11px;color:var(--color-ink-faint)}
+.core svg{display:block;margin:0 auto 6px}
+.core::before{content:"";position:absolute;inset:-40px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.16),transparent);animation:d-breathe 2.8s ease-in-out infinite;z-index:-1}
+.found{display:flex;flex-direction:column;gap:12px;margin-top:30px}
+.fd{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:16px;border:1px solid var(--color-line);background:var(--color-card);font-size:15px;line-height:1.5;color:var(--color-ink-muted);animation:d-fdlit 9s infinite}
+.fd:nth-child(2){animation-delay:-6s}.fd:nth-child(3){animation-delay:-3s}
+
+.fd .from{flex:none;display:flex}
+.fd .from img{width:22px;height:22px;padding:3px;border-radius:7px;background:var(--color-card-2);border:1px solid var(--color-line-2)}
+.fd .from img+img{margin-left:-6px}
+.apps .note{font-size:var(--text-list);color:var(--color-ink-faint);margin-top:18px}
+@media (prefers-reduced-motion:reduce){.ring .fl{stroke-dasharray:none;opacity:.25}}
+/* phones */
+@media (max-width:600px){
+
+.sn{flex-wrap:wrap;height:auto;padding:12px 20px 8px}
+.sn .sn-gh{display:none}
+.sn .sn-links{display:flex;order:3;width:100%;margin:10px 0 0 -12px;overflow-x:auto;scrollbar-width:none}
+.wrap{padding:0 20px}
+section.wrap{padding-top:96px}
+h2{font-size:32px}
+.big{font-size:17px}
+.hero{grid-template-columns:1fr;gap:44px;padding-top:44px}
+.hero h1{font-size:44px}
+.chat{padding:16px;border-radius:18px}
+.msg{font-size:15px}
+.apps{grid-template-columns:1fr;gap:36px}
+.ring{zoom:.7;margin:0 auto}
+.steps{grid-template-columns:1fr;margin-top:40px}
+.link{display:none}
+.uses{grid-template-columns:1fr}
+.safe{grid-template-columns:1fr;gap:36px;padding:28px}
+.home-pic .cloud{left:auto;right:0;top:0}
+.cost .price{font-size:88px}
+.plans span{animation:none}
+.start{grid-template-columns:1fr}
+.st{border-right:0;border-bottom:1px solid var(--color-line)}
+.st:last-child{border-bottom:0}
+.faq{grid-template-columns:1fr;gap:20px}
+.end{padding:110px 0 96px}
+.end h2{font-size:36px}
+.cta{flex-wrap:wrap}
+.end .cta{justify-content:center}
+.sf{padding:44px 20px 28px}
+.sf-top{grid-template-columns:1fr 1fr!important;gap:32px 20px!important}
+.sf-brand{grid-column:1/-1}
+}
+}
+@keyframes p-drop{0%{opacity:0;transform:translateY(-14px) scale(.97)}6%,92%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-6px)}}
+@keyframes p-yes{0%,8%{transform:none}4%{transform:scale(.94)}}
+@keyframes p-slide{to{transform:translateX(-50%)}}
+@keyframes p-fall{from{top:-4px;opacity:0}20%{opacity:1}to{top:80px;opacity:0}}
+@keyframes p-breathe{0%,100%{transform:scale(.9)}50%{transform:scale(1.08)}}
+@keyframes p-nudge{50%{transform:translateX(5px)}}
+@keyframes p-pulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,.12)}}
+@keyframes p-chart{0%{stroke-dashoffset:300}45%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:300}}
+@keyframes p-grow{0%{transform:scaleY(0)}50%,90%{transform:scaleY(1)}100%{transform:scaleY(1);opacity:0}}
+@keyframes p-lit{0%,100%{background:var(--color-paper);color:var(--color-ink)}5%,40%{background:var(--color-cta-bg);color:var(--color-cta-fg)}}
+@keyframes p-orb{from{transform:rotate(0) translateX(14px) rotate(0)}to{transform:rotate(360deg) translateX(14px) rotate(-360deg)}}
+@keyframes p-shine{from{background-position:130% 0}to{background-position:-130% 0}}
+.p-only{
+
+
+
+em.s{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;font-size:1.08em;letter-spacing:-.01em}
+.mark{display:block}
+.pmain{padding:0 20px}
+.top{display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 20px;border-bottom:1px solid var(--color-line)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px}
+.pill{height:34px;padding:0 14px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-size:13px;font-weight:600;display:inline-flex;align-items:center}
+.eb{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
+h1{font-size:42px;font-weight:600;letter-spacing:-.045em;line-height:1.02;margin-top:12px}
+h2{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1.12;margin-top:8px}
+.sub{font-size:16px;line-height:1.55;color:var(--color-ink-muted);margin-top:14px}
+section{padding-top:72px}
+.hero{padding-top:36px}
+/* lock screen */
+.lock{position:relative;margin-top:28px;border-radius:30px;padding:26px 14px 16px;background:radial-gradient(120% 70% at 50% 0%,var(--color-card-2),var(--color-card) 70%);border:1px solid var(--color-line-2);overflow:hidden}
+.clock{text-align:center;font-size:58px;font-weight:300;letter-spacing:-.03em;line-height:1}
+.date{text-align:center;font-size:13px;color:var(--color-ink-muted);margin-top:6px}
+.stack{display:flex;flex-direction:column;gap:8px;margin-top:26px}
+.nt{display:flex;gap:10px;padding:12px;border-radius:18px;background:rgba(255,255,255,.07);backdrop-filter:blur(10px);border:1px solid var(--color-line-2);animation:p-drop 10s var(--ease) infinite}
+.nt:nth-child(1){animation-delay:-6.6s}.nt:nth-child(2){animation-delay:-6.1s}.nt:nth-child(3){animation-delay:-5.6s}
+
+.nt .ic{flex:none;width:30px;height:30px;border-radius:9px;background:var(--color-ink);color:var(--color-paper);display:grid;place-items:center}
+.nt .tx{font-size:13px;line-height:1.4;color:var(--color-ink-muted);flex:1}
+.nt .tx b{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--color-ink);margin-bottom:2px}
+.nt .tx b small{font-weight:400;color:var(--color-ink-faint)}
+.btns{display:flex;gap:6px;margin-top:9px}
+.btns span{flex:1;text-align:center;padding:7px 0;border-radius:10px;font-size:12px;font-weight:600;background:rgba(255,255,255,.08)}
+.btns span.p{background:var(--color-cta-bg);color:var(--color-cta-fg);animation:p-yes 6s 3.4s infinite}
+
+/* apps */
+.apps{text-align:center}
+.marq{margin:22px -20px 0;overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
+.mrow{display:flex;gap:12px;width:max-content;animation:p-slide 18s linear infinite}
+
+.app{width:58px;height:58px;border-radius:17px;background:var(--color-card);border:1px solid var(--color-line-2);display:grid;place-items:center}
+.app img,.app i{width:28px;height:28px}
+.mono{display:block;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+.flow{position:relative;height:84px;margin:6px auto 0;width:2px;background:linear-gradient(var(--color-line-2),var(--color-line-3))}
+.flow i{position:absolute;left:-3px;width:8px;height:8px;border-radius:50%;background:var(--color-ink);box-shadow:0 0 10px rgba(255,255,255,.7);animation:p-fall 1.6s linear infinite}
+.flow i:nth-child(2){animation-delay:-.55s}.flow i:nth-child(3){animation-delay:-1.1s}
+
+.core{width:76px;height:76px;margin:0 auto;border-radius:50%;border:1px solid var(--color-line-3);display:grid;place-items:center;position:relative}
+.core::before{content:"";position:absolute;inset:-26px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.16),transparent);animation:p-breathe 3s ease-in-out infinite}
+
+.apps .sub{max-width:300px;margin:18px auto 0}
+/* swipe cards */
+.swipe{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:22px -20px 0;padding:0 20px 4px;scrollbar-width:none}
+.card{flex:none;width:272px;scroll-snap-align:center;border-radius:22px;border:1px solid var(--color-line);background:var(--color-card);padding:12px 12px 18px}
+.vis{height:138px;border-radius:14px;background:var(--color-card-2);display:grid;place-items:center;position:relative;overflow:hidden}
+.card h3{font-size:17px;font-weight:600;margin:16px 6px 0}
+.card p{font-size:14px;line-height:1.5;color:var(--color-ink-muted);margin:4px 6px 0}
+.dots{display:flex;justify-content:center;gap:6px;margin-top:16px}
+.dots i{width:6px;height:6px;border-radius:3px;background:var(--color-line-3)}
+.dots i:first-child{width:18px;background:var(--color-ink)}
+.hint{display:flex;justify-content:space-between;align-items:baseline}
+.hint small{font-size:12px;color:var(--color-ink-faint);animation:p-nudge 2s ease-in-out infinite}
+
+.mini{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.35}
+.mini b{display:block;font-size:13px;font-weight:600}
+.mini small{color:var(--color-ink-faint);font-size:11px}
+.amt{display:flex;justify-content:space-between;align-items:baseline;gap:18px;margin-top:6px;font-size:22px;font-weight:600}
+.up{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--color-ink);animation:p-pulse 2.4s ease-in-out infinite}
+
+.inbox{display:flex;flex-direction:column;gap:5px;width:210px}
+.inbox .mini{display:flex;align-items:center;padding:7px 10px}
+.inbox .tag{margin-left:auto;font-size:10px;color:var(--color-ink-faint)}
+.inbox .tag.d{color:var(--color-ok)}
+.chart{width:200px;height:90px}
+.chart path{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-dasharray:300;animation:p-chart 6s -4s var(--ease) infinite}
+
+.held{position:absolute;right:14px;bottom:12px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg)}
+.chart circle{fill:var(--color-ok)}
+.sun{position:absolute;bottom:-34px;left:50%;width:86px;height:86px;margin-left:-43px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.5),rgba(255,255,255,.06) 60%,transparent 70%);animation:p-breathe 4s ease-in-out infinite}
+/* steps */
+.steps{margin-top:24px;position:relative}
+.steps::before{content:"";position:absolute;left:17px;top:18px;bottom:18px;width:1px;background:var(--color-line-2)}
+.steps::after{content:"";position:absolute;left:17px;top:18px;width:1px;height:calc(100% - 36px);background:var(--color-ink);transform-origin:top;animation:p-grow 6s var(--ease) infinite}
+
+.sp{display:flex;gap:16px;align-items:flex-start;padding:10px 0;position:relative;z-index:1}
+.sp .n{flex:none;width:35px;height:35px;border-radius:50%;background:var(--color-paper);border:1px solid var(--color-line-3);display:grid;place-items:center;font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:20px;animation:p-lit 6s infinite}
+.sp:nth-child(2) .n{animation-delay:1.5s}.sp:nth-child(3) .n{animation-delay:3s}
+
+.sp h3{font-size:17px;font-weight:600;padding-top:6px}
+.sp p{font-size:14px;line-height:1.5;color:var(--color-ink-muted);margin-top:2px}
+/* safe */
+.safe{border-radius:24px;border:1px solid var(--color-line-2);background:var(--color-card);padding:24px 20px}
+.safe-top{display:flex;gap:16px;align-items:center}
+.house{flex:none;width:72px;height:72px;position:relative;color:var(--color-line-3)}
+.house .d{position:absolute;left:36px;top:46px;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--color-ink);animation:p-orb 4s linear infinite}
+.house .d:nth-of-type(2){animation-delay:-2s}
+
+.tk{display:flex;gap:10px;font-size:15px;line-height:1.45;margin-top:14px;color:var(--color-ink-muted)}
+.tk svg{flex:none;margin-top:3px;color:var(--color-ok)}
+.tk b{color:var(--color-ink);font-weight:600}
+/* free */
+.free{text-align:center}
+.free .big{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:96px;line-height:1;margin-top:8px;background:linear-gradient(100deg,var(--color-ink) 42%,var(--color-ink-faint) 50%,var(--color-ink) 58%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:p-shine 5s linear infinite}
+
+.plans{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:18px}
+.plans span{display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:999px;border:1px solid var(--color-line-2);font-size:13px}
+.plans img,.plans i{width:15px;height:15px}
+/* faq */
+details{border-top:1px solid var(--color-line);padding:16px 0}
+details:last-child{border-bottom:1px solid var(--color-line)}
+summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-size:16px;font-weight:600;cursor:pointer}
+summary::after{content:"+";font-weight:300;font-size:22px;color:var(--color-ink-faint);transition:transform .3s}
+details[open] summary::after{transform:rotate(45deg)}
+details p{font-size:14px;line-height:1.55;color:var(--color-ink-muted);margin-top:8px}
+.faq{margin-top:18px}
+/* bottom */
+.foot{padding:56px 20px 110px;text-align:center;font-size:12px;color:var(--color-ink-faint)}
+.foot nav{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 18px;margin-bottom:14px}
+.foot a{color:var(--color-ink-muted)}
+.dock{position:sticky;bottom:12px;margin:0 12px;padding:8px;border-radius:20px;background:rgba(20,20,20,.82);backdrop-filter:blur(16px);border:1px solid var(--color-line-2);display:flex;align-items:center;gap:10px;box-shadow:0 20px 40px -10px rgba(0,0,0,.8);z-index:5}
+.dock .go{flex:1;height:46px;border-radius:14px;background:var(--color-cta-bg);color:var(--color-cta-fg);display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:15px}
+.dock small{font-size:11px;color:var(--color-ink-faint);line-height:1.3;padding-right:6px}
+.rv{opacity:0;transform:translateY(18px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
+.rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.nt,.rv{opacity:1;transform:none}.free .big{color:var(--color-ink);background:none}}
+}
+/* computers get the wide layout, phones and small tablets the one drawn for phones */
+@media (max-width:999px){.d-only{display:none}}
+@media (min-width:1000px){.p-only{display:none}}
+.p-only{max-width:560px;margin:0 auto;overflow-x:clip}
+.p-only .dock{position:fixed;left:12px;right:12px;max-width:536px;margin:0 auto}
+html[data-theme="light"] .p-only .nt,html[data-theme="light"] .p-only .btns span:not(.p){background:rgba(0,0,0,.05)}
+html[data-theme="light"] .p-only .dock{background:rgba(255,255,255,.86)}
+</style>
+<script type="module" src="/shared/download.js?v=9cef7b7a28"></script>
+<script defer src="/shared/home.js?v=9cef7b7a28"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header>
+<a class="skip" href="#main">Skip to content</a><div class="d-only">
+
+
+
+
+<header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header></div>
+<div class="p-only">
+
+<div class="top"><a class="brand" href="/" aria-label="OpenSecond by Calico, home"><svg class="mark" viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>OpenSecond</a><a class="pill" href="/download/">Get it free</a></div>
+</div>
 <main id="main">
-
-<section class="wrap" style="position:relative;padding-top:112px;display:grid;grid-template-columns:1fr 460px;gap:72px;align-items:center">
+<div class="d-only"><div class="wrap hero">
 <div>
-<p class="up" style="display:inline-flex;align-items:center;gap:10px;font-size:var(--text-caption);color:var(--color-ink-muted);border:1px solid var(--color-line-2);border-radius:var(--radius-pill);padding:6px 14px"><span style="width:6px;height:6px;border-radius:50%;background:var(--color-ok);box-shadow:0 0 0 4px rgba(120,200,160,.12)"></span>Free and open source · Alpha</p>
-<h1 class="up" style="animation-delay:.08s;font-size:68px;font-weight:600;letter-spacing:-.045em;line-height:1.02;margin-top:26px">Wake up to work <em class="s">already done.</em></h1>
-<p class="lead up" style="animation-delay:.16s;max-width:470px;margin-top:22px">Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters.</p>
-<div class="up" style="animation-delay:.24s;display:flex;gap:12px;margin-top:36px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/features/"><span>See what it does</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
-<div class="ww" style="display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:34px;font-size:var(--text-list);color:var(--color-ink-muted)"><span style="color:var(--color-ink-faint)">Works with</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/claude.svg">Claude Code</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/openai.svg);color:var(--color-ink)"></span>Codex &amp; ChatGPT</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/antigravity.svg">Antigravity</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/ollama.svg);color:var(--color-ink)"></span>Ollama</span></div>
+<p class="eb">Your own AI assistant</p>
+<h1 style="margin-top:16px">It notices what needs doing. <em class="s">Then it does it.</em></h1>
+<p class="big">OpenSecond is a helper that lives on your computer. It keeps an eye on the things you let it see, like your email, calendar and bills, and gets on with what needs doing, even while you sleep. It always asks you before it spends money or sends anything.</p>
+<div class="cta"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="#how"><span>See how it works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><small>Free · 2 minutes to set up</small></div>
+</div>
+<div class="chat">
+<p class="lbl"><b></b>Your assistant · 7:02 AM · you didn't ask</p>
+<div class="typing"><i></i><i></i><i></i></div>
+<div class="msg it m2">Good morning. I noticed <b>your passport expires in 7 weeks</b>, and renewals take about 6.</div>
+<div class="msg it m3">I found a free slot <b>Tuesday at 9 AM</b> and filled in the form for you. Should I book it?</div>
+<div class="acts"><span class="chip p tap">Yes, book it</span><span class="chip">Not now</span></div>
+<div class="booked"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Booked.</b> Tuesday 9 AM. I'll remind you the night before to bring your photos.</span></div>
+</div>
 </div>
 
-<div class="up" style="animation-delay:.2s;position:relative">
-<div class="orb"></div>
-<div class="night" id="night">
-<div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:12px"><span class="eb">While you slept</span><span class="clock" id="clock" style="font-size:var(--text-caption);color:var(--color-ink-faint)">11:48 PM</span></div>
-<div class="ev" data-at="1"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Compared 3 dentists near home</div><div class="d">Two have Saturday slots</div></div><span class="tm">1:40</span></div>
-<div class="ev" data-at="2"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Reminder: passport expires in 6 weeks</div><div class="d">Spotted while booking Lisbon</div></div><span class="tm">2:14</span></div>
-<div class="ev" data-at="3"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Morning brief is ready</div><div class="d">3 meetings, 1 deadline, rain after 4 PM</div></div><span class="tm">6:58</span></div>
-<div class="askw" style="position:relative;margin-top:14px"><span class="ring"></span><div class="ak" data-urgency="normal"><div class="top"><span class="kd">Send</span><span class="src">Mail agent</span></div><div class="q">Send 4 drafted replies?</div><div class="cx">Gmail · Personal</div><div class="ac"><span class="btn" data-tone="primary" data-arrow="false"><span>Review</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div></div>
-<div class="bar"><i id="nbar"></i></div>
+
+<section class="wrap apps">
+<div class="ring">
+<svg class="w" viewBox="0 0 500 500"><circle class="orbit" cx="250" cy="250" r="200"/>
+<g class="wl"><path d="M250 112L250 186"/><path d="M349 151L295 205"/><path d="M390 250L314 250"/><path d="M349 349L295 295"/><path d="M250 390L250 314"/><path d="M151 349L205 295"/><path d="M110 250L186 250"/><path d="M151 151L205 205"/></g>
+<path class="fl" pathLength="1" d="M250 112L250 186"/><path class="fl" pathLength="1" style="animation-delay:-.35s" d="M349 151L295 205"/><path class="fl" pathLength="1" style="animation-delay:-.7s" d="M390 250L314 250"/><path class="fl" pathLength="1" style="animation-delay:-1.05s" d="M349 349L295 295"/><path class="fl" pathLength="1" style="animation-delay:-1.4s" d="M250 390L250 314"/><path class="fl" pathLength="1" style="animation-delay:-1.75s" d="M151 349L205 295"/><path class="fl" pathLength="1" style="animation-delay:-2.1s" d="M110 250L186 250"/><path class="fl" pathLength="1" style="animation-delay:-2.45s" d="M151 151L205 205"/></svg>
+<div class="tile" style="left:250px;top:50px"><span><img src="/shared/logos/gmail.png" alt=""></span>Gmail</div>
+<div class="tile" style="left:391px;top:109px"><span style="animation-delay:-.35s"><img src="/shared/logos/google-calendar.png" alt=""></span>Calendar</div>
+<div class="tile" style="left:450px;top:250px"><span style="animation-delay:-.7s"><img src="/shared/logos/whatsapp.svg" alt=""></span>WhatsApp</div>
+<div class="tile" style="left:391px;top:391px"><span style="animation-delay:-1.05s"><img src="/shared/logos/google-drive.svg" alt=""></span>Drive</div>
+<div class="tile" style="left:250px;top:450px"><span style="animation-delay:-1.4s"><img src="/shared/logos/slack.svg" alt=""></span>Slack</div>
+<div class="tile" style="left:109px;top:391px"><span style="animation-delay:-1.75s"><img src="/shared/logos/outlook.svg" alt=""></span>Outlook</div>
+<div class="tile" style="left:50px;top:250px"><span style="animation-delay:-2.1s"><i class="mono" style="--m:url(/shared/logos/icloud.svg);width:32px;height:32px"></i></span>iCloud</div>
+<div class="tile" style="left:109px;top:109px"><span style="animation-delay:-2.45s"><img src="/shared/logos/chrome.svg" alt=""></span>Your browser</div>
+<div class="core"><div><svg viewBox="-54 -54 108 108" width="40" height="40" fill="currentColor" style="color:var(--color-ink)"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>Your assistant</div></div>
+</div>
+<div>
+<p class="eb">Connected to your apps</p>
+<h2>It sees the whole picture. <em class="s">You don't have to.</em></h2>
+<p class="big" style="margin-top:16px">Sign in to your apps once. It reads your email, calendar, chats and files, puts the pieces together, and tells you only what matters.</p>
+<div class="found">
+<div class="fd"><span class="from"><img src="/shared/logos/gmail.png" alt=""><img src="/shared/logos/google-calendar.png" alt=""></span><span>"Your flight leaves at 6 AM, but you have a call at 8. Should I move the call?"</span></div>
+<div class="fd"><span class="from"><img src="/shared/logos/whatsapp.svg" alt=""><img src="/shared/logos/google-calendar.png" alt=""></span><span>"Alex says dinner moved to 8. I updated your calendar."</span></div>
+<div class="fd"><span class="from"><img src="/shared/logos/gmail.png" alt=""><img src="/shared/logos/google-drive.svg" alt=""></span><span>"The school sent a trip form. I filled it in from last year's copy in your Drive. Want to check it?"</span></div>
+</div>
+<p class="note">You pick which apps it can see, and you can unplug any of them at any time. <a href="/apps/" class="ul">See every app</a></p>
+</div>
+</section>
+
+<section class="wrap" id="how">
+<p class="eb">How it works</p>
+<h2>It works ahead of you. <em class="s">You just say yes.</em></h2>
+<div class="steps">
+<div class="link"><i></i></div>
+<div class="step"><div class="vis v-notice"><div class="card-mini"><b>Email</b><i class="ln" style="width:80%"></i><i class="ln" style="width:55%"></i></div><div class="card-mini hit"><b>Passport</b><small>expires in 7 weeks</small></div><div class="card-mini"><b>Bills</b><i class="ln" style="width:70%"></i><i class="ln" style="width:40%"></i></div><span class="lens"></span></div><span class="n">1</span><h3>It notices</h3><p>It quietly watches the things you let it see, and spots what needs doing before you have to think of it.</p><q>"Your passport expires in 7 weeks."</q></div>
+<div class="step"><div class="vis v-work"><div class="card-mini"><span>Name</span><span class="f"><i style="--w:80%"></i></span><span>Date</span><span class="f"><i style="--w:50%"></i></span><span>Time</span><span class="f"><i style="--w:35%"></i></span></div><span class="stamp"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span></div><span class="n">2</span><h3>It does the work</h3><p>It looks things up, compares options and gets everything ready, often overnight. You don't have to watch.</p><q class="cyc"><span><i class="spin"></i>Finding a free slot</span><span><i class="spin"></i>Filling in the form</span><span class="ok"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>Ready for your yes</span></q></div>
+<div class="step"><div class="vis"><div class="ph"><div class="card-mini"><b>Book Tue 9 AM?</b><span class="y">Yes</span></div></div><span class="tapdot"></span></div><span class="n">3</span><h3>You say yes</h3><p>Before it pays, books, sends or deletes anything, it asks you first. One tap and it's done.</p><q>"Book Tuesday at 9 AM?" · Yes</q></div>
+</div>
+</section>
+
+<section class="wrap">
+<p class="eb">What it does without being asked</p>
+<h2>It handles the small jobs <em class="s">before you remember them.</em></h2>
+<div class="uses">
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg></span><div class="vis"><div class="card-mini bill"><small>Electricity · March</small><div class="amt">€142<span class="up">+38%</span></div></div></div><h3>Catches what you'd miss</h3><p>A bill that's higher than usual, a renewal coming up, a parcel that's late. <i>It tells you first.</i></p></div>
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span><div class="vis"><span class="moon"></span><div class="inbox"><div class="card-mini"><b>School trip form</b><span class="tag">Important</span></div><div class="card-mini"><b>Re: Friday dinner</b><span class="tag d">Reply drafted</span></div><div class="card-mini"><b>Weekly deals</b><span class="tag">Archived</span></div></div></div><h3>Clears your inbox overnight</h3><p>You wake up to the important emails sorted and replies already drafted. <i>You just say "send".</i></p></div>
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16l20-8-7 13-3-6z"/></svg></span><div class="vis"><svg class="chart" viewBox="0 0 210 96"><path d="M4 30 L40 22 L70 34 L100 26 L130 40 L160 36 L186 78 L206 74"/><circle cx="186" cy="78" r="5"/></svg><span class="held">€241 · held</span></div><h3>Watches prices for you</h3><p>It keeps checking flights for your May trip, and <i>holds a seat the day the price drops.</i></p></div>
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l3 12h11l2-8H6"/></svg></span><div class="vis"><div class="tags"><span class="ptag old">€18.90</span><span class="ptag new">€14.50<small>same item, other shop</small></span></div></div><h3>Spots a better deal</h3><p>When something you buy often is cheaper somewhere else, <i>it lets you know.</i></p></div>
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg></span><div class="vis"><span class="sun"></span><div class="card-mini brief"><b>Good morning ☀</b><small>2 meetings · rent due Friday · 1 thing needs you</small></div></div><h3>Briefs you every morning</h3><p>Before you open anything: <i>your meetings, what's due, and the one thing that needs you today.</i></p></div>
+<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span><div class="vis v-ph"><div class="ph buzz"><div class="card-mini"><b>Send 4 replies?</b><span class="y">Yes</span></div></div></div><h3>Finds you anywhere</h3><p>When it needs a yes, <i>it taps you on your phone.</i> One tap, wherever you are.</p></div>
+</div>
+</section>
+
+<section class="wrap">
+<div class="safe">
+<div><p class="eb">Is it safe?</p><h2>Your life stays <em class="s">yours.</em></h2><p class="big" style="margin-top:16px">We built it so you don't have to trust us. Here's what that means, in plain words.</p>
+<div class="home-pic"><svg class="h" viewBox="0 0 250 250" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M30 110 L125 30 L220 110 V230 H30 Z"/></svg><span class="lap"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><div class="cloud"><svg width="56" height="36" viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 32a10 10 0 0 1 0-20 14 14 0 0 1 27-2 11 11 0 0 1 1 22z"/></svg>Our servers</div><p class="lbl2">Your things stay home</p></div></div>
+<div class="ticks">
+<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Your things stay on your computer</b>Your chats, notes and accounts are kept on your own machine, not on ours.</span></div>
+<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Nothing happens without your OK</b>Paying, sending or deleting always waits for you to say yes.</span></div>
+<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>You can see everything it did</b>Every job has a clear list of steps, so nothing happens behind your back.</span></div>
+<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>No ads, no tracking</b>We don't collect what you do. Anyone can read the code to check.</span></div>
 </div>
 </div>
 </section>
 
+<section class="wrap cost">
+<p class="eb">What does it cost?</p>
+<p class="price"><em class="s" style="font-size:1em">Free.</em></p>
+<p class="big">The app costs nothing. For the thinking, it uses an AI plan you may already pay for. No second bill.</p>
+<div class="plans"><span><i class="mono" style="--m:url(/shared/logos/openai.svg)"></i>ChatGPT Plus</span><span><img src="/shared/logos/claude.svg" alt="">Claude Pro</span><span><img src="/shared/logos/antigravity.svg" alt="">Google AI Pro</span></div>
+<p class="note">No AI plan? You can still start free with OpenSecond Lite.</p>
+</section>
 
-<section class="wrap tiltw">
-<div class="tilt rv" id="tilt">
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Book the Lisbon trip</span></div><img alt="OpenSecond · Book the Lisbon trip" loading="lazy" src="/shared/screens/task-working.webp" alt="OpenSecond app screen"></figure>
-<div class="float" style="left:-28px;top:150px"><div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:var(--text-list)"><span class="pulse-dot"></span>Working · step 3 of 5</div><div style="color:var(--color-ink-faint);margin-top:4px">Comparing hotels in Alfama</div><div class="prog"><i></i></div></div>
-<div class="float" style="right:-28px;top:360px;animation-delay:-3s"><div style="font-weight:600;font-size:var(--text-list)">Fare held at €241</div><div style="color:var(--color-ink-faint);margin-top:4px">KL1691 · until 18:00</div></div>
+<section class="wrap">
+<p class="eb">Getting started</p>
+<h2>Up and running <em class="s">in 2 minutes.</em></h2>
+<div class="start">
+<div class="st"><small>Step 1 · 1 min</small><h3>Download the app</h3><p>Open it like any other app on your Mac or PC.</p><div class="bar"><i></i></div></div>
+<div class="st"><small>Step 2 · 30 sec</small><h3>Sign in to your AI</h3><p>Use the ChatGPT, Claude or Google account you already have.</p><div class="bar"><i></i></div></div>
+<div class="st"><small>Step 3 · 30 sec</small><h3>Let it settle in</h3><p>Connect your email and calendar. Within a day it starts helping on its own.</p><div class="bar"><i></i></div></div>
 </div>
 </section>
 
-
-<section class="wrap" style="margin-top:160px" id="what">
-<p class="eb rv">What it does</p>
-<h2 class="h2 rv d1" style="margin-top:14px;max-width:720px">One assistant for <em class="s">every part</em> of your day.</h2>
-<div class="show">
-<div id="tabs">
-<div class="ft on" data-i="0" role="button" tabindex="0"><span class="fb"></span><h3>It doesn't wait for you to ask</h3><div class="fd"><p>It runs on your server, so it keeps going overnight: scheduled checks, a morning brief, reminders before things slip.</p></div></div>
-<div class="ft" data-i="1" role="button" tabindex="0"><span class="fb"></span><h3>Hand it a task, watch it get done</h3><div class="fd"><p>Every job becomes a task with a plan you can follow. It stops to ask when it needs you, and payments always wait for your OK.</p></div></div>
-<div class="ft" data-i="2" role="button" tabindex="0"><span class="fb"></span><h3>Give a room a goal</h3><div class="fd"><p>Put several agents in one room and let them split the work. An orchestrator keeps them on the goal; @ one to ask directly.</p></div></div>
-<div class="ft" data-i="3" role="button" tabindex="0"><span class="fb"></span><h3>Reaches everything in your life</h3><div class="fd"><p><a href="/apps/" class="ul">300+ apps</a> and any MCP server. A personal and a work Gmail side by side, kept apart in spaces.</p></div></div>
-</div>
-<div class="stage rv d2">
-<div class="bar3"><i></i><i></i><i></i><span style="margin-left:8px" id="stitle">OpenSecond · Activity</span></div>
-<div class="scene on" data-t="OpenSecond · Activity"><img alt="" src="/shared/screens/activity.webp"><div class="callout" style="right:24px;bottom:28px">Morning brief · every day 7:00</div></div>
-<div class="scene" data-t="OpenSecond · Tasks"><img alt="" src="/shared/screens/tasks.webp"><div class="callout" style="right:24px;bottom:28px">Book the Lisbon trip · working</div></div>
-<div class="scene" data-t="OpenSecond · # Research"><img alt="" src="/shared/screens/agents-room.webp"><div class="callout" style="right:24px;bottom:28px">3 agents · one goal</div></div>
-<div class="scene" data-t="OpenSecond · Connections"><img alt="" src="/shared/screens/connections.webp"><div class="callout" style="right:24px;bottom:28px">Gmail · Personal and Work</div></div>
-</div>
+<section class="wrap faq">
+<div><p class="eb">Questions</p><h2>Good to <em class="s">know.</em></h2></div>
+<div>
+<div class="qa"><h4>Do I have to tell it what to do?</h4><p>No. It notices things on its own and comes to you. You can still ask it anything, in normal words, whenever you like.</p></div>
+<div class="qa"><h4>Do I need to be good with computers?</h4><p>No. If you can send a text message, you can use it. You talk to it in normal words.</p></div>
+<div class="qa"><h4>Does my computer need to stay on?</h4><p>It works while your computer is awake. Want it working all night? Leave your computer on, or keep it on a small home computer later.</p></div>
+<div class="qa"><h4>What if it gets something wrong?</h4><p>Anything important waits for your yes, so you can catch it first. You can also just tell it "that's not right" and it will fix it.</p></div>
+<div class="qa"><h4>Can I use it on my phone?</h4><p>Yes. Install the phone app and scan a code on your computer. That's it.</p></div>
 </div>
 </section>
 
-
-<section class="wrap" style="margin-top:160px;text-align:center">
-<p class="eb rv">Everywhere you are</p>
-<h2 class="h2 rv d1" style="margin:14px auto 0;max-width:760px">Your server at the center. <em class="s">Everything else</em> pairs with it.</h2>
-<div class="net rv d2">
-<svg viewBox="0 0 1120 250" preserveAspectRatio="none">
-<path class="wire" pathLength="1" d="M560 125 C 420 125 330 45 170 45"/>
-<path class="wire" pathLength="1" d="M560 125 C 420 125 330 205 170 205"/>
-<path class="wire" pathLength="1" d="M560 125 C 700 125 790 45 950 45"/>
-<path class="wire" pathLength="1" d="M560 125 C 700 125 790 205 950 205"/>
-<path class="pls" pathLength="1" d="M170 45 C 330 45 420 125 560 125"/>
-<path class="pls" pathLength="1" style="animation-delay:-.7s" d="M560 125 C 700 125 790 45 950 45"/>
-<path class="pls" pathLength="1" style="animation-delay:-1.4s" d="M170 205 C 330 205 420 125 560 125"/>
-<path class="pls" pathLength="1" style="animation-delay:-2s" d="M560 125 C 700 125 790 205 950 205"/>
-</svg>
-<div class="hub"><svg viewBox="-54 -54 108 108" width="38" height="38" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
-<span class="node" style="left:15%;top:18%"><span class="logo mono" style="--m:url(/shared/logos/googlechrome.svg)"></span>Chrome extension</span>
-<span class="node" style="left:15%;top:82%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>iPhone and Android</span>
-<span class="node" style="left:85%;top:18%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Your other computers</span>
-<span class="node" style="left:85%;top:82%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Servers as workers</span>
+<div class="wrap end">
+<div class="glow"><svg viewBox="-54 -54 108 108" width="56" height="56" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
+<h2>Let it take something <em class="s">off your plate.</em></h2>
+<p class="big" style="margin-top:16px">Free to download. Nothing to learn.</p>
+<div class="cta"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/download/"><span>Other computers</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
 </div>
-<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px;text-align:left">
-<div class="lift rv"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Browser · Live</span></div><img alt="Browser · Live" loading="lazy" src="/shared/screens/browser.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Chrome extension</p><h3>Works in your own browser</h3><p class="sfc-tx">Compares prices and books things in its own tab group. Watch live, or take over any time.</p></article></div>
-<div class="lift rv d1"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Needs you</span></div><img alt="Needs you" loading="lazy" src="/shared/screens/needs-you.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Phone app</p><h3>Manage it from anywhere</h3><p class="sfc-tx">iPhone and Android. Approve, answer, or start a task by voice. Pairs with one QR code.</p></article></div>
-<div class="lift rv d2"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Devices</span></div><img alt="Devices" loading="lazy" src="/shared/screens/devices.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Several machines</p><h3>Puts every computer to work</h3><p class="sfc-tx">Add your other Macs, PCs or servers as workers. Big jobs run where they fit best.</p></article></div>
 </div>
-</section>
-
-
-<section class="wrap" style="margin-top:160px">
-<p class="eb rv">Built on</p>
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px">
-<div class="mini rv">
-<div class="mstage"><div style="display:flex;flex-direction:column;gap:10px;align-items:center">
-<div class="acct a1"><img alt="" class="logo" style="width:16px;height:16px" src="/shared/logos/claude.svg">Claude · Personal<span class="lim">limit</span><span class="meter"><i></i></span></div>
-<div class="acct a2"><img alt="" class="logo" style="width:16px;height:16px" src="/shared/logos/claude.svg">Claude · Work<span class="lim">ready</span><span class="meter"><i></i></span></div>
-<span class="sw">switched, nothing lost</span></div></div>
-<div><p class="eb">Your AI plans</p><h3 style="font-size:var(--text-section);font-weight:600;margin-top:8px">The AI you already pay for</h3><p class="body" style="font-size:var(--text-list);margin-top:6px">Sign in with Claude, ChatGPT or Antigravity. Several accounts, and it switches when one hits its limit.</p></div>
-</div>
-<div class="mini rv d1">
-<div class="mstage"><span class="mail">Alex: “Friday dinner moved to 8”</span><div class="note" style="margin-top:36px"><div class="eb" style="font-size:10px">Memory · Friends</div><div style="margin-top:6px">Dinner with Alex, Friday <span class="old">7 PM</span> <span class="new">8 PM</span></div></div></div>
-<div><p class="eb">Super-memory</p><h3 style="font-size:var(--text-section);font-weight:600;margin-top:8px">Remembers what matters</h3><p class="body" style="font-size:var(--text-list);margin-top:6px">Facts, habits and rules it learns from you, per space. When plans change, it updates itself.</p></div>
+<div class="p-only"><div class="pmain">
+<section class="hero">
+<p class="eb">Your own AI assistant</p>
+<h1>It notices. <em class="s">Then it does it.</em></h1>
+<p class="sub">A helper on your computer that takes care of life's small jobs, and always asks before anything important.</p>
+<div class="lock">
+<p class="clock">7:02</p><p class="date">Tuesday, 18 March</p>
+<div class="stack">
+<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>now</small></b>Your passport expires in 7 weeks. I found a slot Tuesday at 9 AM. Book it?<div class="btns"><span class="p">Book it</span><span>Later</span></div></div></div>
+<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>2 AM</small></b>I drafted 4 email replies while you slept. Ready when you are.</div></div>
+<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>4 AM</small></b>Your Lisbon flight dropped to €241. I held a seat.</div></div>
 </div>
 </div>
 </section>
 
+<section class="apps">
+<p class="eb">Connected to your apps</p>
+<h2>It sees the <em class="s">whole picture.</em></h2>
+<div class="marq"><div class="mrow">
+<span class="app"><img src="/shared/logos/gmail.png" alt=""></span><span class="app"><img src="/shared/logos/google-calendar.png" alt=""></span><span class="app"><img src="/shared/logos/whatsapp.svg" alt=""></span><span class="app"><img src="/shared/logos/google-drive.svg" alt=""></span><span class="app"><img src="/shared/logos/slack.svg" alt=""></span><span class="app"><img src="/shared/logos/outlook.svg" alt=""></span><span class="app"><i class="mono" style="--m:url(/shared/logos/icloud.svg)"></i></span><span class="app"><img src="/shared/logos/chrome.svg" alt=""></span>
+<span class="app"><img src="/shared/logos/gmail.png" alt=""></span><span class="app"><img src="/shared/logos/google-calendar.png" alt=""></span><span class="app"><img src="/shared/logos/whatsapp.svg" alt=""></span><span class="app"><img src="/shared/logos/google-drive.svg" alt=""></span><span class="app"><img src="/shared/logos/slack.svg" alt=""></span><span class="app"><img src="/shared/logos/outlook.svg" alt=""></span><span class="app"><i class="mono" style="--m:url(/shared/logos/icloud.svg)"></i></span><span class="app"><img src="/shared/logos/chrome.svg" alt=""></span>
+</div></div>
+<div class="flow"><i></i><i></i><i></i></div>
+<div class="core"><svg viewBox="-54 -54 108 108" width="34" height="34" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
+<p class="sub">Sign in to your email, calendar and chats once. It puts the pieces together and only tells you what matters. <a href="/apps/" class="ul">See every app</a></p>
+</section>
 
-<section class="wrap" style="margin-top:160px">
-<div class="rv" style="display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:64px;border:1px solid var(--color-line-2);border-radius:24px;background:var(--color-card)">
-<div><p class="eb">Privacy</p><h2 class="h2" style="margin-top:14px">Your keys. Your machine. <em class="s">We can't read it.</em></h2><p class="body" style="margin-top:16px">Your chats, memory and sign-ins live on the machine you choose. Calico never sees your messages.</p>
-<div style="margin-top:24px;display:flex;flex-direction:column">
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Sign in with your own accounts</span><span class="d">No OpenSecond-owned Google app. Your Gmail talks to your server only.</span></span><span class="tr"></span><span class="ex"></span></div>
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Nothing acts without your OK</span><span class="d">Payments and sends wait for you. You set what's always allowed.</span></span><span class="tr"></span><span class="ex"></span></div>
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Open source, no telemetry</span><span class="d">Read every line on GitHub. The app sends us no usage data.</span></span><span class="tr"></span><span class="ex"></span></div>
+<section>
+<div class="hint"><p class="eb">What it does for you</p><small>Swipe →</small></div>
+<h2>Small jobs, <em class="s">handled.</em></h2>
+<div class="swipe">
+<div class="card"><div class="vis"><div class="mini" style="width:180px"><small>Electricity · March</small><div class="amt">€142<span class="up">+38%</span></div></div></div><h3>Catches what you'd miss</h3><p>A bill that's too high, a renewal coming up. It tells you first.</p></div>
+<div class="card"><div class="vis"><div class="inbox"><div class="mini"><b>School trip form</b><span class="tag">Important</span></div><div class="mini"><b>Re: Friday dinner</b><span class="tag d">Drafted</span></div><div class="mini"><b>Weekly deals</b><span class="tag">Archived</span></div></div></div><h3>Clears your inbox overnight</h3><p>You wake up to replies already written.</p></div>
+<div class="card"><div class="vis"><svg class="chart" viewBox="0 0 210 96"><path d="M4 30 L40 22 L70 34 L100 26 L130 40 L160 36 L186 78 L206 74"/><circle cx="186" cy="78" r="5"/></svg><span class="held">€241 · held</span></div><h3>Watches prices</h3><p>Holds your seat the day the price drops.</p></div>
+<div class="card"><div class="vis"><span class="sun"></span><div class="mini" style="width:200px;position:relative;margin-bottom:16px"><b>Good morning</b><small>2 meetings · rent due Friday · 1 thing needs you</small></div></div><h3>Briefs you every morning</h3><p>The one thing that needs you today.</p></div>
 </div>
-<div style="margin-top:28px"><a class="btn" data-tone="secondary" data-arrow="true" href="/security/"><span>How privacy works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
-<div class="vault"><div class="r r1"></div><div class="r r2"></div><div class="core"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div></div>
+<div class="dots"><i></i><i></i><i></i><i></i></div>
+</section>
+
+<section>
+<p class="eb">How it works</p>
+<h2>You just <em class="s">say yes.</em></h2>
+<div class="steps">
+<div class="sp"><span class="n">1</span><div><h3>It notices</h3><p>It spots what needs doing before you think of it.</p></div></div>
+<div class="sp"><span class="n">2</span><div><h3>It does the work</h3><p>Looks things up and gets it all ready, often overnight.</p></div></div>
+<div class="sp"><span class="n">3</span><div><h3>You say yes</h3><p>Before it pays, sends or books, one tap from you.</p></div></div>
 </div>
 </section>
 
-<section class="wrap" style="margin-top:160px;text-align:center">
-<p class="eb rv">Where it lives</p><h2 class="h2 rv d1" style="margin-top:14px">Free on your computer. <em class="s">Always on</em> when you want it.</h2>
-<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px;text-align:left">
-<div class="hcard rv"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Free</p><h3>This computer</h3><p class="sfc-tx">Runs on your Mac or PC while it's awake. Nothing to set up.</p></article></div>
-<div class="hcard rv d1"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Coming soon</p><h3>Calico cloud</h3><p class="sfc-tx">Your own sealed machine, run by us. Always on, set up in about 2 minutes.</p></article></div>
-<div class="hcard rv d2"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your hardware</p><h3>Your own server</h3><p class="sfc-tx">A Mac mini at home, a Linux box, or a server you rent.</p></article></div>
+<section>
+<div class="safe">
+<div class="safe-top"><div class="house"><svg viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 32 L36 9 L64 32 V66 H8 Z"/></svg><span class="d"></span><span class="d"></span></div><div><p class="eb">Is it safe?</p><h2 style="margin-top:4px">Your life stays <em class="s">yours.</em></h2></div></div>
+<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Stays on your computer.</b> Not on our servers.</span></div>
+<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Nothing without your OK.</b> Paying and sending wait for you.</span></div>
+<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>No ads, no tracking.</b> Anyone can check the code.</span></div>
 </div>
-<div style="margin-top:24px;display:flex;justify-content:center"><a class="btn" data-tone="ghost" data-arrow="true" href="/pricing/"><span>Compare pricing and hosting</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
 </section>
 
-<section class="wrap rv" style="margin-top:180px;margin-bottom:140px;text-align:center">
-<div class="cta-orb"><svg viewBox="-54 -54 108 108" width="56" height="56" fill="currentColor" style="position:relative"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
-<h2 style="font-size:64px;font-weight:600;letter-spacing:-.045em;line-height:1.04;margin-top:28px">Ready in <em class="s">2 minutes.</em></h2>
-<p class="lead" style="margin-top:16px">Sign in with the AI you already use. Nothing leaves your computer until you choose.</p>
-<div style="display:flex;justify-content:center;gap:12px;margin-top:32px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/download/"><span>Other platforms</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+<section class="free">
+<p class="eb">What does it cost?</p>
+<p class="big">Free.</p>
+<p class="sub">It uses the AI plan you already pay for.</p>
+<div class="plans"><span><i class="mono" style="--m:url(/shared/logos/openai.svg)"></i>ChatGPT</span><span><img src="/shared/logos/claude.svg" alt="">Claude</span><span><img src="/shared/logos/antigravity.svg" alt="">Google AI</span></div>
 </section>
+
+<section>
+<p class="eb">Questions</p>
+<h2>Good to <em class="s">know.</em></h2>
+<div class="faq">
+<details open><summary>Do I have to tell it what to do?</summary><p>No. It notices things on its own and comes to you. You can still ask it anything, in normal words.</p></details>
+<details><summary>Do I need to be good with computers?</summary><p>No. If you can send a text, you can use it.</p></details>
+<details><summary>Does my computer need to stay on?</summary><p>It works while your computer is awake. Leave it on to let it work overnight.</p></details>
+<details><summary>What if it gets something wrong?</summary><p>Anything important waits for your yes, so you can catch it first.</p></details>
+</div>
+</section>
+</div></div>
 </main>
-<footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
+<div class="d-only"><footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
 
-
+</div>
+<div class="p-only">
+<div class="foot"><nav><a href="/features/">Features</a><a href="/security/">Privacy</a><a href="/pricing/">Pricing</a><a href="/docs/">Docs</a><a href="https://github.com/opensecond/opensecond">GitHub</a></nav>© 2026 Calico · No trackers on this site</div>
+<div class="dock"><a class="go" href="/download/">Download free <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a><small>For Mac<br>and PC</small></div>
+</div>
 </body>
 </html>
