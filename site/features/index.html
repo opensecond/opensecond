@@ -14,13 +14,15 @@
 <meta property="og:image" content="https://opensecond.ai/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#121212">
-<script src="/shared/theme.js?v=ec30e496bb"></script>
+<script src="/shared/theme.js?v=cbf53f7233"></script>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/shared/web.css?v=ec30e496bb">
+<link rel="preload" href="/shared/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/shared/web.css?v=cbf53f7233">
 <style>*{margin:0;box-sizing:border-box}body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased}.wrap{max-width:1120px;margin:0 auto;padding:0 40px}.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}.h2{font-size:var(--text-headline);font-weight:600;letter-spacing:-.03em;line-height:1.12}.lead{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}.row{display:grid;grid-template-columns:400px 1fr;gap:72px;align-items:center;padding:96px 0;border-top:1px solid var(--color-line)}.stage{background:var(--color-card);border:1px solid var(--color-line);border-radius:var(--radius-lg);padding:28px}.pts{padding:0;margin-top:20px;display:flex;flex-direction:column;gap:10px;font-size:var(--text-list);color:var(--color-ink-muted)}.pts li{list-style:none;display:flex;gap:10px}.pts li::before{content:"";width:14px;height:1px;background:var(--color-line-3);margin-top:10px;flex:none}.logo{width:20px;height:20px;display:block}.mono{background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}.soon{display:inline-flex;font-size:var(--text-micro);font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:var(--radius-pill);border:1px dashed var(--color-line-3);color:var(--color-ink-faint);text-transform:uppercase}</style>
+<script defer src="/shared/motion.js?v=cbf53f7233"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -28,7 +30,7 @@
 <main id="main">
 <section class="wrap" style="padding:96px 40px 72px">
 <p class="eb">Features</p>
-<h1 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:14px;max-width:900px">What OpenSecond does for you.</h1>
+<h1 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:14px;max-width:900px">What OpenSecond <em class="s">does for you.</em></h1>
 <p class="lead" style="font-size:var(--text-section);max-width:640px;margin-top:20px">It's not another chat window. It takes on work, keeps going while you're away, and checks with you before anything leaves your hands. Here is each part, as it looks in the app.</p>
 </section>
 
@@ -51,7 +53,7 @@
 
 <section class="wrap"><div class="row">
 <div><p class="eb">While you're away</p><h2 class="h2" style="margin-top:12px">Keeps working when you close the laptop.</h2><p class="lead" style="margin-top:14px">OpenSecond runs as a server, not a tab. On your own server it works through the night, and has a summary waiting when you're back.</p></div>
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Activity</span></div><img alt="OpenSecond · Activity" loading="lazy" src="/shared/screens/activity.webp" alt="OpenSecond app screen"></figure></div></section>
+<div style="position:relative"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Activity</span></div><img alt="OpenSecond · Activity" loading="lazy" src="/shared/screens/activity.webp" alt="OpenSecond app screen"></figure><div class="m-chip"><i class="m-dot"></i><span>Overnight · 4 of 6 done</span><span class="m-prog"><i></i></span></div></div></div></section>
 
 <section class="wrap"><div class="row">
 <div><p class="eb">Rooms with a goal</p><h2 class="h2" style="margin-top:12px">Set a goal. Let your agents work on it.</h2><p class="lead" style="margin-top:14px">Make a room, give it a goal and a few agents, and they split the work between them. You manage each agent: its job, its tools, and what it may touch.</p><ul class="pts"><li>Each agent listens, answers, or waits to be mentioned</li><li>An orchestrator keeps the room moving toward the goal</li><li>Hand work to Claude Code, Codex or Antigravity too</li></ul></div>
@@ -81,6 +83,7 @@
 <div class="pc" data-state="detected"><div class="top"><span class="mark"><img alt="" src="/shared/logos/claude.svg" style="width:24px;height:24px;display:block"></span><span class="found"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>Found, signed in</span></span></div><div class="name">Claude</div><div class="plans">Pro or Max</div><div class="note">Signed in on this computer.</div><div class="act"><span class="btn" data-tone="primary" data-arrow="false"><span>Use this</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div>
 <div class="pc" data-state="idle"><div class="top"><span class="mark"><span class="mono" style="width:24px;height:24px;display:block;--m:url(/shared/logos/openai.svg)"></span></span><span class="found"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>Found on this computer</span></span></div><div class="name">ChatGPT</div><div class="plans">Plus, Pro or Team</div><div class="note">Works with Codex too.</div><div class="act"><span class="btn" data-tone="secondary" data-arrow="false"><span>Continue</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div>
 <div class="pc" data-state="idle"><div class="top"><span class="mark"><img alt="" src="/shared/logos/antigravity.svg" style="width:24px;height:24px;display:block"></span><span class="found"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"></path></svg><span>Found on this computer</span></span></div><div class="name">Antigravity</div><div class="plans">Google AI Pro or Ultra</div><div class="note">Google's agent.</div><div class="act"><span class="btn" data-tone="secondary" data-arrow="false"><span>Continue</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div>
+<div class="m-acct"><div class="a a1"><img src="/shared/logos/claude.svg" alt=""><span>Claude · Personal</span><span class="bar"><i></i></span></div><div class="a a2"><img src="/shared/logos/claude.svg" alt=""><span>Claude · Work</span><span class="bar"><i></i></span></div><p class="note">Personal hit its limit. Switched to Work, nothing lost.</p></div>
 </div></div></section>
 
 <section class="wrap"><div class="row">
@@ -94,6 +97,7 @@
 <section class="wrap"><div class="row">
 <div><p class="eb">Super-memory</p><h2 class="h2" style="margin-top:12px">Remembers what matters, forgets what doesn't.</h2><p class="lead" style="margin-top:14px">It keeps facts, habits and rules it learns from you, and past chats it can search. When plans change, the note updates itself.</p><ul class="pts"><li>Kept per space, never mixed across jobs</li><li>See, edit or delete any memory</li><li>Sends only what a task needs to the AI</li></ul></div>
 <div class="stage">
+<div class="m-upd"><span class="m-mail">Alex: “Friday dinner moved to 8”</span><span class="m-time"><s>7 PM</s><b>8 PM</b></span></div>
 <div class="sl"><span>Memory · Personal</span><i>214 notes</i></div>
 <div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Friday dinner with Alex is at 8 PM</span><span class="d">Updated from Alex's email this morning · was 7 PM</span></span><span class="tr">Today</span><span class="ex"></span></div>
 <div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Prefers an aisle seat, morning flights</span><span class="d">Learned from 6 bookings</span></span><span class="tr">Habit</span><span class="ex"></span></div>
@@ -118,5 +122,9 @@
 </div></div></div></div></section>
 </main>
 <footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
+
+
+
+
 </body>
 </html>

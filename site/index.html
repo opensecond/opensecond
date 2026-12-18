@@ -14,97 +14,293 @@
 <meta property="og:image" content="https://opensecond.ai/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#121212">
-<script src="/shared/theme.js?v=ec30e496bb"></script>
+<script src="/shared/theme.js?v=cbf53f7233"></script>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/shared/web.css?v=ec30e496bb">
-<style>*{margin:0;box-sizing:border-box}body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased}.wrap{max-width:1200px;margin:0 auto;padding:0 40px}.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}.h2{font-size:var(--text-headline);font-weight:600;letter-spacing:-.03em;line-height:1.12}.lead{font-size:var(--text-section);line-height:1.5;color:var(--color-ink-muted)}.body{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}.logo{width:20px;height:20px;display:block}.mono{background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}.split{display:grid;grid-template-columns:340px 1fr;gap:64px;align-items:center}.split.rev{grid-template-columns:1fr 340px}.pts{padding:0;margin-top:20px;display:flex;flex-direction:column;gap:10px;font-size:var(--text-list);color:var(--color-ink-muted)}.pts li{list-style:none;display:flex;gap:10px}.pts li::before{content:"";width:14px;height:1px;background:var(--color-line-3);margin-top:10px;flex:none}.soon{display:inline-flex;font-size:var(--text-micro);font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:var(--radius-pill);border:1px dashed var(--color-line-3);color:var(--color-ink-faint);text-transform:uppercase}.ic{width:40px;height:40px;border-radius:12px;background:var(--color-card-2);display:grid;place-items:center}</style>
-<script type="module" src="/shared/download.js?v=ec30e496bb"></script>
+<link rel="preload" href="/shared/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/shared/web.css?v=cbf53f7233">
+<style>
+*{margin:0;box-sizing:border-box}
+body{background:var(--color-paper);color:var(--color-ink);font-family:var(--font-ui);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+:root{--ease:cubic-bezier(.2,.7,.2,1);--serif:"Instrument Serif",Georgia,serif}
+.wrap{max-width:1200px;margin:0 auto;padding:0 40px}
+.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
+.h2{font-size:44px;font-weight:600;letter-spacing:-.035em;line-height:1.06}
+em.s{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.1em}
+.lead{font-size:var(--text-section);line-height:1.5;color:var(--color-ink-muted)}
+.body{font-size:var(--text-body);line-height:1.6;color:var(--color-ink-muted)}
+.logo{width:20px;height:20px;display:block}
+.mono{background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+
+/* scroll reveal: fades up the first time it enters the view */
+.rv{opacity:0;transform:translateY(18px);transition:opacity .9s var(--ease),transform .9s var(--ease)}
+.rv.in{opacity:1;transform:none}
+.rv.d1{transition-delay:.08s}.rv.d2{transition-delay:.16s}.rv.d3{transition-delay:.24s}
+
+/* hero entrance */
+.up{animation:up 1s var(--ease) both}
+@keyframes up{from{opacity:0;transform:translateY(16px)}}
+
+/* the orb behind the night card: breathes */
+.orb{position:absolute;inset:-120px -80px auto auto;width:560px;height:560px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.10),rgba(255,255,255,.04) 45%,transparent 70%);filter:blur(6px);animation:breathe 7s ease-in-out infinite;pointer-events:none}
+@keyframes breathe{0%,100%{transform:scale(.94);opacity:.7}50%{transform:scale(1.05);opacity:1}}
+
+/* the night card: rows arrive one by one, the clock runs, the ask lands last */
+.night{position:relative;background:var(--color-card);border:1px solid var(--color-line-2);border-radius:var(--radius-lg);padding:22px;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
+.clock{font-variant-numeric:tabular-nums}
+.ev{display:flex;align-items:center;gap:12px;padding:13px 0;border-top:1px solid var(--color-line)}
+.ev .st{width:18px;height:18px;flex:none;position:relative}
+.ev .spin{position:absolute;inset:2px;border-radius:50%;border:1.5px solid var(--color-line-3);border-top-color:var(--color-ink);animation:spin .9s linear infinite}
+.ev .tick{position:absolute;inset:0;opacity:0;transform:scale(.6);transition:opacity .3s,transform .4s var(--ease);color:var(--color-ok)}
+.ev.done .spin{opacity:0;transition:opacity .2s}
+.ev.done .tick{opacity:1;transform:none}
+.ev .t{font-size:var(--text-body);font-weight:500}
+.ev .d{font-size:var(--text-caption);color:var(--color-ink-faint);margin-top:2px}
+.ev .tm{margin-left:auto;font-size:var(--text-caption);color:var(--color-ink-faint);font-variant-numeric:tabular-nums}
+.ev,.askw{opacity:0;transform:translateY(10px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+.ev.on,.askw.on{opacity:1;transform:none}
+.askw.on .ring{animation:ring 2.4s ease-in-out 1s infinite}
+.ring{position:absolute;inset:-1px;border-radius:14px;border:1px solid var(--color-ink);opacity:0;pointer-events:none}
+@keyframes ring{0%,100%{opacity:0}50%{opacity:.5}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar{height:2px;background:var(--color-line);border-radius:2px;overflow:hidden;margin-top:14px}
+.bar i{display:block;height:100%;width:0;background:var(--color-ink);transition:width .6s linear}
+
+/* logos drift in */
+.ww span{animation:up .8s var(--ease) both}
+.ww span:nth-child(2){animation-delay:.55s}.ww span:nth-child(3){animation-delay:.65s}.ww span:nth-child(4){animation-delay:.75s}.ww span:nth-child(5){animation-delay:.85s}.ww span:nth-child(1){animation-delay:.45s}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv,.ev,.askw{opacity:1;transform:none}}
+
+.tiltw{perspective:1800px;margin-top:88px}
+.tilt{transform:rotateX(14deg) scale(.94);transform-origin:50% 0;transition:transform 1.4s var(--ease);position:relative}
+.tilt.in{transform:none}
+.float{position:absolute;background:color-mix(in srgb,var(--color-card) 88%,transparent);backdrop-filter:blur(10px);border:1px solid var(--color-line-2);border-radius:14px;padding:12px 14px;box-shadow:0 24px 50px -24px rgba(0,0,0,.7);font-size:var(--text-caption);animation:bob 6s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+.pulse-dot{width:7px;height:7px;border-radius:50%;background:var(--color-ok);display:inline-block;animation:pd 1.6s ease-in-out infinite}
+@keyframes pd{0%,100%{box-shadow:0 0 0 0 rgba(120,200,160,.45)}50%{box-shadow:0 0 0 6px rgba(120,200,160,0)}}
+.prog{height:3px;border-radius:3px;background:var(--color-line-2);overflow:hidden;margin-top:8px;width:180px}
+.prog i{display:block;height:100%;width:60%;background:var(--color-ink);animation:grow 5s var(--ease) infinite}
+@keyframes grow{0%{width:40%}70%,100%{width:60%}}
+
+
+.show{display:grid;grid-template-columns:340px 1fr;gap:56px;align-items:center;margin-top:56px}
+.ft{position:relative;padding:20px 0 21px;border-top:1px solid var(--color-line);cursor:pointer}
+.ft:last-child{border-bottom:1px solid var(--color-line)}
+.ft h3{font-size:17px;font-weight:500;letter-spacing:-.015em;color:var(--color-ink-faint);transition:color .3s}
+.ft:hover h3{color:var(--color-ink-muted)}
+.ft.on h3{color:var(--color-ink)}
+.ft .fd{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .5s var(--ease),opacity .4s}
+.ft .fd>p{min-height:0;overflow:hidden;font-size:14px;line-height:1.55;color:var(--color-ink-muted)}
+.ft .fd>p::before{content:"";display:block;height:8px}
+.ft.on .fd{grid-template-rows:1fr;opacity:1}
+.ft .fb{position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--color-ink);transform:scaleX(0);transform-origin:left}
+.ft.on .fb{animation:run 6s linear both}
+@keyframes run{to{transform:scaleX(1)}}
+.stage{position:relative;aspect-ratio:16/10;border-radius:20px;border:1px solid var(--color-line-2);background:var(--color-card);overflow:hidden;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
+.stage .bar3{height:34px;display:flex;align-items:center;gap:6px;padding:0 14px;border-bottom:1px solid var(--color-line);font-size:var(--text-caption);color:var(--color-ink-faint)}
+.stage .bar3 i{width:9px;height:9px;border-radius:50%;background:var(--color-line-2)}
+.scene{position:absolute;inset:34px 0 0;opacity:0;transition:opacity .7s var(--ease)}
+.scene.on{opacity:1}
+.scene img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block;transform:scale(1.04);transition:transform 6s linear}
+.scene.on img{transform:scale(1)}
+.callout{position:absolute;padding:10px 13px;border-radius:12px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-size:var(--text-caption);font-weight:600;box-shadow:0 20px 40px -20px rgba(0,0,0,.8);opacity:0;transform:translateY(8px);transition:opacity .5s var(--ease) .6s,transform .5s var(--ease) .6s}
+.scene.on .callout{opacity:1;transform:none}
+
+
+.net{position:relative;height:250px;margin-top:40px}
+.net>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wire{fill:none;stroke:var(--color-line-3);stroke-width:1;stroke-dasharray:1;pathLength:1;animation:draw 1.4s var(--ease) both}
+.pls{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-linecap:round;stroke-dasharray:.05 .95;animation:travel 2.6s linear infinite}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes travel{0%{stroke-dashoffset:.05;opacity:0}10%,88%{opacity:1}100%{stroke-dashoffset:-.95;opacity:0}}
+.node{z-index:2;position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:999px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);font-weight:500;white-space:nowrap}
+.hub{z-index:2;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:96px;height:96px;border-radius:50%;display:grid;place-items:center;background:var(--color-card-2);border:1px solid var(--color-line-2)}
+.hub::before,.hub::after{content:"";position:absolute;inset:-14px;border-radius:50%;border:1px solid var(--color-line-2);animation:ripple 3.2s var(--ease) infinite}
+.hub::after{animation-delay:1.6s}
+@keyframes ripple{from{transform:scale(.8);opacity:1}to{transform:scale(1.5);opacity:0}}
+.lift{transition:transform .4s var(--ease),border-color .3s}
+.lift:hover{transform:translateY(-6px)}
+
+
+.mini{background:var(--color-card);border:1px solid var(--color-line);border-radius:var(--radius-lg);padding:28px;display:flex;flex-direction:column;gap:22px}
+.mstage{height:190px;border-radius:14px;background:var(--color-card-2);border:1px solid var(--color-line);position:relative;overflow:hidden;display:grid;place-items:center}
+.acct{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);width:300px}
+.acct .lim{margin-left:auto;font-size:var(--text-micro);color:var(--color-ink-faint)}
+.acct .meter{height:3px;border-radius:3px;background:var(--color-line-2);width:70px;overflow:hidden}
+.acct .meter i{display:block;height:100%;background:var(--color-ink);width:30%}
+.a1 .meter i{animation:fill 7s var(--ease) infinite}
+.a1{animation:dim 7s var(--ease) infinite}
+.a2{animation:wake 7s var(--ease) infinite}
+@keyframes fill{0%{width:55%}35%,100%{width:100%}}
+@keyframes dim{0%,38%{opacity:1;border-color:var(--color-line-3)}48%,100%{opacity:.45;border-color:var(--color-line-2)}}
+@keyframes wake{0%,40%{opacity:.45;border-color:var(--color-line-2)}50%,100%{opacity:1;border-color:var(--color-line-3)}}
+.sw{font-family:var(--serif);font-style:italic;font-size:15px;color:var(--color-ink-muted);animation:swin 7s var(--ease) infinite}
+@keyframes swin{0%,42%{opacity:0;transform:translateY(4px)}52%,92%{opacity:1;transform:none}100%{opacity:0}}
+.note{width:300px;padding:14px 16px;border-radius:12px;border:1px solid var(--color-line-2);background:var(--color-card);font-size:var(--text-list);line-height:1.5}
+.old{position:relative;color:var(--color-ink-faint)}
+.old::after{content:"";position:absolute;left:0;right:0;top:55%;height:1px;background:currentColor;transform:scaleX(0);transform-origin:left;animation:strike 8s var(--ease) infinite}
+@keyframes strike{0%,30%{transform:scaleX(0)}40%,100%{transform:scaleX(1)}}
+.new{display:inline-block;font-weight:600;animation:newin 8s var(--ease) infinite}
+@keyframes newin{0%,40%{opacity:0;transform:translateY(4px)}50%,100%{opacity:1;transform:none}}
+.mail{position:absolute;top:18px;left:50%;transform:translateX(-50%);font-size:var(--text-caption);color:var(--color-ink-faint);padding:6px 12px;border-radius:999px;border:1px solid var(--color-line-2);background:var(--color-card);white-space:nowrap;animation:mailin 8s var(--ease) infinite}
+@keyframes mailin{0%{opacity:0;transform:translate(-50%,-8px)}12%,85%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
+
+
+.vault{position:relative;width:300px;height:300px;margin:0 auto}
+.vault .r{position:absolute;border-radius:50%;border:1px solid var(--color-line-2)}
+.vault .r1{inset:0;border-style:dashed;border-color:var(--color-line-3);animation:rot 40s linear infinite}
+.vault .r2{inset:46px;animation:rot 26s linear infinite reverse}
+.vault .r2::before{content:"";position:absolute;top:-4px;left:calc(50% - 3.5px);width:7px;height:7px;border-radius:50%;background:var(--color-ink)}
+.vault .r1::before{content:"";position:absolute;bottom:18px;right:38px;width:6px;height:6px;border-radius:50%;background:var(--color-ink-muted)}
+.vault .core{position:absolute;inset:100px;border-radius:50%;background:var(--color-card-2);border:1px solid var(--color-line-2);display:grid;place-items:center;animation:breathe 6s ease-in-out infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.hcard{transition:transform .4s var(--ease)}
+.hcard:hover{transform:translateY(-6px)}
+.cta-orb{width:120px;height:120px;margin:0 auto;border-radius:50%;display:grid;place-items:center;position:relative}
+.cta-orb::before{content:"";position:absolute;inset:-60px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.12),transparent 70%);animation:breathe 6s ease-in-out infinite}
+</style>
+<script type="module" src="/shared/download.js?v=cbf53f7233"></script>
+<script defer src="/shared/home.js?v=cbf53f7233"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header>
 <main id="main">
-<section class="wrap" style="padding-top:104px;display:grid;grid-template-columns:1fr 460px;gap:64px;align-items:center">
+
+<section class="wrap" style="position:relative;padding-top:112px;display:grid;grid-template-columns:1fr 460px;gap:72px;align-items:center">
 <div>
-<p style="display:inline-flex;align-items:center;gap:10px;font-size:var(--text-caption);color:var(--color-ink-muted);border:1px solid var(--color-line-2);border-radius:var(--radius-pill);padding:6px 14px"><span style="width:6px;height:6px;border-radius:50%;background:var(--color-ok)"></span>Free and open source · Alpha</p>
-<h1 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:24px">Wake up to work already done.</h1>
-<p class="lead" style="max-width:460px;margin-top:20px">Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters.</p>
-<div style="display:flex;gap:12px;margin-top:36px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/features/"><span>See what it does</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
-<div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:32px;font-size:var(--text-list);color:var(--color-ink-muted)"><span style="color:var(--color-ink-faint)">Works with</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/claude.svg">Claude Code</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/openai.svg);color:var(--color-ink)"></span>Codex &amp; ChatGPT</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/antigravity.svg">Antigravity</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/ollama.svg);color:var(--color-ink)"></span>Ollama</span></div>
+<p class="up" style="display:inline-flex;align-items:center;gap:10px;font-size:var(--text-caption);color:var(--color-ink-muted);border:1px solid var(--color-line-2);border-radius:var(--radius-pill);padding:6px 14px"><span style="width:6px;height:6px;border-radius:50%;background:var(--color-ok);box-shadow:0 0 0 4px rgba(120,200,160,.12)"></span>Free and open source · Alpha</p>
+<h1 class="up" style="animation-delay:.08s;font-size:68px;font-weight:600;letter-spacing:-.045em;line-height:1.02;margin-top:26px">Wake up to work <em class="s">already done.</em></h1>
+<p class="lead up" style="animation-delay:.16s;max-width:470px;margin-top:22px">Your assistant handles tasks and reminders overnight, and waits for your OK on anything that matters.</p>
+<div class="up" style="animation-delay:.24s;display:flex;gap:12px;margin-top:36px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/features/"><span>See what it does</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
+<div class="ww" style="display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:34px;font-size:var(--text-list);color:var(--color-ink-muted)"><span style="color:var(--color-ink-faint)">Works with</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/claude.svg">Claude Code</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/openai.svg);color:var(--color-ink)"></span>Codex &amp; ChatGPT</span><span style="display:flex;align-items:center;gap:8px"><img alt="" class="logo" src="/shared/logos/antigravity.svg">Antigravity</span><span style="display:flex;align-items:center;gap:8px"><span class="logo mono" style="--m:url(/shared/logos/ollama.svg);color:var(--color-ink)"></span>Ollama</span></div>
 </div>
-<div style="background:var(--color-card);border:1px solid var(--color-line-2);border-radius:var(--radius-lg);padding:22px;box-shadow:0 40px 80px -40px rgba(0,0,0,.6)">
-<div class="sl"><span>While you slept</span><i>Today, 7:00 AM</i></div>
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Morning brief is ready</span><span class="d">3 meetings, 1 deadline, rain after 4 PM</span></span><span class="tr">6:58</span><span class="ex"></span></div>
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Reminder: passport expires in 6 weeks</span><span class="d">Spotted while booking Lisbon</span></span><span class="tr">2:14</span><span class="ex"></span></div>
-<div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Compared 3 dentists near home</span><span class="d">Two have Saturday slots</span></span><span class="tr">1:40</span><span class="ex"></span></div>
-<div style="margin-top:14px"><div class="ak" data-urgency="normal"><div class="top"><span class="kd">Send</span><span class="src">Mail agent</span></div><div class="q">Send 4 drafted replies?</div><div class="cx">Gmail · Personal</div><div class="ac"><span class="btn" data-tone="primary" data-arrow="false"><span>Review</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div></div>
+
+<div class="up" style="animation-delay:.2s;position:relative">
+<div class="orb"></div>
+<div class="night" id="night">
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:12px"><span class="eb">While you slept</span><span class="clock" id="clock" style="font-size:var(--text-caption);color:var(--color-ink-faint)">11:48 PM</span></div>
+<div class="ev" data-at="1"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Compared 3 dentists near home</div><div class="d">Two have Saturday slots</div></div><span class="tm">1:40</span></div>
+<div class="ev" data-at="2"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Reminder: passport expires in 6 weeks</div><div class="d">Spotted while booking Lisbon</div></div><span class="tm">2:14</span></div>
+<div class="ev" data-at="3"><span class="st"><span class="spin"></span><svg class="tick" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="8" stroke-opacity=".35"/><path d="M5.5 9.3l2.3 2.2 4.7-5"/></svg></span><div><div class="t">Morning brief is ready</div><div class="d">3 meetings, 1 deadline, rain after 4 PM</div></div><span class="tm">6:58</span></div>
+<div class="askw" style="position:relative;margin-top:14px"><span class="ring"></span><div class="ak" data-urgency="normal"><div class="top"><span class="kd">Send</span><span class="src">Mail agent</span></div><div class="q">Send 4 drafted replies?</div><div class="cx">Gmail · Personal</div><div class="ac"><span class="btn" data-tone="primary" data-arrow="false"><span>Review</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></span></div></div></div>
+<div class="bar"><i id="nbar"></i></div>
+</div>
 </div>
 </section>
 
-<section class="wrap" style="margin-top:56px"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Book the Lisbon trip</span></div><img alt="OpenSecond · Book the Lisbon trip" loading="lazy" src="/shared/screens/task-working.webp" alt="OpenSecond app screen"></figure></section><section class="wrap" style="margin-top:140px"><div class="split">
-<div><p class="eb">While you're away</p><h2 class="h2" style="margin-top:12px">It doesn't wait for you to ask.</h2><p class="body" style="margin-top:14px">It runs on your server, not in a browser tab, so it keeps going overnight: scheduled checks, a morning brief, and reminders before things slip.</p><ul class="pts"><li>Reminders you set, and ones it spots on its own</li><li>Morning brief and meeting prep</li><li>Wakes you only for what matters</li></ul></div>
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Activity</span></div><img alt="OpenSecond · Activity" loading="lazy" src="/shared/screens/activity.webp" alt="OpenSecond app screen"></figure>
-</div></section>
 
-<section class="wrap" style="margin-top:140px"><div class="split rev">
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Tasks</span></div><img alt="OpenSecond · Tasks" loading="lazy" src="/shared/screens/tasks.webp" alt="OpenSecond app screen"></figure>
-<div><p class="eb">Tasks</p><h2 class="h2" style="margin-top:12px">Hand it a task. Watch it get done.</h2><p class="body" style="margin-top:14px">Every job becomes a task with a plan you can follow. It does the work, shows what it made, and stops to ask when it needs you.</p><ul class="pts"><li>A worker of its own for each big task</li><li>One clear question when it's stuck</li><li>Payments and sends always wait for your OK</li></ul></div>
-</div></section>
-
-<section class="wrap" style="margin-top:140px"><div class="split">
-<div><p class="eb">Agents with a goal</p><h2 class="h2" style="margin-top:12px">Give a room a goal. Let a team of agents chase it.</h2><p class="body" style="margin-top:14px">Put several agents in one room, set the goal, and let them split the work. Manage each one, or @ one to ask directly.</p><ul class="pts"><li>An orchestrator keeps the room on the goal</li><li>Coming soon: share an agent or a room with a friend</li></ul></div>
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · # Research</span></div><img alt="OpenSecond · # Research" loading="lazy" src="/shared/screens/agents-room.webp" alt="OpenSecond app screen"></figure>
-</div></section>
-
-<section class="wrap" style="margin-top:140px"><div class="split rev">
-<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Connections</span></div><img alt="OpenSecond · Connections" loading="lazy" src="/shared/screens/connections.webp" alt="OpenSecond app screen"></figure>
-<div><p class="eb">Connections</p><h2 class="h2" style="margin-top:12px">Reaches everything in your life.</h2><p class="body" style="margin-top:14px"><a href="/apps/" class="ul">300+ apps</a> and any MCP server. A personal and a work Gmail side by side, kept apart in spaces, each with its own rules.</p></div>
-</div></section><section class="wrap" style="margin-top:140px">
-<p class="eb">Everywhere you are</p><h2 class="h2" style="margin-top:12px;max-width:640px">In your browser, your pocket, and on every machine you own.</h2>
-<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px">
-<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Browser · Live</span></div><img alt="Browser · Live" loading="lazy" src="/shared/screens/browser.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Chrome extension</p><h3>Works in your own browser</h3><p class="sfc-tx">Compares prices and books things in its own tab group. Watch live, or take over any time.</p></article>
-<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Needs you</span></div><img alt="Needs you" loading="lazy" src="/shared/screens/needs-you.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Phone app</p><h3>Manage it from anywhere</h3><p class="sfc-tx">iPhone and Android. Approve, answer, or start a task by voice. Pairs with one QR code.</p></article>
-<article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Devices</span></div><img alt="Devices" loading="lazy" src="/shared/screens/devices.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Several machines</p><h3>Puts every computer to work</h3><p class="sfc-tx">Add your other Macs, PCs or servers as workers. Big jobs run where they fit best.</p></article>
+<section class="wrap tiltw">
+<div class="tilt rv" id="tilt">
+<figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>OpenSecond · Book the Lisbon trip</span></div><img alt="OpenSecond · Book the Lisbon trip" loading="lazy" src="/shared/screens/task-working.webp" alt="OpenSecond app screen"></figure>
+<div class="float" style="left:-28px;top:150px"><div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:var(--text-list)"><span class="pulse-dot"></span>Working · step 3 of 5</div><div style="color:var(--color-ink-faint);margin-top:4px">Comparing hotels in Alfama</div><div class="prog"><i></i></div></div>
+<div class="float" style="right:-28px;top:360px;animation-delay:-3s"><div style="font-weight:600;font-size:var(--text-list)">Fare held at €241</div><div style="color:var(--color-ink-faint);margin-top:4px">KL1691 · until 18:00</div></div>
 </div>
-
 </section>
 
-<section class="wrap" style="margin-top:120px">
-<p class="eb">Built on</p>
-<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:20px">
-<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your AI plans</p><h3>The AI you already pay for</h3><p class="sfc-tx">Sign in with Claude, ChatGPT or Antigravity. Several accounts, and it switches when one hits its limit.</p></article>
-<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Super-memory</p><h3>Remembers what matters</h3><p class="sfc-tx">Facts, habits and rules it learns from you, per space. When plans change, it updates itself.</p></article>
-</div></section>
 
-<section class="wrap" style="margin-top:140px">
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:56px;border:1px solid var(--color-line-2);border-radius:var(--radius-lg);background:var(--color-card)">
-<div><p class="eb">Privacy</p><h2 class="h2" style="margin-top:12px">Your keys. Your machine. We can't read it.</h2><p class="body" style="margin-top:16px">Your chats, memory and sign-ins live on the machine you choose. Calico never sees your messages.</p><div style="margin-top:28px"><a class="btn" data-tone="secondary" data-arrow="true" href="/security/"><span>How privacy works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
-<div style="display:flex;flex-direction:column">
+<section class="wrap" style="margin-top:160px" id="what">
+<p class="eb rv">What it does</p>
+<h2 class="h2 rv d1" style="margin-top:14px;max-width:720px">One assistant for <em class="s">every part</em> of your day.</h2>
+<div class="show">
+<div id="tabs">
+<div class="ft on" data-i="0" role="button" tabindex="0"><span class="fb"></span><h3>It doesn't wait for you to ask</h3><div class="fd"><p>It runs on your server, so it keeps going overnight: scheduled checks, a morning brief, reminders before things slip.</p></div></div>
+<div class="ft" data-i="1" role="button" tabindex="0"><span class="fb"></span><h3>Hand it a task, watch it get done</h3><div class="fd"><p>Every job becomes a task with a plan you can follow. It stops to ask when it needs you, and payments always wait for your OK.</p></div></div>
+<div class="ft" data-i="2" role="button" tabindex="0"><span class="fb"></span><h3>Give a room a goal</h3><div class="fd"><p>Put several agents in one room and let them split the work. An orchestrator keeps them on the goal; @ one to ask directly.</p></div></div>
+<div class="ft" data-i="3" role="button" tabindex="0"><span class="fb"></span><h3>Reaches everything in your life</h3><div class="fd"><p><a href="/apps/" class="ul">300+ apps</a> and any MCP server. A personal and a work Gmail side by side, kept apart in spaces.</p></div></div>
+</div>
+<div class="stage rv d2">
+<div class="bar3"><i></i><i></i><i></i><span style="margin-left:8px" id="stitle">OpenSecond · Activity</span></div>
+<div class="scene on" data-t="OpenSecond · Activity"><img alt="" src="/shared/screens/activity.webp"><div class="callout" style="right:24px;bottom:28px">Morning brief · every day 7:00</div></div>
+<div class="scene" data-t="OpenSecond · Tasks"><img alt="" src="/shared/screens/tasks.webp"><div class="callout" style="right:24px;bottom:28px">Book the Lisbon trip · working</div></div>
+<div class="scene" data-t="OpenSecond · # Research"><img alt="" src="/shared/screens/agents-room.webp"><div class="callout" style="right:24px;bottom:28px">3 agents · one goal</div></div>
+<div class="scene" data-t="OpenSecond · Connections"><img alt="" src="/shared/screens/connections.webp"><div class="callout" style="right:24px;bottom:28px">Gmail · Personal and Work</div></div>
+</div>
+</div>
+</section>
+
+
+<section class="wrap" style="margin-top:160px;text-align:center">
+<p class="eb rv">Everywhere you are</p>
+<h2 class="h2 rv d1" style="margin:14px auto 0;max-width:760px">Your server at the center. <em class="s">Everything else</em> pairs with it.</h2>
+<div class="net rv d2">
+<svg viewBox="0 0 1120 250" preserveAspectRatio="none">
+<path class="wire" pathLength="1" d="M560 125 C 420 125 330 45 170 45"/>
+<path class="wire" pathLength="1" d="M560 125 C 420 125 330 205 170 205"/>
+<path class="wire" pathLength="1" d="M560 125 C 700 125 790 45 950 45"/>
+<path class="wire" pathLength="1" d="M560 125 C 700 125 790 205 950 205"/>
+<path class="pls" pathLength="1" d="M170 45 C 330 45 420 125 560 125"/>
+<path class="pls" pathLength="1" style="animation-delay:-.7s" d="M560 125 C 700 125 790 45 950 45"/>
+<path class="pls" pathLength="1" style="animation-delay:-1.4s" d="M170 205 C 330 205 420 125 560 125"/>
+<path class="pls" pathLength="1" style="animation-delay:-2s" d="M560 125 C 700 125 790 205 950 205"/>
+</svg>
+<div class="hub"><svg viewBox="-54 -54 108 108" width="38" height="38" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
+<span class="node" style="left:15%;top:18%"><span class="logo mono" style="--m:url(/shared/logos/googlechrome.svg)"></span>Chrome extension</span>
+<span class="node" style="left:15%;top:82%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>iPhone and Android</span>
+<span class="node" style="left:85%;top:18%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Your other computers</span>
+<span class="node" style="left:85%;top:82%"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Servers as workers</span>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px;text-align:left">
+<div class="lift rv"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Browser · Live</span></div><img alt="Browser · Live" loading="lazy" src="/shared/screens/browser.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Chrome extension</p><h3>Works in your own browser</h3><p class="sfc-tx">Compares prices and books things in its own tab group. Watch live, or take over any time.</p></article></div>
+<div class="lift rv d1"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Needs you</span></div><img alt="Needs you" loading="lazy" src="/shared/screens/needs-you.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Phone app</p><h3>Manage it from anywhere</h3><p class="sfc-tx">iPhone and Android. Approve, answer, or start a task by voice. Pairs with one QR code.</p></article></div>
+<div class="lift rv d2"><article class="sfc"><div class="sfc-media"><figure class="ss"><div class="ss-bar"><i></i><i></i><i></i><span>Devices</span></div><img alt="Devices" loading="lazy" src="/shared/screens/devices.webp" alt="OpenSecond app screen"></figure></div><p class="sfc-eb">Several machines</p><h3>Puts every computer to work</h3><p class="sfc-tx">Add your other Macs, PCs or servers as workers. Big jobs run where they fit best.</p></article></div>
+</div>
+</section>
+
+
+<section class="wrap" style="margin-top:160px">
+<p class="eb rv">Built on</p>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px">
+<div class="mini rv">
+<div class="mstage"><div style="display:flex;flex-direction:column;gap:10px;align-items:center">
+<div class="acct a1"><img alt="" class="logo" style="width:16px;height:16px" src="/shared/logos/claude.svg">Claude · Personal<span class="lim">limit</span><span class="meter"><i></i></span></div>
+<div class="acct a2"><img alt="" class="logo" style="width:16px;height:16px" src="/shared/logos/claude.svg">Claude · Work<span class="lim">ready</span><span class="meter"><i></i></span></div>
+<span class="sw">switched, nothing lost</span></div></div>
+<div><p class="eb">Your AI plans</p><h3 style="font-size:var(--text-section);font-weight:600;margin-top:8px">The AI you already pay for</h3><p class="body" style="font-size:var(--text-list);margin-top:6px">Sign in with Claude, ChatGPT or Antigravity. Several accounts, and it switches when one hits its limit.</p></div>
+</div>
+<div class="mini rv d1">
+<div class="mstage"><span class="mail">Alex: “Friday dinner moved to 8”</span><div class="note" style="margin-top:36px"><div class="eb" style="font-size:10px">Memory · Friends</div><div style="margin-top:6px">Dinner with Alex, Friday <span class="old">7 PM</span> <span class="new">8 PM</span></div></div></div>
+<div><p class="eb">Super-memory</p><h3 style="font-size:var(--text-section);font-weight:600;margin-top:8px">Remembers what matters</h3><p class="body" style="font-size:var(--text-list);margin-top:6px">Facts, habits and rules it learns from you, per space. When plans change, it updates itself.</p></div>
+</div>
+</div>
+</section>
+
+
+<section class="wrap" style="margin-top:160px">
+<div class="rv" style="display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:64px;border:1px solid var(--color-line-2);border-radius:24px;background:var(--color-card)">
+<div><p class="eb">Privacy</p><h2 class="h2" style="margin-top:14px">Your keys. Your machine. <em class="s">We can't read it.</em></h2><p class="body" style="margin-top:16px">Your chats, memory and sign-ins live on the machine you choose. Calico never sees your messages.</p>
+<div style="margin-top:24px;display:flex;flex-direction:column">
 <div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Sign in with your own accounts</span><span class="d">No OpenSecond-owned Google app. Your Gmail talks to your server only.</span></span><span class="tr"></span><span class="ex"></span></div>
 <div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Nothing acts without your OK</span><span class="d">Payments and sends wait for you. You set what's always allowed.</span></span><span class="tr"></span><span class="ex"></span></div>
 <div class="lr" data-state="off" data-divided="true"><span class="ic"></span><span class="bd"><span class="t">Open source, no telemetry</span><span class="d">Read every line on GitHub. The app sends us no usage data.</span></span><span class="tr"></span><span class="ex"></span></div>
-</div></div></section>
+</div>
+<div style="margin-top:28px"><a class="btn" data-tone="secondary" data-arrow="true" href="/security/"><span>How privacy works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div></div>
+<div class="vault"><div class="r r1"></div><div class="r r2"></div><div class="core"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div></div>
+</div>
+</section>
 
-<section class="wrap" style="margin-top:140px;text-align:center">
-<p class="eb">Where it lives</p><h2 class="h2" style="margin-top:12px">Free on your computer. Always on when you want it.</h2>
-<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px;text-align:left">
-<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Free</p><h3>This computer</h3><p class="sfc-tx">Runs on your Mac or PC while it's awake. Nothing to set up.</p></article>
-<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Coming soon</p><h3>Calico cloud</h3><p class="sfc-tx">Your own sealed machine, run by us. Always on, set up in about 2 minutes.</p></article>
-<article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your hardware</p><h3>Your own server</h3><p class="sfc-tx">A Mac mini at home, a Linux box, or a server you rent.</p></article>
+<section class="wrap" style="margin-top:160px;text-align:center">
+<p class="eb rv">Where it lives</p><h2 class="h2 rv d1" style="margin-top:14px">Free on your computer. <em class="s">Always on</em> when you want it.</h2>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px;text-align:left">
+<div class="hcard rv"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Free</p><h3>This computer</h3><p class="sfc-tx">Runs on your Mac or PC while it's awake. Nothing to set up.</p></article></div>
+<div class="hcard rv d1"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Coming soon</p><h3>Calico cloud</h3><p class="sfc-tx">Your own sealed machine, run by us. Always on, set up in about 2 minutes.</p></article></div>
+<div class="hcard rv d2"><article class="sfc"><div class="sfc-media"></div><p class="sfc-eb">Your hardware</p><h3>Your own server</h3><p class="sfc-tx">A Mac mini at home, a Linux box, or a server you rent.</p></article></div>
 </div>
 <div style="margin-top:24px;display:flex;justify-content:center"><a class="btn" data-tone="ghost" data-arrow="true" href="/pricing/"><span>Compare pricing and hosting</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
 </section>
 
-<section class="wrap" style="margin-top:140px;margin-bottom:120px;text-align:center">
-<svg viewBox="-54 -54 108 108" width="48" height="48" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>
-<h2 style="font-size:var(--text-hero);font-weight:600;letter-spacing:-.035em;line-height:1.08;margin-top:24px">Ready in 2 minutes.</h2>
-<p class="lead" style="margin-top:14px">Sign in with the AI you already use. Nothing leaves your computer until you choose.</p>
+<section class="wrap rv" style="margin-top:180px;margin-bottom:140px;text-align:center">
+<div class="cta-orb"><svg viewBox="-54 -54 108 108" width="56" height="56" fill="currentColor" style="position:relative"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
+<h2 style="font-size:64px;font-weight:600;letter-spacing:-.045em;line-height:1.04;margin-top:28px">Ready in <em class="s">2 minutes.</em></h2>
+<p class="lead" style="margin-top:16px">Sign in with the AI you already use. Nothing leaves your computer until you choose.</p>
 <div style="display:flex;justify-content:center;gap:12px;margin-top:32px"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/download/"><span>Other platforms</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
 </section>
 </main>
 <footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="/research/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
+
+
 </body>
 </html>
