@@ -143,7 +143,7 @@ export function SplitPane({
           "h-full w-px transition-colors duration-150",
           dragging
             ? "bg-[var(--eh-border-heavy)]"
-            : "bg-[var(--eh-border-default)] group-hover:bg-[var(--eh-border-heavy)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+            : "bg-[var(--eh-border)] group-hover:bg-[var(--eh-border-heavy)] group-focus-visible:bg-[var(--eh-border-heavy)]",
         )}
       />
     </div>

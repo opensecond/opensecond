@@ -92,8 +92,8 @@ export function WeeklyTrendChart({ weeks, weekStarts, since }: WeeklyTrendChartP
               width={barW}
               height={p.barH}
               rx={5}
-              fill={p.isLast ? "var(--eh-accent)" : "var(--eh-accent-soft)"}
-              stroke={p.isLast ? "var(--eh-accent)" : "var(--eh-border)"}
+              fill={p.isLast ? "var(--eh-text)" : "var(--eh-selected-bg)"}
+              stroke={p.isLast ? "var(--eh-text)" : "var(--eh-border)"}
               strokeWidth={1}
             >
               <title>{`${p.label}: ${p.count} finished`}</title>
@@ -104,7 +104,7 @@ export function WeeklyTrendChart({ weeks, weekStarts, since }: WeeklyTrendChartP
               textAnchor="middle"
               fontSize={10.5}
               fontWeight={p.isLast ? 700 : 500}
-              fill={p.isLast ? "var(--eh-accent)" : "var(--eh-text-muted)"}
+              fill={p.isLast ? "var(--eh-text)" : "var(--eh-text-muted)"}
             >
               {p.count}
             </text>

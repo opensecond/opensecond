@@ -542,7 +542,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
         </div>
 
         {/* Room Icon Customization */}
-        <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3">
+        <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-caption font-medium text-[var(--eh-text)]">Room icon</div>
             <SegmentedControl<IconKindChoice>
@@ -573,7 +573,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                     className={cn(
                       "flex h-11 w-11 items-center justify-center rounded-[var(--eh-radius-md)] border active:scale-95",
                       (geometryShape ?? autoShape) === shape
-                        ? "border-[var(--eh-focal)] bg-[var(--eh-focal-soft)]"
+                        ? "border-[var(--eh-text)] bg-[var(--eh-selected-bg)]"
                         : "border-transparent hover:bg-[var(--eh-hover)]",
                     )}
                   >
@@ -600,7 +600,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                     className={cn(
                       "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium",
                       geometryColor === null
-                        ? "border-[var(--eh-focal)] text-[var(--eh-text)]"
+                        ? "border-[var(--eh-text)] text-[var(--eh-text)]"
                         : "border-[var(--eh-border)] text-[var(--eh-text-muted)]",
                     )}
                   >
@@ -619,7 +619,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                       style={{ backgroundColor: `var(--eh-room-${hue.id})` }}
                       className={cn(
                         "h-6 w-6 rounded-full active:scale-90",
-                        pickedColorId === hue.id && "ring-2 ring-[var(--eh-focal)] ring-offset-2 ring-offset-[var(--eh-surface)]",
+                        pickedColorId === hue.id && "ring-2 ring-[var(--eh-text)] ring-offset-2 ring-offset-[var(--eh-bg)]",
                       )}
                     />
                   ))}
@@ -655,7 +655,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                         className={cn(
                           "flex h-8 w-8 items-center justify-center rounded-[var(--eh-radius-sm)] border text-chat transition-colors",
                           selected
-                            ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)]"
+                            ? "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)]"
                             : "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] hover:bg-[var(--eh-hover)]",
                         )}
                       >
@@ -692,7 +692,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                         style={{ backgroundColor: hex }}
                         className={cn(
                           "h-6 w-6 rounded-full border border-black/15 transition-transform",
-                          selected && "scale-110 ring-2 ring-[var(--eh-accent)] ring-offset-2 ring-offset-[var(--eh-surface)]",
+                          selected && "scale-110 ring-2 ring-[var(--eh-text)] ring-offset-2 ring-offset-[var(--eh-bg)]",
                         )}
                       />
                     );
@@ -780,7 +780,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
           </p>
 
           {mode === "muted" && (
-            <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2.5">
+            <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5">
               <div className="flex items-center justify-between text-caption font-medium text-[var(--eh-text-muted)]">
                 <span>Mute duration</span>
                 {muteRemainingLabel && <span className="text-[var(--eh-warn-text)]">{muteRemainingLabel}</span>}
@@ -799,7 +799,7 @@ export function RoomNotificationModal({ roomId, open, onOpenChange }: RoomNotifi
                       className={cn(
                         "rounded-[var(--eh-radius-sm)] border px-2.5 py-1 text-caption font-medium transition-colors",
                         selected
-                          ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
+                          ? "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
                           : "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
                       )}
                     >

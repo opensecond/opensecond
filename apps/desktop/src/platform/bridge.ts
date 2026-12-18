@@ -124,6 +124,7 @@ const browserFallbackBridge: OpenSecondBridge = {
     syncTheme: () => Promise.resolve(),
     onMaximizedChange: () => () => undefined,
     setCloseToTray: () => Promise.resolve(),
+    setTitleBarHeight: () => Promise.resolve(),
     onCloseToTray: () => () => undefined,
   },
   credentials: {

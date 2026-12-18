@@ -47,7 +47,7 @@ export function QueuedMessagesTray({ queued, onRunNow, onCancel, onEdit }: Queue
         className="mx-auto flex w-full max-w-column flex-col gap-1.5 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-3 py-2"
       >
         <div className="flex items-center gap-1.5 px-1 text-micro font-medium text-[var(--eh-text-faint)]">
-          <Icon name="clock" className="h-3 w-3 text-[var(--eh-accent)]" aria-hidden="true" />
+          <Icon name="clock" className="h-3 w-3 text-[var(--eh-text)]" aria-hidden="true" />
           <span className="tabular-nums">Queued · {queued.length}</span>
         </div>
 
@@ -58,7 +58,7 @@ export function QueuedMessagesTray({ queued, onRunNow, onCancel, onEdit }: Queue
               <div
                 key={item.id}
                 data-testid={`queued-item-${item.id}`}
-                className="group flex items-center gap-2 rounded-[var(--eh-radius-md)] px-2 py-1 transition-colors duration-150 hover:bg-[var(--eh-surface)]/80"
+                className="group flex items-center gap-2 rounded-[var(--eh-radius-md)] px-2 py-1 transition-colors duration-150 hover:bg-[var(--eh-bg)]/80"
               >
                 <span className="font-mono text-micro tabular-nums text-[var(--eh-text-faint)]">{idx + 1}.</span>
                 {isEditing ? (
@@ -176,7 +176,7 @@ function QueuedEditor({
         }
       }}
       style={{ maxHeight: 160 }}
-      className="min-w-0 flex-1 resize-none rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-2 py-1 text-caption text-[var(--eh-text)] outline-none"
+      className="min-w-0 flex-1 resize-none rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2 py-1 text-caption text-[var(--eh-text)] outline-none"
     />
   );
 }

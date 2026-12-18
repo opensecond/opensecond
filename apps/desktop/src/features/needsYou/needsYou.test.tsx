@@ -405,10 +405,10 @@ describe("HoldToConfirmButton, DecisionCard & NeedsYouPage interactions", () => 
 
     // The header band and the filter bar sit on the stage ground, never on the queue's pane rail.
     for (const id of ["needs-you-header", "needs-you-filter-bar"]) {
-      expect(screen.getByTestId(id).className).toContain("bg-[var(--eh-surface)]");
+      expect(screen.getByTestId(id).className).toContain("bg-[var(--eh-bg)]");
       expect(screen.getByTestId(id).className).not.toContain("eh-pane-rail");
     }
-    expect(screen.getByRole("complementary", { name: "Project-blocked decision queue" }).className).toContain("bg-[var(--eh-pane-rail)]");
+    expect(screen.getByRole("complementary", { name: "Project-blocked decision queue" }).className).toContain("bg-[var(--eh-bg)]");
 
     const picked = screen.getByTestId("queue-item-task-207");
     fireEvent.click(picked);
@@ -426,7 +426,7 @@ describe("HoldToConfirmButton, DecisionCard & NeedsYouPage interactions", () => 
     expect(screen.getByTestId("project-pill-10").className).not.toContain("bg-[var(--eh-selected-bg)]");
     fireEvent.click(screen.getByTestId("project-pill-10"));
     expect(screen.getByTestId("project-pill-10")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("project-pill-10").className).toContain("border-[var(--eh-selected-border)]");
+    expect(screen.getByTestId("project-pill-10").className).toContain("border-[var(--eh-border-heavy)]");
     expect(screen.getByTestId("project-pill-all").className).not.toContain("bg-[var(--eh-selected-bg)]");
   });
 

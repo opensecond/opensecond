@@ -239,9 +239,9 @@ export function SessionDetailPage({ sessionId, agentId, transcript, isMac, onOpe
   }
 
   return (
-    <div data-testid={`session-detail-${sessionId}`} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid={`session-detail-${sessionId}`} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {/* Live Session Header */}
-      <div className="shrink-0 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-6 py-3">
+      <div className="shrink-0 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-6 py-3">
         {/* Top utility row: Breadcrumb, Title, Status, Task/Interrupt/Stop Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">

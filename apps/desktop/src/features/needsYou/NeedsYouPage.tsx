@@ -76,7 +76,7 @@ function horizonDotColor(horizon: NeedsHorizon): string {
 
 const PILL_BASE_CLS = "inline-flex h-6.5 items-center gap-1.5 border px-2.5 text-caption font-medium transition-colors";
 const PILL_ACTIVE_CLS =
-  "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)] shadow-[var(--eh-shadow-xs)]";
+  "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)] shadow-[var(--eh-shadow-xs)]";
 const PILL_IDLE_CLS = "border-transparent text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]";
 const SECTION_HEAD_CLS =
   "inline-flex min-w-0 items-center gap-1.5 text-micro font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-muted)]";
@@ -84,8 +84,8 @@ const PARKED_ROW_CLS =
   "flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] px-2 py-1.5 text-left text-caption transition-colors hover:bg-[var(--eh-hover)]";
 const GOAL_DOT_CLS = "h-2 w-2 shrink-0 rounded-[2px]";
 // The header band sits on the stage ground, apart from the pane-rail queue below it; its rows part on a soft hairline.
-const BAR_CLS = "flex items-center justify-between bg-[var(--eh-surface)]";
-const PROG_FILL_CLS = "h-full rounded-full bg-[var(--eh-accent)] transition-[width] duration-200";
+const BAR_CLS = "flex items-center justify-between bg-[var(--eh-bg)]";
+const PROG_FILL_CLS = "h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-200";
 
 /** Redesigned Needs you Split-Queue with Project Focus Mode, Focus Sweep, 4 Decision Gates, and 3 Risk Tiers. */
 export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
@@ -803,7 +803,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         <div
           className={cn(
             "line-clamp-2 text-caption leading-snug",
-            selected ? "font-semibold text-[var(--eh-text)]" : "font-medium text-[var(--eh-text-secondary)]",
+            selected ? "font-semibold text-[var(--eh-text)]" : "font-medium text-[var(--eh-text-muted)]",
           )}
         >
           {item.title}
@@ -854,10 +854,10 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       data-testid={`focus-project-header-${projectKey}`}
       onClick={() => enterProjectFocus(projectKey)}
       className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 text-micro font-medium transition-colors hover:border-[var(--eh-accent)]/40 hover:bg-[var(--eh-accent-soft)] hover:text-[var(--eh-accent)]",
+        "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 text-micro font-medium transition-colors hover:border-[var(--eh-text)]/40 hover:bg-[var(--eh-selected-bg)] hover:text-[var(--eh-text)]",
         mutedStyle
-          ? "border-transparent px-1.5 text-[var(--eh-text-faint)] opacity-75 group-hover/proj:border-[var(--eh-border-subtle)] group-hover/proj:bg-[var(--eh-surface)] group-hover/proj:opacity-100"
-          : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] text-[var(--eh-text-muted)]",
+          ? "border-transparent px-1.5 text-[var(--eh-text-faint)] opacity-75 group-hover/proj:border-[var(--eh-border-subtle)] group-hover/proj:bg-[var(--eh-bg)] group-hover/proj:opacity-100"
+          : "border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] text-[var(--eh-text-muted)]",
       )}
     >
       <Icon name="target" className="h-2.5 w-2.5" aria-hidden="true" />
@@ -881,14 +881,14 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
     ) : null;
 
   return (
-    <div data-testid="needs-you-page" className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="needs-you-page" className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {/* Unified Header Toolbar */}
       <div
         data-testid="needs-you-header"
         className={cn(
           BAR_CLS,
           "flex-wrap gap-2 pr-4",
-          showProjectPillsBar ? "border-b border-[var(--eh-border-light)]" : "border-b border-[var(--eh-border-default)]",
+          showProjectPillsBar ? "border-b border-[var(--eh-border-subtle)]" : "border-b border-[var(--eh-border)]",
         )}
       >
         <div
@@ -978,7 +978,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       {showProjectPillsBar && (
         <div
           data-testid="needs-you-filter-bar"
-          className={cn(BAR_CLS, "min-h-[40px] flex-wrap gap-2 border-b border-[var(--eh-border-default)] px-4 py-1.5")}
+          className={cn(BAR_CLS, "min-h-[40px] flex-wrap gap-2 border-b border-[var(--eh-border)] px-4 py-1.5")}
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" role="group" aria-label="Filter by project">
             <button
@@ -1023,7 +1023,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
                       PILL_BASE_CLS,
                       filteredPill ? "rounded-l-full" : "rounded-full",
                       focusedPill
-                        ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-focal-text)]"
+                        ? "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
                         : filteredPill
                           ? PILL_ACTIVE_CLS
                           : PILL_IDLE_CLS,
@@ -1041,7 +1041,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
                       aria-label={`Focus ${proj.name}`}
                       title={`Lock into Project Focus Mode for ${proj.name}`}
                       onClick={() => enterProjectFocus(proj.projectKey)}
-                      className="inline-flex h-6.5 w-6 items-center justify-center rounded-r-full border border-l-0 border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)] text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-focal-soft)] hover:text-[var(--eh-focal-text)]"
+                      className="inline-flex h-6.5 w-6 items-center justify-center rounded-r-full border border-l-0 border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)] text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-selected-bg)] hover:text-[var(--eh-text)]"
                     >
                       <Icon name="target" className="h-3 w-3" aria-hidden="true" />
                     </button>
@@ -1088,10 +1088,10 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       {isFocused && focusedProjectMeta && (
         <div
           data-testid="project-focus-banner"
-          className="relative z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eh-accent)]/25 bg-[var(--eh-accent-soft)]/55 px-4 py-2"
+          className="relative z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eh-text)]/25 bg-[var(--eh-selected-bg)]/55 px-4 py-2"
         >
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-[var(--eh-accent)]">
+            <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-[var(--eh-text)]">
               <Icon name="target" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Focus: {focusedProjectMeta.name} ·{" "}
@@ -1117,7 +1117,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
                 data-testid="parked-switcher-btn"
                 aria-expanded={parkedSwitcherOpen}
                 onClick={() => setParkedSwitcherOpen((prev) => !prev)}
-                className="inline-flex h-6.5 items-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface)] px-2.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]"
+                className="inline-flex h-6.5 items-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]"
               >
                 <span>
                   {parkedSummary.projectCount} other {parkedSummary.projectCount === 1 ? "project" : "projects"} parked (
@@ -1132,7 +1132,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
             {parkedSwitcherOpen && (
               <div
                 data-testid="parked-switcher-popover"
-                className="absolute top-full right-0 z-30 mt-1.5 flex w-72 flex-col gap-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-outline)] bg-[var(--eh-surface-popover)] p-1.5 shadow-[var(--eh-shadow-lg)]"
+                className="absolute top-full right-0 z-30 mt-1.5 flex w-72 flex-col gap-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-heavy)] bg-[var(--eh-surface-popover)] p-1.5 shadow-[var(--eh-shadow-lg)]"
               >
                 <div className="px-2 py-1 text-micro font-semibold uppercase tracking-[0.045em] text-[var(--eh-text-faint)]">
                   Switch focused project
@@ -1182,14 +1182,14 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         {showLeftQueueAside && (
           <aside
             aria-label="Project-blocked decision queue"
-            className="flex h-full w-[320px] shrink-0 flex-col gap-3.5 overflow-y-auto border-r border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)] px-2.5 py-3 md:w-[344px]"
+            className="flex h-full w-[320px] shrink-0 flex-col gap-3.5 overflow-y-auto border-r border-[var(--eh-border)] bg-[var(--eh-bg)] px-2.5 py-3 md:w-[344px]"
           >
             {/* Blocking Now group (in All view) */}
             {!activeSingleProjectKey && splitSections.blockingItems.length > 0 && (
               <div data-testid="needs-group-blocking" className="flex flex-col gap-1">
                 <div className="flex items-center justify-between px-2 py-1 text-micro font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
                     <span>Blocking now</span>
                   </span>
                   <span className="tabular-nums">{splitSections.blockingItems.length}</span>
@@ -1256,7 +1256,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
 
             {/* Folded Later Accordion */}
             {!isFocused && splitSections.laterItems.length > 0 && (
-              <div className="overflow-hidden rounded-[var(--eh-radius-md)] border border-[var(--eh-border-default)] bg-[var(--eh-card-bg)]">
+              <div className="overflow-hidden rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]">
                 <button
                   type="button"
                   data-testid="later-accordion"
@@ -1286,7 +1286,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         )}
 
         {/* Right Detail Stage */}
-        <section aria-label="Decision surface" className="min-w-0 flex-1 overflow-y-auto bg-[var(--eh-surface)] px-7 py-5">
+        <section aria-label="Decision surface" className="min-w-0 flex-1 overflow-y-auto bg-[var(--eh-bg)] px-7 py-5">
           <div className="mx-auto flex max-w-[740px] flex-col gap-4">
             {singleProjectCleared && focusedProjectMeta && activeSingleProjectKey ? (
               renderClosure()
@@ -1323,7 +1323,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       {/* Focus Sweep Overlay */}
       {focusSweepOpen && (
         <div data-testid="focus-sweep-overlay" className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[var(--eh-bg)]">
-          <div className={cn(BAR_CLS, "h-12 shrink-0 gap-3 border-b border-[var(--eh-border-default)] px-6")}>
+          <div className={cn(BAR_CLS, "h-12 shrink-0 gap-3 border-b border-[var(--eh-border)] px-6")}>
             <div className="flex items-center gap-3">
               <Badge tone="accent" icon={<Icon name="target" className="h-3 w-3" aria-hidden="true" />}>
                 {isFocused && focusedProjectMeta ? `Focus: ${focusedProjectMeta.name}` : "Focus Sweep"}
@@ -1397,7 +1397,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center justify-center gap-4 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-4 py-2 text-caption text-[var(--eh-text-faint)]">
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-4 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-4 py-2 text-caption text-[var(--eh-text-faint)]">
             {SWEEP_SHORTCUTS.map(([kbd, label]) => (
               <span key={kbd} className="inline-flex items-center gap-1.5">
                 <kbd className="rounded border border-[var(--eh-border)] bg-[var(--eh-bg)] px-1.5 py-0.5 font-mono text-micro">{kbd}</kbd>

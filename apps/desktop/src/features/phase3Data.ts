@@ -14,6 +14,7 @@ import type {
   TaskView,
   WorkRow,
 } from "@/api/types.ts";
+import { PREVIEW_ROUND_ARTIFACTS } from "@/state/previewWork.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 /** Returns a memoized API client when connected to a live server, or `null` in preview mode. */
@@ -211,6 +212,7 @@ export const PREVIEW_DECISIONS_BY_TASK: Record<number, Decision> = {
     question: "Confirm code-signing keychain profile name on the macOS build runner.",
     kind: "do",
     context: "Phase 5 notarization pipeline needs the Team ID and notarization profile alias.",
+    brief: ["Found the Team ID in your developer account and drafted the runner config with the profile alias."],
     asked: new Date(Date.now() - 3 * 3600_000).toISOString(),
     options: ["Set keychain profile to opensecond-notary", "Keep dry-run unsigned packaging for now"],
   },
@@ -388,6 +390,7 @@ export const PREVIEW_ISSUES: Issue[] = [
     decision: PREVIEW_DECISIONS_BY_TASK[205],
     updated: new Date(Date.now() - 25 * 60_000).toISOString(),
     threadRoom: 3,
+    artifacts: PREVIEW_ROUND_ARTIFACTS,
   },
   {
     id: 206,
@@ -484,6 +487,27 @@ export const PREVIEW_ISSUES: Issue[] = [
     today: false,
     updated: new Date(Date.now() - 6 * 3600_000).toISOString(),
     doneAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+    history: [
+      { at: new Date(Date.now() - 5 * 3600_000 - 18 * 60_000).toISOString(), who: "assistant", text: "Started on the contrast checks." },
+      {
+        at: new Date(Date.now() - 5 * 3600_000).toISOString(),
+        who: "assistant",
+        text: "Every pair passes 4.5:1 in both themes. Two muted labels were raised a step to get there.",
+      },
+    ],
+    plan: { done: 4, total: 4 },
+    // The page reads a sample plan off the issue (resolvePreviewTaskPage); Issue itself has no plan.
+    ...{
+      fullPlan: {
+        summary: { done: 4, total: 4 },
+        steps: [
+          { id: 1, title: "List every text and surface pair", state: "done" },
+          { id: 2, title: "Measure contrast in Paper Light", state: "done" },
+          { id: 3, title: "Measure contrast in Dark", state: "done" },
+          { id: 4, title: "Raise the pairs below 4.5:1", state: "done" },
+        ],
+      },
+    },
   },
   {
     id: 212,

@@ -62,7 +62,7 @@ function renderTextWithTaskRefs(text: string, keyPrefix: string, ctx: InlineRend
         data-testid="mention-chip"
         className={cn(
           "inline-flex items-baseline rounded-[5px] px-1 py-[0.5px] text-[0.95em] font-medium",
-          ctx.inverted ? "bg-white/15 text-current" : "bg-[var(--eh-accent-soft)] text-[var(--eh-accent)]",
+          ctx.inverted ? "bg-white/15 text-current" : "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]",
         )}
       >
         {match[0]}
@@ -113,7 +113,7 @@ function renderTaskRefs(text: string, keyPrefix: string, ctx: InlineRenderContex
           "inline-flex items-baseline rounded-[5px] px-1 py-[0.5px] font-mono text-[0.9em] font-medium no-underline transition-colors duration-150",
           ctx.inverted
             ? "bg-white/15 text-current underline decoration-current/55 underline-offset-2 hover:bg-white/25"
-            : "bg-[var(--eh-accent-soft)] text-[var(--eh-accent)] underline-offset-2 hover:bg-[var(--eh-accent)]/20 hover:underline",
+            : "bg-[var(--eh-selected-bg)] text-[var(--eh-text)] underline-offset-2 hover:bg-[var(--eh-text)]/20 hover:underline",
         )}
       >
         {match[0]}
@@ -287,7 +287,7 @@ function renderInline(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
             }}
             className={cn(
               "underline decoration-[1.5px] underline-offset-2 transition-opacity hover:opacity-80",
-              ctx.inverted ? "text-current" : "text-[var(--eh-accent)]",
+              ctx.inverted ? "text-current" : "text-[var(--eh-text)]",
             )}
           >
             {label}
@@ -395,7 +395,7 @@ function renderBlocks(tokens: readonly Token[], keyPrefix: string, ctx: InlineRe
                     checked={Boolean(item.checked)}
                     readOnly
                     aria-label="Task list item"
-                    className="mt-1 h-3.5 w-3.5 rounded accent-[var(--eh-accent)]"
+                    className="mt-1 h-3.5 w-3.5 rounded accent-[var(--eh-text)]"
                   />
                 )}
                 <div className="min-w-0 flex-1">{renderBlocks(item.tokens, `${key}-li-${itemIdx}`, ctx)}</div>

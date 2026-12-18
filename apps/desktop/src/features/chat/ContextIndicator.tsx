@@ -14,7 +14,7 @@ const RING_RADIUS = 6.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const STROKE_CLASSES: Record<ContextSeverity, string> = {
-  normal: "stroke-[var(--eh-accent)]",
+  normal: "stroke-[var(--eh-text)]",
   warning: "stroke-[var(--eh-warn)]",
   danger: "stroke-[var(--eh-danger)]",
 };
@@ -105,12 +105,12 @@ export function ContextIndicator({ roomId }: ContextIndicatorProps) {
             {...aria}
             className={cn(
               "inline-flex h-7 items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-2 transition-colors duration-150",
-              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-accent)]",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-text)]",
               BG_TINT_CLASSES[severity],
             )}
           >
             <svg viewBox="0 0 18 18" className="h-3.5 w-3.5 shrink-0 -rotate-90" aria-hidden="true">
-              <circle cx="9" cy="9" r={RING_RADIUS} fill="none" strokeWidth="2.2" className="stroke-[var(--eh-track)]" />
+              <circle cx="9" cy="9" r={RING_RADIUS} fill="none" strokeWidth="2.2" className="stroke-[var(--eh-control-fill)]" />
               <circle
                 cx="9"
                 cy="9"

@@ -255,7 +255,7 @@ export function SystemHealthPopover() {
                 data-testid="system-health-trigger"
                 aria-label="System Health: All systems healthy"
                 onClick={toggle}
-                className="flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-accent)]"
+                className="flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
                 {...aria}
               >
                 <span
@@ -275,15 +275,12 @@ export function SystemHealthPopover() {
             data-testid="system-health-trigger"
             aria-label={`System Health: ${issuePillLabel}`}
             onClick={toggle}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--eh-accent)]",
-              hasDanger ? "bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)]" : "bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]",
-            )}
+            className="inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-full border border-[var(--eh-border)] px-2 text-micro font-medium whitespace-nowrap text-[var(--eh-text-muted)] hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
             {...aria}
           >
             <span
               aria-hidden="true"
-              className={cn("h-1.5 w-1.5 rounded-full", hasDanger ? "bg-[var(--eh-danger)]" : "bg-[var(--eh-warn)]")}
+              className={cn("h-1.5 w-1.5 rounded-full", hasDanger ? "bg-[var(--eh-danger)]" : "bg-[var(--eh-text)]")}
             />
             <span>{issuePillLabel}</span>
           </button>
@@ -378,7 +375,7 @@ export function SystemHealthPopover() {
                           store.getState().navigate(issue.target);
                           close();
                         }}
-                        className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-accent)]"
+                        className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2">
                           <span

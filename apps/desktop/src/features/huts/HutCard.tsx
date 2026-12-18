@@ -304,7 +304,7 @@ export function HutCard({ machine, accounts, isHome = false, defaultDetailsOpen 
                 return (
                   <div
                     key={acct.id}
-                    className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2.5"
+                    className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -369,7 +369,7 @@ export function HutCard({ machine, accounts, isHome = false, defaultDetailsOpen 
                     <button
                       type="button"
                       onClick={() => setShowSparkline((v) => !v)}
-                      className="text-caption font-medium text-[var(--eh-accent)] hover:underline"
+                      className="text-caption font-medium text-[var(--eh-text)] hover:underline"
                     >
                       {showSparkline ? "Hide 24h sparkline" : "Show 24h sparkline"}
                     </button>
@@ -532,7 +532,7 @@ export function HutCard({ machine, accounts, isHome = false, defaultDetailsOpen 
                         type="button"
                         data-testid={`hut-session-${sess.id}`}
                         onClick={() => onOpenSession(sess.id)}
-                        className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-1.5 text-left text-caption transition-colors hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-accent)]"
+                        className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-1.5 text-left text-caption transition-colors hover:bg-[var(--eh-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-text)]"
                       >
                         {rowContent}
                       </button>

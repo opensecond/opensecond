@@ -16,48 +16,15 @@ import {
   workStripStore,
 } from "./workStripStore.ts";
 
-// The active tab melts into the card below: the card's surface, a hairline on three sides and no bottom edge, sitting
-// 1px over the card's top hairline; two concave feet carry that hairline round into the card's top edge. The feet are
-// filled with the sidebar ground (hiding the card's hairline under them), so only one hairline is ever drawn.
-// The leftmost tab (Chat, or the Chat ◫ Task capsule) sits flush on the card's left edge: active, it has no left foot and
-// the card squares its top-left corner, so one straight line runs from the tab down the card.
+// Canvas Window Tab: the open tab is a card-2 pill on the paper ground, idle tabs are bare.
 const ACTIVE: CSSProperties = {
-  zIndex: 3,
-  height: 29,
-  margin: "0 9px -1px",
-  paddingBottom: 3,
-  border: "1px solid var(--eh-border-default)",
-  borderBottom: 0,
-  borderRadius: "9px 9px 0 0",
-  background: "var(--eh-surface)",
+  height: 28,
+  marginBottom: 4,
+  borderRadius: 9,
+  background: "var(--eh-surface-raised)",
   color: "var(--eh-text)",
 };
-const IDLE_TAB: CSSProperties = { height: 26, marginBottom: 2, borderRadius: 7 };
-const FOOT: CSSProperties = {
-  position: "absolute",
-  bottom: 0,
-  width: 10,
-  height: 10,
-  pointerEvents: "none",
-  background: "var(--eh-desktop-sidebar)",
-};
-const HAIRLINE = "1px solid var(--eh-border-default)";
-const FOOT_L: CSSProperties = {
-  ...FOOT,
-  left: -10,
-  borderRight: HAIRLINE,
-  borderBottom: HAIRLINE,
-  borderBottomRightRadius: 10,
-  boxShadow: "4px 4px 0 4px var(--eh-surface)",
-};
-const FOOT_R: CSSProperties = {
-  ...FOOT,
-  left: "100%",
-  borderLeft: HAIRLINE,
-  borderBottom: HAIRLINE,
-  borderBottomLeftRadius: 10,
-  boxShadow: "-4px 4px 0 4px var(--eh-surface)",
-};
+const IDLE_TAB: CSSProperties = { height: 28, marginBottom: 4, borderRadius: 9 };
 
 const TAB = "group eh-no-drag relative inline-flex shrink-0 items-center gap-1.5 text-caption";
 const TAB_IDLE = "font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]";
@@ -102,15 +69,6 @@ function Lead({ item }: { item: StripItem }) {
     );
   }
   return <CircularProgressRing done={item.done ?? 0} total={item.total ?? 0} state={item.ring} size={13} />;
-}
-
-function Feet({ left = true }: { left?: boolean }) {
-  return (
-    <>
-      {left && <span aria-hidden="true" style={FOOT_L} />}
-      <span aria-hidden="true" style={FOOT_R} />
-    </>
-  );
 }
 
 const COUNT = "text-micro font-medium tabular-nums text-[var(--eh-text-faint)]";
@@ -230,7 +188,6 @@ function StripTab({
         className={cn(TAB, active ? "font-semibold" : TAB_IDLE)}
         style={active ? { ...ACTIVE, paddingLeft: 12, paddingRight: 3 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 3 }}
       >
-        {active && <Feet />}
         <button
           type="button"
           role="tab"
@@ -269,7 +226,6 @@ function NewTabTab({ active, onOpen, onClose }: { active: boolean; onOpen: () =>
       className={cn(TAB, active ? "font-semibold" : TAB_IDLE)}
       style={active ? { ...ACTIVE, paddingLeft: 12, paddingRight: 3 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 3 }}
     >
-      {active && <Feet />}
       <button type="button" role="tab" aria-selected={active} aria-label="New tab" onClick={onOpen} className={TAB_HIT}>
         <Icon name="search" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
         <span className="truncate" style={{ maxWidth: 150 }}>
@@ -336,8 +292,6 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
   const paired = onRoom && splitItem != null;
   // Off the Mac's folded sidebar, where the strip has to clear the window buttons, the leftmost tab is flush with the card.
   const flush = !(isMac && !sidebarOpen);
-  const flushActive = flush && (paired || activeId === "chat");
-  const leftActive: CSSProperties = flush ? { ...ACTIVE, margin: "0 9px -1px 0" } : ACTIVE;
 
   useLayoutEffect(() => {
     const el = tabsRef.current;
@@ -439,9 +393,8 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
         data-active="true"
         {...middleClose(null)}
         className={cn(TAB, "font-semibold")}
-        style={{ ...leftActive, paddingLeft: 4, paddingRight: 4, gap: 0 }}
+        style={{ ...ACTIVE, paddingLeft: 4, paddingRight: 4, gap: 0 }}
       >
-        <Feet left={!flush} />
         <button
           type="button"
           role="tab"
@@ -461,7 +414,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
           title="Unsplit · back to Chat and Focus"
           onClick={actions.unsplit}
           className={MINI}
-          style={{ color: "var(--eh-focal)" }}
+          style={{ color: "var(--eh-text)" }}
         >
           <Icon name="columns" className="h-3 w-3" aria-hidden="true" />
         </button>
@@ -483,11 +436,8 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
     <div
       {...middleClose(null)}
       className={cn(TAB, activeId === "chat" ? "font-semibold" : TAB_IDLE)}
-      style={
-        activeId === "chat" ? { ...leftActive, paddingLeft: 12, paddingRight: 12 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 10 }
-      }
+      style={activeId === "chat" ? { ...ACTIVE, paddingLeft: 12, paddingRight: 12 } : { ...IDLE_TAB, paddingLeft: 10, paddingRight: 10 }}
     >
-      {activeId === "chat" && <Feet left={!flush} />}
       <button
         type="button"
         role="tab"
@@ -506,7 +456,6 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
     <div
       data-testid="work-strip"
       data-state="open"
-      data-flush-left={flushActive || undefined}
       className="eh-drag-region relative flex shrink-0 items-end gap-1"
       // With the Mac's sidebar folded, the tabs start clear of the window buttons and the button that opens it again.
       style={{ height: TOP_STRIP_PX, zIndex: 2, paddingLeft: flush ? 0 : 66 }}
@@ -546,7 +495,7 @@ export function StripTabs({ isMac, roomId, items, onRoom, activeId, newTab }: St
                 data-testid="work-strip-more"
                 onClick={toggle}
                 {...aria}
-                className="eh-no-drag inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-2 text-micro font-semibold tabular-nums text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)]"
+                className="eh-no-drag inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)] px-2 text-micro font-semibold tabular-nums text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
                 style={{ marginBottom: 3 }}
               >
                 <Icon name="chevron-down" className="h-3 w-3" aria-hidden="true" />+{hidden.length}

@@ -66,7 +66,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
             agent ? (
               <span data-testid="live-turn-agent" className="inline-flex min-w-0 shrink-0 items-center gap-[8px]">
                 <AgentEmblem id={agent.id} name={agent.name} size={18} active />
-                <span className="max-w-[16rem] truncate text-chat font-medium text-[var(--eh-text-secondary)]">{agent.name}</span>
+                <span className="max-w-[16rem] truncate text-chat font-medium text-[var(--eh-text-muted)]">{agent.name}</span>
                 <span aria-hidden="true" className="text-chat text-[var(--eh-text-faint)]">
                   ·
                 </span>
@@ -80,7 +80,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
             onClick={() => setTrailOpen((v) => !v)}
             aria-expanded={trailOpen}
             aria-label={`${trailOpen ? "Hide" : "Show"} ${detailCount} ${detailCount === 1 ? "step" : "steps"}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption text-[var(--eh-text-tertiary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption text-[var(--eh-text-faint)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
           >
             <span className="tabular-nums">{detailCount}</span>
             <Icon name="chevron-down" className={cn("h-3 w-3 transition-transform duration-200", trailOpen && "rotate-180")} />
@@ -101,7 +101,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
       {trailOpen && hasDetails && (
         <div
           data-testid="chronicle-spine-drawer"
-          className="ml-[9px] flex flex-col gap-2 border-l border-[var(--eh-border-default)] py-0.5 pl-[18px] text-body text-[var(--eh-text-tertiary)]"
+          className="ml-[9px] flex flex-col gap-2 border-l border-[var(--eh-border)] py-0.5 pl-[18px] text-body text-[var(--eh-text-faint)]"
         >
           {live.thinking?.trim() && <p className="line-clamp-4 whitespace-pre-wrap">{live.thinking}</p>}
           {groups.length > 0
@@ -113,7 +113,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
                 </div>
               ))
             : visibleSteps.map((step) => (
-                <div key={step.id} className={cn("truncate", step.status !== "done" && "text-[var(--eh-text-secondary)]")}>
+                <div key={step.id} className={cn("truncate", step.status !== "done" && "text-[var(--eh-text-muted)]")}>
                   {step.label}
                 </div>
               ))}
@@ -121,7 +121,7 @@ export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle }: Live
       )}
 
       {revealedText.length > 0 && (
-        <div data-testid="streaming-bubble" className="w-full text-[var(--eh-text-primary)]">
+        <div data-testid="streaming-bubble" className="w-full text-[var(--eh-text)]">
           <Markdown source={revealedText} onOpenLink={onOpenLink} taskRefs resolveTaskTitle={resolveTaskTitle} className={CHAT_PROSE} />
         </div>
       )}

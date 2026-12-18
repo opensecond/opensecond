@@ -64,7 +64,7 @@ function buildMatrix(value: string): boolean[][] {
   return grid;
 }
 
-/** Deterministic pure-TS SVG matrix code styled with semantic theme tokens (`--eh-surface` / `--eh-text`). */
+/** Deterministic pure-TS SVG matrix code styled with semantic theme tokens (`--eh-bg` / `--eh-text`). */
 export function QrMatrixSvg({ value, sizePx = 136, label = "Pairing QR code" }: QrMatrixSvgProps) {
   const matrix = useMemo(() => buildMatrix(value), [value]);
 
@@ -76,9 +76,9 @@ export function QrMatrixSvg({ value, sizePx = 136, label = "Pairing QR code" }: 
       width={sizePx}
       height={sizePx}
       viewBox={`-2 -2 ${MATRIX_SIZE + 4} ${MATRIX_SIZE + 4}`}
-      className="shrink-0 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)]"
+      className="shrink-0 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)]"
     >
-      <rect x={-2} y={-2} width={MATRIX_SIZE + 4} height={MATRIX_SIZE + 4} fill="var(--eh-surface)" />
+      <rect x={-2} y={-2} width={MATRIX_SIZE + 4} height={MATRIX_SIZE + 4} fill="var(--eh-bg)" />
       {matrix.map((row, r) =>
         row.map((filled, c) => (filled ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="var(--eh-text)" /> : null)),
       )}

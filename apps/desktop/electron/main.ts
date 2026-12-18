@@ -47,7 +47,7 @@ import { migrateLegacyUserData } from "./userDataMigration.ts";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let currentBgColor = nativeTheme.shouldUseDarkColors ? "#0B0C0E" : "#F9FAFB";
+let currentBgColor = nativeTheme.shouldUseDarkColors ? "#121212" : "#FFFFFF";
 let pendingDeepLink: string | null = null;
 let rendererDeepLinkReady = false;
 let isQuitting = false;
@@ -274,7 +274,7 @@ function buildWindowOptions(): BrowserWindowConstructorOptions {
       titleBarStyle: "hidden",
       titleBarOverlay: {
         color: currentBgColor,
-        symbolColor: nativeTheme.shouldUseDarkColors ? "#F6EEE5" : "#1D1712",
+        symbolColor: nativeTheme.shouldUseDarkColors ? "#ECECEC" : "#0D0D0D",
         height: 40,
       },
     };
@@ -898,7 +898,7 @@ if (!gotSingleInstance) {
             if (process.platform === "win32" && typeof mainWindow.setTitleBarOverlay === "function") {
               mainWindow.setTitleBarOverlay({
                 color: backgroundHex,
-                symbolColor: scheme === "dark" ? "#F6EEE5" : "#1D1712",
+                symbolColor: scheme === "dark" ? "#ECECEC" : "#0D0D0D",
                 height: 40,
               });
             }

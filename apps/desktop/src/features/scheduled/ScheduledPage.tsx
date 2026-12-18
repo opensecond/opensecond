@@ -71,7 +71,7 @@ function formatTimeCell(iso: string | null | undefined): { primary: string; rela
 function KindIcon({ kind }: { kind: string }) {
   switch (kind) {
     case "watch":
-      return <Icon name="eye" className="h-4 w-4 shrink-0 text-[var(--eh-accent)]" />;
+      return <Icon name="eye" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" />;
     case "checkin":
       return <Icon name="alarm" className="h-4 w-4 shrink-0 text-[var(--eh-info)]" />;
     case "routine":
@@ -312,7 +312,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
 
       {filtered.length === 0 ? (
         <EmptyState
-          icon={<Icon name="calendar-clock" className="h-5 w-5 text-[var(--eh-accent)]" />}
+          icon={<Icon name="calendar-clock" className="h-5 w-5 text-[var(--eh-text)]" />}
           title={hasFilters ? "Nothing here for this filter" : "Nothing scheduled"}
           description={
             hasFilters
@@ -434,7 +434,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
   }
 
   return (
-    <div data-testid="scheduled-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="scheduled-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       {content}
     </div>
   );

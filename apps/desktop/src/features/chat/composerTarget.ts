@@ -26,6 +26,8 @@ export interface ComposerTarget {
   onStop?: () => void;
   /** A quiet line above the text saying where the next words go (a run picked with its Reply). */
   hint?: string | null;
+  /** A quiet dotted note above the text, such as "Your message waits until this step ends". */
+  note?: string | null;
   /** Follow-ups already waiting behind the current turn. */
   queued?: number;
 }

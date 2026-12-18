@@ -63,20 +63,20 @@ export function NeedsYouCard({
 
   return (
     <div ref={cardRef} data-testid="needs-you-card" role="group" aria-label="Needs you" className={cn(CARD_SHELL, "px-[18px] py-[14px]")}>
-      <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-tertiary)] uppercase">
-        <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-[var(--eh-status-warning)]" />
+      <div className="flex items-center gap-1.5 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-faint)] uppercase">
+        <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-[var(--eh-text)]" />
         Needs you
       </div>
-      <div className="mt-1.5 text-chat font-medium text-[var(--eh-text-primary)]">{headline}</div>
-      {context && <div className="mt-0.5 line-clamp-2 text-body text-[var(--eh-text-secondary)]">{context}</div>}
+      <div className="mt-1.5 text-chat font-medium text-[var(--eh-text)]">{headline}</div>
+      {context && <div className="mt-0.5 line-clamp-2 text-body text-[var(--eh-text-muted)]">{context}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-caption text-[var(--eh-text-tertiary)]">or reply to change anything</span>
+        <span className="mr-auto text-caption text-[var(--eh-text-faint)]">or reply to change anything</span>
         <button
           type="button"
           data-testid="needs-you-reject"
           disabled={busy}
           onClick={onReject}
-          className="eh-plane-1 inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-heavy)] bg-[var(--eh-control-fill)] px-3.5 text-list font-semibold text-[var(--eh-text-primary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] disabled:opacity-50"
+          className="eh-plane-1 inline-flex h-[var(--eh-control-h-md)] items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-heavy)] bg-[var(--eh-control-fill)] px-3.5 text-list font-semibold text-[var(--eh-text)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)] disabled:opacity-50"
         >
           Reject <kbd className={KBD}>Esc</kbd>
         </button>
@@ -113,11 +113,11 @@ export function ResolvedRow({ outcome, label }: { outcome: "approved" | "rejecte
     <div
       data-testid="hitl-resolved"
       data-outcome={outcome}
-      className="mx-auto flex w-full max-w-column items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-bg-tertiary)] px-3 py-2 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-secondary)] uppercase"
+      className="mx-auto flex w-full max-w-column items-center gap-2 rounded-[var(--eh-radius-md)] bg-[var(--eh-surface-raised)] px-3 py-2 text-micro font-semibold tracking-[0.05em] text-[var(--eh-text-muted)] uppercase"
     >
       <Icon
         name={outcome === "rejected" ? "x-circle" : "check-circle"}
-        className={cn("h-[18px] w-[18px]", outcome === "rejected" ? "text-[var(--eh-text-tertiary)]" : "text-[var(--eh-status-success)]")}
+        className={cn("h-[18px] w-[18px]", outcome === "rejected" ? "text-[var(--eh-text-faint)]" : "text-[var(--eh-success)]")}
       />
       <span className="min-w-0 truncate">{label}</span>
     </div>
@@ -136,7 +136,7 @@ export interface QuestionCardProps {
 }
 
 const OPTION_ROW =
-  "group flex min-h-[42px] w-[calc(100%+16px)] -mx-2 items-center gap-[14px] rounded-[var(--eh-radius-md)] py-[6px] pr-[17px] pl-2 text-left text-chat text-[var(--eh-text-primary)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)]";
+  "group flex min-h-[42px] w-[calc(100%+16px)] -mx-2 items-center gap-[14px] rounded-[var(--eh-radius-md)] py-[6px] pr-[17px] pl-2 text-left text-chat text-[var(--eh-text)] transition-colors duration-150 hover:bg-[var(--eh-control-fill)]";
 
 /** The question card above the composer: numbered 46px options and a "Describe something else" escape. */
 export function QuestionCard({ question, options, position, busy = false, onAnswer, onDescribe, onSkip }: QuestionCardProps) {
@@ -181,10 +181,10 @@ export function QuestionCard({ question, options, position, busy = false, onAnsw
       aria-label={question}
       className={cn(CARD_SHELL, "px-[18px] pt-[14px] pb-[10px]")}
     >
-      <div className="mb-1.5 flex items-center gap-2 text-chat font-medium text-[var(--eh-text-primary)]">
+      <div className="mb-1.5 flex items-center gap-2 text-chat font-medium text-[var(--eh-text)]">
         <span className="min-w-0">{question}</span>
         {position && position.total > 1 && (
-          <span className="shrink-0 text-list font-normal text-[var(--eh-text-tertiary)]">
+          <span className="shrink-0 text-list font-normal text-[var(--eh-text-faint)]">
             {position.index} of {position.total}
           </span>
         )}
@@ -192,7 +192,7 @@ export function QuestionCard({ question, options, position, busy = false, onAnsw
           type="button"
           aria-label="Dismiss question"
           onClick={onSkip}
-          className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--eh-text-tertiary)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
+          className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--eh-text-faint)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
         >
           <Icon name="x" className="h-4 w-4" />
         </button>
@@ -216,15 +216,15 @@ export function QuestionCard({ question, options, position, busy = false, onAnsw
                   "grid h-[28px] w-[28px] shrink-0 place-items-center rounded-full text-list font-medium transition-colors duration-150",
                   on
                     ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)]"
-                    : "border border-[var(--eh-border-heavy)] group-hover:border-[var(--eh-focal)]",
+                    : "border border-[var(--eh-border-heavy)] group-hover:border-[var(--eh-text)]",
                 )}
               >
                 {i + 1}
               </span>
-              <span className={cn("min-w-0 flex-1", i === escapeIndex && "text-[var(--eh-text-secondary)]")}>{label}</span>
+              <span className={cn("min-w-0 flex-1", i === escapeIndex && "text-[var(--eh-text-muted)]")}>{label}</span>
               <Icon
                 name="arrow-right"
-                className="h-4 w-4 text-[var(--eh-text-tertiary)] opacity-0 transition-opacity group-hover:opacity-100"
+                className="h-4 w-4 text-[var(--eh-text-faint)] opacity-0 transition-opacity group-hover:opacity-100"
               />
             </button>
           );
@@ -234,7 +234,7 @@ export function QuestionCard({ question, options, position, busy = false, onAnsw
         <button
           type="button"
           onClick={onSkip}
-          className="inline-flex h-[var(--eh-control-h-md)] items-center rounded-[var(--eh-radius-md)] px-3.5 text-list font-medium text-[var(--eh-text-secondary)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text-primary)]"
+          className="inline-flex h-[var(--eh-control-h-md)] items-center rounded-[var(--eh-radius-md)] px-3.5 text-list font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)]"
         >
           Skip
         </button>

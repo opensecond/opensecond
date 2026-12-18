@@ -32,7 +32,7 @@ export function AgentEmblem({ id, name, size = 18, active = false, cutout = fals
       style={{ width: size, height: size }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center",
-        cutout && "rounded-full bg-[var(--eh-surface)] ring-2 ring-[var(--eh-surface)]",
+        cutout && "rounded-full bg-[var(--eh-bg)] ring-2 ring-[var(--eh-bg)]",
         className,
       )}
     >
@@ -46,7 +46,7 @@ export function AgentEmblem({ id, name, size = 18, active = false, cutout = fals
           aria-hidden="true"
           data-slot="agent-initials"
           style={{ width: size, height: size, fontSize, letterSpacing: initials.length > 1 ? "-0.02em" : undefined }}
-          className="inline-flex items-center justify-center rounded-full bg-[var(--eh-control-fill)] leading-none font-semibold text-[var(--eh-text-secondary)] tabular-nums"
+          className="inline-flex items-center justify-center rounded-full bg-[var(--eh-control-fill)] leading-none font-semibold text-[var(--eh-text-muted)] tabular-nums"
         >
           {initials}
         </span>

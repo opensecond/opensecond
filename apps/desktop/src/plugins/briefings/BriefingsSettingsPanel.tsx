@@ -94,7 +94,7 @@ export function BriefingsSettingsPanel({ plugin, events }: PluginSlotComponentPr
       {digestPreview && (
         <div
           data-testid="briefings-digest-preview"
-          className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] p-2.5"
+          className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] p-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption font-semibold text-[var(--eh-text)]">{digestPreview.title}</span>

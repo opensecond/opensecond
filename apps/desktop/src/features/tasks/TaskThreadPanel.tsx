@@ -132,7 +132,7 @@ function InlineTurnTrace({
         className="inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-1.5 py-0.5 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
       >
         <Icon name={open ? "chevron-down" : "chevron-right"} className="h-3 w-3 shrink-0" />
-        <Icon name="activity" className="h-3 w-3 shrink-0 text-[var(--eh-accent)]" />
+        <Icon name="activity" className="h-3 w-3 shrink-0 text-[var(--eh-text)]" />
         <span>{formatTraceSummary(msg.trace)}</span>
       </button>
       {open && (
@@ -233,7 +233,7 @@ function RunBlock({
       data-testid={`task-linked-session-${session.id}`}
       className={cn(
         "rounded-[10px] border bg-[var(--eh-surface-raised)]/40",
-        replying ? "border-[var(--eh-accent)]" : "border-[var(--eh-border-subtle)]",
+        replying ? "border-[var(--eh-text)]" : "border-[var(--eh-border-subtle)]",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -244,7 +244,7 @@ function RunBlock({
           className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-caption"
         >
           <Icon name={open ? "chevron-down" : "chevron-right"} className="h-3 w-3 shrink-0 text-[var(--eh-text-muted)]" />
-          <Icon name="terminal" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" />
+          <Icon name="terminal" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" />
           <span className="truncate font-medium text-[var(--eh-text)]">{session.title}</span>
           <span className="shrink-0 text-[var(--eh-text-muted)]">on {session.place || session.machine}</span>
           <Badge tone={sessionTone(head.status)} dot={running}>
@@ -300,7 +300,7 @@ function RoundPill({ round, onFocus }: { round: ResultRound; onFocus: (round: nu
       data-testid={`task-round-pill-${round.n}`}
       aria-label={`Show Round ${round.n} in the gallery: ${roundCount(round)}${round.latest ? ", latest" : ", superseded"}`}
       onClick={() => onFocus(round.n)}
-      className="mt-1.5 inline-flex h-[30px] max-w-full items-center gap-2 self-start rounded-[9px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] pl-1 pr-1.5 text-caption font-medium text-[var(--eh-text)] hover:border-[var(--eh-outline)]"
+      className="mt-1.5 inline-flex h-[30px] max-w-full items-center gap-2 self-start rounded-[9px] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] pl-1 pr-1.5 text-caption font-medium text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
     >
       <span className="flex pr-0.5" aria-hidden="true">
         {round.frames.slice(0, 3).map((f) => (
@@ -546,7 +546,7 @@ export function TaskThreadPanel({
   return (
     <section data-testid="task-unified-thread" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2 text-caption">
-        <span className="font-semibold text-[var(--eh-text-secondary)]">Conversation</span>
+        <span className="font-semibold text-[var(--eh-text-muted)]">Conversation</span>
         {timeline.length > 0 && <span className="text-[var(--eh-text-faint)]">{timeline.length}</span>}
         {threadSse && <Badge tone="success">Live</Badge>}
         <span data-testid="task-conversation-note" className="ml-auto inline-flex items-center gap-1.5 text-[var(--eh-text-faint)]">
@@ -576,7 +576,7 @@ export function TaskThreadPanel({
               <div
                 key={`m-${msg.id}`}
                 data-testid={`task-thread-msg-${msg.id}`}
-                className="ml-auto flex max-w-[82%] flex-col gap-1 rounded-[var(--eh-radius-card)] rounded-br-[6px] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-list text-[var(--eh-on-bubble-mine)]"
+                className="ml-auto flex max-w-[82%] flex-col gap-1 rounded-[var(--eh-radius-card)] rounded-br-[6px] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-list text-[var(--eh-text)]"
               >
                 <Markdown source={msg.text} onOpenLink={onOpenExternal} mentions={mentionInfo.names} />
                 <span className="text-right text-micro opacity-70">{msg.time}</span>
@@ -614,7 +614,7 @@ export function TaskThreadPanel({
               <div
                 key={`h-${item.at}-${item.moment.text}`}
                 data-testid="task-thread-moment"
-                className="ml-auto flex max-w-[82%] flex-col gap-1 rounded-[var(--eh-radius-card)] rounded-br-[6px] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-list text-[var(--eh-on-bubble-mine)]"
+                className="ml-auto flex max-w-[82%] flex-col gap-1 rounded-[var(--eh-radius-card)] rounded-br-[6px] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-list text-[var(--eh-text)]"
               >
                 <Markdown source={item.moment.text} onOpenLink={onOpenExternal} />
                 <span className="text-right text-micro opacity-70">{formatRelativeTime(item.moment.at)}</span>

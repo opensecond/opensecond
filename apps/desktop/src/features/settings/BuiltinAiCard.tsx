@@ -32,8 +32,8 @@ export function ChoiceRow({ selected, disabled, className, testId, onClick, chil
       className={cn(
         "flex w-full items-start gap-3 rounded-[var(--eh-radius-md)] border p-3 text-left transition-colors",
         selected
-          ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)]"
-          : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:border-[var(--eh-border)] hover:bg-[var(--eh-surface-raised)]",
+          ? "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)]"
+          : "border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] hover:border-[var(--eh-border)] hover:bg-[var(--eh-surface-raised)]",
         className,
       )}
     >
@@ -41,10 +41,10 @@ export function ChoiceRow({ selected, disabled, className, testId, onClick, chil
         aria-hidden="true"
         className={cn(
           "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
-          selected ? "border-[var(--eh-accent)] bg-[var(--eh-accent)]" : "border-[var(--eh-border)]",
+          selected ? "border-[var(--eh-text)] bg-[var(--eh-text)]" : "border-[var(--eh-border)]",
         )}
       >
-        {selected && <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-on-accent)]" />}
+        {selected && <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-cta-fg)]" />}
       </span>
       <div className="min-w-0 flex-1">{children}</div>
     </button>
@@ -160,11 +160,11 @@ export function BuiltinAiCard() {
   const locked = view?.setByServer ?? false;
 
   return (
-    <Card ref={cardRef} data-testid="settings-builtin-ai-card" className={cn(glow && "ring-2 ring-[var(--eh-accent)]")}>
+    <Card ref={cardRef} data-testid="settings-builtin-ai-card" className={cn(glow && "ring-2 ring-[var(--eh-text)]")}>
       <CardBody className="flex flex-col gap-3 py-3.5 text-caption text-[var(--eh-text-muted)]">
         <div>
           <div className="mb-0.5 flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-            <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-accent)]" />
+            <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-text)]" />
             Built-in AI &amp; Privacy
           </div>
           Choose how OpenSecond&apos;s built-in services (Focus, Memory, Guided Setup) run.

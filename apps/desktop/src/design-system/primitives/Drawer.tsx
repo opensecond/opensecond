@@ -43,7 +43,7 @@ export function Drawer({ open, onOpenChange, side = "right", title, subtitle, wi
 
   return renderPortal(
     <div className="eh-no-drag fixed inset-0 z-50 flex">
-      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-scrim)]" />
+      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-overlay)]" />
       <div
         ref={panelRef}
         role="dialog"
@@ -52,12 +52,12 @@ export function Drawer({ open, onOpenChange, side = "right", title, subtitle, wi
         tabIndex={-1}
         style={{ width: `min(100vw, ${widthPx}px)` }}
         className={cn(
-          "eh-overlay-surface relative z-10 flex h-full flex-col border-[var(--eh-border-default)] bg-[var(--eh-popover-bg)] text-[var(--eh-text)] shadow-[var(--eh-shadow-lg)] focus:outline-none",
+          "eh-overlay-surface relative z-10 flex h-full flex-col border-[var(--eh-border)] bg-[var(--eh-surface-popover)] text-[var(--eh-text)] shadow-[var(--eh-shadow-lg)] focus:outline-none",
           side === "right" ? "ml-auto border-l" : "mr-auto border-r",
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--eh-border-light)] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--eh-border-subtle)] px-5 py-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             {title && (
               <h2 id={titleId} className="truncate text-section-title font-semibold text-[var(--eh-text)]">
@@ -76,7 +76,7 @@ export function Drawer({ open, onOpenChange, side = "right", title, subtitle, wi
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-[var(--eh-border-light)] px-5 py-3">{footer}</div>}
+        {footer && <div className="flex items-center justify-end gap-2 border-t border-[var(--eh-border-subtle)] px-5 py-3">{footer}</div>}
       </div>
     </div>,
   );

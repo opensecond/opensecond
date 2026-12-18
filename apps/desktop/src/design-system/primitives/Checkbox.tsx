@@ -42,11 +42,11 @@ export function Checkbox({
         onClick={() => onCheckedChange(!isChecked)}
         className={cn(
           "mt-0.5 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors duration-120",
-          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-accent)]",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-text)]",
           "disabled:cursor-not-allowed",
           isChecked || isIndeterminate
-            ? "border-[var(--eh-accent)] bg-[var(--eh-accent)] text-[var(--eh-on-accent)]"
-            : "border-[var(--eh-outline)] bg-[var(--eh-surface)] hover:border-[var(--eh-text-muted)]",
+            ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-cta-fg)]"
+            : "border-[var(--eh-border-heavy)] bg-[var(--eh-bg)] hover:border-[var(--eh-text-muted)]",
         )}
       >
         {isChecked && <Icon name="check" className="h-3 w-3 stroke-[2.75]" aria-hidden="true" />}

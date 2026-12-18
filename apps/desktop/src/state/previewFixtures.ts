@@ -27,7 +27,7 @@ import {
   PREVIEW_TODOS,
   PREVIEW_USAGE,
 } from "@/features/phase4PreviewData.ts";
-import { previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
+import { PREVIEW_ROUND_ARTIFACTS, previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
 
 export const PREVIEW_REPORT_HTML = `<!doctype html>
 <html lang="en">
@@ -587,6 +587,46 @@ export function buildPreviewState(roomId = 1, demoMode: string | null = null): O
         today: true,
         action: "Confirm BusySendMode pill placement",
         updated: "2026-12-03T06:30:00Z",
+      },
+      {
+        id: 240,
+        key: "E-240",
+        title: "Redesign the search screen so it feels simple again",
+        owner: "owner",
+        status: "waiting",
+        project: "Research",
+        priority: 1,
+        today: true,
+        action: "Pick a direction: keep Round 5, or ask for changes.",
+        updated: new Date(Date.now() - 2 * 60_000).toISOString(),
+        artifacts: PREVIEW_ROUND_ARTIFACTS,
+        plan: { done: 2, total: 3 },
+        history: [
+          {
+            at: new Date(Date.now() - 26 * 3_600_000).toISOString(),
+            who: "owner",
+            kind: "message",
+            text: "Hard to deal with. Keep it simple.",
+          },
+          {
+            at: new Date(Date.now() - 3_600_000).toISOString(),
+            who: "assistant",
+            kind: "checkpoint",
+            round: 5,
+            text: "Round 5 is a plain search box, with people as faces on top and an answer above the results. Four screens, click any to see it full size.",
+          },
+        ],
+        // The page reads a sample plan off the issue (resolvePreviewTaskPage); Issue itself has no plan.
+        ...{
+          fullPlan: {
+            summary: { done: 2, total: 3, current: { id: 3, title: "You pick one", state: "blocked" } },
+            steps: [
+              { id: 1, title: "Read the current search and the feedback", state: "done" },
+              { id: 2, title: "Design rounds until it feels right", state: "done" },
+              { id: 3, title: "You pick one", state: "blocked" },
+            ],
+          },
+        },
       },
       ...previewPersonalTasks(),
       ...previewAgentThreads(new Date(), idle),

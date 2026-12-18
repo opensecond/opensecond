@@ -37,7 +37,7 @@ function eventToneStyle(kind: string): { bar: string; surface: string; text: str
     case "focus":
       return { bar: "bg-[var(--eh-success)]", surface: "bg-[var(--eh-success-soft)]", text: "text-[var(--eh-success-text)]" };
     default:
-      return { bar: "bg-[var(--eh-accent)]", surface: "bg-[var(--eh-accent-soft)]", text: "text-[var(--eh-accent)]" };
+      return { bar: "bg-[var(--eh-text)]", surface: "bg-[var(--eh-selected-bg)]", text: "text-[var(--eh-text)]" };
   }
 }
 
@@ -234,7 +234,7 @@ export function CalendarPage() {
   };
 
   return (
-    <div data-testid="calendar-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="calendar-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] px-5 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -317,7 +317,7 @@ export function CalendarPage() {
                   <span>Meeting</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--eh-accent)]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--eh-text)]" />
                   <span>Event / Decide by</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -415,7 +415,7 @@ export function CalendarPage() {
                           e.stopPropagation();
                           openItemTarget(it);
                         }}
-                        className="truncate rounded px-1.5 py-0.5 text-left text-micro font-medium bg-[var(--eh-accent-soft)] text-[var(--eh-accent)]"
+                        className="truncate rounded px-1.5 py-0.5 text-left text-micro font-medium bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
                       >
                         {it.title}
                       </button>
@@ -459,7 +459,7 @@ export function CalendarPage() {
                           <span
                             className={cn(
                               "truncate text-caption font-semibold",
-                              isToday ? "text-[var(--eh-accent)]" : "text-[var(--eh-text)]",
+                              isToday ? "text-[var(--eh-text)]" : "text-[var(--eh-text)]",
                             )}
                           >
                             {day.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })}
@@ -480,7 +480,7 @@ export function CalendarPage() {
                             key={`ci-${idx}`}
                             type="button"
                             onClick={() => openItemTarget(it)}
-                            className="flex items-center gap-1 truncate rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-1.5 py-0.5 text-left text-micro font-medium text-[var(--eh-text)] hover:bg-[var(--eh-hover)]"
+                            className="flex items-center gap-1 truncate rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-1.5 py-0.5 text-left text-micro font-medium text-[var(--eh-text)] hover:bg-[var(--eh-hover)]"
                           >
                             <Badge tone={itemBadgeTone(it)} variant="soft">
                               {itemIcon(it)}
@@ -493,7 +493,7 @@ export function CalendarPage() {
                             key={ev.id}
                             type="button"
                             onClick={() => setSelectedEvent(ev)}
-                            className="truncate rounded-[var(--eh-radius-sm)] bg-[var(--eh-accent-soft)] px-1.5 py-0.5 text-left text-micro font-medium text-[var(--eh-accent)]"
+                            className="truncate rounded-[var(--eh-radius-sm)] bg-[var(--eh-selected-bg)] px-1.5 py-0.5 text-left text-micro font-medium text-[var(--eh-text)]"
                           >
                             {ev.title}
                           </button>
@@ -597,7 +597,7 @@ export function CalendarPage() {
 
         {/* Reminders & Upcoming Deadlines Rail */}
         {remindersOpen && (
-          <div className="flex w-[270px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)] p-3.5">
+          <div className="flex w-[270px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--eh-border)] bg-[var(--eh-bg)] p-3.5">
             <div className="flex items-center justify-between">
               <div className="text-list font-semibold text-[var(--eh-text)]">Reminders &amp; Check-ins</div>
               <Button

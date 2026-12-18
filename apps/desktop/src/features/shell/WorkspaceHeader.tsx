@@ -77,10 +77,14 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
           ? { label: "Fallback", tone: "warn" as const }
           : null;
 
+  // Pages whose canvas frame carries its own header (Tasks, a task, Connections) skip this bar; search lives in the sidebar.
+  // Linux keeps it for its window buttons.
+  if (!isLinuxElectron && (route.kind === "tasks" || route.kind === "task" || route.kind === "connections")) return null;
+
   const header = (
     <header
       className={cn(
-        "eh-drag-region relative z-20 flex h-[46px] shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--eh-border-light)] bg-[var(--eh-surface)] px-4",
+        "eh-drag-region relative z-20 flex h-[46px] shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-4",
         isWin && "pr-[140px]",
       )}
     >
@@ -133,7 +137,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
               <Icon
                 name="star"
                 weight={starred ? "fill" : "regular"}
-                className={cn("h-3.5 w-3.5", starred ? "text-[var(--eh-status-warning)]" : "text-[var(--eh-text-muted)]")}
+                className={cn("h-3.5 w-3.5", starred ? "text-[var(--eh-warn)]" : "text-[var(--eh-text-muted)]")}
               />
             }
           />
@@ -173,7 +177,7 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
 
         {isRoom && isWorking && (
           <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--eh-accent)]" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--eh-text)]" aria-hidden="true" />
             <span className="hidden sm:inline">Working…</span>
           </span>
         )}
@@ -192,11 +196,11 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
           aria-label="Search workspace"
           data-testid="titlebar-spotlight-trigger"
           onClick={() => store.getState().setSpotlightOpen(true)}
-          className="inline-flex h-[30px] items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-default)] bg-[var(--eh-input-bg)] pr-1.5 pl-2.5 text-caption text-[var(--eh-text-tertiary)] eh-recessed transition-colors duration-150 hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text-secondary)]"
+          className="inline-flex h-[30px] items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] pr-1.5 pl-2.5 text-caption text-[var(--eh-text-faint)] eh-recessed transition-colors duration-150 hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text-muted)]"
         >
           <Icon name="search" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">Search…</span>
-          <kbd className="hidden rounded-[4px] bg-[var(--eh-surface)] px-1.5 py-0.5 font-mono text-micro leading-none sm:inline">
+          <kbd className="hidden rounded-[4px] bg-[var(--eh-bg)] px-1.5 py-0.5 font-mono text-micro leading-none sm:inline">
             {isMac ? "⌘K" : "Ctrl+K"}
           </kbd>
         </button>
@@ -218,13 +222,13 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
                     <Icon
                       name="bell-ring"
                       weight={hasCustomNotifPrefs ? "duotone" : "regular"}
-                      className="h-3.5 w-3.5 text-[var(--eh-accent)]"
+                      className="h-3.5 w-3.5 text-[var(--eh-text)]"
                     />
                   ) : (
                     <Icon name="bell" weight={hasCustomNotifPrefs ? "duotone" : "regular"} className="h-3.5 w-3.5" />
                   )}
                   {hasCustomNotifPrefs && effNotifMode !== "muted" && (
-                    <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--eh-accent)]" />
+                    <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
                   )}
                 </span>
               }

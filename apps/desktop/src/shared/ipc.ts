@@ -314,6 +314,7 @@ export const IPC_CHANNELS = {
   WINDOW_SYNC_THEME: "opensecond:window:syncTheme",
   WINDOW_ON_MAXIMIZED: "opensecond:window:onMaximized",
   WINDOW_SET_CLOSE_TO_TRAY: "opensecond:window:setCloseToTray",
+  WINDOW_SET_TITLE_BAR_HEIGHT: "opensecond:window:setTitleBarHeight",
   WINDOW_ON_CLOSE_TO_TRAY: "opensecond:window:onCloseToTray",
   CREDENTIALS_GET: "opensecond:credentials:get",
   CREDENTIALS_SET: "opensecond:credentials:set",
@@ -421,6 +422,8 @@ export interface OpenSecondBridge {
     syncTheme: (scheme: "light" | "dark", backgroundHex: string) => Promise<void>;
     onMaximizedChange: (listener: (maximized: boolean) => void) => () => void;
     setCloseToTray: (enabled: boolean) => Promise<void>;
+    /** macOS: centre the traffic lights in a top bar this tall (the window's own strip is 36px). */
+    setTitleBarHeight: (height: number) => Promise<void>;
     onCloseToTray: (listener: () => void) => () => void;
   };
   credentials: {

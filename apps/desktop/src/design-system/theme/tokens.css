@@ -8,6 +8,20 @@
  * root, so Tailwind's rem spacing and these sizes stay in one proportion.
  */
 @theme {
+  --text-display: 56px;
+  --text-display--line-height: 1.04;
+  --text-hero: 40px;
+  --text-hero--line-height: 1.1;
+  --text-title: 34px;
+  --text-title--line-height: 1.15;
+  --text-screen-title: 28px;
+  --text-screen-title--line-height: 1.15;
+  --text-card-title: 22px;
+  --text-card-title--line-height: 1.2;
+  --text-lead: 18px;
+  --text-lead--line-height: 1.5;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 1.55;
   --text-page-title: 20px;
   --text-page-title--line-height: 28px;
   --text-section-title: 15.5px;
@@ -28,7 +42,7 @@
 }
 
 :root {
-  --eh-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --eh-font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --eh-font-mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --eh-font-ui: var(--eh-font-sans);
   --eh-font-size-base: 14px;
@@ -102,7 +116,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid var(--eh-focus-ring, var(--eh-accent));
+    outline: 2px solid var(--eh-focus-ring, var(--eh-text));
     outline-offset: 2px;
   }
 
@@ -137,30 +151,6 @@
   ::-webkit-scrollbar-thumb:hover {
     background-color: var(--eh-scrollbar-thumb-hover);
   }
-}
-
-/*
- * Liquid Glass: translucent panes over a quiet ambient field. Blur lives on floating overlays
- * only (menus, popovers, dialogs); toasts stay solid so they always read.
- */
-:root[data-theme="liquid-glass"] {
-  background-color: #07070a;
-  background-image:
-    radial-gradient(64rem 44rem at 12% -8%, hsl(232 60% 62% / 0.22), transparent 62%),
-    radial-gradient(56rem 40rem at 92% 8%, hsl(182 45% 45% / 0.15), transparent 60%),
-    radial-gradient(72rem 52rem at 60% 45%, hsl(238 50% 58% / 0.08), transparent 65%),
-    radial-gradient(80rem 56rem at 45% 118%, hsl(28 40% 55% / 0.11), transparent 62%);
-  background-attachment: fixed;
-}
-
-:root[data-theme="liquid-glass"] body,
-:root[data-theme="liquid-glass"] #root {
-  background-color: transparent;
-}
-
-:root[data-theme="liquid-glass"] .eh-overlay-surface {
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  backdrop-filter: blur(28px) saturate(160%);
 }
 
 /*
@@ -385,7 +375,7 @@
     105deg,
     var(--eh-text-muted) 0%,
     var(--eh-text-muted) 35%,
-    color-mix(in srgb, var(--eh-text) 92%, var(--eh-accent)) 50%,
+    var(--eh-text) 50%,
     var(--eh-text-muted) 65%,
     var(--eh-text-muted) 100%
   );
@@ -404,7 +394,7 @@
     105deg,
     var(--eh-text-muted) 0%,
     var(--eh-text-muted) 34%,
-    color-mix(in srgb, var(--eh-text-muted) 42%, var(--eh-surface)) 46%,
+    color-mix(in srgb, var(--eh-text-muted) 42%, var(--eh-bg)) 46%,
     var(--eh-text) 52%,
     var(--eh-text-muted) 66%,
     var(--eh-text-muted) 100%
@@ -416,7 +406,7 @@
     105deg,
     var(--eh-text-muted) 0%,
     var(--eh-text-muted) 35%,
-    color-mix(in srgb, var(--eh-text) 92%, var(--eh-accent)) 50%,
+    var(--eh-text) 50%,
     var(--eh-text-muted) 65%,
     var(--eh-text-muted) 100%
   );
@@ -521,15 +511,6 @@
   font-size: 0.9em;
 }
 
-/* The Liquid Glass tile in the theme picker shows its ambient field. */
-.eh-theme-tile-glass {
-  background-color: hsl(240 10% 3%);
-  background-image:
-    radial-gradient(120% 90% at 10% 0%, hsl(232 60% 62% / 0.45), transparent 60%),
-    radial-gradient(90% 80% at 95% 15%, hsl(182 45% 45% / 0.35), transparent 60%),
-    radial-gradient(120% 90% at 45% 120%, hsl(28 40% 55% / 0.3), transparent 62%);
-}
-
 /*
  * Agent surfaces. While a turn runs the thread shows one phase word with a 2.2s linear shimmer
  * beside a quiet dotted live mark (a 2s opacity wave, never a timer). Ask Home suggestions rise
@@ -548,11 +529,11 @@
 .eh-phase-shimmer {
   background-image: linear-gradient(
     90deg,
-    var(--eh-text-tertiary) 0%,
-    var(--eh-text-tertiary) 40%,
-    var(--eh-text-primary) 50%,
-    var(--eh-text-tertiary) 60%,
-    var(--eh-text-tertiary) 100%
+    var(--eh-text-faint) 0%,
+    var(--eh-text-faint) 40%,
+    var(--eh-text) 50%,
+    var(--eh-text-faint) 60%,
+    var(--eh-text-faint) 100%
   );
   background-size: 250% 100%;
   -webkit-background-clip: text;
@@ -573,11 +554,11 @@
 }
 
 .eh-live-mark circle {
-  fill: var(--eh-text-tertiary);
+  fill: var(--eh-text-faint);
 }
 
 .eh-live-mark[data-working="true"] circle {
-  fill: var(--eh-text-primary);
+  fill: var(--eh-text);
   animation: eh-live-wave 2s ease-in-out infinite;
 }
 
@@ -595,7 +576,7 @@
 }
 
 .eh-agent-ring {
-  border: 1.5px solid var(--eh-text-secondary);
+  border: 1.5px solid var(--eh-text-muted);
   opacity: 0.6;
   animation: eh-agent-breathe 2.4s ease-in-out infinite;
 }
@@ -682,7 +663,7 @@
 
 :root[data-reduced-motion="true"] .eh-phase-shimmer {
   -webkit-text-fill-color: currentColor;
-  color: var(--eh-text-secondary);
+  color: var(--eh-text-muted);
   background-image: none;
 }
 
@@ -732,11 +713,11 @@
   outline: none;
   font-size: var(--text-chat);
   line-height: 22px;
-  color: var(--eh-text-primary);
+  color: var(--eh-text);
 }
 
 .eh-composer-input textarea::placeholder {
-  color: var(--eh-text-tertiary);
+  color: var(--eh-text-faint);
 }
 
 .eh-composer-tall textarea {
@@ -748,23 +729,13 @@
 }
 
 /* The active nav row: the soft focal fill, a 2px focal bar on its left edge, and its icon in the accent. */
+/* Canvas App Sidebar: the open row is a card-2 fill with ink text, no bar. */
 .eh-nav-active {
-  background-color: var(--eh-focal-soft);
-}
-
-.eh-nav-active::before {
-  content: "";
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: 2px;
-  border-radius: 9999px;
-  background-color: var(--eh-focal);
+  background-color: var(--eh-surface-raised);
 }
 
 .eh-nav-active .eh-nav-icon svg {
-  color: var(--eh-focal);
+  color: var(--eh-text);
 }
 
 /*
@@ -774,7 +745,7 @@
  */
 .eh-selected {
   position: relative;
-  border-color: var(--eh-selected-border);
+  border-color: var(--eh-border-heavy);
   background-color: var(--eh-selected-bg);
   box-shadow: var(--eh-shadow-xs);
   color: var(--eh-text);
@@ -788,5 +759,5 @@
   left: -1px;
   width: 2.5px;
   border-radius: 9999px;
-  background-color: var(--eh-selected-bar);
+  background-color: var(--eh-text);
 }

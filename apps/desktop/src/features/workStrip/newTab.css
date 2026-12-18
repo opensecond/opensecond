@@ -6,13 +6,6 @@
 
 .nt-mono {
   --nt-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --eh-focal: var(--eh-text);
-  --eh-focal-soft: var(--eh-control-fill);
-  --eh-focal-text: var(--eh-text);
-  --eh-selected-bg: var(--eh-control-fill);
-  --eh-selected-border: var(--eh-text);
-  --eh-selected-bar: var(--eh-text);
-  --eh-focus-ring: var(--eh-text-muted);
 }
 
 .nt-art {
@@ -40,8 +33,8 @@
 
 /* The search field: a hairline that turns to ink while it holds the cursor. */
 .nt-field {
-  border: 1px solid var(--eh-border-default);
-  background: var(--eh-input-bg, var(--eh-surface));
+  border: 1px solid var(--eh-border);
+  background: var(--eh-input-bg, var(--eh-bg));
   transition:
     border-color 160ms var(--nt-ease),
     box-shadow 160ms var(--nt-ease);
@@ -76,7 +69,7 @@
   align-items: center;
   justify-content: center;
   padding: 0 4px;
-  border: 1px solid var(--eh-border-subtle, var(--eh-border-default));
+  border: 1px solid var(--eh-border-subtle, var(--eh-border));
   border-radius: 5px;
   font-family: var(--eh-font-mono);
   font-size: 10.5px;

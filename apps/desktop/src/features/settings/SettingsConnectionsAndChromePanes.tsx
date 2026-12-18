@@ -83,7 +83,7 @@ function CopyableCommand({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="text-caption font-medium text-[var(--eh-text-muted)]">{label}</div>
-      <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-1.5">
         <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-caption text-[var(--eh-text)] select-all">
           {value}
         </code>
@@ -724,7 +724,7 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
                 {chromePairings.map((pair) => (
                   <div
                     key={pair.code}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-caption font-semibold text-[var(--eh-text)]">
@@ -784,7 +784,7 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
         return (
           <div className="flex flex-col gap-3">
             {macStatus?.online ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2.5">
                 <div className="text-caption text-[var(--eh-text)]">
                   Mac Helper (Hands) is online · {macStatus.locked ? "Screen locked" : "Screen unlocked"}
                   {typeof macStatus.idle === "number" ? ` · idle ${Math.round(macStatus.idle)}s` : ""}
@@ -939,12 +939,12 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
                   data-testid={`connection-row-${item.id}`}
                   className={cn(
                     "flex flex-col gap-3 py-3 first:pt-1 last:pb-1",
-                    isHighlighted && "rounded-[var(--eh-radius-md)] bg-[var(--eh-accent-soft)]/35 px-2.5 ring-2 ring-[var(--eh-accent)]/45",
+                    isHighlighted && "rounded-[var(--eh-radius-md)] bg-[var(--eh-selected-bg)]/35 px-2.5 ring-2 ring-[var(--eh-text)]/45",
                   )}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-accent)]">
+                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]">
                         <Icon name={item.icon} className="h-4 w-4" />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1142,12 +1142,11 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
                     data-testid={`mcp-plugin-card-${entry.id}`}
                     className={cn(
                       "flex flex-wrap items-start justify-between gap-3 py-3 first:pt-1 last:pb-1",
-                      isHighlighted &&
-                        "rounded-[var(--eh-radius-md)] bg-[var(--eh-accent-soft)]/35 px-2.5 ring-2 ring-[var(--eh-accent)]/45",
+                      isHighlighted && "rounded-[var(--eh-radius-md)] bg-[var(--eh-selected-bg)]/35 px-2.5 ring-2 ring-[var(--eh-text)]/45",
                     )}
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-accent)]">
+                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]">
                         <Icon name={entry.icon} className="h-4 w-4" />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1306,7 +1305,7 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
           <CardBody className="flex flex-col gap-2.5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-                <Icon name="plug" className="h-4 w-4 text-[var(--eh-accent)]" />
+                <Icon name="plug" className="h-4 w-4 text-[var(--eh-text)]" />
                 <span>MCP Servers ({switches.mcp.length})</span>
               </div>
               <Button
@@ -1590,7 +1589,7 @@ export function SettingsChromePane() {
               <CardBody className="flex flex-col gap-3 py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Icon name="globe" className="h-4 w-4 text-[var(--eh-accent)]" />
+                    <Icon name="globe" className="h-4 w-4 text-[var(--eh-text)]" />
                     <span className="text-body font-semibold text-[var(--eh-text)]">{prof.label}</span>
                     <Badge tone={prof.connected ? "success" : "neutral"} dot>
                       {prof.connected ? "Connected" : "Offline"}

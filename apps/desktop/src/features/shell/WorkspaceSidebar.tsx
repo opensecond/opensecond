@@ -1,25 +1,40 @@
 import { useMemo } from "react";
 import { PHASE_ROUTE_META, routeKey, type DesktopRoute } from "@/app/routes.ts";
-import { DropdownMenu, Icon } from "@/design-system/index.ts";
+import { DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
 import { LiveAgentPill } from "./LiveAgentPill.tsx";
 import { ChannelsSections } from "./ChannelsSections.tsx";
-import { Count, NAV_ICON, NavRow, SidebarBox, SidebarFooter, SidebarGroup, SidebarHeader } from "./sidebarParts.tsx";
+import {
+  NAV_ICON,
+  NavRow,
+  SB_HEAD_BUTTON,
+  SbBadge,
+  SbCount,
+  SbRow,
+  SidebarBox,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  Count,
+} from "./sidebarParts.tsx";
 import { listSidebarRooms } from "./sidebarRooms.ts";
 import { useEmberBusy } from "./spaces.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { useShellCounts } from "./useShellCounts.ts";
+
+const SB_ICON = "h-4 w-4";
 
 export interface WorkspaceSidebarProps {
   isMac: boolean;
 }
 
 /**
- * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), then the Slack-style sections (Starred, External
+ * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), Connections, then the Slack-style sections (Starred, External
  * connections, Channels and Agents, ADR 0045), two quiet folded groups (Work, Tools) and a quiet footer with a live pill
  * only while agent work runs. External
- * agents never show here; each has its own Space on the rail. Memory, Connections, Agents & Approvals, Devices, Activity
+ * agents never show here; each has its own Space on the rail. Memory, Agents & Approvals, Devices, Activity
  * and the Weekly Review & Goals live in Settings (and Spotlight); Approvals also under Needs You.
  */
 export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
@@ -47,10 +62,27 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   };
 
   const modKey = isMac ? "⌘" : "Ctrl+";
+  const connectionMode = useWorkspace((s) => s.connectionMode);
+  const online = connectionMode === "live" || connectionMode === "preview";
 
   return (
     <SidebarBox>
-      <SidebarHeader isMac={isMac}>
+      <SidebarHeader
+        isMac={isMac}
+        extra={
+          <Tooltip content="New task">
+            <button
+              type="button"
+              aria-label="New task"
+              data-testid="sidebar-new"
+              onClick={() => store.getState().openTaskLauncher({ mode: "create" })}
+              className={`${SB_HEAD_BUTTON} h-7 w-7 border border-[var(--eh-border)] text-[var(--eh-text)]`}
+            >
+              <Icon name="plus" className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        }
+      >
         <DropdownMenu
           align="start"
           aria-label="Workspace actions"
@@ -88,45 +120,81 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               type="button"
               aria-label="Workspace menu"
               onClick={toggle}
-              className="flex h-[32px] min-w-0 items-center gap-1.5 rounded-[var(--eh-radius-row)] px-2 text-left transition-colors duration-150 hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]"
+              className="flex h-[30px] min-w-0 items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-2 text-left transition-colors duration-150 hover:bg-[var(--eh-surface-raised)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]"
               {...aria}
             >
-              <span className="truncate text-body font-semibold tracking-[-0.015em] text-[var(--eh-text)]">Personal</span>
+              <span className="truncate text-body-lg font-semibold tracking-[-0.01em] text-[var(--eh-text)]">Personal</span>
               <Icon name="chevron-down" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
             </button>
           )}
         />
       </SidebarHeader>
 
-      <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-2 pt-2 pb-3">
-        {/* What waits on you first. */}
-        <div className="flex flex-col gap-px">
-          <NavRow
-            data-testid="sidebar-nav-needs"
-            title="Needs You"
-            selected={activeRouteKey === "needs"}
-            leading={<Icon name="inbox" className={NAV_ICON} />}
-            trailing={<Count value={needsCount} waiting testId="sidebar-needs-badge" />}
-            onClick={() => navigateTo({ kind: "needs" })}
+      <div className="flex flex-1 flex-col overflow-y-auto px-2.5 pb-3">
+        <SbRow
+          data-testid="sidebar-nav-search"
+          label="Search"
+          leading={<Icon name="search" className={SB_ICON} />}
+          trailing={
+            <kbd className="rounded-[5px] border border-[var(--eh-border)] px-[5px] py-px font-sans text-micro text-[var(--eh-text-faint)]">
+              {modKey}K
+            </kbd>
+          }
+          onClick={() => store.getState().setSpotlightOpen(true)}
+        />
+        <SbRow
+          data-testid="sidebar-nav-needs"
+          label="Needs you"
+          selected={activeRouteKey === "needs"}
+          leading={<Icon name="inbox" className={SB_ICON} />}
+          trailing={<SbBadge value={needsCount} testId="sidebar-needs-badge" />}
+          onClick={() => navigateTo({ kind: "needs" })}
+        />
+        <SbRow
+          data-testid="sidebar-nav-tasks"
+          label="Tasks & calendar"
+          selected={
+            route.kind === "tasks" || route.kind === "calendar" || ((route.kind === "task" || route.kind === "session") && navRoom === null)
+          }
+          leading={<Icon name="check-square" className={SB_ICON} />}
+          trailing={<SbCount value={openTaskCount} />}
+          onClick={() => navigateTo({ kind: "tasks" })}
+        />
+        <SbRow
+          data-testid="sidebar-nav-diary"
+          label="Notes"
+          selected={route.kind === "diary" || route.kind === "note"}
+          leading={<Icon name="file-text" className={SB_ICON} />}
+          onClick={() => navigateTo({ kind: "diary" })}
+        />
+        <SbRow
+          data-testid="sidebar-nav-review"
+          label="Review"
+          selected={route.kind === "report"}
+          leading={
+            <svg
+              viewBox="0 0 24 24"
+              className={SB_ICON}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M5 20V11M12 20V4M19 20v-6" />
+            </svg>
+          }
+          onClick={() => navigateTo({ kind: "report" })}
+        />
+        {developerMode && (
+          <SbRow
+            data-testid="sidebar-nav-lab"
+            label={PHASE_ROUTE_META.lab.label}
+            selected={route.kind === "lab"}
+            leading={<Icon name="activity" className={SB_ICON} />}
+            onClick={() => navigateTo({ kind: "lab" })}
           />
-          <NavRow
-            data-testid="sidebar-nav-tasks"
-            title="Tasks"
-            selected={route.kind === "tasks" || ((route.kind === "task" || route.kind === "session") && navRoom === null)}
-            leading={<Icon name="check-square" className={NAV_ICON} />}
-            trailing={<Count value={openTaskCount} />}
-            onClick={() => navigateTo({ kind: "tasks" })}
-          />
-          {developerMode && (
-            <NavRow
-              data-testid="sidebar-nav-lab"
-              title={PHASE_ROUTE_META.lab.label}
-              selected={route.kind === "lab"}
-              leading={<Icon name="activity" className={NAV_ICON} />}
-              onClick={() => navigateTo({ kind: "lab" })}
-            />
-          )}
-        </div>
+        )}
 
         <ChannelsSections
           channels={regularRooms}
@@ -152,51 +220,46 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
         )}
 
         {showAllSidebarSections && <PluginSlot slot="sidebar.section" context={{ route, activeRoom }} />}
-
-        <SidebarGroup id="work" title="Work" defaultOpen={false} data-testid="sidebar-work-group">
-          <NavRow
-            data-testid="sidebar-nav-projects"
-            title="Projects"
-            selected={route.kind === "projects" || route.kind === "project"}
-            leading={<Icon name="folder-kanban" className={NAV_ICON} />}
-            trailing={<Count value={projects.length} />}
-            onClick={() => navigateTo({ kind: "projects" })}
-          />
-          <NavRow
-            data-testid="sidebar-nav-people"
-            title={PHASE_ROUTE_META.people.label}
-            selected={route.kind === "people" || route.kind === "person"}
-            leading={<Icon name="users" className={NAV_ICON} />}
-            onClick={() => navigateTo({ kind: "people" })}
-          />
-        </SidebarGroup>
-
-        <SidebarGroup id="tools" title="Tools" defaultOpen={false} data-testid="sidebar-tools-group">
-          <NavRow
-            title={PHASE_ROUTE_META.calendar.label}
-            selected={route.kind === "calendar"}
-            leading={<Icon name="calendar" className={NAV_ICON} />}
-            onClick={() => navigateTo({ kind: "calendar" })}
-          />
-          <NavRow
-            data-testid="sidebar-nav-diary"
-            title={PHASE_ROUTE_META.diary.label}
-            selected={route.kind === "diary"}
-            leading={<Icon name="notebook-pen" className={NAV_ICON} />}
-            onClick={() => navigateTo({ kind: "diary" })}
-          />
-          <NavRow
-            title="Notes"
-            selected={route.kind === "note"}
-            leading={<Icon name="sticky-note" className={NAV_ICON} />}
-            onClick={() => navigateTo({ kind: "note" })}
-          />
-        </SidebarGroup>
       </div>
 
-      <SidebarFooter>
-        <LiveAgentPill />
-      </SidebarFooter>
+      <SidebarFooter
+        bottom={
+          <>
+            <LiveAgentPill />
+            <SbRow
+              data-testid="sidebar-nav-connections"
+              label={PHASE_ROUTE_META.connections.label}
+              selected={route.kind === "connections"}
+              leading={<Icon name="plug" className={SB_ICON} />}
+              onClick={() => navigateTo({ kind: "connections" })}
+            />
+            <div className="mt-1.5 flex h-11 items-center gap-2.5 rounded-[var(--eh-radius-sm)] px-2 hover:bg-[var(--eh-surface-raised)]">
+              <button
+                type="button"
+                data-testid="sidebar-nav-settings"
+                aria-label="You: settings"
+                onClick={() => navigateTo({ kind: "settings" })}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+              >
+                <span className="relative grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] text-caption font-semibold text-[var(--eh-text)]">
+                  Y
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -right-px -bottom-px h-2 w-2 rounded-full border-2 border-[var(--eh-sidebar-bg)] ${online ? "bg-[var(--eh-success)]" : "bg-[var(--eh-text-faint)]"}`}
+                  />
+                </span>
+                <span className="flex min-w-0 flex-col leading-[1.25]">
+                  <span className="truncate text-list font-medium text-[var(--eh-text)]">You</span>
+                  <span className="truncate text-micro text-[var(--eh-text-faint)]">
+                    {connectionMode === "preview" ? "Your MacBook" : "Your server"} · {online ? "online" : "offline"}
+                  </span>
+                </span>
+              </button>
+              <SystemHealthPopover />
+            </div>
+          </>
+        }
+      />
     </SidebarBox>
   );
 }

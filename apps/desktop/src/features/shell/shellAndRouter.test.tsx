@@ -143,7 +143,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Your assistant");
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Needs You"));
+    fireEvent.click(screen.getByTestId("sidebar-nav-needs"));
     expect(store.getState().route).toEqual({ kind: "needs" });
     expect(screen.getByTestId("needs-you-page")).toBeInTheDocument();
 
@@ -302,7 +302,7 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(within(roomsSection).getByText("Design System")).toBeInTheDocument();
     expect(within(roomsSection).queryByText("Ctrl+1")).not.toBeInTheDocument();
     expect(within(roomsSection).queryByText("Ctrl+2")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-room-2")).toHaveClass("h-[32px]");
+    expect(screen.getByTestId("sidebar-room-2")).toHaveClass("h-[29px]");
     expect(within(roomsSection).queryByText("Support Bot")).not.toBeInTheDocument();
     expect(within(roomsSection).queryByText("Support Room")).not.toBeInTheDocument();
     expect(within(roomsSection).queryByText("Ops Helper")).not.toBeInTheDocument();
@@ -381,7 +381,7 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(screen.queryByRole("menu", { name: "Workspace actions" })).not.toBeInTheDocument();
   });
 
-  it("renders quiet Work and Tools groups with no Vault, keeps every moved page in Settings, and preserves deep links", async () => {
+  it("leads with Search, Needs you, Tasks, Notes and Review, with no Vault, keeps every moved page in Settings, and preserves deep links", async () => {
     expect(routeTitle({ kind: "machines" }, null)).toBe("Devices");
     expect(routeTitle({ kind: "jobs" }, null)).toBe("Activity");
     expect(routeTitle({ kind: "environment" }, null)).toBe("Connection Diagnostics");
@@ -396,8 +396,8 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(parseDeepLink("opensecond://scheduled")).toEqual({ route: { kind: "scheduled" } });
     expect(parseDeepLink("opensecond://environments")).toEqual({ route: { kind: "environment" } });
     expect(parseDeepLink("opensecond://environment/gmail")).toEqual({ route: { kind: "environment", environmentId: "gmail" } });
-    expect(parseDeepLink("opensecond://connections")).toEqual({ route: { kind: "settings", pane: "connections" } });
-    expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "settings", pane: "connections" } });
+    expect(parseDeepLink("opensecond://connections")).toEqual({ route: { kind: "connections" } });
+    expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "connections" } });
     expect(parseDeepLink("opensecond://settings/activity")).toEqual({ route: { kind: "settings", pane: "activity" } });
     expect(parseDeepLink("opensecond://plugin/whatsapp")).toEqual({
       route: { kind: "settings", pane: "connections", pluginId: "whatsapp" },
@@ -416,26 +416,18 @@ describe("WorkspaceSidebar external agent separation", () => {
 
     const sidebar = screen.getByTestId("workspace-sidebar");
     expect(within(sidebar).queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
-    // Day-0 calm: the secondary groups start folded.
-    for (const group of ["Work", "Tools"]) {
-      const toggle = within(sidebar).getByRole("button", { name: new RegExp(`^${group}$`) });
-      expect(toggle).toHaveAttribute("aria-expanded", "false");
-      fireEvent.click(toggle);
-      expect(toggle).toHaveAttribute("aria-expanded", "true");
-    }
     expect(within(sidebar).queryByRole("button", { name: /^Vault/ })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("sidebar-vault-group")).not.toBeInTheDocument();
+    // The canvas sidebar: Search, Needs you, Tasks & calendar, Notes and Review lead; Work and Tools are gone.
     expect(
-      within(screen.getByTestId("sidebar-work-group"))
-        .getAllByRole("button")
-        .map((b) => b.textContent?.replace(/\d+$/, "")),
-    ).toEqual(["Work", "Projects", "People"]);
-    expect(
-      within(screen.getByTestId("sidebar-tools-group"))
-        .getAllByRole("button")
-        .map((b) => b.textContent?.replace(/\d+$/, "")),
-    ).toEqual(["Tools", "Calendar", "Diary", "Notes"]);
-    for (const gone of ["Memory", "Connections", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
+      ["sidebar-nav-search", "sidebar-nav-needs", "sidebar-nav-tasks", "sidebar-nav-diary", "sidebar-nav-review"].map((id) =>
+        within(sidebar)
+          .getByTestId(id)
+          .textContent?.replace(/[\d⌘K]+$|Ctrl\+K$/, ""),
+      ),
+    ).toEqual(["Search", "Needs you", "Tasks & calendar", "Notes", "Review"]);
+    expect(screen.queryByTestId("sidebar-work-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-tools-group")).not.toBeInTheDocument();
+    for (const gone of ["Memory", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
     // Agents is the Space's own section of Agents (ADR 0045), not the Settings page.
@@ -455,9 +447,8 @@ describe("WorkspaceSidebar external agent separation", () => {
     }
     store.getState().setShowAllSidebarSections(false);
 
-    expect(screen.queryByTestId("sidebar-nav-report")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("sidebar-nav-projects"));
-    expect(store.getState().route).toEqual({ kind: "projects" });
+    fireEvent.click(screen.getByTestId("sidebar-nav-review"));
+    expect(store.getState().route).toEqual({ kind: "report" });
   });
 
   it("aggregates System Health issues across Machines, Activity, and Connections and navigates in 1 click", async () => {

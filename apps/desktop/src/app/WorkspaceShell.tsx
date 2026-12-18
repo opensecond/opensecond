@@ -30,8 +30,8 @@ const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").th
  * Shell geometry. Beside the 46px Spaces rail the sidebar is 204px and folds away; with Personal alone there is no rail,
  * and the sidebar is 228px and folds to its own 52px icon rail.
  */
-export const SHELL_SIDEBAR_PX = 204;
-export const SHELL_SIDEBAR_ALONE_PX = 228;
+export const SHELL_SIDEBAR_PX = 248;
+export const SHELL_SIDEBAR_ALONE_PX = 248;
 export const SHELL_RAIL_PX = 52;
 const SIDEBAR_BOUNDS = { minPx: 200, maxPx: 420, minOtherPx: 420 } as const;
 
@@ -118,7 +118,7 @@ export function WorkspaceShell({
       data-connection-mode={connectionMode}
       data-sidebar={sidebarOpen ? "open" : "rail"}
       data-space={space?.agent.id ?? "personal"}
-      className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-desktop-sidebar)]"
+      className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-sidebar-bg)]"
     >
       {hasRail && <SpacesRail spaces={spaces} spaceOf={spaceOf} active={space} hidden={settingsOpen} />}
       <SidebarFrame
@@ -144,20 +144,27 @@ export function WorkspaceShell({
       </SidebarFrame>
 
       {/* The strip's empty ground stays a window drag region; on Windows its end stays clear of the window controls. */}
-      {/* A flush-left active tab squares the card's top-left corner beneath it (see StripTabs). */}
+      {/* Canvas App Shell: flat paper beside the sidebar, one faint hairline between them and under the tab strip. */}
       <div
         className={cn(
-          "flex min-w-0 flex-1 flex-col pr-2 pb-2 [&:has([data-flush-left])>main]:rounded-tl-none",
+          "flex min-w-0 flex-1 flex-col border-l border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]",
           settingsOpen && "invisible",
         )}
       >
-        <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}>
+        <div
+          className={cn(
+            "eh-drag-region shrink-0",
+            // Framed pages (Tasks, a task, Connections) open straight onto their own header: no rule under the strip.
+            !["tasks", "task", "connections"].includes(panelRoute.kind) && "border-b border-[var(--eh-border-subtle)]",
+          )}
+          style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}
+        >
           {!settingsOpen && <WorkStrip isMac={isMac} />}
         </div>
         <main
           data-testid="workspace-panel"
           inert={settingsOpen || undefined}
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border-default)] bg-[var(--eh-surface)] shadow-xs"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
         >
           <WorkspaceHeader
             isMac={isMac}
@@ -308,7 +315,7 @@ function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, on
               "h-full w-px transition-colors duration-150",
               dragging
                 ? "bg-[var(--eh-border-heavy)]"
-                : "bg-transparent group-hover:bg-[var(--eh-border-default)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+                : "bg-transparent group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
             )}
           />
         </div>

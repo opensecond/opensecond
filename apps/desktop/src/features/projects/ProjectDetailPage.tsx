@@ -195,7 +195,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
   const stageForNode = (n: AreaNode): AreaState | "scheduled" => (n.state === "working" && scheduledIds.has(n.id) ? "scheduled" : n.state);
 
   return (
-    <div data-testid="project-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="project-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5">
         {/* Header */}
         <div className="flex flex-col gap-3 border-b border-[var(--eh-border-subtle)] pb-4">
@@ -418,7 +418,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
         {projectNeeds.length > 0 && (
           <Card>
             <CardBody className="flex flex-col gap-1.5 py-2.5">
-              <div className="flex items-center gap-1.5 text-caption font-semibold text-[var(--eh-accent)]">
+              <div className="flex items-center gap-1.5 text-caption font-semibold text-[var(--eh-text)]">
                 <Icon name="hand" className="h-3.5 w-3.5" />
                 <span>Needs you · {projectNeeds.length}</span>
               </div>
@@ -530,7 +530,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                 return (
                                   <div
                                     key={card.id}
-                                    className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)] p-2.5 shadow-[var(--eh-shadow-sm)]"
+                                    className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] p-2.5 shadow-[var(--eh-shadow-sm)]"
                                   >
                                     <button
                                       type="button"
@@ -542,7 +542,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                         {card.due && <span>{formatShortDay(card.due)}</span>}
                                       </div>
                                       <div className="line-clamp-3 text-caption font-medium text-[var(--eh-text)]">{card.title}</div>
-                                      {card.action && <div className="line-clamp-2 text-micro text-[var(--eh-accent)]">{card.action}</div>}
+                                      {card.action && <div className="line-clamp-2 text-micro text-[var(--eh-text)]">{card.action}</div>}
                                     </button>
                                     {card.kids.length > 0 && (
                                       <div className="border-t border-[var(--eh-border-subtle)] pt-1.5">

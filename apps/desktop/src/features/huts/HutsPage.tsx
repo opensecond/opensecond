@@ -89,7 +89,7 @@ export function HutsPage() {
   );
 
   return (
-    <div data-testid="huts-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-surface)] px-6 py-5">
+    <div data-testid="huts-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
       <div className="mx-auto flex w-full max-w-[920px] flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -127,7 +127,7 @@ export function HutsPage() {
                   {role.badge}
                 </Badge>
                 {!singleLocal && (
-                  <span className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-2 py-0.5 font-mono text-micro text-[var(--eh-text-muted)]">
+                  <span className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2 py-0.5 font-mono text-micro text-[var(--eh-text-muted)]">
                     {role.endpointDisplay}
                   </span>
                 )}
@@ -153,7 +153,7 @@ export function HutsPage() {
           </div>
         ) : machines.length === 0 ? (
           <EmptyState
-            icon={<Icon name="laptop" className="h-5 w-5 text-[var(--eh-accent)]" />}
+            icon={<Icon name="laptop" className="h-5 w-5 text-[var(--eh-text)]" />}
             title="No devices connected yet"
             description={problem ?? "Add your workstation or a remote Linux/macOS computer to run sessions anywhere."}
             action={
@@ -192,7 +192,7 @@ export function HutsPage() {
           className="flex items-center justify-between rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-4 py-3 text-left transition-colors hover:bg-[var(--eh-hover)]"
         >
           <span className="flex items-center gap-2 text-list font-medium text-[var(--eh-text)]">
-            <Icon name="activity" className="h-4 w-4 text-[var(--eh-accent)]" />
+            <Icon name="activity" className="h-4 w-4 text-[var(--eh-text)]" />
             <span>Live sessions, workers &amp; schedules</span>
           </span>
           <span className="text-caption text-[var(--eh-text-muted)]">Open Activity →</span>

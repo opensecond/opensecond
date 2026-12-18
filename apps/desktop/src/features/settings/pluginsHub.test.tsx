@@ -558,9 +558,7 @@ describe("Plugins & Connections Hub, 1-Click WhatsApp QR, MCP Catalog & Deep Lin
   });
 
   it("parses opensecond://plugins and opensecond://plugin/<id> without breaking opensecond://connect?code=...", async () => {
-    expect(parseDeepLink("opensecond://plugins")).toEqual({
-      route: { kind: "settings", pane: "connections" },
-    });
+    expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "connections" } });
     expect(parseDeepLink("opensecond://plugin/whatsapp")).toEqual({
       route: { kind: "settings", pane: "connections", pluginId: "whatsapp" },
     });

@@ -20,7 +20,7 @@ export function Skeleton({ variant = "text", width, height, className }: Skeleto
     <div
       aria-hidden="true"
       style={{ width, height }}
-      className={cn("eh-skeleton-animate border border-[var(--eh-border-subtle)] bg-[var(--eh-track)]", defaultClass, className)}
+      className={cn("eh-skeleton-animate border border-[var(--eh-border-subtle)] bg-[var(--eh-control-fill)]", defaultClass, className)}
     />
   );
 }

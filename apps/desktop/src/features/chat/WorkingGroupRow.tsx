@@ -10,9 +10,9 @@ import { liveDetails, stackFaces, workingNames, type WorkingTurn } from "./agent
 function TypingDots() {
   return (
     <span aria-hidden="true" data-testid="working-group-dots" className="inline-flex shrink-0 items-center gap-[3px]">
-      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-secondary)]" />
-      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-secondary)]" />
-      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-secondary)]" />
+      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-muted)]" />
+      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-muted)]" />
+      <span className="eh-typing-dot h-[5px] w-[5px] rounded-full bg-[var(--eh-text-muted)]" />
     </span>
   );
 }
@@ -25,7 +25,7 @@ function WorkingAgentDetail({ live, agent }: WorkingTurn) {
     <div data-testid={`working-agent-${agent.id}`} className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <AgentEmblem id={agent.id} name={agent.name} size={18} />
-        <span className="max-w-[16rem] truncate text-body font-medium text-[var(--eh-text-secondary)]">{agent.name}</span>
+        <span className="max-w-[16rem] truncate text-body font-medium text-[var(--eh-text-muted)]">{agent.name}</span>
         <span aria-hidden="true" className="text-body text-[var(--eh-text-faint)]">
           ·
         </span>
@@ -34,7 +34,7 @@ function WorkingAgentDetail({ live, agent }: WorkingTurn) {
         </span>
       </div>
       {(details.hasDetails || subagents.length > 0) && (
-        <div className="flex min-w-0 flex-col gap-1.5 pl-[26px] text-body text-[var(--eh-text-tertiary)]">
+        <div className="flex min-w-0 flex-col gap-1.5 pl-[26px] text-body text-[var(--eh-text-faint)]">
           {details.thinking && <p className="line-clamp-3 whitespace-pre-wrap">{details.thinking}</p>}
           {details.groups.length > 0
             ? details.groups.map((g) => (
@@ -45,7 +45,7 @@ function WorkingAgentDetail({ live, agent }: WorkingTurn) {
                 </div>
               ))
             : details.steps.map((step) => (
-                <div key={step.id} className={cn("truncate", step.status !== "done" && "text-[var(--eh-text-secondary)]")}>
+                <div key={step.id} className={cn("truncate", step.status !== "done" && "text-[var(--eh-text-muted)]")}>
                   {step.label}
                 </div>
               ))}
@@ -99,16 +99,16 @@ export function WorkingGroupRow({ turns }: { turns: readonly WorkingTurn[] }) {
           {more > 0 && (
             <span
               data-testid="working-group-more"
-              className="relative inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-[var(--eh-control-fill)] text-micro leading-none font-semibold text-[var(--eh-text-secondary)] tabular-nums ring-2 ring-[var(--eh-surface)]"
+              className="relative inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-[var(--eh-control-fill)] text-micro leading-none font-semibold text-[var(--eh-text-muted)] tabular-nums ring-2 ring-[var(--eh-bg)]"
             >
               +{more}
             </span>
           )}
         </span>
-        <span className="inline-flex h-[30px] min-w-0 items-center gap-2 rounded-[18px] border border-[var(--eh-border-light)] bg-[var(--eh-surface-raised)] pr-2.5 pl-3 transition-colors duration-150 group-hover:bg-[var(--eh-control-fill-hover)]">
+        <span className="inline-flex h-[30px] min-w-0 items-center gap-2 rounded-[18px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] pr-2.5 pl-3 transition-colors duration-150 group-hover:bg-[var(--eh-control-fill-hover)]">
           <TypingDots />
           <span data-testid="working-group-label" className="min-w-0 max-w-[24rem] truncate text-body">
-            <span className="font-medium text-[var(--eh-text-secondary)]">{names}</span>
+            <span className="font-medium text-[var(--eh-text-muted)]">{names}</span>
             {solo && (
               <>
                 <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
@@ -119,21 +119,21 @@ export function WorkingGroupRow({ turns }: { turns: readonly WorkingTurn[] }) {
             )}
           </span>
           {steps > 0 && (
-            <span data-testid="working-group-steps" className="shrink-0 text-caption text-[var(--eh-text-tertiary)] tabular-nums">
+            <span data-testid="working-group-steps" className="shrink-0 text-caption text-[var(--eh-text-faint)] tabular-nums">
               · {steps}
             </span>
           )}
           <Icon
             name="chevron-down"
             aria-hidden="true"
-            className={cn("h-3 w-3 shrink-0 text-[var(--eh-text-tertiary)] transition-transform duration-200", open && "rotate-180")}
+            className={cn("h-3 w-3 shrink-0 text-[var(--eh-text-faint)] transition-transform duration-200", open && "rotate-180")}
           />
         </span>
       </button>
       {open && (
         <div
           data-testid="working-group-drawer"
-          className="ml-[13px] flex min-w-0 flex-col gap-3 border-l border-[var(--eh-border-default)] py-0.5 pl-[18px]"
+          className="ml-[13px] flex min-w-0 flex-col gap-3 border-l border-[var(--eh-border)] py-0.5 pl-[18px]"
         >
           {turns.map((t) => (
             <WorkingAgentDetail key={t.agent.id} live={t.live} agent={t.agent} />

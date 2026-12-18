@@ -26,6 +26,7 @@ const bridge: OpenSecondBridge = {
     syncTheme: (scheme, backgroundHex) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SYNC_THEME, scheme, backgroundHex),
     onMaximizedChange: (listener) => on<boolean>(IPC_CHANNELS.WINDOW_ON_MAXIMIZED, listener),
     setCloseToTray: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SET_CLOSE_TO_TRAY, enabled),
+    setTitleBarHeight: (height) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SET_TITLE_BAR_HEIGHT, height),
     onCloseToTray: (listener) => on<void>(IPC_CHANNELS.WINDOW_ON_CLOSE_TO_TRAY, () => listener()),
   },
   credentials: {

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseDeepLink } from "@/app/routes.ts";
-import { builtInPresets, builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
@@ -132,7 +132,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(screen.getByTestId("settings-nav-ember")).toBeInTheDocument();
   });
 
-  it("walks Flow B: the fork, Start on this computer, a brain, then Room 1 with the First Chat", async () => {
+  it("walks Flow B: Get started, Ollama on this computer, then Room 1 with the First Chat", async () => {
     const { store } = renderInApp(
       <OnboardingFlow
         onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
@@ -146,7 +146,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     fireEvent.click(screen.getByTestId("onboarding-get-started"));
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     expect(screen.queryByTestId("onboarding-step-ready")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-choice-api-key"));
+    fireEvent.click(screen.getByTestId("onboarding-choice-ollama"));
     fireEvent.click(screen.getByRole("button", { name: /Save & start chatting/i }));
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
@@ -203,7 +203,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(parseDeepLink("opensecond://gallery")?.route).toEqual({ kind: "gallery" });
   });
 
-  it("renders Appearance Studio preset cards, updates DOM tokens live, and posts partial ThemeChange payloads", async () => {
+  it("renders the Appearance pane, updates DOM tokens live, and posts partial ThemeChange payloads", async () => {
     const postBodies: unknown[] = [];
     const fetchImpl: typeof fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -263,23 +263,19 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
       </ThemeProvider>,
     );
 
-    for (const preset of builtInPresets.filter((p) => p.group !== "quiet")) {
-      expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeInTheDocument();
-    }
-    for (const id of ["light", "warm-dark", "pure-black", "liquid-glass"]) {
+    for (const id of ["light", "dark", "system"]) {
       expect(screen.getByTestId(`theme-option-${id}`)).toBeInTheDocument();
     }
-    const startTheme = document.documentElement.getAttribute("data-scheme") === "dark" ? "warm-dark" : "light";
-    expect(screen.getByTestId(`theme-option-${startTheme}`)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("theme-option-system")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByTestId("theme-option-pure-black"));
-    expect(document.documentElement.getAttribute("data-preset")).toBe("pure-black");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("pure-black");
-    expect(screen.getByTestId("theme-option-pure-black")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("theme-option-dark"));
+    expect(document.documentElement.getAttribute("data-scheme")).toBe("dark");
+    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#121212");
+    expect(screen.getByTestId("theme-option-dark")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByTestId("preset-card-arc"));
-    expect(document.documentElement.getAttribute("data-preset")).toBe("arc");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("custom");
+    fireEvent.click(screen.getByTestId("theme-option-light"));
+    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#FFFFFF");
+    expect(document.documentElement.style.getPropertyValue("--eh-cta")).toBe("#0D0D0D");
 
     fireEvent.click(screen.getByRole("radio", { name: "Compact" }));
     expect(document.documentElement.getAttribute("data-density")).toBe("compact");
@@ -288,9 +284,6 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Sharp" }));
     expect(document.documentElement.getAttribute("data-radius")).toBe("sharp");
     expect(document.documentElement.style.getPropertyValue("--eh-radius-md")).toBe("6px");
-
-    fireEvent.click(screen.getByRole("radio", { name: "Editorial" }));
-    expect(document.documentElement.getAttribute("data-font")).toBe("editorial");
 
     fireEvent.click(screen.getByRole("radio", { name: "High" }));
     expect(document.documentElement.getAttribute("data-contrast")).toBe("high");
@@ -301,10 +294,9 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     await waitFor(() => expect(postBodies.length).toBeGreaterThanOrEqual(6));
     expect(postBodies).toEqual(
       expect.arrayContaining([
-        { preset: "arc" },
+        { appearance: "dark" },
         { density: "compact" },
         { radius: "sharp" },
-        { font: "editorial" },
         { contrast: "high" },
         { chatStyle: "bubbles" },
       ]),
@@ -317,7 +309,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     let stateCall = 0;
     const updatedPage = {
       ...builtInTheme,
-      choice: { ...builtInTheme.choice, preset: "nord", density: "spacious", chatStyle: "bubbles", at: "2026-12-03T19:00:00Z" },
+      choice: { ...builtInTheme.choice, density: "spacious", chatStyle: "bubbles", at: "2026-12-03T19:00:00Z" },
     };
 
     const fetchImpl: typeof fetch = (input) => {
@@ -360,7 +352,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     store.getState().dispose();
   });
 
-  it("removes Central Hut wizard jargon and keeps pairing by code one quiet toggle inside Connect to an existing Home", () => {
+  it("removes Central Hut wizard jargon and keeps pairing by code as the second way into an existing server", () => {
     renderInApp(
       <OnboardingFlow
         onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
@@ -372,9 +364,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
 
     expect(screen.queryByText(/Central Hut/i)).toBeNull();
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));
-    expect(screen.queryByTestId("onboarding-pair-panel")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-pair-toggle"));
-    expect(screen.getByTestId("onboarding-pair-panel")).toHaveTextContent("Settings › Devices");
+    expect(screen.getByTestId("onboarding-step-connect")).toHaveTextContent("Settings › Devices");
     expect(screen.getByLabelText("Server address")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-back"));
     expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();

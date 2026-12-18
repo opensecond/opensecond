@@ -91,7 +91,7 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
       <DialogBody>
         {task && (
           <div data-testid="handoff-dialog" className="flex flex-col gap-3.5">
-            <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-subtle)] px-3 py-2.5">
+            <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2.5">
               <div className="text-list font-medium text-[var(--eh-text)]">{task.title}</div>
             </div>
             <Select

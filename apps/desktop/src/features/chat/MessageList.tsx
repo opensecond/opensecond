@@ -310,7 +310,7 @@ export function MessageList({
   // Empty rooms normally open on Ask Home (ChatRoomView); this is the quiet fallback.
   if (isEmpty) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-[var(--eh-surface)] px-6">
+      <div className="flex flex-1 items-center justify-center bg-[var(--eh-bg)] px-6">
         <EmptyState
           icon={<EmberMark variant="compact" size={28} state="idle" />}
           title={roomName}
@@ -390,7 +390,7 @@ export function MessageList({
     : 0;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--eh-surface)]">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--eh-bg)]">
       {/* Floating selection popover: the excerpt over a quiet "Write a reply" input. It takes focus only when clicked. */}
       {selectionQuote && (
         <form

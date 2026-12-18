@@ -13,7 +13,7 @@ export interface ProgressBarProps {
 }
 
 const FILL_CLASSES: Record<ProgressTone, string> = {
-  accent: "bg-[var(--eh-accent)]",
+  accent: "bg-[var(--eh-text)]",
   success: "bg-[var(--eh-success)]",
   warn: "bg-[var(--eh-warn)]",
   danger: "bg-[var(--eh-danger)]",
@@ -46,7 +46,7 @@ export function ProgressBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={indeterminate ? undefined : clamped}
-        className={cn("relative w-full overflow-hidden rounded-full bg-[var(--eh-track)]", size === "sm" ? "h-1.5" : "h-2")}
+        className={cn("relative w-full overflow-hidden rounded-full bg-[var(--eh-control-fill)]", size === "sm" ? "h-1.5" : "h-2")}
       >
         {indeterminate ? (
           <div className={cn("eh-progress-indeterminate h-full w-2/5 rounded-full", FILL_CLASSES[tone])} />

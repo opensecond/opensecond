@@ -67,7 +67,7 @@ export function MenuList({ items, onClose, className, "aria-label": ariaLabel }:
     <div role="menu" aria-label={ariaLabel} onKeyDown={handleKeyDown} className={cn("min-w-[196px] p-1", OVERLAY_SURFACE, className)}>
       {items.map((entry, idx) => {
         if (entry.kind === "separator") {
-          return <div key={entry.id} role="separator" className="mx-1 my-1 h-px bg-[var(--eh-border-light)]" />;
+          return <div key={entry.id} role="separator" className="mx-1 my-1 h-px bg-[var(--eh-border-subtle)]" />;
         }
         if (entry.kind === "label") {
           return (
@@ -98,7 +98,7 @@ export function MenuList({ items, onClose, className, "aria-label": ariaLabel }:
               MENU_ITEM,
               "focus:outline-none",
               focusedIdx === idx && "bg-[var(--eh-nav-hover)]",
-              entry.danger ? "text-[var(--eh-status-error-text)]" : "text-[var(--eh-text)]",
+              entry.danger ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text)]",
               entry.disabled && "pointer-events-none opacity-45",
             )}
           >
@@ -107,7 +107,7 @@ export function MenuList({ items, onClose, className, "aria-label": ariaLabel }:
               <span className="truncate">{entry.label}</span>
             </span>
             {entry.shortcut && (
-              <kbd className="inline-flex h-5 shrink-0 items-center rounded-[4px] border border-[var(--eh-border-default)] px-1.5 text-micro leading-none text-[var(--eh-text-faint)]">
+              <kbd className="inline-flex h-5 shrink-0 items-center rounded-[4px] border border-[var(--eh-border)] px-1.5 text-micro leading-none text-[var(--eh-text-faint)]">
                 {entry.shortcut}
               </kbd>
             )}

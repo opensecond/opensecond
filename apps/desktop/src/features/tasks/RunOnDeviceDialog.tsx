@@ -253,7 +253,7 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
         </div>
 
         {/* Folder Picker */}
-        <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3">
+        <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption font-medium text-[var(--eh-text)]">Working directory</span>
             <div className="flex items-center gap-1.5">
@@ -282,10 +282,10 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
                   key={entry.path}
                   type="button"
                   onClick={() => browseFolder(entry.path)}
-                  className="inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1 text-caption text-[var(--eh-text)] transition-colors hover:border-[var(--eh-accent)]/40 hover:bg-[var(--eh-hover)]"
+                  className="inline-flex items-center gap-1.5 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1 text-caption text-[var(--eh-text)] transition-colors hover:border-[var(--eh-text)]/40 hover:bg-[var(--eh-hover)]"
                 >
                   {entry.git ? (
-                    <Icon name="folder-git" className="h-3.5 w-3.5 text-[var(--eh-accent)]" aria-hidden="true" />
+                    <Icon name="folder-git" className="h-3.5 w-3.5 text-[var(--eh-text)]" aria-hidden="true" />
                   ) : (
                     <Icon name="folder" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" aria-hidden="true" />
                   )}
