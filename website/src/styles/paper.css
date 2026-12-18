@@ -95,6 +95,13 @@ header.header {
 .eh-header .wordmark {
   font-size: 19px;
 }
+.eh-header .brand-by {
+  padding-left: 10px;
+  border-left: 1px solid var(--line-2);
+  color: var(--faint);
+  font: 400 13px/1 var(--ui);
+  white-space: nowrap;
+}
 .eh-sections {
   display: flex;
   gap: 0.25rem;
@@ -167,7 +174,8 @@ site-search kbd {
     padding-right: calc(var(--sl-menu-button-size) + 0.25rem);
   }
   .eh-right,
-  .eh-sections {
+  .eh-sections,
+  .eh-header .brand-by {
     display: none;
   }
   .eh-search {

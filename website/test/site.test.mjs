@@ -18,6 +18,9 @@ function walkFiles(dir, ext, out = []) {
   return out;
 }
 
+// OpenSecond is by Calico. The former company name must not come back on opensecond.ai.
+const FORMER_NAME = /\bsymploc\b/i;
+
 test("plugins catalog schema, canonical IDs, logos, and deep links are valid", () => {
   const catalogPath = path.join(SITE_DIR, "plugins/catalog.json");
   const raw = fs.readFileSync(catalogPath, "utf8");
@@ -121,7 +124,7 @@ test("site HTML enforces strict CSP, Direction 4 dark default, OpenSecond brandi
     // The hand-written pages show the mark as images, the marketing pages (shared/web.css) draw it inline.
     const mark = (html.includes("mark.svg") && html.includes("mark-light.svg")) || html.includes("M14 -35A35 35 0 0 1 14 35");
     assert.ok(mark, `${rel} must show the OpenSecond mark`);
-    assert.ok(!/by\s+Symploc/i.test(html), `${rel} must not include parent badge "by Symploc"`);
+    assert.ok(!FORMER_NAME.test(html), `${rel} must not name the former company (Symploc)`);
 
     for (const m of html.matchAll(/\?v=([0-9a-f]+)/gi)) {
       hashes.add(m[1]);
@@ -315,6 +318,27 @@ test("docs pages that moved redirect to their new address, and nothing links to 
   for (const file of files) {
     for (const [i, line] of fs.readFileSync(file, "utf8").split("\n").entries()) {
       if (stale.test(line)) leftovers.push(`${path.relative(ROOT, file)}:${i + 1}`);
+    }
+  }
+  assert.deepEqual(leftovers, []);
+});
+
+test("no page of opensecond.ai names the former company: not the hand-written pages, the docs, the research or the built site", () => {
+  const sources = [
+    ...walkFiles(SITE_DIR, ".html"),
+    path.join(ROOT, "README.md"),
+    path.join(ROOT, "CONTRIBUTING.md"),
+    ...walkFiles(path.join(ROOT, "docs"), ".md"),
+    ...walkFiles(path.join(ROOT, "research"), ""),
+    ...walkFiles(path.join(ROOT, "website/src"), ""),
+  ];
+  // After `pnpm --dir website build`, every rendered page too (/research/about/, /docs/, ...).
+  const dist = path.join(ROOT, "website/dist");
+  const built = fs.existsSync(dist) ? walkFiles(dist, ".html") : [];
+  const leftovers = [];
+  for (const file of [...sources, ...built]) {
+    for (const [i, line] of fs.readFileSync(file, "utf8").split("\n").entries()) {
+      if (FORMER_NAME.test(line)) leftovers.push(`${path.relative(ROOT, file)}:${i + 1}`);
     }
   }
   assert.deepEqual(leftovers, []);
