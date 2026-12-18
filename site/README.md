@@ -1,7 +1,7 @@
 # site
 
-The public website's hand-written pages, served at [opensecond.ai](https://opensecond.ai): the home page, the download
-page, the apps page, the privacy/terms/trademarks pages, the pairing page, the OAuth callback handoff, and the 404 page. The docs
+The public website's hand-written pages, served at [opensecond.ai](https://opensecond.ai): the marketing pages (home, features,
+security, pricing, download), the apps page, the privacy/terms/trademarks pages, the pairing page, the OAuth callback handoff, and the 404 page. The docs
 (`/docs/`, from `docs/`) and the research (`/research/`, from `research/`) are built around these pages by
 `website/`, which publishes this folder beside them; see [website/README.md](../website/README.md).
 
@@ -10,25 +10,27 @@ images, scripts and release metadata all load from this site, and nothing tracks
 
 ```
 index.html              the home page
+features/ security/ pricing/  what it does, privacy & security, pricing & hosting
 apps/                   every app and tool OpenSecond works with, searchable (shared/plugins.js)
 privacy/ terms/         one index.html each; trademarks/ holds third-party trademark notices
-download/               the download page: platform card, provider expectations, mobile testing, checksum verification
+download/               the download page: platforms, phone testing, checksum and signature checks
 pair/                   for a pairing link opened in a browser: shows the code after "#", which never reaches a server
 oauth/callback/         hands a desktop sign-in callback on to the desktop app
 404.html                served for any unknown path
 plugins/catalog.json    search/filter catalog for built-in connections and MCP plugins
-site.css, site.js       the pages' own styles and the home page's script
+site.css                the hand-written inner pages' own styles
 shared/
   cbase.css, cta.css    base styles and primary action buttons
   orb.css, orb.js       Direction 4 Companion Presence Orb and status pill
-  app.css, demo.js      the home page's example card: one request, one reply, what it remembered, one OK
-  features.css, features.js  the home page's feature showcase: five tabs, one stage, one short CSS story each
+  web.css               the marketing pages' tokens and components, from the Doop canvas's "Website" page
+  screens/              app screens shown on the marketing pages, exported from the canvas: re-export when the app changes
+  app.css               example-card styles, still linked by the inner pages
   plugins.js            the apps page's catalog: renderer, search and tab filter
-  reveal.js, copy.js    scroll-in reveal and copy buttons
+  copy.js               copy buttons
   doc.js, pair.js       inner page script and pairing code parser
   oauth.js              passes desktop sign-in OAuth params back to the app
   download.js           picks this visitor's installer from `/releases/v1/index.json`
-  fonts/                Instrument Serif and Instrument Sans (Latin subsets) with licences
+  fonts/                Inter (marketing pages), Instrument Serif and Instrument Sans (Latin subsets), with licences
   brand/                the OpenSecond eclipse mark and lockup (white and ink), favicon, Presence Orb, Apple touch icon
   logos/                third-party service logos, unaltered from each brand's published files
   theme.js              dark by default; an optional light switch kept in localStorage
@@ -36,17 +38,14 @@ _headers                response headers: strict CSP (scripts and connections to
 favicon.svg, favicon.ico, apple-touch-icon.png, og.png, robots.txt, sitemap.xml
 ```
 
-## What the page may say
+## What the pages may say
 
-The home page is written for someone who has never set up an assistant and gives it five seconds: a short headline,
-one line under it, one download button, one example, a showcase of five features in plain words, and the everyday
-apps. Licences, files,
-tools and model choice live in the docs, the research and on GitHub, all linked from the footer, and the full list of
-apps and tools is on /apps/.
+The marketing pages are built from the Doop canvas's "Website" page: each page keeps the canvas's markup, with its
+layout styles inline, and the shared tokens and components are in `shared/web.css`. Change the canvas first, then the
+page.
 
-Every claim on the home page describes what the code does today. OpenSecond is in alpha (MIT or Apache-2.0): local-first
-engine on your own computer, channels/tasks/approvals, unified AI providers (Claude Code, Codex, OpenCode, or API keys
-with failover) plus built-in Lite setup mode, Bunyan memory and cognitive plugins, and companion desktop/mobile apps.
+Every claim describes what the code does today. Something designed but not shipped says "Coming soon" (Calico cloud,
+sharing a room or an agent). OpenSecond is in alpha (MIT or Apache-2.0).
 
 ## Caching
 

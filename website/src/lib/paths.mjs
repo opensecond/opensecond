@@ -45,7 +45,7 @@ export function githubFor(absPath) {
 /** The site's stylesheet version, read from the home page, so the docs link the same cached files it does. */
 export function siteVersion() {
   const html = fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8");
-  const m = html.match(/site\.css\?v=([0-9a-z]+)/i);
-  if (!m) throw new Error("site/index.html links no site.css?v=…");
+  const m = html.match(/\.css\?v=([0-9a-z]+)/i);
+  if (!m) throw new Error("site/index.html links no stylesheet with ?v=…");
   return m[1];
 }
