@@ -9,3 +9,10 @@ export function proposalLine(proposal: TaskProposal): string {
 export function proposalLabel(proposal: TaskProposal): string {
   return proposal.kind === "routine" ? "PROPOSED ROUTINE" : "PROPOSED TASK";
 }
+
+/** The card's small line under its title, in sentence case: what starting it would make, and when it would be done. */
+export function proposalSubtitle(proposal: TaskProposal): string {
+  const kind = proposal.kind === "routine" ? "Proposed routine" : "Proposed task";
+  const eta = proposal.eta?.trim();
+  return eta ? `${kind} · ${eta}` : kind;
+}

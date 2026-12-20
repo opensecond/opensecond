@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { builtInTheme } from "./builtIn";
+import { typeFor } from "./tokens";
 import { contrast, paletteFrom } from "./colors";
 import { QUIET_TONES, quietThemeFor } from "./quiet";
-import { CAST_COLORS, CAST_ROLES, EVENING, MORNING, SUN, WARM_PRESET, appearanceForLight, toggledLight, warmChrome } from "./warm";
+import {
+  CAST_COLORS,
+  CAST_ROLES,
+  EVENING,
+  MORNING,
+  SUN,
+  WARM_PRESET,
+  appearanceForLight,
+  toggledLight,
+  warmChrome,
+  warmType,
+} from "./warm";
 
 const mono = builtInTheme.tokens;
 
@@ -81,5 +93,13 @@ describe("the warm look", () => {
     expect(appearanceForLight("evening")).toBe("dark");
     expect(toggledLight("light")).toBe("evening");
     expect(toggledLight("dark")).toBe("morning");
+  });
+
+  it("sets the chat at 16/22.5 in the warm look only", () => {
+    const warm = warmType(typeFor("ios"), true);
+    const other = warmType(typeFor("ios"), false);
+    expect([warm.chat.fontSize, warm.chat.lineHeight]).toEqual([16, 22.5]);
+    expect(other.chat.fontSize).toBe(14.5);
+    expect(warm.body).toEqual(other.body);
   });
 });

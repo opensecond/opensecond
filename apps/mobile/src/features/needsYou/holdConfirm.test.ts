@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOLD_CONFIRM_MS, holdProgress, isHoldComplete, shortHoldMessage } from "./holdConfirm";
+import { HOLD_CONFIRM_MS, holdProgress, holdRemainingLabel, isHoldComplete, shortHoldMessage } from "./holdConfirm";
 
 describe("Tier 3 hold-to-confirm timing and feedback", () => {
   it("enforces a 1.2s hold duration", () => {
@@ -24,5 +24,13 @@ describe("Tier 3 hold-to-confirm timing and feedback", () => {
 
   it("explains why a short tap was blocked", () => {
     expect(shortHoldMessage(320)).toBe("Held 0.3s — hold for 1.2s to confirm. Single taps are blocked on high-stakes actions.");
+  });
+
+  it("counts down what is left of the hold, never below zero", () => {
+    expect(holdRemainingLabel(0)).toBe("1.2s");
+    expect(holdRemainingLabel(600)).toBe("0.6s");
+    expect(holdRemainingLabel(1500)).toBe("0.0s");
+    expect(holdRemainingLabel(-100)).toBe("1.2s");
+    expect(holdRemainingLabel(250, 2000)).toBe("1.8s");
   });
 });

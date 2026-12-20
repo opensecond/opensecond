@@ -3,9 +3,11 @@ import { View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { useTheme } from "@/theme";
 import { StreamingMarkdown } from "@/ui";
-import { assistantSurfaceStyle } from "./chatSurface";
+import { chatInk } from "./chatCard";
+import { assistantSurfaceStyle, warmAssistantSurface } from "./chatSurface";
 import { hasMarkdownBlockSyntax } from "./streamingLayout";
 import { useTextPacer } from "./useTextPacer";
+import { useWarmChat } from "./warmChat";
 
 /** Live streaming assistant reply with 60fps reveal pacer, matching open or bubble chat layout. */
 export const StreamingBubble = memo(function StreamingBubble({
@@ -20,12 +22,13 @@ export const StreamingBubble = memo(function StreamingBubble({
   const theme = useTheme();
   const { spacing } = theme;
   const reduced = useReducedMotion();
+  const warmLook = useWarmChat();
   const { visibleText } = useTextPacer(turnId, text);
   const rich = useMemo(() => hasMarkdownBlockSyntax(visibleText), [visibleText]);
 
   if (visibleText.trim() === "") return null;
 
-  const surface = assistantSurfaceStyle(theme, rich);
+  const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich) : assistantSurfaceStyle(theme, rich);
 
   return (
     <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} style={[surface.container, { marginTop: spacing.xs }]}>

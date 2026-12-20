@@ -45,3 +45,39 @@ export function assistantSurfaceStyle(
     },
   };
 }
+
+/** The frames' tail corner: the one corner of a bubble that points at who said it (8, against the 22 of the rest). */
+export const WARM_TAIL = 8;
+
+/** Your bubble in the warm look: warm sand, r22 with its tail at the bottom right, 12/17 of air around the words. */
+export function warmUserBubble(userBubble: string): ViewStyle {
+  return {
+    backgroundColor: userBubble,
+    borderRadius: 22,
+    borderBottomRightRadius: WARM_TAIL,
+    paddingHorizontal: 17,
+    paddingVertical: 12,
+  };
+}
+
+/**
+ * The assistant's reply in the warm look, always framed: a card with a 1px hairline, r22 with its tail at the bottom
+ * left, as wide as its words up to 88% of the column (the full 88% when it holds a list, a quote or code).
+ */
+export function warmAssistantSurface(ink: { card: string; line: string }, rich: boolean): { container: ViewStyle; surface: ViewStyle } {
+  return {
+    container: rich
+      ? { alignSelf: "flex-start", alignItems: "stretch", width: "88%", maxWidth: "88%" }
+      : { alignSelf: "flex-start", alignItems: "flex-start", maxWidth: "88%" },
+    surface: {
+      alignSelf: rich ? "stretch" : "flex-start",
+      backgroundColor: ink.card,
+      borderColor: ink.line,
+      borderWidth: 1,
+      borderRadius: 22,
+      borderBottomLeftRadius: WARM_TAIL,
+      paddingHorizontal: 17,
+      paddingVertical: 12,
+    },
+  };
+}

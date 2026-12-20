@@ -128,3 +128,58 @@ export function summarizePlanDock(items: readonly LivePlanItem[] | undefined): P
     : (active?.activeLabel ?? active?.title ?? nextPending?.title ?? items[0]!.title);
   return { done, total, activeLabel, allDone };
 }
+
+/** The plan card's heading: "Plan · 4 of 5 steps", or "Plan · all 5 steps done" once every step is. */
+export function planHeading(summary: Pick<PlanDockSummary, "done" | "total" | "allDone">): string {
+  if (summary.allDone) return `Plan · all ${summary.total} ${summary.total === 1 ? "step" : "steps"} done`;
+  return `Plan · ${summary.done} of ${summary.total} ${summary.total === 1 ? "step" : "steps"}`;
+}
+
+/** The plain word at a step's right, where there is one to say: it stopped, or it was skipped. */
+export function planRowMeta(item: Pick<LivePlanItem, "status">): string | null {
+  if (item.status === "failed") return "Stopped";
+  if (item.status === "skipped") return "Skipped";
+  return null;
+}
+
+/** The glyph a tool line leads with, by what its group did. */
+export function groupGlyph(
+  kind: string,
+): "document-outline" | "search-outline" | "terminal-outline" | "globe-outline" | "people-outline" | "construct-outline" {
+  if (kind === "read" || kind === "edit") return "document-outline";
+  if (kind === "search") return "search-outline";
+  if (kind === "run") return "terminal-outline";
+  if (kind === "web") return "globe-outline";
+  if (kind === "subagent") return "people-outline";
+  return "construct-outline";
+}
+
+/**
+ * The short word at a tool line's right: "Running…" while it runs, "Failed" when it failed, then what it did when it is
+ * known: the lines an edit added and took out ("+64 −12"), or how a command ended ("exit 0" in green, another code in
+ * red). Nothing when there is nothing to say.
+ */
+export function groupMeta(
+  group: Pick<LiveActivityGroup, "status">,
+  steps: readonly Pick<LiveStep, "detail">[],
+): { text: string; tone: "faint" | "ok" | "danger" } | null {
+  const mark = stepMark(group);
+  if (mark === "running") return { text: "Running…", tone: "faint" };
+  if (mark === "failed") return { text: "Failed", tone: "danger" };
+  let added = 0;
+  let removed = 0;
+  let edited = false;
+  let exit: number | null = null;
+  for (const step of steps) {
+    for (const f of step.detail?.files ?? []) {
+      if (!f.edited) continue;
+      edited = true;
+      added += f.added ?? 0;
+      removed += f.removed ?? 0;
+    }
+    if (typeof step.detail?.exit === "number") exit = step.detail.exit;
+  }
+  if (edited && (added > 0 || removed > 0)) return { text: `+${added} \u2212${removed}`, tone: "faint" };
+  if (exit !== null) return { text: `exit ${exit}`, tone: exit === 0 ? "ok" : "danger" };
+  return null;
+}

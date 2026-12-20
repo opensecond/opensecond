@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoomRow, ThreadMeta } from "@/api";
-import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
+import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms } from "./chatHeader";
 
 function room(id: number, overrides: Partial<RoomRow> = {}): RoomRow {
   return {
@@ -47,5 +47,46 @@ describe("chatHeaderLeftState", () => {
       label: "Launch",
       accessibilityLabel: "Back to Launch",
     });
+  });
+});
+
+describe("chatFace", () => {
+  it("draws your lead in the main room, an agent's own face in its room, one face for a thread and a huddle for a channel", () => {
+    expect(chatFace({ main: true, room: 1, name: "Main" })).toEqual({ kind: "one", role: "lead", lead: true });
+    expect(chatFace({ main: false, room: 7, name: "Coder", agent: { id: "coder", name: "Coder" } })).toEqual({
+      kind: "one",
+      role: "coder",
+      lead: false,
+    });
+    const thread = chatFace({ main: false, room: 40, name: "Billing PR", thread: true });
+    expect(thread.kind).toBe("one");
+    const channel = chatFace({ main: false, room: 9, name: "Northstar launch" });
+    expect(channel.kind).toBe("group");
+    expect(channel.kind === "group" ? channel.roles : []).toHaveLength(3);
+  });
+});
+
+describe("chatMenuItems", () => {
+  it("lists what the bar used to hold, counts in their labels, in the bar's order", () => {
+    const items = chatMenuItems({
+      agents: { count: 3, working: 1 },
+      approvals: { name: "Coder", waiting: 2 },
+      threads: true,
+      muted: false,
+      customized: true,
+      links: 4,
+    });
+    expect(items.map((i) => i.id)).toEqual(["agents", "approvals", "threads", "notifications", "node", "device"]);
+    expect(items[0]!.label).toBe("Agents here (3) · 1 working");
+    expect(items[1]!.label).toBe("Coder's approvals · 2 waiting");
+    expect(items[3]!.label).toBe("Notifications (custom)");
+    expect(items[4]!.label).toBe("Node card and links (4)");
+  });
+
+  it("leaves out the agents and approvals rows where the room has none, and says when it is muted", () => {
+    const items = chatMenuItems({ agents: null, approvals: null, threads: true, muted: true, links: 0 });
+    expect(items.map((i) => i.id)).toEqual(["threads", "notifications", "node", "device"]);
+    expect(items[1]).toEqual({ id: "notifications", label: "Notifications (muted)", icon: "notifications-off-outline" });
+    expect(items[2]!.label).toBe("Node card and links");
   });
 });

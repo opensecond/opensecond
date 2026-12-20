@@ -1,21 +1,27 @@
 import { useMemo } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { RoomRow } from "@/api";
 import { foldedRooms, openRooms, splitAgentRooms } from "@/features/chat/rooms";
 import { customEmberName } from "@/features/ember/name";
+import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { PushRow } from "@/features/settings/PushRow";
 import type { RootScreenProps } from "@/navigation/types";
 import { usePrefs, useRoomNotificationsStore } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
-import { minTap, useTheme } from "@/theme";
-import { Chip, Icon, Loading, Screen, Section, Text, usePullRefresh } from "@/ui";
+import { useTheme } from "@/theme";
+import { Chip, Loading, Text, usePullRefresh } from "@/ui";
+import { SettingsCard, SettingsLabel, SettingsRow } from "@/ui/SettingsCard";
 import { effectiveNotificationMode, isDefaultRoomNotificationPrefs, summarizeRoomNotifications } from "./model";
 import { RoomIconBadge } from "./RoomIconBadge";
 
-/** Settings > Notifications: phone push status plus every room with its badge, current mode, and one-tap edit. */
+/**
+ * Settings > Notifications under the floating chrome: this phone's push in a card of its own, then every channel as a
+ * row of a white card (its badge, its name, how it alerts you, Muted / Important / Custom) that opens its own settings.
+ */
 export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Notifications">) {
-  const { colors, spacing } = useTheme();
+  const { colors } = useTheme();
+  useFloatingChrome(navigation);
   const state = useOpenSecondState();
   const pull = usePullRefresh(state.refetch);
   const showAgents = usePrefs((s) => s.showAgents);
@@ -43,80 +49,58 @@ export function NotificationsSettingsScreen({ navigation }: RootScreenProps<"Not
   };
 
   return (
-    <Screen scroll {...pull}>
-      <View style={{ gap: spacing.lg, paddingBottom: spacing.xl }}>
-        <Section title="This phone">
-          <PushRow key="push" />
-        </Section>
+    <FloatingPage testID="notifications" title="Notifications" onBack={navigation.goBack} {...pull}>
+      <SettingsLabel>This phone</SettingsLabel>
+      <SettingsCard>
+        <PushRow key="push" />
+      </SettingsCard>
 
-        <Section title="Channels" subtitle="Tap a channel to customize delivery mode, urgency, sound, preview privacy, and custom icon.">
-          {orderedRooms.length === 0 ? (
-            <View key="empty" style={{ padding: spacing.lg }}>
-              <Text tone="secondary">No rooms available yet.</Text>
-            </View>
-          ) : (
-            orderedRooms.map((room) => {
-              const title = room.id === 1 && emberTitle ? emberTitle : room.name;
-              const prefs = selectRoomNotificationPrefs(storeState, room.id, room.notifications);
-              const effectiveMode = effectiveNotificationMode(prefs);
-              const muted = effectiveMode === "muted";
-              const customized = !isDefaultRoomNotificationPrefs(prefs);
-              const summary = summarizeRoomNotifications(prefs);
-
-              return (
-                <Pressable
-                  key={room.id}
-                  onPress={() => openRoomSettings(room, title)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${title}, ${summary}`}
-                  accessibilityHint="Edit room notification settings"
-                  style={({ pressed }) => [
-                    styles.row,
-                    {
-                      gap: spacing.md,
-                      paddingHorizontal: spacing.lg,
-                      paddingVertical: spacing.md,
-                      backgroundColor: pressed ? colors.surfaceRaised : colors.surface,
-                    },
-                  ]}
-                >
-                  <RoomIconBadge icon={prefs.icon} roomName={title} roomKey={String(room.id)} size={36} muted={muted} />
-                  <View style={styles.textCol}>
-                    <View style={[styles.titleRow, { gap: spacing.xs }]}>
-                      <Text weight="500" numberOfLines={1} style={styles.shrink}>
-                        {title}
-                      </Text>
-                      {prefs.customTitle && prefs.customTitle !== title ? (
-                        <Text variant="caption" tone="tertiary" numberOfLines={1}>
-                          · {prefs.customTitle}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <Text variant="footnote" tone="secondary" numberOfLines={2}>
-                      {summary}
-                    </Text>
-                  </View>
-                  {muted ? (
+      <SettingsLabel note={orderedRooms.length > 0 ? String(orderedRooms.length) : null}>Channels</SettingsLabel>
+      <Text style={[styles.hint, { color: colors.textSecondary }]}>
+        Tap a channel to customize delivery mode, urgency, sound, preview privacy, and custom icon.
+      </Text>
+      <SettingsCard testID="notifications-rooms">
+        {orderedRooms.length === 0 ? (
+          <View key="empty" style={styles.empty}>
+            <Text tone="secondary">No rooms available yet.</Text>
+          </View>
+        ) : (
+          orderedRooms.map((room) => {
+            const title = room.id === 1 && emberTitle ? emberTitle : room.name;
+            const prefs = selectRoomNotificationPrefs(storeState, room.id, room.notifications);
+            const effectiveMode = effectiveNotificationMode(prefs);
+            const muted = effectiveMode === "muted";
+            const customized = !isDefaultRoomNotificationPrefs(prefs);
+            const summary = summarizeRoomNotifications(prefs);
+            const shownTitle = prefs.customTitle && prefs.customTitle !== title ? `${title} · ${prefs.customTitle}` : title;
+            return (
+              <SettingsRow
+                key={room.id}
+                leading={<RoomIconBadge icon={prefs.icon} roomName={title} roomKey={String(room.id)} size={32} muted={muted} />}
+                title={shownTitle}
+                subtitle={summary}
+                meta={
+                  muted ? (
                     <Chip label="Muted" tone="warning" />
                   ) : effectiveMode === "important" ? (
                     <Chip label="Important" tone="needsYou" />
                   ) : customized ? (
                     <Chip label="Custom" tone="done" />
-                  ) : null}
-                  <Icon name="chevron-forward" size={18} color={colors.textTertiary} />
-                </Pressable>
-              );
-            })
-          )}
-        </Section>
-      </View>
-    </Screen>
+                  ) : undefined
+                }
+                accessibilityLabel={`${title}, ${summary}`}
+                accessibilityHint="Edit room notification settings"
+                onPress={() => openRoomSettings(room, title)}
+              />
+            );
+          })
+        )}
+      </SettingsCard>
+    </FloatingPage>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { minHeight: minTap + 8, flexDirection: "row", alignItems: "center" },
-  textCol: { flex: 1, gap: 2 },
-  titleRow: { flexDirection: "row", alignItems: "center" },
-  shrink: { flexShrink: 1 },
+  hint: { fontSize: 13, lineHeight: 18, paddingHorizontal: 6, marginTop: -2, marginBottom: 8 },
+  empty: { padding: 16 },
 });

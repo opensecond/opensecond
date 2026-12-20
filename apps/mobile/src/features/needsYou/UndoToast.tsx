@@ -36,11 +36,11 @@ export function useLiftToast(): (height: number) => void {
 }
 
 /**
- * Tier 1 reversible feedback toast: shows what a tap did immediately, drains a live countdown bar for the undo
- * window before sending, and lets one tap revert cleanly. A refusal says why and restores the task.
+ * Tier 1 reversible feedback toast, a warm card floating over the page: shows what a tap did immediately, drains a live
+ * countdown bar for the undo window before sending, and lets one tap revert cleanly. A refusal says why and restores the task.
  */
 export function UndoToast() {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, radius, spacing, warm } = useTheme();
   const insets = useSafeAreaInsets();
   const toast = useActions(selectActionToast);
   const bar = useStore(pinned, selectPinnedBarHeight);
@@ -85,9 +85,9 @@ export function UndoToast() {
         style={[
           styles.toastOuter,
           {
-            borderRadius: radius.lg,
-            backgroundColor: colors.surfaceRaised,
-            borderColor: toast.failed ? `${colors.danger}66` : colors.border,
+            borderRadius: 22,
+            backgroundColor: colors.surfaceL2,
+            borderColor: toast.failed ? `${colors.danger}66` : colors.borderDefault,
           },
         ]}
       >
@@ -135,20 +135,20 @@ export function UndoToast() {
                   borderRadius: radius.pill,
                   paddingHorizontal: spacing.md,
                   paddingVertical: spacing.xs + 2,
-                  backgroundColor: colors.accentSoft,
-                  borderColor: `${colors.accent}44`,
+                  backgroundColor: colors.controlFill,
+                  borderColor: colors.borderDefault,
                   opacity: pressed ? 0.75 : 1,
                 },
               ]}
             >
-              <Text variant="footnote" weight="600" tone="accent">
+              <Text variant="footnote" weight="600">
                 Undo
               </Text>
             </Pressable>
           ) : null}
         </View>
         {showDrain ? (
-          <View style={[styles.drainTrack, { backgroundColor: colors.border }]}>
+          <View style={[styles.drainTrack, { backgroundColor: warm.track }]}>
             <Animated.View style={[styles.drainFill, { width: barWidth, backgroundColor: tone }]} />
           </View>
         ) : null}
@@ -159,7 +159,7 @@ export function UndoToast() {
 
 const styles = StyleSheet.create({
   toastOuter: {
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     elevation: 6,
     overflow: "hidden",
   },

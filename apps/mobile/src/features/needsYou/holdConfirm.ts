@@ -18,3 +18,9 @@ export function shortHoldMessage(elapsedMs: number, durationMs: number = HOLD_CO
   const target = (durationMs / 1000).toFixed(1);
   return `Held ${held}s — hold for ${target}s to confirm. Single taps are blocked on high-stakes actions.`;
 }
+
+/** What is left of a hold, as the hold bar shows it at its right while you keep holding ("0.6s"). */
+export function holdRemainingLabel(elapsedMs: number, durationMs: number = HOLD_CONFIRM_MS): string {
+  const left = Math.max(0, durationMs - Math.max(0, elapsedMs));
+  return `${(left / 1000).toFixed(1)}s`;
+}

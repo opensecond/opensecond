@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { callInput, detailText } from "@opensecond/tool-lines";
 import { ASSISTANT, OWNER, type SessionStep } from "@/api";
 import { Attachments } from "@/features/chat/Attachments";
-import { useTheme } from "@/theme";
+import { chatCardSurface, chatInk } from "@/features/chat/chatCard";
+import { monoFont, useTheme } from "@/theme";
 import { Collapsible, Icon, Text, type IconName } from "@/ui";
 import { CodeBlock, DiffBlock, LongText } from "./Blocks";
 import { brief, foldedLabel, insideItems, toolLine, whoSaid, type ToolCall } from "./transcript";
@@ -77,9 +78,24 @@ const toolIcons: Record<string, IconName> = {
   WebFetch: "globe-outline",
 };
 
-/** One call as a compact line; open, its input or diff, what it returned, and a helper agent's own steps. */
-export function ToolLine({ tool, live, onLink }: { tool: ToolCall; live: boolean; onLink: (url: string) => void }) {
-  const { colors, spacing } = useTheme();
+/**
+ * One call as the frames' tool line: its glyph, what it did in monospace, a spinner while it runs; open, its input or
+ * diff, what it returned, and a helper agent's own steps. `first` leaves off the hairline a card puts between lines.
+ */
+export function ToolLine({
+  tool,
+  live,
+  onLink,
+  first = true,
+}: {
+  tool: ToolCall;
+  live: boolean;
+  onLink: (url: string) => void;
+  first?: boolean;
+}) {
+  const theme = useTheme();
+  const { colors, spacing } = theme;
+  const ink = chatInk(theme);
   const [open, setOpen] = useState(false);
   const c = tool.call;
   if (c.kind === "thinking") return <ThoughtLine step={c} />;
@@ -87,17 +103,17 @@ export function ToolLine({ tool, live, onLink }: { tool: ToolCall; live: boolean
   const helperCalls = tool.inside.filter((s) => s.kind === "tool").length;
   const line = toolLine(c);
   return (
-    <View style={{ gap: spacing.xs + 2 }}>
+    <View style={[{ gap: spacing.xs + 2 }, !first && { borderTopWidth: 1, borderTopColor: ink.line }]}>
       <Pressable
         onPress={() => setOpen((o) => !o)}
         accessibilityRole="button"
         accessibilityLabel={`${line}${failed ? ", failed" : ""}`}
         accessibilityHint={open ? "Hides details" : "Shows details"}
         accessibilityState={{ expanded: open }}
-        style={[styles.row, { gap: spacing.sm, minHeight: 28 }]}
+        style={[styles.row, styles.toolLine]}
       >
-        <Icon name={toolIcons[c.name ?? ""] ?? "construct-outline"} size={14} color={colors.textSecondary} />
-        <Text variant="caption" numberOfLines={open ? 4 : 1} style={styles.fill}>
+        <Icon name={toolIcons[c.name ?? ""] ?? "construct-outline"} size={17} color={colors.textTertiary} />
+        <Text numberOfLines={open ? 4 : 1} style={[styles.fill, styles.mono, { color: failed ? colors.danger : colors.text }]}>
           {line}
         </Text>
         {tool.result === null && live ? (
@@ -113,7 +129,7 @@ export function ToolLine({ tool, live, onLink }: { tool: ToolCall; live: boolean
         <Icon name={open ? "chevron-up" : "chevron-down"} size={12} color={colors.textTertiary} />
       </Pressable>
       {open && (
-        <View style={{ gap: spacing.xs + 2 }}>
+        <View style={{ gap: spacing.xs + 2, paddingBottom: spacing.sm }}>
           {c.diff ? <DiffBlock text={c.diff} /> : callInput(c) ? <CodeBlock title="Input" text={detailText(callInput(c))} /> : null}
           {tool.result?.text ? <CodeBlock title={failed ? "Error" : "Output"} text={detailText(tool.result.text)} error={failed} /> : null}
           {tool.inside.length > 0 && <HelperSteps tool={tool} live={live} onLink={onLink} />}
@@ -179,9 +195,10 @@ function ThoughtLine({ step }: { step: SessionStep }) {
   );
 }
 
-/** A finished run of calls, folded: "12 steps · ran the tests · 1 failed"; open, each as its own line. */
+/** A finished run of calls as the frames' fold line: "› 12 steps · ran the tests · 1 failed"; open, its lines on a card. */
 export function FoldedTools({ calls, onLink }: { calls: ToolCall[]; onLink: (url: string) => void }) {
-  const { colors, spacing } = useTheme();
+  const theme = useTheme();
+  const { colors, spacing } = theme;
   const [open, setOpen] = useState(false);
   const { label, last, failed } = foldedLabel(calls);
   return (
@@ -191,28 +208,21 @@ export function FoldedTools({ calls, onLink }: { calls: ToolCall[]; onLink: (url
         accessibilityRole="button"
         accessibilityLabel={[label, last, failed > 0 ? `${failed} failed` : null].filter(Boolean).join(", ")}
         accessibilityState={{ expanded: open }}
-        style={[styles.row, { gap: spacing.sm, minHeight: 32 }]}
+        style={[styles.row, { gap: 5, minHeight: 32, paddingHorizontal: 4 }]}
       >
-        <Icon name="construct-outline" size={14} color={colors.textSecondary} />
-        <Text variant="footnote" weight="600">
-          {label}
-        </Text>
+        <Icon name={open ? "chevron-down" : "chevron-forward"} size={14} color={colors.textTertiary} weight="bold" />
+        <Text style={[styles.fold, { color: colors.textTertiary }]}>{label}</Text>
         {last && (
-          <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.shrink}>
+          <Text numberOfLines={1} style={[styles.fold, styles.shrink, { color: colors.textTertiary }]}>
             · {last}
           </Text>
         )}
-        {failed > 0 && (
-          <Text variant="footnote" tone="danger">
-            · {failed} failed
-          </Text>
-        )}
-        <Icon name={open ? "chevron-down" : "chevron-forward"} size={12} color={colors.textTertiary} />
+        {failed > 0 && <Text style={[styles.fold, { color: colors.danger }]}>· {failed} failed</Text>}
       </Pressable>
       {open && (
-        <View style={{ gap: 2, paddingLeft: spacing.xs }}>
-          {calls.map((call) => (
-            <ToolLine key={call.call.seq} tool={call} live={false} onLink={onLink} />
+        <View style={[chatCardSurface(theme, 20), styles.card]}>
+          {calls.map((call, i) => (
+            <ToolLine key={call.call.seq} tool={call} live={false} onLink={onLink} first={i === 0} />
           ))}
         </View>
       )}
@@ -225,4 +235,9 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   shrink: { flexShrink: 1 },
   italic: { fontStyle: "italic" },
+  // The frames' tool line: 47 high, a 17pt glyph, 13.5 monospace.
+  toolLine: { gap: 11, minHeight: 47 },
+  mono: { fontFamily: monoFont, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.27 },
+  fold: { fontSize: 14.5, lineHeight: 19 },
+  card: { paddingHorizontal: 16 },
 });

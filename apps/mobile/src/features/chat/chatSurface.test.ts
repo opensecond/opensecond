@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { builtInTheme } from "@/theme/builtIn";
 import { contrast, paletteFrom } from "@/theme/colors";
 import { dividerWidthFor, radiusFor, spacingFor } from "@/theme/tokens";
-import { assistantSurfaceStyle, bubbleRadii } from "./chatSurface";
+import { WARM_TAIL, assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
 
 describe("chat surface layout", () => {
   it("renders assistant replies as an open editorial canvas when chatStyle is open", () => {
@@ -49,5 +49,22 @@ describe("chat surface layout", () => {
       expect(spaciousRounded.surface.paddingHorizontal).toBeGreaterThan(compactSharp.surface.paddingHorizontal as number);
       expect(contrast(colors.text, colors.bubbleTheirs)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe("the warm look's bubbles", () => {
+  it("draws yours in warm sand with its tail at the bottom right, and the assistant's as a hairline card tailed left", () => {
+    const mine = warmUserBubble("#EFE7D9");
+    expect(mine).toMatchObject({ backgroundColor: "#EFE7D9", borderRadius: 22, borderBottomRightRadius: WARM_TAIL });
+    expect(WARM_TAIL).toBe(8);
+    const theirs = warmAssistantSurface({ card: "#FFFFFF", line: "rgba(40, 28, 12, 0.10)" }, false);
+    expect(theirs.surface).toMatchObject({
+      backgroundColor: "#FFFFFF",
+      borderColor: "rgba(40, 28, 12, 0.10)",
+      borderWidth: 1,
+      borderRadius: 22,
+      borderBottomLeftRadius: WARM_TAIL,
+    });
+    expect(warmAssistantSurface({ card: "#1C1A18", line: "x" }, true).container.width).toBe("88%");
   });
 });

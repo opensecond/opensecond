@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { createContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ASSISTANT, taskKey, type Approval, type OpenSecondState, type Issue, type Project, type WorkRow } from "@/api";
 import { buildNeedsItems, type DecisionWeight } from "./model";
@@ -179,6 +179,16 @@ vi.mock("@/theme", () => ({
           },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 },
     radius: { sm: 8, md: 12, lg: 16, pill: 999 },
+    warm: {
+      sun: "#FFB84D",
+      sunPressed: "#FFA92B",
+      sunInk: "#1B1712",
+      sunLine: "rgba(224, 148, 30, 0.42)",
+      glassShadow: "#3C280A",
+      track: "rgba(40, 28, 12, 0.10)",
+      cardRadius: 24,
+      circle: 44,
+    },
   }),
 }));
 
@@ -188,7 +198,15 @@ vi.mock("@/ui", () => ({
   Chip: ({ label }: { label: string }) => <span data-chip={label}>{label}</span>,
   EmptyState: ({ title }: { title: string }) => <div data-empty={title}>{title}</div>,
   ErrorState: ({ message }: { message: string }) => <div>{message}</div>,
+  FloatingTopBar: ({ left, center, right, testID }: { left?: ReactNode; center?: ReactNode; right?: ReactNode; testID?: string }) => (
+    <header data-testid={testID}>
+      {left}
+      {center}
+      {right}
+    </header>
+  ),
   FoldRow: ({ title }: { title: string }) => <div data-fold={title}>{title}</div>,
+  GlassCircle: ({ label, testID }: { label: string; testID?: string }) => <button type="button" data-testid={testID} aria-label={label} />,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   ListRow: ({ title, subtitle }: { title: string; subtitle?: string }) => (
     <div data-listrow={title}>
@@ -234,8 +252,16 @@ vi.mock("@/ui", () => ({
     );
   },
   Text: ({ children, testID }: { children?: ReactNode; testID?: string }) => <span data-testid={testID}>{children}</span>,
-  TranslucentBars: createContext(true),
-  useBarInsets: () => ({ top: 0, bottom: 83 }),
+  TeammateAvatar: ({ role, name, size }: { role: string; name: string; size?: number }) => (
+    <b data-face={role} data-face-size={size} aria-label={name} />
+  ),
+  TitleCapsule: ({ title, sunDot, testID }: { title: string; sunDot?: boolean; testID?: string }) => (
+    <button type="button" data-testid={testID} data-sun-dot={String(Boolean(sunDot))}>
+      {title}
+    </button>
+  ),
+  WarmGlow: () => null,
+  floatingTopInset: (top: number, circle = 44) => top + 4 + circle + 12,
   usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
 }));
 
@@ -323,14 +349,20 @@ describe("NeedsCard 4 typed gates, 3 risk tiers, horizontal Choose carousel & Pi
     const deckHtml = renderToStaticMarkup(<NeedsCard layout="deck" item={item} agentName="Nova" onSkip={() => undefined} />);
     expect(deckHtml).toContain('data-testid="thumb-dock-approval:7"');
     expect(deckHtml).toContain('data-testid="tier3-hold-btn"');
-    expect(deckHtml).toContain("Hold to approve");
-    expect(deckHtml).toContain("1.2s");
+    expect(deckHtml).toContain("Yes, approve. Hold for 1.2s to confirm");
+    expect(deckHtml).toContain("Press and hold to pay 4.59 EUR");
+    expect(deckHtml).toContain('data-testid="impact-table-approval:7"');
     expect(deckHtml).toContain("4.59 EUR");
     expect(deckHtml).not.toContain(">Approve</button>");
     expect(deckHtml).toContain("Reject");
-    expect(deckHtml).toContain("Skip");
+    expect(deckHtml).toContain("Not now");
+    expect(deckHtml).toContain('aria-label="Skip for now"');
+    expect(deckHtml).toContain("Full details");
+    expect(deckHtml).toContain('aria-label="Open full approval"');
     expect(deckHtml).toContain("Evidence");
-    expect(deckHtml).toContain("Open");
+    // The asker's face peeks over the front card, and the meta line says who asks.
+    expect(deckHtml).toContain('data-face-size="130"');
+    expect(deckHtml).toContain("ops");
 
     const listHtml = renderToStaticMarkup(<NeedsCard item={item} agentName="Nova" />);
     expect(listHtml).toContain("Show evidence &amp; details");
@@ -377,11 +409,15 @@ describe("NeedsCard 4 typed gates, 3 risk tiers, horizontal Choose carousel & Pi
     expect(html).toContain("Copies draft to clipboard and sends your approval");
     expect(html).toContain('data-testid="thumb-dock-task:t41"');
     expect(html).toContain("Send it");
-    expect(html).toContain("Later");
+    expect(html).toContain("Not now");
+    expect(html).toContain('aria-label="Not now, next week"');
     expect(html).toContain("Skip");
     expect(html).toContain("Copy");
-    expect(html).toContain("Edit");
+    expect(html).toContain('aria-label="Edit draft in full task"');
     expect(html).toContain('data-testid="evidence-toggle-task:t41"');
+    // Nova is the lead: its face is the lead's, and the meta line names it and the project.
+    expect(html).toContain('data-face="lead"');
+    expect(html).toContain("Nova · Launch");
   });
 
   it("renders horizontal Choose carousel with Recommended badge, Take Over handoff, and Verify audit gates in Deck mode", () => {
@@ -526,9 +562,9 @@ describe("NeedsTopBar, ProjectStacksSheet, FiltersSheet, and full-height Project
     expect(html).toContain('data-testid="needs-top-bar"');
     expect(html).toContain('data-testid="project-picker-pill"');
     expect(html).toContain("Garden");
-    expect(html).toContain("· 3");
-    expect(html).toContain('data-testid="deck-counter"');
-    expect(html).toContain("1 / 3");
+    expect(html).toContain("Garden · 3");
+    expect(html).toContain('data-sun-dot="false"');
+    expect(html).not.toContain('data-testid="deck-counter"');
     expect(html).toContain('data-testid="view-mode-toggle"');
     expect(html).toContain('data-testid="filters-trigger"');
     expect(html).toContain('data-testid="filters-badge"');
@@ -909,12 +945,18 @@ describe("NeedsYouScreen Deck snap pager, List toggle, UndoToast, and Zeigarnik 
     mockState.viewMode = "deck";
     const deckHtml = renderToStaticMarkup(<NeedsYouScreen />);
     expect(deckHtml).toContain('data-testid="needs-top-bar"');
-    expect(deckHtml).toContain('data-testid="deck-progress-bar"');
+    expect(deckHtml).toContain("Waiting · 2");
+    expect(deckHtml).toContain('data-sun-dot="true"');
+    // The focus progress bar shows only while one project is in focus.
+    expect(deckHtml).not.toContain('data-testid="deck-progress-bar"');
     expect(deckHtml).toContain('data-testid="needs-deck-pager"');
     expect(deckHtml).toContain('data-paging="true"');
-    expect(deckHtml).toContain('data-testid="vertical-page-rail"');
+    expect(deckHtml).toContain('data-testid="deck-page-dots"');
     expect(deckHtml).toContain('data-testid="thumb-dock-task:t50"');
-    expect(deckHtml).toContain("1 / 2");
+    // The next card peeks under the front one as a compact row.
+    expect(deckHtml).toContain('data-testid="deck-next-task:t51"');
+    expect(deckHtml).toContain('aria-label="Next: Pick launch color"');
+    expect(deckHtml).not.toContain('data-testid="deck-next-task:t50"');
     expect(deckHtml).not.toContain('data-testid="project-focus-banner"');
     expect(deckHtml).not.toContain('data-testid="header-focus-project"');
   });

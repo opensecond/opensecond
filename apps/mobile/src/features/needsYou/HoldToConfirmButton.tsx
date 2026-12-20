@@ -2,9 +2,9 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 import { inBackground } from "@/log";
-import { minTap, useTheme } from "@/theme";
+import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
-import { HOLD_CONFIRM_MS, isHoldComplete, shortHoldMessage } from "./holdConfirm";
+import { HOLD_CONFIRM_MS, holdRemainingLabel, isHoldComplete, shortHoldMessage } from "./holdConfirm";
 
 export interface HoldToConfirmButtonProps {
   label: string;
@@ -12,12 +12,20 @@ export interface HoldToConfirmButtonProps {
   disabled?: boolean;
   loading?: boolean;
   durationMs?: number;
+  /** The line under it at rest, after a lock: what the hold does ("Press and hold to pay $248"). */
+  hint?: string;
+  /** The line under it while you hold. */
+  holdingNote?: string;
   testID?: string;
 }
 
+/** How often the seconds left are redrawn while you hold. */
+const TICK_MS = 100;
+
 /**
- * Tier 3 safety gate: blocks single taps and requires a smooth 1.2s press-and-hold with visual progress fill before
- * invoking `onConfirm`. Releasing early resets the fill and explains why single taps are blocked.
+ * Tier 3 safety gate: the sun "yes" pill that takes no single tap. Pressed and held, it turns into a progress capsule the
+ * sun fills from left to right over 1.2s, "Keep holding…" at its left and the seconds left at its right, and only a full
+ * hold calls `onConfirm`. Letting go early empties it and says why a tap did nothing.
  */
 export function HoldToConfirmButton({
   label,
@@ -25,14 +33,18 @@ export function HoldToConfirmButton({
   disabled = false,
   loading = false,
   durationMs = HOLD_CONFIRM_MS,
+  hint,
+  holdingNote = "Let go to cancel. Nothing is sent yet.",
   testID,
 }: HoldToConfirmButtonProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, warm } = useTheme();
   const [holding, setHolding] = useState(false);
-  const [hint, setHint] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [shortHint, setShortHint] = useState<string | null>(null);
   const [progress] = useState(() => new Animated.Value(0));
   const startedAtRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const firedRef = useRef(false);
   const inactive = disabled || loading;
@@ -41,6 +53,10 @@ export function HoldToConfirmButton({
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (tickRef.current !== null) {
+      clearInterval(tickRef.current);
+      tickRef.current = null;
     }
     if (animRef.current) {
       animRef.current.stop();
@@ -55,8 +71,9 @@ export function HoldToConfirmButton({
     if (inactive) return;
     clearHold();
     firedRef.current = false;
-    setHint(null);
+    setShortHint(null);
     setHolding(true);
+    setElapsed(0);
     const now = Date.now();
     startedAtRef.current = now;
     progress.setValue(0);
@@ -69,13 +86,18 @@ export function HoldToConfirmButton({
     });
     animRef.current = anim;
     anim.start();
+    tickRef.current = setInterval(() => setElapsed(Date.now() - now), TICK_MS);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       animRef.current = null;
+      if (tickRef.current !== null) {
+        clearInterval(tickRef.current);
+        tickRef.current = null;
+      }
       firedRef.current = true;
       startedAtRef.current = null;
       setHolding(false);
-      setHint(null);
+      setShortHint(null);
       inBackground(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), "HoldToConfirm: confirm");
       onConfirm();
     }, durationMs);
@@ -88,9 +110,9 @@ export function HoldToConfirmButton({
     clearHold();
     progress.setValue(0);
     if (startedAt !== null) {
-      const elapsed = Date.now() - startedAt;
-      if (!isHoldComplete(elapsed, durationMs)) {
-        setHint(shortHoldMessage(elapsed, durationMs));
+      const held = Date.now() - startedAt;
+      if (!isHoldComplete(held, durationMs)) {
+        setShortHint(shortHoldMessage(held, durationMs));
       }
     }
   };
@@ -99,7 +121,7 @@ export function HoldToConfirmButton({
   const durationLabel = `${(durationMs / 1000).toFixed(1)}s`;
 
   return (
-    <View style={{ gap: spacing.xs }}>
+    <View style={styles.wrap}>
       <Pressable
         testID={testID}
         onPressIn={startHold}
@@ -112,62 +134,51 @@ export function HoldToConfirmButton({
         style={[
           styles.button,
           {
-            minHeight: minTap,
-            borderRadius: radius.md,
-            borderColor: colors.danger,
-            backgroundColor: `${colors.danger}1A`,
-            paddingHorizontal: spacing.lg,
+            backgroundColor: holding ? colors.background : warm.sun,
+            borderColor: holding ? warm.sunLine : warm.sun,
             opacity: inactive ? 0.5 : 1,
           },
         ]}
       >
         <Animated.View
           pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              width: fillWidth,
-              backgroundColor: colors.danger,
-              opacity: holding ? 0.34 : 0,
-            },
-          ]}
+          style={[styles.fill, { width: fillWidth, backgroundColor: warm.sun, opacity: holding ? 1 : 0 }]}
         />
         {loading ? (
-          <ActivityIndicator color={colors.danger} />
-        ) : (
-          <View style={[styles.row, { gap: spacing.sm }]}>
-            <View style={[styles.left, { gap: spacing.sm }]}>
-              <Icon name="lock-closed" size={16} color={colors.danger} />
-              <Text variant="headline" weight="600" style={{ color: colors.danger, flexShrink: 1 }} numberOfLines={1}>
-                {holding ? "Keep holding…" : label}
+          <ActivityIndicator color={warm.sunInk} />
+        ) : holding ? (
+          <View style={styles.holdRow}>
+            <View style={styles.holdLabel}>
+              <Icon name="hand-left-outline" size={19} color={warm.sunInk} />
+              <Text numberOfLines={1} style={[styles.labelText, { color: warm.sunInk }]}>
+                Keep holding…
               </Text>
             </View>
-            <View
-              style={[styles.badge, { borderRadius: radius.pill, backgroundColor: `${colors.danger}26`, paddingHorizontal: spacing.sm }]}
-            >
-              <Text variant="caption" weight="600" style={[styles.tnums, { color: colors.danger }]}>
-                {durationLabel}
-              </Text>
-            </View>
+            <Text testID={testID ? `${testID}-left` : undefined} style={[styles.left, { color: colors.textSecondary }]}>
+              {holdRemainingLabel(elapsed, durationMs)}
+            </Text>
           </View>
+        ) : (
+          <Text numberOfLines={1} align="center" style={[styles.labelText, { color: warm.sunInk }]}>
+            {label}
+          </Text>
         )}
       </Pressable>
-      {hint ? (
-        <View
-          accessibilityRole="alert"
-          style={[
-            styles.hintBox,
-            {
-              gap: spacing.xs,
-              padding: spacing.sm,
-              borderRadius: radius.sm,
-              backgroundColor: `${colors.danger}18`,
-              borderColor: `${colors.danger}44`,
-            },
-          ]}
-        >
-          <Icon name="alert-circle" size={14} color={colors.danger} />
-          <Text variant="footnote" tone="danger" style={styles.flex}>
+      {shortHint ? (
+        <View accessibilityRole="alert" style={styles.note}>
+          <Icon name="alert-circle-outline" size={14} color={colors.danger} />
+          <Text variant="footnote" tone="danger" style={styles.shrink}>
+            {shortHint}
+          </Text>
+        </View>
+      ) : holding ? (
+        <Text variant="footnote" align="center" style={[styles.noteText, { color: colors.textSecondary }]}>
+          {holdingNote}
+        </Text>
+      ) : hint ? (
+        <View style={styles.note}>
+          <Icon name="lock-closed-outline" size={14} color={colors.textTertiary} />
+          <Text variant="footnote" style={[styles.noteText, { color: colors.textTertiary }]}>
             {hint}
           </Text>
         </View>
@@ -177,15 +188,14 @@ export function HoldToConfirmButton({
 }
 
 const styles = StyleSheet.create({
-  button: {
-    borderWidth: 1,
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  left: { flexDirection: "row", alignItems: "center", flex: 1 },
-  badge: { paddingVertical: 2 },
-  tnums: { fontVariant: ["tabular-nums"] },
-  hintBox: { flexDirection: "row", alignItems: "center", borderWidth: 1 },
-  flex: { flex: 1 },
+  wrap: { gap: 9 },
+  button: { height: 56, borderRadius: 999, borderWidth: 1, justifyContent: "center", overflow: "hidden", paddingHorizontal: 22 },
+  fill: { position: "absolute", top: 0, bottom: 0, left: 0, borderTopLeftRadius: 999, borderBottomLeftRadius: 999 },
+  holdRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  holdLabel: { flexDirection: "row", alignItems: "center", gap: 9, flexShrink: 1 },
+  labelText: { fontSize: 17, fontWeight: "600", letterSpacing: -0.34 },
+  left: { fontSize: 13, fontVariant: ["tabular-nums"] },
+  note: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  noteText: { fontSize: 13.5 },
+  shrink: { flexShrink: 1 },
 });

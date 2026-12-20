@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proposalLabel, proposalLine } from "./proposals";
+import { proposalLabel, proposalLine, proposalSubtitle } from "./proposals";
 
 const base = { id: 1, kind: "task", title: "Tidy", summary: "Group the fixes.", state: "proposed" } as const;
 
@@ -13,5 +13,12 @@ describe("proposal cards", () => {
   it("say whether they would start a task or a routine", () => {
     expect(proposalLabel(base)).toBe("PROPOSED TASK");
     expect(proposalLabel({ ...base, kind: "routine" })).toBe("PROPOSED ROUTINE");
+  });
+});
+
+describe("proposalSubtitle", () => {
+  it("says what starting it makes, in sentence case, with when it would be done", () => {
+    expect(proposalSubtitle(base)).toBe("Proposed task");
+    expect(proposalSubtitle({ ...base, kind: "routine", eta: "about 10 minutes" })).toBe("Proposed routine · about 10 minutes");
   });
 });

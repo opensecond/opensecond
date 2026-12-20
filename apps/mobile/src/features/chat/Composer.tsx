@@ -4,15 +4,16 @@ import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, T
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
-import { ActionSheet, Glass, Icon, Text, type IconName } from "@/ui";
+import { ActionSheet, GlassPill, Icon, Text, type IconName } from "@/ui";
 import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
 import { insertMention, mentionAt, type MentionCandidate } from "./mentions";
 import { MentionList } from "./MentionList";
-import { composerFieldRadius, errorBannerSurfaceStyle, uploadStripSurfaceStyle } from "./composerSurface";
+import { errorBannerSurfaceStyle, uploadStripSurfaceStyle } from "./composerSurface";
 import { QuoteView } from "./QuoteView";
 import type { Upload } from "./uploads";
 import { useDictation } from "./useDictation";
 import { useUploads, type UploadError } from "./useUploads";
+import { ListeningPill, VoiceBar } from "./VoiceBar";
 
 export type { SlashShortcut } from "./composerText";
 
@@ -70,9 +71,10 @@ export interface TurnSend {
 }
 
 /**
- * The message box, as iOS's Messages has it: one rounded glass field that grows with the words, attach on its left, and
- * on its right dictation, always there (start typing, then switch to speaking), then send, or stop while OpenSecond answers.
- * No band of its own around it.
+ * The message box as the frames float it: one 54pt glass capsule that grows with the words, + on its left, and on its
+ * right dictation (start typing, then switch to speaking), then a round button: the sun with something to send, ink to
+ * stop OpenSecond while it answers, ink and resting with nothing typed. While you dictate the capsule turns into the
+ * recording bar (× · waveform · clock · ↑) under a Listening pill. No band of its own around it.
  */
 export function Composer({
   text,
@@ -99,7 +101,7 @@ export function Composer({
   onMentionOutside,
   onInviteOutside,
 }: ComposerProps) {
-  const { colors, radius, spacing, type } = useTheme();
+  const { colors, spacing } = useTheme();
   const [attaching, setAttaching] = useState(false);
   const uploads = useUploads();
   const voice = useDictation(useCallback((said: string) => setText((typed) => appendSaid(typed, said)), [setText]));
@@ -167,6 +169,7 @@ export function Composer({
       {uploads.uploads.length > 0 && <UploadStrip uploads={uploads.uploads} onRemove={uploads.remove} />}
       {voice.error && <ErrorLine text={voice.error} onHide={voice.clearError} />}
       {uploads.error && <ErrorLine text={uploads.error.text} onHide={uploads.clearError} settings={uploads.error.settings} />}
+      {voice.listening ? <ListeningPill /> : null}
       {workingHint ? (
         <View style={styles.hintRow}>
           <View style={[styles.hintPill, { backgroundColor: colors.surfaceRaised, borderColor: colors.border }]}>
@@ -180,7 +183,7 @@ export function Composer({
           expo-glass-effect's wait for visibility doesn't always put it back. The white text then sits straight on the
           messages and pictures under it and can't be read. So the glass (and the field in it, whose text is the screen's)
           is made afresh once the box is shown, at full opacity. */}
-      <Glass key={hidden ? "hidden" : "shown"} style={[styles.composerBox, { borderRadius: composerFieldRadius(radius) }]}>
+      <GlassPill key={hidden ? "hidden" : "shown"} style={styles.composerBox}>
         {activeQuotes.length > 0 && (
           <View testID="composer-reply-bar" style={styles.quoteTray}>
             <ScrollView
@@ -220,57 +223,58 @@ export function Composer({
             </ScrollView>
           </View>
         )}
-        <View style={styles.field}>
-          <IconButton
-            icon="add"
-            label={onQuickNote ? "Attach a picture or file, or write a quick note" : "Attach a picture or file"}
-            onPress={() => setAttaching(true)}
-            disabled={disabled}
-          />
-          <TextInput
-            ref={inputRef}
-            value={text}
-            onChangeText={setText}
-            placeholder={voice.listening ? "Listening… tap the mic to stop" : placeholder}
-            placeholderTextColor={colors.textTertiary}
-            multiline
-            editable={!disabled}
-            style={[type.body, styles.input, { color: colors.text }]}
-            accessibilityLabel={placeholder}
-          />
-          {dictation && (
-            <Pressable
-              onPress={voice.toggle}
-              disabled={disabled || voice.preparing}
-              accessibilityRole="button"
-              accessibilityLabel={voice.listening ? "Stop dictation" : voice.preparing ? "Turning your words into text" : "Dictate"}
-              hitSlop={inlineSlop}
-              style={({ pressed }) => [styles.inline, pressed && styles.pressed]}
-            >
-              {voice.preparing ? (
-                <ActivityIndicator color={colors.textSecondary} />
-              ) : (
-                <Icon
-                  name={voice.listening ? "stop-circle" : "mic-outline"}
-                  color={voice.listening ? colors.danger : colors.textSecondary}
-                />
-              )}
-            </Pressable>
-          )}
-          {stopOnly && (
-            <TurnButton label="Stop" icon="stop" tone="danger" onPress={() => turn.onStop()} a11y="Stop this turn" disabled={disabled} />
-          )}
-          {action !== "none" && !choosing && !stopOnly && (
-            <SendButton
-              action={action}
-              onPress={() => send()}
-              stopLabel={turn ? "Stop this turn" : stopLabel}
-              sendLabel={workingHint}
+        {voice.listening ? (
+          <VoiceBar recorder={voice.recorder} onCancel={voice.discard} onDone={voice.toggle} />
+        ) : (
+          <View style={styles.field}>
+            <IconButton
+              icon="add"
+              label={onQuickNote ? "Attach a picture or file, or write a quick note" : "Attach a picture or file"}
+              onPress={() => setAttaching(true)}
               disabled={disabled}
             />
-          )}
-        </View>
-      </Glass>
+            <TextInput
+              ref={inputRef}
+              value={text}
+              onChangeText={setText}
+              placeholder={placeholder}
+              placeholderTextColor={colors.textTertiary}
+              multiline
+              editable={!disabled}
+              style={[styles.input, { color: colors.text }]}
+              accessibilityLabel={placeholder}
+            />
+            {dictation && (
+              <Pressable
+                onPress={voice.toggle}
+                disabled={disabled || voice.preparing}
+                accessibilityRole="button"
+                accessibilityLabel={voice.preparing ? "Turning your words into text" : "Dictate"}
+                hitSlop={inlineSlop}
+                style={({ pressed }) => [styles.inline, pressed && styles.pressed]}
+              >
+                {voice.preparing ? (
+                  <ActivityIndicator color={colors.textSecondary} />
+                ) : (
+                  <Icon name="mic-outline" size={20} color={colors.textSecondary} />
+                )}
+              </Pressable>
+            )}
+            {stopOnly && (
+              <TurnButton label="Stop" icon="stop" tone="danger" onPress={() => turn.onStop()} a11y="Stop this turn" disabled={disabled} />
+            )}
+            {!choosing && !stopOnly && (
+              <SendButton
+                action={action}
+                onPress={() => send()}
+                stopLabel={turn ? "Stop this turn" : stopLabel}
+                sendLabel={workingHint}
+                disabled={disabled}
+              />
+            )}
+          </View>
+        )}
+      </GlassPill>
       {choosing && (
         <View style={[styles.row, { gap: spacing.sm }]}>
           <TurnButton label="Stop" icon="stop" tone="danger" onPress={() => turn.onStop()} a11y="Stop this turn" disabled={disabled} />
@@ -432,30 +436,33 @@ function SendButton({
   sendLabel?: string;
   disabled: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, warm } = useTheme();
   const stop = action === "stop";
+  const send = action === "send" && !disabled;
   const off = disabled || action === "none" || action === "wait";
+  // The sun only when there is something to send; ink to stop, while files go up, and at rest.
   return (
     <Pressable
+      testID="composer-send"
       onPress={onPress}
       disabled={off}
       accessibilityRole="button"
       accessibilityLabel={stop ? stopLabel : action === "wait" ? "Sending your files" : (sendLabel ?? "Send")}
       accessibilityState={{ disabled: off }}
-      hitSlop={inlineSlop}
+      hitSlop={goSlop}
       style={({ pressed }) => [
         styles.send,
-        { backgroundColor: off ? colors.surfaceRaised : stop ? colors.danger : colors.primary },
-        pressed && styles.pressed,
+        { backgroundColor: send ? (pressed ? warm.sunPressed : warm.sun) : colors.primary },
+        pressed && !send && styles.pressed,
       ]}
     >
       {action === "wait" ? (
-        <ActivityIndicator color={colors.textSecondary} />
+        <ActivityIndicator color={colors.onPrimary} />
       ) : (
         <Icon
           name={stop ? "stop" : "arrow-up"}
-          size={18}
-          color={off ? colors.textTertiary : stop ? colors.onStatus : colors.onPrimary}
+          size={stop ? 16 : 20}
+          color={send ? warm.sunInk : colors.onPrimary}
           weight={stop ? "fill" : "bold"}
         />
       )}
@@ -474,7 +481,7 @@ function IconButton({ icon, label, onPress, disabled }: { icon: IconName; label:
       style={({ pressed }) => [styles.inline, pressed && styles.pressed]}
       hitSlop={inlineSlop}
     >
-      <Icon name={icon} size={24} color={disabled ? colors.textTertiary : colors.textSecondary} />
+      <Icon name={icon} size={21} color={disabled ? colors.textTertiary : colors.textSecondary} />
     </Pressable>
   );
 }
@@ -539,15 +546,18 @@ function UploadStrip({ uploads, onRemove }: { uploads: readonly Upload[]; onRemo
   );
 }
 
-// Messages' measures: a 36-point field, 32-point inline buttons, a few points between the field and the keyboard. Each
+// The frames' measures: a 54-point capsule, 38-point inline buttons and a 40-point round button at its right. Each
 // button's touch area reaches the app's minimum (minTap, 44 pt) through its hit slop, whatever it looks like.
-const inlineSize = 32;
+const inlineSize = 38;
 const inlineSlop = slopFor(inlineSize);
+const goSize = 40;
+const goSlop = slopFor(goSize);
 const removeSize = 20;
 const removeSlop = slopFor(removeSize);
 const styles = StyleSheet.create({
-  dock: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 6 },
-  composerBox: { flexDirection: "column" },
+  dock: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 },
+  // A capsule while it holds one line; its corners stay round (27) as it grows.
+  composerBox: { flexDirection: "column", borderRadius: 27 },
   quoteTray: { paddingTop: 10, paddingBottom: 2 },
   quoteScroll: { paddingHorizontal: 10, alignItems: "flex-start" },
   clearAllPill: {
@@ -561,11 +571,11 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  // 44 + 2×4: the 52pt single-row capsule.
-  field: { flexDirection: "row", alignItems: "flex-end", minHeight: 44, paddingHorizontal: 4, paddingVertical: 4 },
-  input: { flex: 1, maxHeight: 140, paddingTop: 6, paddingBottom: 6, paddingHorizontal: 4 },
-  inline: { width: inlineSize, height: inlineSize, alignItems: "center", justifyContent: "center" },
-  send: { width: inlineSize, height: inlineSize, borderRadius: inlineSize / 2, alignItems: "center", justifyContent: "center" },
+  // 40 + 2×7: the 54pt single-row capsule, 8 before the + and 7 after the round button.
+  field: { flexDirection: "row", alignItems: "flex-end", minHeight: 54, paddingLeft: 8, paddingRight: 7, paddingVertical: 7 },
+  input: { flex: 1, maxHeight: 140, minHeight: 40, fontSize: 16.5, lineHeight: 21, paddingTop: 9, paddingBottom: 9, paddingHorizontal: 4 },
+  inline: { width: inlineSize, height: inlineSize, marginBottom: 1, alignItems: "center", justifyContent: "center" },
+  send: { width: goSize, height: goSize, marginLeft: 3, borderRadius: goSize / 2, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.6 },
   turnButton: { flexDirection: "row", alignItems: "center", height: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: 1 },
   hintRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 4 },

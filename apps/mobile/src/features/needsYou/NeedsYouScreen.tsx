@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FlatList,
   Pressable,
@@ -12,7 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Approval } from "@/api";
 import { approvalGroups, approvalsSummary } from "@/features/approvals/model";
 import { ConnectionPill } from "@/features/connection/ConnectionPill";
@@ -37,20 +37,15 @@ import {
   Loading,
   Section,
   SectionHeading,
+  FloatingTopBar,
+  GlassCircle,
   Text,
-  TranslucentBars,
-  useBarInsets,
+  TitleCapsule,
+  WarmGlow,
+  floatingTopInset,
   usePullRefresh,
 } from "@/ui";
-import {
-  PAGE_VERTICAL_PADDING,
-  PROGRESS_BAR_HEIGHT,
-  TOP_CHROME_HEIGHT,
-  clampDeckIndex,
-  computeDeckViewport,
-  snapPageIndex,
-  triggerSnapHaptic,
-} from "./deckLayout";
+import { MIN_DECK_PAGE_HEIGHT, PAGE_VERTICAL_PADDING, clampDeckIndex, snapPageIndex, triggerSnapHaptic } from "./deckLayout";
 import {
   activeProjectPills,
   buildNeedsItems,
@@ -64,7 +59,7 @@ import {
   type When,
 } from "./model";
 import { NeedsCard } from "./NeedsCard";
-import { DeckProgressBar, FiltersSheet, NeedsTopBar, ProjectClosureCard, ProjectStacksSheet, VerticalPageRail } from "./ProjectFocusChrome";
+import { DeckProgressBar, FiltersSheet, NeedsTopBar, ProjectClosureCard, ProjectStacksSheet } from "./ProjectFocusChrome";
 import {
   selectDeckIndex,
   selectFocusedInitialTotal,
@@ -77,16 +72,21 @@ import {
   type NeedsUiState,
   type ResolvedDecisionEntry,
 } from "./store";
+import { DeckPageDots, NextCardRow } from "./WaitingParts";
+
+/** The deck's side margins, and the space under it for the page dots (above the home indicator). */
+const DECK_SIDE = 18;
+const DOTS_BAND = 32;
 
 /**
- * Needs you triage screen:
- * - Single compact ~44pt top chrome bar (Project Picker pill + card counter + Deck/List toggle + Filters)
- * - Grouped Tactile List Projects picker sheet for Focus Mode switching
- * - Full-viewport Vertical Snap Pager (`Deck` default) with explicit bottom tab-bar clearance & Pinned Thumb Dock
+ * Waiting, from Home's Waiting pill: what waits on you, a card at a time, under iOS 26's floating chrome.
+ * - Floating top bar: back, the "● Waiting · 3" capsule (a tap picks a project), filters and the Deck/List circle
+ * - The deck (the default): a vertical snap pager, the asker's face peeking over the front card, the next card peeking
+ *   under it as a compact row, page dots at the foot
  * - Keeps all 4 Typed Decision Gates, 3 Risk Tiers, Decision-Weight filters, List mode, and Zeigarnik closure.
  */
 export function NeedsYouScreen() {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, spacing, warm } = useTheme();
   const state = useOpenSecondState();
   const hasServer = useHasServer();
   const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
@@ -114,8 +114,6 @@ export function NeedsYouScreen() {
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const navigation = useNavigation();
 
-  const translucentTabs = useContext(TranslucentBars);
-  const bars = useBarInsets();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const pagerRef = useRef<FlatList<NeedsItem> | null>(null);
@@ -145,17 +143,20 @@ export function NeedsYouScreen() {
     return order.map((when) => ({ when, items: view.visibleActive.filter((it) => it.when === when) })).filter((g) => g.items.length > 0);
   }, [view.visibleActive]);
 
-  const fallbackContainerHeight = Math.max(0, window.height - insets.top - TOP_CHROME_HEIGHT - PROGRESS_BAR_HEIGHT);
-  const viewport = useMemo(
-    () =>
-      computeDeckViewport({
-        containerHeight: measuredHeight > 0 ? measuredHeight : fallbackContainerHeight,
-        tabBarBottom: bars.bottom,
-        safeAreaBottom: insets.bottom,
-        translucentTabs,
-      }),
-    [measuredHeight, fallbackContainerHeight, bars.bottom, insets.bottom, translucentTabs],
-  );
+  // The floating chrome is the page's own: no navigation bar over it.
+  useLayoutEffect(() => {
+    navigation.setOptions?.({ headerShown: false });
+  }, [navigation]);
+
+  const top = floatingTopInset(insets.top, warm.circle);
+  const dotsBand = insets.bottom + DOTS_BAND;
+  const fallbackDeckHeight = Math.max(MIN_DECK_PAGE_HEIGHT, window.height - top - dotsBand);
+  const pageHeight = measuredHeight > 0 ? measuredHeight : fallbackDeckHeight;
+  const viewport = {
+    pageHeight,
+    cardHeight: Math.max(0, pageHeight - PAGE_VERTICAL_PADDING * 2),
+    listBottomPadding: insets.bottom + spacing.xl,
+  };
 
   const clampedIndex = clampDeckIndex(deckIndex, deckItems.length);
 
@@ -193,9 +194,9 @@ export function NeedsYouScreen() {
   if (!state.data) {
     if (!hasServer || offline !== null) {
       return (
-        <SafeAreaView edges={["top"]} style={[styles.fill, { backgroundColor: colors.background }]}>
+        <WaitingShell top={top} onBack={navigation.goBack}>
           <ConnectionPill onRetry={hasServer ? () => inBackground(state.refetch(), "NeedsYouScreen: refetch") : undefined} />
-          <View style={[styles.fill, { paddingBottom: viewport.bottomClearance }]}>
+          <View style={[styles.fill, { paddingBottom: dotsBand }]}>
             <EmptyState
               icon="checkmark-circle-outline"
               title={!hasServer ? "Nothing waiting yet" : `${homeName} is asleep`}
@@ -206,20 +207,20 @@ export function NeedsYouScreen() {
               }
             />
           </View>
-        </SafeAreaView>
+        </WaitingShell>
       );
     }
     return (
-      <SafeAreaView edges={["top"]} style={[styles.fill, { backgroundColor: colors.background }]}>
+      <WaitingShell top={top} onBack={navigation.goBack}>
         <ConnectionPill onRetry={() => inBackground(state.refetch(), "NeedsYouScreen: refetch")} />
-        <View style={[styles.fill, { paddingBottom: viewport.bottomClearance }]}>
+        <View style={[styles.fill, { paddingBottom: dotsBand }]}>
           {state.isError && offline ? (
             <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "NeedsYouScreen: refetch")} />
           ) : (
             <Loading label="Reaching OpenSecond" />
           )}
         </View>
-      </SafeAreaView>
+      </WaitingShell>
     );
   }
 
@@ -303,7 +304,7 @@ export function NeedsYouScreen() {
       tierDeadline={opts.tierDeadline}
       focusMode={opts.focusMode}
       layout={opts.layout ?? "list"}
-      cardWidth={window.width - spacing.md * 2}
+      cardWidth={window.width - (opts.layout === "deck" ? DECK_SIDE : spacing.md) * 2}
       onResolved={handleResolved}
       onSkip={opts.layout === "deck" || opts.focusMode ? () => handleSkip(item.itemKey) : undefined}
     />
@@ -323,245 +324,284 @@ export function NeedsYouScreen() {
   const isEmptyAll = built.active.length === 0 && built.later.length === 0 && !showClosure;
   const pageWidthStyle = {
     height: viewport.pageHeight,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: DECK_SIDE,
     paddingVertical: PAGE_VERTICAL_PADDING,
   };
+  const deckMode = viewMode === "deck" && !isEmptyAll;
+
+  // A tap on the next card's row brings it to the front, as a swipe up does.
+  const goToCard = (index: number) => {
+    const next = clampDeckIndex(index, deckItems.length);
+    lastSnappedRef.current = next;
+    ui.setDeckIndex(next);
+    triggerSnapHaptic();
+    pagerRef.current?.scrollToOffset?.({ offset: next * viewport.pageHeight, animated: true });
+  };
+
+  const topBar = (
+    <NeedsTopBar
+      onBack={navigation.goBack}
+      activeProjectKey={activeProjectKey}
+      activeProjectName={activeProjectName}
+      activeCount={activeCount}
+      hasBlocking={hasBlocking}
+      isFocused={isFocused}
+      currentIndex={clampedIndex}
+      totalCards={showClosure ? 0 : deckItems.length}
+      viewMode={viewMode}
+      activeFilterCount={activeFilterCount}
+      onOpenProjects={() => setProjectsOpen(true)}
+      onToggleViewMode={() => {
+        triggerSnapHaptic();
+        ui.setViewMode(viewMode === "deck" ? "list" : "deck");
+      }}
+      onOpenFilters={() => setFiltersOpen(true)}
+    />
+  );
 
   return (
-    <SafeAreaView edges={["top"]} style={[styles.fill, { backgroundColor: colors.background }]}>
-      <ConnectionPill onRetry={() => inBackground(state.refetch(), "NeedsYouScreen: refetch")} />
-      <NeedsTopBar
-        activeProjectKey={activeProjectKey}
-        activeProjectName={activeProjectName}
-        activeCount={activeCount}
-        hasBlocking={hasBlocking}
-        isFocused={isFocused}
-        currentIndex={clampedIndex}
-        totalCards={showClosure ? 0 : deckItems.length}
-        viewMode={viewMode}
-        activeFilterCount={activeFilterCount}
-        onOpenProjects={() => setProjectsOpen(true)}
-        onToggleViewMode={() => {
-          triggerSnapHaptic();
-          ui.setViewMode(viewMode === "deck" ? "list" : "deck");
-        }}
-        onOpenFilters={() => setFiltersOpen(true)}
-      />
+    <View style={[styles.fill, { backgroundColor: colors.background }]}>
+      <WarmGlow />
+      <View style={[styles.fill, { paddingTop: top }]}>
+        <ConnectionPill onRetry={() => inBackground(state.refetch(), "NeedsYouScreen: refetch")} />
+        {isFocused || showClosure ? (
+          <View style={[styles.progress, { marginHorizontal: DECK_SIDE }]}>
+            <DeckProgressBar fraction={progressFraction} complete={showClosure} />
+          </View>
+        ) : null}
 
-      <DeckProgressBar fraction={progressFraction} complete={showClosure} />
-
-      <View style={styles.fill} onLayout={handleViewportLayout}>
-        {isEmptyAll ? (
-          <ScrollView
-            contentContainerStyle={[
-              styles.emptyScroll,
-              { padding: spacing.md, paddingBottom: viewport.listBottomPadding, gap: spacing.md },
-            ]}
-            refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
-          >
-            {approvalsRow}
-            {waitingApprovals > 0 ? null : (
-              <EmptyState
-                icon="checkmark-circle-outline"
-                title="Nothing needs you"
-                message={`When ${agentName} needs a decision, or something only you can do, it shows here.`}
-              />
-            )}
-          </ScrollView>
-        ) : showClosure && closureKey ? (
-          viewMode === "deck" ? (
-            <View style={pageWidthStyle}>
-              <ProjectClosureCard
-                projectName={projectNameFor(closureKey)}
-                agentName={agentName}
-                resolvedDecisions={resolvedDecisions}
-                laterCount={built.later.filter((it) => it.projectKey === closureKey).length}
-                parked={parked}
-                nextProject={nextProject}
-                onContinueNext={handleEnterFocus}
-                onDone={() => ui.exitProjectFocus()}
-                fullHeight={viewport.cardHeight}
-              />
-            </View>
+        <View style={styles.fill} onLayout={handleViewportLayout}>
+          {isEmptyAll ? (
+            <ScrollView
+              contentContainerStyle={[
+                styles.emptyScroll,
+                { padding: spacing.md, paddingBottom: viewport.listBottomPadding, gap: spacing.md },
+              ]}
+              refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
+            >
+              {approvalsRow}
+              {waitingApprovals > 0 ? null : (
+                <EmptyState
+                  icon="checkmark-circle-outline"
+                  title="Nothing needs you"
+                  message={`When ${agentName} needs a decision, or something only you can do, it shows here.`}
+                />
+              )}
+            </ScrollView>
+          ) : showClosure && closureKey ? (
+            viewMode === "deck" ? (
+              <View style={pageWidthStyle}>
+                <ProjectClosureCard
+                  projectName={projectNameFor(closureKey)}
+                  agentName={agentName}
+                  resolvedDecisions={resolvedDecisions}
+                  laterCount={built.later.filter((it) => it.projectKey === closureKey).length}
+                  parked={parked}
+                  nextProject={nextProject}
+                  onContinueNext={handleEnterFocus}
+                  onDone={() => ui.exitProjectFocus()}
+                  fullHeight={viewport.cardHeight}
+                />
+              </View>
+            ) : (
+              <ScrollView
+                testID="needs-list-scroll"
+                contentContainerStyle={{
+                  padding: DECK_SIDE,
+                  paddingTop: spacing.sm,
+                  paddingBottom: viewport.listBottomPadding,
+                  gap: spacing.md,
+                }}
+                refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
+              >
+                <ProjectClosureCard
+                  projectName={projectNameFor(closureKey)}
+                  agentName={agentName}
+                  resolvedDecisions={resolvedDecisions}
+                  laterCount={built.later.filter((it) => it.projectKey === closureKey).length}
+                  parked={parked}
+                  nextProject={nextProject}
+                  onContinueNext={handleEnterFocus}
+                  onDone={() => ui.exitProjectFocus()}
+                />
+              </ScrollView>
+            )
+          ) : viewMode === "deck" ? (
+            deckItems.length === 0 ? (
+              <View style={pageWidthStyle}>
+                <View
+                  style={[
+                    styles.emptyCard,
+                    {
+                      borderRadius: warm.cardRadius,
+                      borderColor: colors.borderDefault,
+                      backgroundColor: colors.surfaceL2,
+                      padding: spacing.xl,
+                      gap: spacing.md,
+                    },
+                  ]}
+                >
+                  <Icon name="checkmark-circle-outline" size={36} color={colors.textTertiary} />
+                  <Text variant="headline" align="center">
+                    {weightFilter !== "all" ? "No items match this weight filter" : "All active asks handled"}
+                  </Text>
+                  <Text variant="callout" tone="secondary" align="center">
+                    {weightFilter !== "all"
+                      ? `Switch back to All to see the remaining asks${isFocused ? ` in ${activeProjectName}` : ""}.`
+                      : `${built.later.length} non-urgent ${built.later.length === 1 ? "item waits" : "items wait"} quietly in Later.`}
+                  </Text>
+                  {weightFilter !== "all" ? (
+                    <Button label="Show all weights" variant="secondary" onPress={() => ui.setWeightFilter("all")} />
+                  ) : built.later.length > 0 ? (
+                    <Button
+                      label={`View Later (${built.later.length})`}
+                      variant="secondary"
+                      onPress={() => {
+                        setLaterOpen(true);
+                        setFiltersOpen(true);
+                      }}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            ) : (
+              <View style={{ height: viewport.pageHeight, overflow: "hidden" }}>
+                <FlatList
+                  testID="needs-deck-pager"
+                  ref={pagerRef}
+                  data={deckItems}
+                  keyExtractor={(it) => it.itemKey}
+                  pagingEnabled
+                  snapToInterval={viewport.pageHeight}
+                  snapToAlignment="start"
+                  decelerationRate="fast"
+                  disableIntervalMomentum
+                  showsVerticalScrollIndicator={false}
+                  nestedScrollEnabled
+                  getItemLayout={(_, index) => ({
+                    length: viewport.pageHeight,
+                    offset: viewport.pageHeight * index,
+                    index,
+                  })}
+                  onMomentumScrollEnd={handleSnapEnd}
+                  onScrollEndDrag={handleSnapEnd}
+                  refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
+                  renderItem={({ item, index }) => {
+                    const next = deckItems[index + 1];
+                    return (
+                      <View style={[styles.page, { height: viewport.pageHeight, paddingHorizontal: DECK_SIDE }]}>
+                        {renderCard(item, {
+                          layout: "deck",
+                          showProject: !isFocused && !(hiddenProjects && !byProject),
+                          tierDeadline: byProject || isFocused,
+                          focusMode: isFocused,
+                        })}
+                        <View style={styles.pageGap} />
+                        {next ? <NextCardRow item={next} agentName={agentName} onPress={() => goToCard(index + 1)} /> : null}
+                      </View>
+                    );
+                  }}
+                />
+              </View>
+            )
           ) : (
             <ScrollView
               testID="needs-list-scroll"
-              contentContainerStyle={{ padding: spacing.md, paddingBottom: viewport.listBottomPadding, gap: spacing.md }}
+              contentContainerStyle={{
+                padding: DECK_SIDE,
+                paddingTop: spacing.sm,
+                paddingBottom: viewport.listBottomPadding,
+                gap: spacing.md,
+              }}
               refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
             >
-              <ProjectClosureCard
-                projectName={projectNameFor(closureKey)}
-                agentName={agentName}
-                resolvedDecisions={resolvedDecisions}
-                laterCount={built.later.filter((it) => it.projectKey === closureKey).length}
-                parked={parked}
-                nextProject={nextProject}
-                onContinueNext={handleEnterFocus}
-                onDone={() => ui.exitProjectFocus()}
-              />
-            </ScrollView>
-          )
-        ) : viewMode === "deck" ? (
-          deckItems.length === 0 ? (
-            <View style={pageWidthStyle}>
-              <View
-                style={[
-                  styles.emptyCard,
-                  {
-                    borderRadius: radius.lg,
-                    borderColor: colors.border,
-                    backgroundColor: colors.surface,
-                    padding: spacing.xl,
-                    gap: spacing.md,
-                  },
-                ]}
-              >
-                <Icon name="checkmark-circle-outline" size={36} color={colors.textTertiary} />
-                <Text variant="headline" align="center">
-                  {weightFilter !== "all" ? "No items match this weight filter" : "All active asks handled"}
-                </Text>
-                <Text variant="callout" tone="secondary" align="center">
-                  {weightFilter !== "all"
-                    ? `Switch back to All to see the remaining asks${isFocused ? ` in ${activeProjectName}` : ""}.`
-                    : `${built.later.length} non-urgent ${built.later.length === 1 ? "item waits" : "items wait"} quietly in Later.`}
-                </Text>
-                {weightFilter !== "all" ? (
-                  <Button label="Show all weights" variant="secondary" onPress={() => ui.setWeightFilter("all")} />
-                ) : built.later.length > 0 ? (
-                  <Button
-                    label={`View Later (${built.later.length})`}
-                    variant="secondary"
-                    onPress={() => {
-                      setLaterOpen(true);
-                      setFiltersOpen(true);
-                    }}
-                  />
-                ) : null}
-              </View>
-            </View>
-          ) : (
-            <View style={{ height: viewport.pageHeight, overflow: "hidden" }}>
-              <FlatList
-                testID="needs-deck-pager"
-                ref={pagerRef}
-                data={deckItems}
-                keyExtractor={(it) => it.itemKey}
-                pagingEnabled
-                snapToInterval={viewport.pageHeight}
-                snapToAlignment="start"
-                decelerationRate="fast"
-                disableIntervalMomentum
-                showsVerticalScrollIndicator={false}
-                nestedScrollEnabled
-                getItemLayout={(_, index) => ({
-                  length: viewport.pageHeight,
-                  offset: viewport.pageHeight * index,
-                  index,
-                })}
-                onMomentumScrollEnd={handleSnapEnd}
-                onScrollEndDrag={handleSnapEnd}
-                refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
-                renderItem={({ item }) => (
-                  <View style={pageWidthStyle}>
-                    {renderCard(item, {
-                      layout: "deck",
-                      showProject: !isFocused && !(hiddenProjects && !byProject),
-                      tierDeadline: byProject || isFocused,
-                      focusMode: isFocused,
-                    })}
-                  </View>
-                )}
-              />
-              <VerticalPageRail currentIndex={clampedIndex} total={deckItems.length} />
-            </View>
-          )
-        ) : (
-          <ScrollView
-            testID="needs-list-scroll"
-            contentContainerStyle={{ padding: spacing.md, paddingBottom: viewport.listBottomPadding, gap: spacing.md }}
-            refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
-          >
-            {view.visibleActive.length === 0 && weightFilter !== "all" ? (
-              <View
-                style={[
-                  styles.emptyFilterBox,
-                  {
-                    borderRadius: radius.lg,
-                    borderColor: colors.border,
-                    backgroundColor: colors.surface,
-                    padding: spacing.lg,
-                    gap: spacing.sm,
-                  },
-                ]}
-              >
-                <Text weight="600">No items match this weight filter</Text>
-                <Button label="Show all weights" variant="secondary" onPress={() => ui.setWeightFilter("all")} />
-              </View>
-            ) : byProject ? (
-              <>
-                {view.blockingNow.length > 0 ? (
-                  <View testID="blocking-now-section" style={{ gap: spacing.sm }}>
-                    <SectionHeading tone="danger">Blocking now · {view.blockingNow.length}</SectionHeading>
-                    {view.blockingNow.map((item) => renderCard(item, { showProject: true, tierDeadline: true, focusMode: isFocused }))}
-                  </View>
-                ) : null}
-
-                {view.projectBlocks.map((block) => (
-                  <View key={block.key} testID={`project-block-${block.key}`} style={{ gap: spacing.sm }}>
-                    <Pressable
-                      onPress={() => handleEnterFocus(block.key)}
-                      hitSlop={6}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Focus ${block.name}`}
-                      style={[styles.sectionBar, { gap: spacing.sm }]}
-                    >
-                      <View style={[styles.sectionTitleRow, { gap: spacing.xs }]}>
-                        <SectionHeading tone="needsYou">
-                          {block.name} · {block.rows.length}
-                        </SectionHeading>
-                        {block.blockingCount > 0 ? (
-                          <Text variant="caption" tone="tertiary">
-                            +{block.blockingCount} blocking
-                          </Text>
-                        ) : null}
-                      </View>
-                      {!isFocused ? <Icon name="chevron-forward" size={14} color={colors.textTertiary} /> : null}
-                    </Pressable>
-                    {block.rows.map((item) => renderCard(item, { showProject: false, tierDeadline: true, focusMode: isFocused }))}
-                  </View>
-                ))}
-              </>
-            ) : (
-              whenSections.map((group) => (
-                <View key={group.when} style={{ gap: spacing.sm }}>
-                  <SectionHeading tone="needsYou">
-                    {whenNames[group.when]} · {group.items.length}
-                  </SectionHeading>
-                  {group.items.map((item) =>
-                    renderCard(item, { showProject: !hiddenProjects && !isFocused, tierDeadline: false, focusMode: isFocused }),
-                  )}
-                </View>
-              ))
-            )}
-
-            {!isFocused && view.visibleLater.length > 0 ? (
-              <View style={{ gap: spacing.sm }}>
-                <Section
-                  footer={
-                    hiddenProjects
-                      ? "More than a month out: not counted, so it waits quietly."
-                      : "More than a month out, or in a paused project: not counted, so it waits quietly."
-                  }
+              {view.visibleActive.length === 0 && weightFilter !== "all" ? (
+                <View
+                  style={[
+                    styles.emptyFilterBox,
+                    {
+                      borderRadius: warm.cardRadius,
+                      borderColor: colors.borderDefault,
+                      backgroundColor: colors.surfaceL2,
+                      padding: spacing.lg,
+                      gap: spacing.sm,
+                    },
+                  ]}
                 >
-                  <FoldRow title={`Later · ${view.visibleLater.length}`} open={laterOpen} onToggle={() => setLaterOpen(!laterOpen)} />
-                </Section>
-                {laterOpen ? view.visibleLater.map((item) => renderCard(item, { showProject: true })) : null}
-              </View>
-            ) : null}
+                  <Text weight="600">No items match this weight filter</Text>
+                  <Button label="Show all weights" variant="secondary" onPress={() => ui.setWeightFilter("all")} />
+                </View>
+              ) : byProject ? (
+                <>
+                  {view.blockingNow.length > 0 ? (
+                    <View testID="blocking-now-section" style={{ gap: spacing.sm }}>
+                      <SectionHeading tone="danger">Blocking now · {view.blockingNow.length}</SectionHeading>
+                      {view.blockingNow.map((item) => renderCard(item, { showProject: true, tierDeadline: true, focusMode: isFocused }))}
+                    </View>
+                  ) : null}
 
-            {approvalsRow}
-          </ScrollView>
-        )}
+                  {view.projectBlocks.map((block) => (
+                    <View key={block.key} testID={`project-block-${block.key}`} style={{ gap: spacing.sm }}>
+                      <Pressable
+                        onPress={() => handleEnterFocus(block.key)}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Focus ${block.name}`}
+                        style={[styles.sectionBar, { gap: spacing.sm }]}
+                      >
+                        <View style={[styles.sectionTitleRow, { gap: spacing.xs }]}>
+                          <SectionHeading tone="needsYou">
+                            {block.name} · {block.rows.length}
+                          </SectionHeading>
+                          {block.blockingCount > 0 ? (
+                            <Text variant="caption" tone="tertiary">
+                              +{block.blockingCount} blocking
+                            </Text>
+                          ) : null}
+                        </View>
+                        {!isFocused ? <Icon name="chevron-forward" size={14} color={colors.textTertiary} /> : null}
+                      </Pressable>
+                      {block.rows.map((item) => renderCard(item, { showProject: false, tierDeadline: true, focusMode: isFocused }))}
+                    </View>
+                  ))}
+                </>
+              ) : (
+                whenSections.map((group) => (
+                  <View key={group.when} style={{ gap: spacing.sm }}>
+                    <SectionHeading tone="needsYou">
+                      {whenNames[group.when]} · {group.items.length}
+                    </SectionHeading>
+                    {group.items.map((item) =>
+                      renderCard(item, { showProject: !hiddenProjects && !isFocused, tierDeadline: false, focusMode: isFocused }),
+                    )}
+                  </View>
+                ))
+              )}
+
+              {!isFocused && view.visibleLater.length > 0 ? (
+                <View style={{ gap: spacing.sm }}>
+                  <Section
+                    footer={
+                      hiddenProjects
+                        ? "More than a month out: not counted, so it waits quietly."
+                        : "More than a month out, or in a paused project: not counted, so it waits quietly."
+                    }
+                  >
+                    <FoldRow title={`Later · ${view.visibleLater.length}`} open={laterOpen} onToggle={() => setLaterOpen(!laterOpen)} />
+                  </Section>
+                  {laterOpen ? view.visibleLater.map((item) => renderCard(item, { showProject: true })) : null}
+                </View>
+              ) : null}
+
+              {approvalsRow}
+            </ScrollView>
+          )}
+        </View>
+        {deckMode ? (
+          <View style={[styles.dotsBand, { height: dotsBand, paddingBottom: Math.max(0, dotsBand - DOTS_BAND) }]}>
+            {showClosure ? null : <DeckPageDots currentIndex={clampedIndex} total={deckItems.length} />}
+          </View>
+        ) : null}
       </View>
 
       <ProjectStacksSheet
@@ -596,7 +636,24 @@ export function NeedsYouScreen() {
         onOpenLaterItem={handleOpenLaterItem}
         approvalsRow={approvalsRow}
       />
-    </SafeAreaView>
+      {topBar}
+    </View>
+  );
+}
+
+/** The page around Waiting's loading and empty states: the glow, the content under the floating bar, back and the title. */
+function WaitingShell({ top, onBack, children }: { top: number; onBack: () => void; children: ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.fill, { backgroundColor: colors.background }]}>
+      <WarmGlow />
+      <View style={[styles.fill, { paddingTop: top }]}>{children}</View>
+      <FloatingTopBar
+        testID="needs-top-bar"
+        left={<GlassCircle icon="chevron-back" label="Back" onPress={onBack} testID="needs-back" />}
+        center={<TitleCapsule title="Waiting" sunDot />}
+      />
+    </View>
   );
 }
 
@@ -622,6 +679,10 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   emptyScroll: { flexGrow: 1 },
   emptyCard: { flex: 1, borderWidth: 1, justifyContent: "center", alignItems: "center" },
+  progress: { marginBottom: 8 },
+  page: { paddingTop: 20 },
+  pageGap: { flexGrow: 1, minHeight: 14 },
+  dotsBand: { justifyContent: "center" },
   emptyFilterBox: { borderWidth: 1, alignItems: "flex-start" },
   sectionBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   sectionTitleRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", flex: 1 },

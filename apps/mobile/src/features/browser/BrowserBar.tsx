@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, TextInput, View } from "react-native";
 import type { BrowserInfo, BrowserInput } from "@/api";
 import { minTap, useTheme } from "@/theme";
 import { ActionSheet, Button, Icon, Text, type IconName, type SheetAction } from "@/ui";
-import { activeTab, address, isSecure, site } from "./browser";
+import { activeTab, address, addressParts, isSecure, site } from "./browser";
 
 export interface BrowserBarProps {
   info: BrowserInfo;
@@ -15,13 +15,71 @@ export interface BrowserBarProps {
   onTyping: () => void;
   onPaste: () => void;
   onShortcuts: () => void;
+  /** Take over or Give back at its right; off while the decision card above it offers them. */
+  primary?: boolean;
 }
 
-/** At the foot, like a phone browser's: the address, back and forward, the tabs, and take over or give back. */
-export function BrowserBar({ info, mine, act, onTakeOver, typing, onTyping, onPaste, onShortcuts }: BrowserBarProps) {
-  const { colors, radius, spacing, type } = useTheme();
+/**
+ * The page card's address row, as the frames draw it: a lock (or a globe), the site in ink and the rest of the path
+ * muted. While you drive a tap types a new address, and Reload sits at its right.
+ */
+export function AddressRow({ info, mine, act }: { info: BrowserInfo; mine: boolean; act: (input: BrowserInput) => void }) {
+  const { colors, type } = useTheme();
   const [editing, setEditing] = useState(false);
   const [typed, setTyped] = useState("");
+  const { host, rest } = addressParts(info);
+
+  if (editing) {
+    return (
+      <View style={[styles.address, { borderBottomColor: colors.borderDefault }]}>
+        <TextInput
+          value={typed}
+          onChangeText={setTyped}
+          autoFocus
+          selectTextOnFocus
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          returnKeyType="go"
+          onSubmitEditing={() => {
+            act({ kind: "go", url: typed });
+            setEditing(false);
+          }}
+          placeholder="Search or enter website"
+          placeholderTextColor={colors.textTertiary}
+          accessibilityLabel="Address"
+          style={[type.callout, styles.fill, styles.input, { color: colors.text }]}
+        />
+        <Button label="Cancel" variant="plain" onPress={() => setEditing(false)} />
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      testID="browser-address"
+      onPress={() => {
+        setTyped(address(info));
+        setEditing(true);
+      }}
+      disabled={!mine}
+      accessibilityRole="button"
+      accessibilityLabel={`Address ${site(info)}`}
+      accessibilityHint={mine ? "Type an address" : undefined}
+      style={[styles.address, { borderBottomColor: colors.borderDefault }]}
+    >
+      <Icon name={isSecure(info) ? "lock-closed-outline" : "globe-outline"} size={15} color={colors.textSecondary} />
+      <Text numberOfLines={1} style={[styles.fill, styles.addressText, { color: colors.textSecondary }]}>
+        <Text style={[styles.addressText, styles.host, { color: colors.text }]}>{host}</Text>
+        {rest}
+      </Text>
+      {mine && <BarIcon icon="refresh" label="Reload" size={18} onPress={() => act({ kind: "reload" })} />}
+    </Pressable>
+  );
+}
+
+/** At the foot: back and forward, the keyboard row, paste, shortcuts and the tabs, then Take over or Give back. */
+export function BrowserBar({ info, mine, act, onTakeOver, typing, onTyping, onPaste, onShortcuts, primary = true }: BrowserBarProps) {
+  const { spacing } = useTheme();
   const [tabs, setTabs] = useState(false);
 
   const tabActions: SheetAction[] = [
@@ -44,104 +102,50 @@ export function BrowserBar({ info, mine, act, onTakeOver, typing, onTyping, onPa
   ];
 
   return (
-    <View
-      style={{
-        gap: spacing.sm,
-        paddingHorizontal: spacing.md,
-        paddingTop: spacing.sm,
-        paddingBottom: spacing.xs,
-        backgroundColor: colors.surface,
-      }}
-    >
-      {editing ? (
-        <View style={[styles.row, { gap: spacing.sm }]}>
-          <TextInput
-            value={typed}
-            onChangeText={setTyped}
-            autoFocus
-            selectTextOnFocus
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            returnKeyType="go"
-            onSubmitEditing={() => {
-              act({ kind: "go", url: typed });
-              setEditing(false);
-            }}
-            placeholder="Search or enter website"
-            placeholderTextColor={colors.textTertiary}
-            accessibilityLabel="Address"
-            style={[
-              type.callout,
-              styles.fill,
-              {
-                minHeight: 40,
-                paddingHorizontal: spacing.md,
-                borderRadius: radius.pill,
-                color: colors.text,
-                backgroundColor: colors.surfaceRaised,
-              },
-            ]}
+    <View style={[styles.row, { gap: spacing.xs, paddingHorizontal: 14, paddingTop: spacing.sm }]}>
+      <BarIcon icon="chevron-back" label="Back" onPress={() => act({ kind: "back" })} disabled={!mine} />
+      <BarIcon icon="chevron-forward" label="Forward" onPress={() => act({ kind: "forward" })} disabled={!mine} />
+      <View style={styles.fill} />
+      {mine && (
+        <>
+          <BarIcon
+            icon={typing ? "chevron-down-circle-outline" : "keypad-outline"}
+            label={typing ? "Hide the keyboard row" : "Type into the page"}
+            onPress={onTyping}
           />
-          <Button label="Cancel" variant="plain" onPress={() => setEditing(false)} />
-        </View>
-      ) : (
-        <Pressable
-          onPress={() => {
-            setTyped(address(info));
-            setEditing(true);
-          }}
-          disabled={!mine}
-          accessibilityRole="button"
-          accessibilityLabel={`Address ${site(info)}`}
-          accessibilityHint={mine ? "Type an address" : undefined}
-          style={[
-            styles.row,
-            {
-              gap: spacing.sm,
-              minHeight: 40,
-              paddingHorizontal: spacing.md,
-              borderRadius: radius.pill,
-              backgroundColor: colors.surfaceRaised,
-            },
-          ]}
-        >
-          <Icon name={isSecure(info) ? "lock-closed" : "globe-outline"} size={14} color={colors.textSecondary} />
-          <Text variant="callout" weight="500" numberOfLines={1} style={styles.fill}>
-            {site(info)}
-          </Text>
-          {mine && <BarIcon icon="refresh" label="Reload" onPress={() => act({ kind: "reload" })} />}
-        </Pressable>
+          <BarIcon icon="clipboard-outline" label="Paste from the phone" onPress={onPaste} />
+          <BarIcon icon="options-outline" label="Shortcuts" onPress={onShortcuts} />
+        </>
       )}
-      <View style={[styles.row, { gap: spacing.xs }]}>
-        <BarIcon icon="chevron-back" label="Back" onPress={() => act({ kind: "back" })} disabled={!mine} />
-        <BarIcon icon="chevron-forward" label="Forward" onPress={() => act({ kind: "forward" })} disabled={!mine} />
-        <View style={styles.fill} />
-        {mine && (
-          <>
-            <BarIcon
-              icon={typing ? "chevron-down-circle-outline" : "keypad-outline"}
-              label={typing ? "Hide the keyboard row" : "Type into the page"}
-              onPress={onTyping}
-            />
-            <BarIcon icon="clipboard-outline" label="Paste from the phone" onPress={onPaste} />
-            <BarIcon icon="options-outline" label="Shortcuts" onPress={onShortcuts} />
-          </>
-        )}
-        <BarIcon icon="copy-outline" label={`Tabs, ${info.tabs?.length ?? 1}`} onPress={() => setTabs(true)} disabled={!mine} />
-        <View style={styles.fill} />
-        {mine ? (
-          <Button label="Give back" icon="arrow-undo" onPress={() => act({ kind: "handback" })} />
-        ) : (
-          <Button label="Take over" icon="hand-left-outline" onPress={onTakeOver} />
-        )}
-      </View>
+      <BarIcon icon="copy-outline" label={`Tabs, ${info.tabs?.length ?? 1}`} onPress={() => setTabs(true)} disabled={!mine} />
+      {primary ? (
+        <>
+          <View style={styles.fill} />
+          {mine ? (
+            <Button label="Give back" icon="arrow-undo" onPress={() => act({ kind: "handback" })} />
+          ) : (
+            <Button label="Take over" icon="hand-left-outline" variant="secondary" onPress={onTakeOver} />
+          )}
+        </>
+      ) : null}
       <ActionSheet visible={tabs} title="Tabs" actions={tabActions} onClose={() => setTabs(false)} />
     </View>
   );
 }
 
-function BarIcon({ icon, label, onPress, disabled = false }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+function BarIcon({
+  icon,
+  label,
+  onPress,
+  disabled = false,
+  size = 22,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  size?: number;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -152,7 +156,7 @@ function BarIcon({ icon, label, onPress, disabled = false }: { icon: IconName; l
       accessibilityState={{ disabled }}
       style={styles.icon}
     >
-      <Icon name={icon} size={22} color={disabled ? colors.textTertiary : colors.text} />
+      <Icon name={icon} size={size} color={disabled ? colors.textTertiary : colors.text} />
     </Pressable>
   );
 }
@@ -161,4 +165,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
   fill: { flex: 1 },
   icon: { width: minTap - 4, height: minTap, alignItems: "center", justifyContent: "center" },
+  address: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, borderBottomWidth: 1 },
+  addressText: { fontSize: 14 },
+  host: { fontWeight: "500" },
+  input: { minHeight: 40 },
 });

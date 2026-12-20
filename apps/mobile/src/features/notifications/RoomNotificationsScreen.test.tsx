@@ -152,6 +152,41 @@ vi.mock("@/ui", () => ({
   usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
 }));
 
+vi.mock("@/features/settings/FloatingPage", () => ({
+  useFloatingChrome: (navigation: { setOptions: (opts: Record<string, unknown>) => void }) => navigation.setOptions({ headerShown: false }),
+  FloatingPage: ({ title, children }: { title: string; children?: ReactNode }) => <main data-floating-title={title}>{children}</main>,
+}));
+
+vi.mock("@/ui/SettingsCard", () => ({
+  SettingsLabel: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
+  SettingsCard: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
+  SettingsRow: ({
+    title,
+    subtitle,
+    leading,
+    meta,
+    onPress,
+    accessibilityLabel,
+  }: {
+    title: ReactNode;
+    subtitle?: string;
+    leading?: ReactNode;
+    meta?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => {
+    captured.pressables.push({ accessibilityLabel, onPress });
+    return (
+      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+        {leading}
+        {title}
+        {subtitle}
+        {meta}
+      </button>
+    );
+  },
+}));
+
 vi.mock("@/features/settings/PushRow", () => ({
   PushRow: () => <div data-testid="push-row">Phone notifications</div>,
 }));
@@ -448,6 +483,9 @@ describe("RoomNotificationsScreen & NotificationsSettingsScreen UI", () => {
       <NotificationsSettingsScreen route={{ key: "notif", name: "Notifications" }} navigation={mockNav() as never} />,
     );
 
+    // Its own floating chrome: the title capsule, and no navigation bar.
+    expect(html).toContain('data-floating-title="Notifications"');
+    expect(captured.headerOptions).toEqual({ headerShown: false });
     expect(html).toContain("Phone notifications");
     expect(html).toContain("Main");
     expect(html).toContain("Backend");

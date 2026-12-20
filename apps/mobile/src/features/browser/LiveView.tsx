@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentRef, type RefObject } from "react";
 import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import type { BrowserSession } from "@/api";
+import { useTheme } from "@/theme";
 import { Button, Text } from "@/ui";
 import { liveViewFailure, noteStream, streamStalled, watchStream } from "./browser";
 import { injected } from "./scripts";
@@ -28,6 +29,10 @@ export function LiveView({
   onRetry: () => void;
   ref: RefObject<WebViewRef | null>;
 }) {
+  const { colors } = useTheme();
+  // Before a picture and when it can't load: the page card's own ground, in either light (the stream itself is black).
+  const quiet = { backgroundColor: colors.surfaceL3 };
+  const note = { color: colors.textSecondary };
   // The failure belongs to the address it happened on: a new one from the server starts clean.
   const [problem, setProblem] = useState<{ url: string; text: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -64,9 +69,9 @@ export function LiveView({
   };
   if (!session?.url) {
     return (
-      <View style={styles.center}>
-        {!failed && <ActivityIndicator color="#FFFFFF" />}
-        <Text variant="callout" style={styles.note}>
+      <View style={[styles.center, quiet]}>
+        {!failed && <ActivityIndicator color={colors.textSecondary} />}
+        <Text variant="callout" style={note}>
           {failed ? "OpenSecond's browser isn't running yet." : "Connecting to OpenSecond's browser…"}
         </Text>
       </View>
@@ -76,8 +81,8 @@ export function LiveView({
   const gaveUp = stalled && retried >= autoRetries;
   if (problem?.url === session.url || gaveUp) {
     return (
-      <View style={styles.center}>
-        <Text variant="callout" align="center" style={styles.note} accessibilityLiveRegion="polite">
+      <View style={[styles.center, quiet]}>
+        <Text variant="callout" align="center" style={note} accessibilityLiveRegion="polite">
           {problem?.url === session.url ? problem.text : "Can't reach the browser."}
         </Text>
         <Button label="Retry" variant="secondary" onPress={retry} />

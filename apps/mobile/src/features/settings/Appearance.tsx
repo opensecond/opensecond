@@ -51,6 +51,8 @@ export function Appearance() {
   const { quiet, modern, classic } = useMemo(() => groupPresets(page), [page]);
   const tints = useMemo(() => tintChoices(page), [page]);
   const held = usePrefs((s) => s.themePending !== null);
+  // The warm look draws every reply in its own card bubble, so the chat layout choice has nothing to change there.
+  const warmLook = usePrefs((s) => s.look) === "warm";
   const error = useThemeStore((s) => s.error);
   const saving = useThemeStore((s) => s.saving);
   const choose = themeStore.getState().choose;
@@ -259,49 +261,51 @@ export function Appearance() {
           </Text>
         </View>
 
-        <View key="chat-style" style={{ padding: spacing.md, gap: spacing.sm }}>
-          <ControlLabel icon="chatbubble-ellipses-outline" label="Chat layout" />
-          <View accessibilityRole="radiogroup" accessibilityLabel="Chat layout" style={[styles.row, { gap: spacing.sm }]}>
-            {CHAT_STYLE_OPTIONS.map((opt) => {
-              const selected = options.chatStyle === opt.value;
-              return (
-                <Pressable
-                  key={opt.value}
-                  testID={`chat-style-${opt.value}`}
-                  onPress={() => pick({ chatStyle: opt.value })}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={opt.label}
-                  style={({ pressed }) => [
-                    styles.chatOption,
-                    {
-                      borderRadius: radius.md,
-                      borderColor: selected ? colors.accent : colors.outline,
-                      borderWidth: selected ? 1.5 : borderWidth,
-                      backgroundColor: selected ? colors.accentSoft : colors.surfaceRaised,
-                      padding: spacing.sm,
-                      gap: spacing.xs + 2,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <ChatLayoutPreview kind={opt.value} selected={selected} />
-                  <View style={styles.tileTop}>
-                    <View style={styles.fill}>
-                      <Text variant="callout" weight="600" style={selected ? { color: colors.accent } : undefined}>
-                        {opt.label}
-                      </Text>
-                      <Text variant="caption" tone="secondary" numberOfLines={1}>
-                        {opt.subtitle}
-                      </Text>
+        {warmLook ? null : (
+          <View key="chat-style" style={{ padding: spacing.md, gap: spacing.sm }}>
+            <ControlLabel icon="chatbubble-ellipses-outline" label="Chat layout" />
+            <View accessibilityRole="radiogroup" accessibilityLabel="Chat layout" style={[styles.row, { gap: spacing.sm }]}>
+              {CHAT_STYLE_OPTIONS.map((opt) => {
+                const selected = options.chatStyle === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    testID={`chat-style-${opt.value}`}
+                    onPress={() => pick({ chatStyle: opt.value })}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={opt.label}
+                    style={({ pressed }) => [
+                      styles.chatOption,
+                      {
+                        borderRadius: radius.md,
+                        borderColor: selected ? colors.accent : colors.outline,
+                        borderWidth: selected ? 1.5 : borderWidth,
+                        backgroundColor: selected ? colors.accentSoft : colors.surfaceRaised,
+                        padding: spacing.sm,
+                        gap: spacing.xs + 2,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    <ChatLayoutPreview kind={opt.value} selected={selected} />
+                    <View style={styles.tileTop}>
+                      <View style={styles.fill}>
+                        <Text variant="callout" weight="600" style={selected ? { color: colors.accent } : undefined}>
+                          {opt.label}
+                        </Text>
+                        <Text variant="caption" tone="secondary" numberOfLines={1}>
+                          {opt.subtitle}
+                        </Text>
+                      </View>
+                      {selected ? <Icon name="checkmark-circle" size={16} color={colors.accent} /> : null}
                     </View>
-                    {selected ? <Icon name="checkmark-circle" size={16} color={colors.accent} /> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
-        </View>
+        )}
       </Section>
 
       <Section title="Custom Accent">

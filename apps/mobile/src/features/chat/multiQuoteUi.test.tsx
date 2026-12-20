@@ -91,7 +91,7 @@ vi.mock("@/theme", () => ({
 
 vi.mock("@/ui", () => ({
   ActionSheet: () => null,
-  Glass: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  GlassPill: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Icon: ({ name }: { name: string }) => <span data-icon={name} />,
   Markdown: ({ text }: { text: string }) => <div>{text}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -118,6 +118,7 @@ vi.mock("./useUploads", () => ({
   }),
 }));
 
+vi.mock("./VoiceBar", () => ({ VoiceBar: () => null, ListeningPill: () => null }));
 vi.mock("./Attachments", () => ({ Attachments: () => null }));
 vi.mock("./AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
 vi.mock("./TraceRow", () => ({ TraceRow: () => null }));

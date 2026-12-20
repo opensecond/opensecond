@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { LiveAgent } from "@/api";
+import { chatCardSurface } from "@/features/chat/chatCard";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { monoFont, useTheme } from "@/theme";
 import { ActivityGlyph, ActivityLoader, Icon, Text } from "@/ui";
@@ -101,9 +102,12 @@ export function ThinkingLive({ text, since }: { text: string; since: string | nu
   );
 }
 
-type Part = { kind: "one"; call: ToolCall } | { kind: "agents"; calls: ToolCall[] } | { kind: "folded"; calls: ToolCall[] };
+type Part = { kind: "lines"; calls: ToolCall[] } | { kind: "agents"; calls: ToolCall[] } | { kind: "folded"; calls: ToolCall[] };
 
-/** A running turn's calls: older ones folded into a count, the newest few as lines, sub-agents started together side by side. */
+/**
+ * A running turn's calls: older ones folded into a fold line, the newest few as the frames' tool card (one monospace line
+ * each, hairlines between), sub-agents started together side by side.
+ */
 export function LiveTools({
   calls,
   agents,
@@ -115,7 +119,8 @@ export function LiveTools({
   onAgent: (call: ToolCall, name: string) => void;
   onLink: (url: string) => void;
 }) {
-  const { spacing } = useTheme();
+  const theme = useTheme();
+  const { spacing } = theme;
   const keep = 4;
   const cut = Math.max(0, calls.length - keep);
   const parts: Part[] = cut > 0 ? [{ kind: "folded", calls: calls.slice(0, cut) }] : [];
@@ -124,15 +129,20 @@ export function LiveTools({
     if (isAgentCall(call.call.name)) {
       if (last?.kind === "agents") last.calls.push(call);
       else parts.push({ kind: "agents", calls: [call] });
-    } else parts.push({ kind: "one", call });
+    } else if (last?.kind === "lines") last.calls.push(call);
+    else parts.push({ kind: "lines", calls: [call] });
   }
   return (
     <View style={{ gap: spacing.xs }}>
       {parts.map((p) =>
         p.kind === "folded" ? (
           <FoldedTools key={`f${p.calls[0]!.call.seq}`} calls={p.calls} onLink={onLink} />
-        ) : p.kind === "one" ? (
-          <ToolLine key={p.call.call.seq} tool={p.call} live onLink={onLink} />
+        ) : p.kind === "lines" ? (
+          <View key={`l${p.calls[0]!.call.seq}`} style={[chatCardSurface(theme, 20), styles.card]}>
+            {p.calls.map((call, i) => (
+              <ToolLine key={call.call.seq} tool={call} live onLink={onLink} first={i === 0} />
+            ))}
+          </View>
         ) : (
           <AgentsRun key={`a${p.calls[0]!.call.seq}`} calls={p.calls} agents={agents} onAgent={onAgent} />
         ),
@@ -227,4 +237,5 @@ const styles = StyleSheet.create({
   end: { alignItems: "flex-end" },
   mono: { fontFamily: monoFont },
   italic: { fontStyle: "italic" },
+  card: { paddingHorizontal: 16 },
 });

@@ -63,7 +63,8 @@ function ApprovalPage({ id, navigation }: { id: number; navigation: RootScreenPr
   }
 
   const agent = agents.find((a) => a.id === shown.agent);
-  const currency = shown.amountCurrency ?? settings.data?.find((a) => a.id === shown.agent)?.spendCurrency ?? null;
+  const spender = settings.data?.find((a) => a.id === shown.agent);
+  const currency = shown.amountCurrency ?? spender?.spendCurrency ?? null;
   const yours = waitsOnYou(shown);
   const busy = decision.isPending;
   const { turn } = decision;
@@ -123,7 +124,7 @@ function ApprovalPage({ id, navigation }: { id: number; navigation: RootScreenPr
           This request changed while you were asked, so nothing was done. Here it is as it is now.
         </Text>
       )}
-      <Payload approval={shown} agent={agent} currency={currency} />
+      <Payload approval={shown} agent={agent} currency={currency} limitCents={spender?.spendCapCents} />
       {shown.state !== "pending" && <Outcome approval={shown} />}
       {yours ? (
         <View style={{ gap: spacing.sm }}>

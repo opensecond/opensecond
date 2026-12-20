@@ -15,7 +15,7 @@ import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { actionsStore, api, prefsStore } from "@/services";
 import { queryKeys } from "@/state/query";
 import { minTap, monoFont, useTheme } from "@/theme";
-import { ActionSheet, Button, Chip, Icon, Text, type IconName, type SheetAction } from "@/ui";
+import { ActionSheet, Button, Chip, Icon, TeammateAvatar, Text, type SheetAction } from "@/ui";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
 import {
   answerLabel,
@@ -28,6 +28,12 @@ import {
   type TaskNeedsItem,
 } from "./model";
 import type { ResolvedDecisionEntry } from "./store";
+import { askerOf, cardMeta, holdHint, holdingNote } from "./waiting";
+import { PEEK_FACE, PEEK_RISE, PillButton, TextAction } from "./WaitingParts";
+
+/** The front card's corner and the radius of the boxes inside a card (the detail box, a draft, the evidence). */
+const DECK_RADIUS = 30;
+const INSET_RADIUS = 20;
 
 export interface NeedsCardProps {
   item: NeedsItem;
@@ -80,7 +86,7 @@ export function NeedsCard({
   onResolved,
   onSkip,
 }: NeedsCardProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, radius, spacing, warm, scheme } = useTheme();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const defaultChoice =
@@ -96,7 +102,7 @@ export function NeedsCard({
   const bodyScrollRef = useRef<ScrollViewInstance | null>(null);
 
   const isDeck = layout === "deck";
-  const meta = gateMeta(item.gate);
+  const gateInfo = gateMeta(item.gate);
   const isTier3 = item.tier === 3;
   const asked = parseInstant(item.askedAt);
   const evidence = evidenceDetails(item);
@@ -221,44 +227,46 @@ export function NeedsCard({
         ]
       : [];
 
-  const borderColor = isTier3 ? `${colors.danger}88` : item.blocking ? `${colors.needsYou}77` : colors.border;
+  const asker = askerOf(item, agentName);
+  const meta = cardMeta(item, asker.name, showProject);
+  const showGateChip = item.gate !== "approve";
 
   const headerSection = (
     <Pressable
       onPress={openTarget}
       onLongPress={laterActions.length > 0 ? () => setSheet("later") : undefined}
       accessibilityRole="button"
-      accessibilityLabel={`${meta.short}: ${item.headline}`}
+      accessibilityLabel={`${gateInfo.short}: ${item.headline}`}
       accessibilityHint="Opens full details"
-      style={({ pressed }) => [{ gap: spacing.sm, opacity: pressed ? 0.9 : 1 }]}
+      style={({ pressed }) => [{ gap: isDeck ? 7 : spacing.xs + 2, opacity: pressed ? 0.9 : 1 }]}
     >
-      <View style={[styles.metaRow, { gap: spacing.xs }]}>
-        <View style={[styles.metaChips, { gap: spacing.xs }]}>
-          {item.blocking ? <Chip label={`Blocking ${agentName}`} tone="warning" strong /> : null}
-          <Chip label={focusMode ? meta.full : meta.short} tone={meta.tone} icon={meta.icon} />
-          {isTier3 ? <Chip label="Hold 1.2s" tone="danger" icon="lock-closed" /> : null}
-        </View>
-        {item.kind === "task" ? (
+      <View style={[styles.metaRow, { gap: spacing.sm }]}>
+        <Text numberOfLines={1} style={[styles.meta, styles.flex, { color: colors.textTertiary }]}>
+          {meta}
+        </Text>
+        {item.kind === "task" && item.decideBy ? (
           <DeadlineChip day={item.decideBy} hard={item.row.hardBy === true} decide tier={tierDeadline} />
         ) : asked ? (
-          <Text variant="caption" tone="tertiary">
-            {relative(asked)}
-          </Text>
+          <Text style={[styles.meta, styles.tnums, { color: colors.textTertiary }]}>{relative(asked)}</Text>
         ) : null}
       </View>
 
-      <Text variant="caption" tone="tertiary" numberOfLines={1} style={styles.tnums}>
-        {[item.keyLabel, showProject ? item.projectName : null, item.stale ? "may be outdated" : asked ? `asked ${relative(asked)}` : null]
-          .filter(Boolean)
-          .join(" · ")}
-      </Text>
+      {item.blocking || showGateChip ? (
+        <View style={[styles.metaChips, { gap: spacing.xs }]}>
+          {item.blocking ? <Chip label={`Blocking ${agentName}`} tone="warning" strong /> : null}
+          {showGateChip ? <Chip label={focusMode ? gateInfo.full : gateInfo.short} tone={gateInfo.tone} icon={gateInfo.icon} /> : null}
+        </View>
+      ) : null}
 
-      <Text variant="headline" weight="600" numberOfLines={isDeck ? undefined : focusMode ? 4 : 3}>
+      <Text
+        numberOfLines={isDeck ? undefined : focusMode ? 4 : 3}
+        style={[isDeck ? styles.deckTitle : styles.listTitle, { color: colors.text }]}
+      >
         {item.headline}
       </Text>
 
       {item.whyNow ? (
-        <Text variant="callout" tone="secondary" numberOfLines={isDeck ? undefined : focusMode ? 4 : 3}>
+        <Text numberOfLines={isDeck ? undefined : focusMode ? 4 : 3} style={[styles.why, { color: colors.textSecondary }]}>
           {item.whyNow}
         </Text>
       ) : null}
@@ -270,10 +278,10 @@ export function NeedsCard({
       <View
         testID={`evidence-drawer-${item.itemKey}`}
         style={[
-          styles.evidenceDrawer,
+          styles.inset,
           {
-            borderRadius: radius.md,
-            borderColor: colors.border,
+            borderRadius: INSET_RADIUS,
+            borderColor: colors.borderDefault,
             backgroundColor: colors.background,
             padding: spacing.md,
             gap: spacing.sm,
@@ -296,23 +304,12 @@ export function NeedsCard({
       </View>
     ) : null;
 
+  // What a yes sets off and when, as the frames' muted line under the detail box.
   const consequenceBox = consequence ? (
-    <View
-      style={[
-        styles.consequence,
-        {
-          gap: spacing.xs,
-          paddingHorizontal: spacing.md,
-          paddingVertical: spacing.sm,
-          borderRadius: radius.sm,
-          backgroundColor: colors.surfaceRaised,
-          borderColor: colors.border,
-        },
-      ]}
-    >
-      <Icon name="time-outline" size={14} color={colors.textSecondary} />
+    <View style={[styles.consequence, { gap: spacing.sm, paddingHorizontal: 4 }]}>
+      <Icon name="time-outline" size={15} color={colors.textSecondary} />
       <View style={styles.flex}>
-        <Text variant="footnote" weight="500" numberOfLines={2}>
+        <Text numberOfLines={2} style={[styles.consequenceText, { color: colors.textSecondary }]}>
           {consequence.primary}
         </Text>
         {consequence.note ? (
@@ -344,174 +341,159 @@ export function NeedsCard({
     </Text>
   ) : null;
 
-  return (
-    <View
-      testID={`needs-card-${item.itemKey}`}
-      style={[
-        styles.card,
-        isDeck ? styles.deckCard : null,
-        {
-          backgroundColor: colors.surface,
-          borderRadius: radius.lg,
-          borderColor,
-        },
-      ]}
-    >
-      {isTier3 ? (
+  const sheetEl =
+    sheet && item.kind === "task" ? (
+      <ActionSheet
+        visible
+        title={item.headline}
+        actions={
+          sheet === "later"
+            ? laterActions
+            : (item.answers?.options.slice(1) ?? []).map((opt) => ({
+                label: answerLabel(opt),
+                onPress: () => confirmTaskChoice(opt),
+              }))
+        }
+        onClose={() => setSheet(null)}
+      />
+    ) : null;
+
+  if (isDeck) {
+    return (
+      <View testID={`needs-card-${item.itemKey}`} style={styles.deckOuter}>
+        {/* The asker's face peeks over the card's top edge; the card covers its lower part. */}
+        <View pointerEvents="none" style={[styles.peek, { height: PEEK_RISE }]}>
+          <TeammateAvatar role={asker.role} name={asker.name} size={PEEK_FACE} />
+        </View>
         <View
           style={[
-            styles.tier3Banner,
+            styles.deckLift,
             {
-              backgroundColor: colors.statusErrorBg,
-              borderBottomColor: colors.borderLight,
-              paddingHorizontal: spacing.lg,
-              paddingVertical: spacing.xs + 2,
-              gap: spacing.xs,
+              borderRadius: DECK_RADIUS,
+              backgroundColor: colors.surfaceL2,
+              shadowColor: warm.glassShadow,
+              shadowOpacity: scheme === "dark" ? 0.5 : 0.16,
             },
           ]}
         >
-          <Icon name="alert-circle" size={14} color={colors.statusErrorText} />
-          <Text variant="caption" weight="600" style={[styles.flex, { color: colors.statusErrorText }]} numberOfLines={1}>
-            Tier 3 · High-stakes action (1.2s hold required)
-          </Text>
-        </View>
-      ) : null}
-
-      {isDeck ? (
-        <>
-          <ScrollView
-            ref={bodyScrollRef}
-            style={styles.flex}
-            nestedScrollEnabled
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.md }}
-          >
-            {headerSection}
-            {gateContent}
-            {consequenceBox}
-            {errorBanner}
-            {evidenceDrawer}
-          </ScrollView>
-
-          <View
-            testID={`thumb-dock-${item.itemKey}`}
-            style={[
-              styles.thumbDock,
-              {
-                borderTopColor: colors.border,
-                backgroundColor: colors.surface,
-                paddingHorizontal: spacing.md,
-                paddingTop: spacing.sm + 2,
-                paddingBottom: spacing.md,
-                gap: spacing.xs + 2,
-              },
-            ]}
-          >
-            {item.kind === "task" ? (
-              <DeckTaskThumbDock
-                item={item}
-                selectedChoice={selectedChoice}
-                draft={draft}
-                copiedDraft={copiedDraft}
-                evidenceCount={evidence.length}
-                evidenceOpen={evidenceOpen}
-                onConfirm={confirmTaskChoice}
-                onLater={item.row.task != null ? deferTaskLater : undefined}
-                onCopyDraft={handleCopyDraft}
-                onMore={() => setSheet("answers")}
-                onToggleEvidence={toggleEvidence}
-                onOpen={openTarget}
-                onSkip={onSkip}
-              />
-            ) : (
-              <DeckApprovalThumbDock
-                item={item}
-                busy={approvalBusy}
-                evidenceCount={evidence.length}
-                evidenceOpen={evidenceOpen}
-                onApprove={() => sendApproval("approve")}
-                onReject={() => sendApproval("reject")}
-                onToggleEvidence={toggleEvidence}
-                onOpen={openTarget}
-                onSkip={onSkip}
-              />
-            )}
-          </View>
-        </>
-      ) : (
-        <View style={{ padding: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm }}>
-          {headerSection}
-          {gateContent}
-          {consequenceBox}
-          {errorBanner}
-
-          {item.kind === "task" ? (
-            <TaskActionDock
-              item={item}
-              selectedChoice={selectedChoice}
-              focusMode={focusMode}
-              onConfirm={confirmTaskChoice}
-              onLater={item.row.task != null ? deferTaskLater : undefined}
-              onMore={() => setSheet("answers")}
-              onOpen={openTarget}
-              onSkip={onSkip}
-            />
-          ) : (
-            <ApprovalActionDock
-              item={item}
-              busy={approvalBusy}
-              focusMode={focusMode}
-              onApprove={() => sendApproval("approve")}
-              onReject={() => sendApproval("reject")}
-              onOpen={openTarget}
-              onSkip={onSkip}
-            />
-          )}
-
-          {evidence.length > 0 ? (
-            <View style={{ gap: spacing.xs }}>
-              <Pressable
-                testID={`evidence-toggle-${item.itemKey}`}
-                onPress={toggleEvidence}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: evidenceOpen }}
-                accessibilityLabel={`${evidenceOpen ? "Hide" : "Show"} evidence and details (${evidence.length})`}
-                style={[
-                  styles.evidenceToggle,
-                  {
-                    borderRadius: radius.sm,
-                    borderColor: colors.border,
-                    paddingHorizontal: spacing.md,
-                    paddingVertical: spacing.xs + 2,
-                  },
-                ]}
-              >
-                <Text variant="footnote" tone="secondary" weight="500">
-                  {evidenceOpen ? "Hide" : "Show"} evidence & details ({evidence.length})
-                </Text>
-                <Icon name={evidenceOpen ? "chevron-down" : "chevron-forward"} size={14} color={colors.textSecondary} />
-              </Pressable>
+          <View style={[styles.card, styles.deckCard, { borderRadius: DECK_RADIUS, borderColor: colors.borderDefault }]}>
+            <ScrollView
+              ref={bodyScrollRef}
+              style={styles.deckBody}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 2, gap: 14 }}
+            >
+              {headerSection}
+              {gateContent}
+              {consequenceBox}
+              {errorBanner}
               {evidenceDrawer}
-            </View>
-          ) : null}
-        </View>
-      )}
+            </ScrollView>
 
-      {sheet && item.kind === "task" ? (
-        <ActionSheet
-          visible
-          title={item.headline}
-          actions={
-            sheet === "later"
-              ? laterActions
-              : (item.answers?.options.slice(1) ?? []).map((opt) => ({
-                  label: answerLabel(opt),
-                  onPress: () => confirmTaskChoice(opt),
-                }))
-          }
-          onClose={() => setSheet(null)}
-        />
-      ) : null}
+            <View
+              testID={`thumb-dock-${item.itemKey}`}
+              style={[styles.thumbDock, { paddingHorizontal: 20, paddingTop: 15, paddingBottom: 6 }]}
+            >
+              {item.kind === "task" ? (
+                <DeckTaskThumbDock
+                  item={item}
+                  selectedChoice={selectedChoice}
+                  draft={draft}
+                  copiedDraft={copiedDraft}
+                  evidenceCount={evidence.length}
+                  evidenceOpen={evidenceOpen}
+                  onConfirm={confirmTaskChoice}
+                  onLater={item.row.task != null ? deferTaskLater : undefined}
+                  onCopyDraft={handleCopyDraft}
+                  onMore={() => setSheet("answers")}
+                  onToggleEvidence={toggleEvidence}
+                  onOpen={openTarget}
+                  onSkip={onSkip}
+                />
+              ) : (
+                <DeckApprovalThumbDock
+                  item={item}
+                  busy={approvalBusy}
+                  evidenceCount={evidence.length}
+                  evidenceOpen={evidenceOpen}
+                  onApprove={() => sendApproval("approve")}
+                  onReject={() => sendApproval("reject")}
+                  onToggleEvidence={toggleEvidence}
+                  onOpen={openTarget}
+                  onSkip={onSkip}
+                />
+              )}
+            </View>
+          </View>
+        </View>
+        {sheetEl}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      testID={`needs-card-${item.itemKey}`}
+      style={[styles.card, { backgroundColor: colors.surfaceL2, borderRadius: warm.cardRadius, borderColor: colors.borderDefault }]}
+    >
+      <View style={{ padding: 18, paddingBottom: spacing.md, gap: spacing.md }}>
+        {headerSection}
+        {gateContent}
+        {consequenceBox}
+        {errorBanner}
+
+        {item.kind === "task" ? (
+          <TaskActionDock
+            item={item}
+            selectedChoice={selectedChoice}
+            focusMode={focusMode}
+            onConfirm={confirmTaskChoice}
+            onLater={item.row.task != null ? deferTaskLater : undefined}
+            onMore={() => setSheet("answers")}
+            onOpen={openTarget}
+            onSkip={onSkip}
+          />
+        ) : (
+          <ApprovalActionDock
+            item={item}
+            busy={approvalBusy}
+            focusMode={focusMode}
+            onApprove={() => sendApproval("approve")}
+            onReject={() => sendApproval("reject")}
+            onOpen={openTarget}
+            onSkip={onSkip}
+          />
+        )}
+
+        {evidence.length > 0 ? (
+          <View style={{ gap: spacing.xs }}>
+            <Pressable
+              testID={`evidence-toggle-${item.itemKey}`}
+              onPress={toggleEvidence}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: evidenceOpen }}
+              accessibilityLabel={`${evidenceOpen ? "Hide" : "Show"} evidence and details (${evidence.length})`}
+              style={[
+                styles.evidenceToggle,
+                {
+                  borderRadius: radius.pill,
+                  borderColor: colors.borderDefault,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.xs + 2,
+                },
+              ]}
+            >
+              <Text variant="footnote" tone="secondary" weight="500">
+                {evidenceOpen ? "Hide" : "Show"} evidence & details ({evidence.length})
+              </Text>
+              <Icon name={evidenceOpen ? "chevron-down" : "chevron-forward"} size={14} color={colors.textSecondary} />
+            </Pressable>
+            {evidenceDrawer}
+          </View>
+        ) : null}
+      </View>
+      {sheetEl}
     </View>
   );
 }
@@ -583,8 +565,8 @@ function GateBody({
                   styles.choiceCard,
                   {
                     width: options.length > 1 ? choiceCardWidth : undefined,
-                    borderRadius: radius.md,
-                    borderColor: picked ? colors.selectedBorder : colors.border,
+                    borderRadius: 18,
+                    borderColor: picked ? colors.selectedBorder : colors.borderDefault,
                     backgroundColor: picked ? colors.selectedBg : colors.background,
                     padding: spacing.md,
                     gap: spacing.xs,
@@ -644,15 +626,16 @@ function GateBody({
   }
 
   if (item.gate === "approve" && item.tier === 3) {
+    // The frames' fact table: what it costs first, then where it goes, what it is, and the payload it is bound to.
     const rows =
       item.kind === "approval"
         ? [
-            { k: "Target", v: item.approval.target, mono: false },
-            { k: "Action", v: kindName(item.approval.kind), mono: false },
             ...(item.approval.amountCents != null
               ? [{ k: "Amount", v: amountText(item.approval.amountCents, item.currency), mono: false }]
               : []),
-            { k: "Payload SHA", v: shortHash(item.approval.payloadHash), mono: true },
+            { k: "To", v: item.approval.target, mono: false },
+            { k: "Action", v: kindName(item.approval.kind), mono: false },
+            { k: "Payload", v: shortHash(item.approval.payloadHash), mono: true },
           ]
         : [
             { k: "Task", v: item.row.title, mono: false },
@@ -660,14 +643,8 @@ function GateBody({
           ];
     return (
       <View
-        style={[
-          styles.impactTable,
-          {
-            borderRadius: radius.md,
-            borderColor: `${colors.danger}44`,
-            backgroundColor: colors.background,
-          },
-        ]}
+        testID={`impact-table-${item.itemKey}`}
+        style={[styles.inset, { borderRadius: 16, borderColor: colors.borderDefault, backgroundColor: colors.background }]}
       >
         {rows.map((r, i) => (
           <View
@@ -675,17 +652,15 @@ function GateBody({
             style={[
               styles.impactRow,
               {
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.xs + 2,
-                borderTopWidth: i === 0 ? 0 : StyleSheet.hairlineWidth,
-                borderTopColor: colors.border,
+                paddingHorizontal: 13,
+                paddingVertical: 6,
+                borderTopWidth: i === 0 ? 0 : 1,
+                borderTopColor: colors.borderDefault,
               },
             ]}
           >
-            <Text variant="caption" tone="tertiary" style={styles.impactKey}>
-              {r.k}
-            </Text>
-            <Text variant="footnote" weight="500" style={[styles.flex, r.mono ? styles.mono : undefined]} numberOfLines={2}>
+            <Text style={[styles.impactKey, { color: colors.textSecondary }]}>{r.k}</Text>
+            <Text numberOfLines={2} style={[styles.impactValue, { color: colors.text }, r.mono ? styles.mono : undefined]}>
               {r.v}
             </Text>
           </View>
@@ -699,10 +674,10 @@ function GateBody({
     return (
       <View
         style={[
-          styles.box,
+          styles.inset,
           {
-            borderRadius: radius.md,
-            borderColor: colors.border,
+            borderRadius: INSET_RADIUS,
+            borderColor: colors.borderDefault,
             backgroundColor: colors.background,
             padding: spacing.md,
             gap: spacing.xs,
@@ -753,8 +728,8 @@ function GateBody({
         ) : xPost?.post_text ? (
           <View
             style={[
-              styles.box,
-              { borderRadius: radius.md, borderColor: colors.border, backgroundColor: colors.background, padding: spacing.md },
+              styles.inset,
+              { borderRadius: INSET_RADIUS, borderColor: colors.borderDefault, backgroundColor: colors.background, padding: spacing.md },
             ]}
           >
             <Text variant="footnote" tone="secondary" numberOfLines={truncateDraft ? 4 : undefined}>
@@ -764,8 +739,14 @@ function GateBody({
         ) : files.length > 0 ? (
           <View
             style={[
-              styles.box,
-              { borderRadius: radius.md, borderColor: colors.border, backgroundColor: colors.background, padding: spacing.md, gap: 2 },
+              styles.inset,
+              {
+                borderRadius: INSET_RADIUS,
+                borderColor: colors.borderDefault,
+                backgroundColor: colors.background,
+                padding: spacing.md,
+                gap: 2,
+              },
             ]}
           >
             {files.slice(0, 3).map((f) => (
@@ -807,26 +788,26 @@ function DraftPreviewBox({
   truncate: boolean;
   onCopy: () => void;
 }) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, spacing } = useTheme();
   return (
     <View
       style={[
-        styles.box,
+        styles.inset,
         {
-          borderRadius: radius.md,
-          borderColor: `${colors.accent}44`,
-          backgroundColor: colors.accentSoft,
+          borderRadius: INSET_RADIUS,
+          borderColor: colors.borderDefault,
+          backgroundColor: colors.background,
           padding: spacing.md,
           gap: spacing.xs,
         },
       ]}
     >
       <View style={styles.rowBetween}>
-        <Text variant="caption" weight="600" tone="accent">
+        <Text variant="caption" weight="600" tone="secondary">
           {label}
         </Text>
         <Pressable onPress={onCopy} hitSlop={8} accessibilityRole="button" accessibilityLabel="Copy draft text">
-          <Text variant="caption" weight="600" tone="accent">
+          <Text variant="caption" weight="600">
             {copied ? "Copied" : "Copy"}
           </Text>
         </Pressable>
@@ -838,58 +819,35 @@ function DraftPreviewBox({
   );
 }
 
-function CompactDockAction({
-  label,
-  icon,
-  onPress,
-  disabled = false,
-  active = false,
-  testID,
-  accessibilityLabel,
-  expanded,
+/** The quiet row under a deck card's yes: "Not now" at the left, "Full details ›" at the right. */
+function DeckTextActions({
+  notNow,
+  details,
 }: {
-  label: string;
-  icon: IconName;
-  onPress: () => void;
-  disabled?: boolean;
-  active?: boolean;
-  testID?: string;
-  accessibilityLabel?: string;
-  expanded?: boolean;
+  notNow: { onPress: () => void; accessibilityLabel: string; disabled?: boolean } | null;
+  details: { onPress: () => void; accessibilityLabel: string };
 }) {
-  const { colors, radius } = useTheme();
   return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled, ...(expanded !== undefined ? { expanded } : {}) }}
-      style={({ pressed }) => [
-        styles.compactAction,
-        {
-          borderRadius: radius.md,
-          borderColor: active ? colors.selectedBorder : colors.border,
-          backgroundColor: active ? colors.selectedBg : colors.surfaceRaised,
-          opacity: disabled ? 0.5 : pressed ? 0.78 : 1,
-        },
-      ]}
-    >
-      <Icon name={icon} size={15} color={active ? colors.accent : colors.textSecondary} />
-      <Text
-        variant="caption"
-        weight="600"
-        tone={active ? "accent" : "secondary"}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.85}
-        style={styles.compactLabel}
-      >
-        {label}
-      </Text>
-    </Pressable>
+    <View style={styles.textActions}>
+      {notNow ? (
+        <TextAction
+          label="Not now"
+          muted
+          onPress={notNow.onPress}
+          disabled={notNow.disabled}
+          accessibilityLabel={notNow.accessibilityLabel}
+        />
+      ) : (
+        <View />
+      )}
+      <TextAction label="Full details" chevron onPress={details.onPress} accessibilityLabel={details.accessibilityLabel} />
+    </View>
   );
+}
+
+/** What else a deck card can do, smaller and centered under its text actions (skip, copy, reject, the evidence). */
+function DeckExtras({ children }: { children: ReactNode }) {
+  return <View style={styles.extras}>{children}</View>;
 }
 
 function DeckTaskThumbDock({
@@ -921,9 +879,18 @@ function DeckTaskThumbDock({
   onOpen: () => void;
   onSkip?: () => void;
 }) {
-  const { spacing } = useTheme();
   const isTier3 = item.tier === 3;
   const { canChooseInline, primaryLabel, primaryChoice, others } = resolveTaskPrimaryAction(item, selectedChoice);
+  const otherAnswer = !draft && !canChooseInline && others.length === 1 && others[0]!.trim().toLowerCase() !== "skip" ? others[0]! : null;
+  const showMore = !canChooseInline && (others.length > 1 || (Boolean(draft) && others.length > 0));
+  // "Not now" puts it off to next week where it can be; otherwise it skips to the next card.
+  const notNow = onLater
+    ? { onPress: onLater, accessibilityLabel: "Not now, next week" }
+    : onSkip
+      ? { onPress: onSkip, accessibilityLabel: "Skip" }
+      : null;
+  const skipExtra = onLater && onSkip ? onSkip : undefined;
+  const hasExtras = Boolean(skipExtra || draft || otherAnswer || showMore || evidenceCount > 0);
 
   return (
     <>
@@ -931,55 +898,50 @@ function DeckTaskThumbDock({
         isTier3 ? (
           <HoldToConfirmButton
             testID="tier3-hold-btn"
-            label={`Hold to ${primaryLabel.toLowerCase()}`}
+            label={primaryLabel}
+            hint={holdHint(item)}
+            holdingNote={holdingNote(item)}
             onConfirm={() => onConfirm(primaryChoice)}
           />
         ) : (
-          <Button label={primaryLabel} onPress={() => onConfirm(primaryChoice)} block />
+          <PillButton label={primaryLabel} height={56} onPress={() => onConfirm(primaryChoice)} />
         )
       ) : (
-        <Button
-          label={item.row.reply?.x != null ? "Open to reply" : "Open to review"}
-          variant={isTier3 ? "destructive" : "secondary"}
-          onPress={onOpen}
-          block
-        />
+        <PillButton label={item.row.reply?.x != null ? "Open to reply" : "Open to review"} variant="outline" height={56} onPress={onOpen} />
       )}
 
-      <View style={[styles.compactSecRow, { gap: spacing.xs }]}>
-        {onLater ? <CompactDockAction label="Later" icon="moon-outline" onPress={onLater} accessibilityLabel="Not now, next week" /> : null}
-        {onSkip ? <CompactDockAction label="Skip" icon="chevron-forward" onPress={onSkip} /> : null}
-        {draft ? (
-          <CompactDockAction
-            label={copiedDraft ? "Copied" : "Copy"}
-            icon="copy-outline"
-            active={copiedDraft}
-            onPress={() => onCopyDraft(draft)}
-          />
-        ) : !canChooseInline && others.length === 1 && others[0]!.trim().toLowerCase() !== "skip" ? (
-          <CompactDockAction label={answerLabel(others[0]!)} icon="checkmark-circle-outline" onPress={() => onConfirm(others[0]!)} />
-        ) : null}
-        {!canChooseInline && (others.length > 1 || (Boolean(draft) && others.length > 0)) ? (
-          <CompactDockAction label="More" icon="ellipsis-horizontal" onPress={onMore} accessibilityLabel="Other answers" />
-        ) : null}
-        {evidenceCount > 0 ? (
-          <CompactDockAction
-            testID={`evidence-toggle-${item.itemKey}`}
-            label="Evidence"
-            icon="document-text-outline"
-            active={evidenceOpen}
-            expanded={evidenceOpen}
-            accessibilityLabel={`${evidenceOpen ? "Hide" : "Show"} evidence and details (${evidenceCount})`}
-            onPress={onToggleEvidence}
-          />
-        ) : null}
-        <CompactDockAction
-          label={draft ? "Edit" : "Open"}
-          icon={draft ? "create-outline" : "open-outline"}
-          onPress={onOpen}
-          accessibilityLabel={draft ? "Edit draft in full task" : "Open full task"}
-        />
-      </View>
+      <DeckTextActions
+        notNow={notNow}
+        details={{ onPress: onOpen, accessibilityLabel: draft ? "Edit draft in full task" : "Open full task" }}
+      />
+
+      {hasExtras ? (
+        <DeckExtras>
+          {skipExtra ? <TextAction label="Skip" small muted onPress={skipExtra} /> : null}
+          {draft ? (
+            <TextAction
+              label={copiedDraft ? "Copied" : "Copy"}
+              small
+              muted={!copiedDraft}
+              onPress={() => onCopyDraft(draft)}
+              accessibilityLabel="Copy draft text"
+            />
+          ) : null}
+          {otherAnswer ? <TextAction label={answerLabel(otherAnswer)} small muted onPress={() => onConfirm(otherAnswer)} /> : null}
+          {showMore ? <TextAction label="More" small muted onPress={onMore} accessibilityLabel="Other answers" /> : null}
+          {evidenceCount > 0 ? (
+            <TextAction
+              testID={`evidence-toggle-${item.itemKey}`}
+              label={evidenceOpen ? "Hide evidence" : "Evidence"}
+              small
+              muted={!evidenceOpen}
+              expanded={evidenceOpen}
+              accessibilityLabel={`${evidenceOpen ? "Hide" : "Show"} evidence and details (${evidenceCount})`}
+              onPress={onToggleEvidence}
+            />
+          ) : null}
+        </DeckExtras>
+      ) : null}
     </>
   );
 }
@@ -1005,30 +967,38 @@ function DeckApprovalThumbDock({
   onOpen: () => void;
   onSkip?: () => void;
 }) {
-  const { spacing } = useTheme();
   return (
     <>
       {item.tier === 3 ? (
-        <HoldToConfirmButton testID="tier3-hold-btn" label="Hold to approve" loading={busy} onConfirm={onApprove} />
+        <HoldToConfirmButton
+          testID="tier3-hold-btn"
+          label="Yes, approve"
+          hint={holdHint(item)}
+          holdingNote={holdingNote(item)}
+          loading={busy}
+          onConfirm={onApprove}
+        />
       ) : (
-        <Button label="Approve" variant="yes" onPress={onApprove} loading={busy} block />
+        <PillButton label="Yes, approve" height={56} onPress={onApprove} loading={busy} />
       )}
-      <View style={[styles.compactSecRow, { gap: spacing.xs }]}>
-        <CompactDockAction label="Reject" icon="close-circle-outline" disabled={busy} onPress={onReject} />
-        {onSkip ? <CompactDockAction label="Skip" icon="chevron-forward" disabled={busy} onPress={onSkip} /> : null}
+      <DeckTextActions
+        notNow={onSkip ? { onPress: onSkip, accessibilityLabel: "Skip for now", disabled: busy } : null}
+        details={{ onPress: onOpen, accessibilityLabel: "Open full approval" }}
+      />
+      <DeckExtras>
+        <TextAction label="Reject" small muted disabled={busy} onPress={onReject} />
         {evidenceCount > 0 ? (
-          <CompactDockAction
+          <TextAction
             testID={`evidence-toggle-${item.itemKey}`}
-            label="Evidence"
-            icon="document-text-outline"
-            active={evidenceOpen}
+            label={evidenceOpen ? "Hide evidence" : "Evidence"}
+            small
+            muted={!evidenceOpen}
             expanded={evidenceOpen}
             accessibilityLabel={`${evidenceOpen ? "Hide" : "Show"} evidence and details (${evidenceCount})`}
             onPress={onToggleEvidence}
           />
         ) : null}
-        <CompactDockAction label="Open" icon="open-outline" onPress={onOpen} />
-      </View>
+      </DeckExtras>
     </>
   );
 }
@@ -1062,19 +1032,16 @@ function TaskActionDock({
         isTier3 ? (
           <HoldToConfirmButton
             testID="tier3-hold-btn"
-            label={`Hold to ${primaryLabel.toLowerCase()}`}
+            label={primaryLabel}
+            hint={holdHint(item)}
+            holdingNote={holdingNote(item)}
             onConfirm={() => onConfirm(primaryChoice)}
           />
         ) : (
-          <Button label={primaryLabel} onPress={() => onConfirm(primaryChoice)} block />
+          <Button label={primaryLabel} variant="yes" onPress={() => onConfirm(primaryChoice)} block />
         )
       ) : (
-        <Button
-          label={item.row.reply?.x != null ? "Open to reply" : "Open to review"}
-          variant={isTier3 ? "destructive" : "secondary"}
-          onPress={onOpen}
-          block
-        />
+        <Button label={item.row.reply?.x != null ? "Open to reply" : "Open to review"} variant="secondary" onPress={onOpen} block />
       )}
 
       <View style={[styles.secRow, { gap: spacing.xs }]}>
@@ -1126,9 +1093,16 @@ function ApprovalActionDock({
   return (
     <View style={{ gap: spacing.xs }}>
       {item.tier === 3 ? (
-        <HoldToConfirmButton testID="tier3-hold-btn" label="Hold to approve" loading={busy} onConfirm={onApprove} />
+        <HoldToConfirmButton
+          testID="tier3-hold-btn"
+          label="Yes, approve"
+          hint={holdHint(item)}
+          holdingNote={holdingNote(item)}
+          loading={busy}
+          onConfirm={onApprove}
+        />
       ) : (
-        <Button label="Approve" variant="yes" onPress={onApprove} loading={busy} block />
+        <Button label="Yes, approve" variant="yes" onPress={onApprove} loading={busy} block />
       )}
       <View style={[styles.secRow, { gap: spacing.xs }]}>
         <Grow>
@@ -1153,35 +1127,33 @@ function Grow({ children }: { children: ReactNode }) {
 
 const styles = StyleSheet.create({
   card: { borderWidth: 1, overflow: "hidden" },
-  deckCard: { flex: 1 },
-  tier3Banner: { flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth },
+  deckOuter: { flexShrink: 1, minHeight: 0 },
+  peek: { alignItems: "center", zIndex: 0 },
+  deckLift: { flexShrink: 1, minHeight: 0, shadowOffset: { width: 0, height: 14 }, shadowRadius: 22, elevation: 6 },
+  deckCard: { flexShrink: 1, minHeight: 0 },
+  deckBody: { flexGrow: 0, flexShrink: 1 },
+  deckTitle: { fontSize: 27, lineHeight: 31, fontWeight: "600", letterSpacing: -0.97 },
+  listTitle: { fontSize: 19, lineHeight: 24, fontWeight: "600", letterSpacing: -0.5 },
+  meta: { fontSize: 14 },
+  why: { fontSize: 15, lineHeight: 21 },
   metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  metaChips: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", flex: 1 },
+  metaChips: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
   flex: { flex: 1 },
   tnums: { fontVariant: ["tabular-nums"] },
-  consequence: { flexDirection: "row", alignItems: "center", borderWidth: StyleSheet.hairlineWidth },
+  consequence: { flexDirection: "row", alignItems: "center" },
+  consequenceText: { fontSize: 15 },
   choiceCard: { borderWidth: 1 },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rowLeft: { flexDirection: "row", alignItems: "center", flex: 1 },
-  impactTable: { borderWidth: 1, overflow: "hidden" },
-  impactRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  impactKey: { width: 82 },
-  box: { borderWidth: 1 },
+  inset: { borderWidth: 1, overflow: "hidden" },
+  impactRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40, gap: 12 },
+  impactKey: { fontSize: 14 },
+  impactValue: { fontSize: 14, fontWeight: "600", textAlign: "right", flexShrink: 1, fontVariant: ["tabular-nums"] },
   mono: { fontFamily: monoFont },
   upper: { textTransform: "uppercase" },
-  thumbDock: { borderTopWidth: StyleSheet.hairlineWidth },
-  compactSecRow: { flexDirection: "row", alignItems: "center" },
-  compactAction: {
-    flex: 1,
-    minHeight: 40,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    paddingVertical: 4,
-    gap: 2,
-  },
-  compactLabel: { fontSize: 11, lineHeight: 13 },
+  thumbDock: { gap: 2 },
+  textActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4 },
+  extras: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: 14, marginTop: -6 },
   secRow: { flexDirection: "row", alignItems: "center" },
   evidenceToggle: {
     minHeight: minTap - 6,
@@ -1190,5 +1162,4 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderWidth: StyleSheet.hairlineWidth,
   },
-  evidenceDrawer: { borderWidth: StyleSheet.hairlineWidth },
 });

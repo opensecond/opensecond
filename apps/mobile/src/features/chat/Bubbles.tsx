@@ -8,11 +8,13 @@ import { parseBlocks } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
 import { userBubbleSurface } from "./agentSurfaces";
-import { assistantSurfaceStyle, bubbleRadii } from "./chatSurface";
+import { chatInk } from "./chatCard";
+import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
 import { TraceRow } from "./TraceRow";
+import { useWarmChat } from "./warmChat";
 
 export interface BubbleProps {
   text: string;
@@ -111,7 +113,10 @@ function BubbleQuotesStrip({
   );
 }
 
-/** Your words: an r22 bubble on the right, at most 70% wide, in the 14.5/22 chat voice; the message it answers quoted on top. */
+/**
+ * Your words: an r22 bubble on the right in the 14.5/22 chat voice, the message it answers quoted on top; in the warm look
+ * warm sand with its tail corner at the bottom right, up to 80% of the column (70% in the theme's own look).
+ */
 export const UserBubble = memo(function UserBubble({
   text,
   files,
@@ -125,7 +130,8 @@ export const UserBubble = memo(function UserBubble({
   pinned,
   highlighted,
 }: BubbleProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, radius, spacing, warm } = useTheme();
+  const warmLook = useWarmChat();
   const outer = radius.bubble;
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
@@ -136,7 +142,8 @@ export const UserBubble = memo(function UserBubble({
     <View
       style={[
         styles.mine,
-        (rich || quoteItems.length > 1) && styles.mineWide,
+        warmLook && styles.mineWarm,
+        (rich || quoteItems.length > 1) && (warmLook ? styles.mineWideWarm : styles.mineWide),
         highlighted && { backgroundColor: colors.accentSoft, borderRadius: outer, padding: 4 },
         { gap: spacing.xs },
       ]}
@@ -157,7 +164,7 @@ export const UserBubble = memo(function UserBubble({
           delayLongPress={350}
           accessibilityHint={onMenu ? "Long press to pin, reply or copy" : undefined}
           testID="user-bubble"
-          style={[userBubbleSurface(colors, radius), { gap: spacing.sm }]}
+          style={[warmLook ? warmUserBubble(warm.userBubble) : userBubbleSurface(colors, radius), { gap: spacing.sm }]}
         >
           {hasQuotes && <BubbleQuotesStrip quotes={quoteItems} onBubble onQuote={onQuote} />}
           {words && <Markdown text={text} variant="chat" color={colors.onBubbleMine} breaks taskRefs onLink={onLink} image={inlineImage} />}
@@ -233,7 +240,8 @@ export const AssistantBubble = memo(function AssistantBubble({
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
   const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
-  const surface = assistantSurfaceStyle(theme, rich || hasTrace);
+  const warmLook = useWarmChat();
+  const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
   const { outer } = bubbleRadii(radius);
   return (
     <View
@@ -243,7 +251,8 @@ export const AssistantBubble = memo(function AssistantBubble({
         { gap: spacing.sm },
       ]}
     >
-      {author ? (
+      {/* The warm frames start a reply with its bubble alone; who it answers still leads it. */}
+      {author && (!warmLook || replyingTo) ? (
         <View testID="assistant-turn-head" style={styles.turnHead}>
           <Face size={16} />
           <Text variant="caption" weight="600">
@@ -329,6 +338,8 @@ const styles = StyleSheet.create({
   // A bubble holding a list, a quote or code gets the full 70%: sized to its words, its rows would be measured at one
   // width and drawn at another, and lines would spill out of it.
   mineWide: { width: "70%", alignItems: "stretch" },
+  mineWarm: { maxWidth: "80%" },
+  mineWideWarm: { width: "80%", alignItems: "stretch" },
   rollupBadge: {
     alignSelf: "flex-start",
     borderRadius: 999,

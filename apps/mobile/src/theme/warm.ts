@@ -1,5 +1,6 @@
 import type { Appearance } from "@/api";
 import type { QuietTones } from "./quiet";
+import type { TypeScale } from "./tokens";
 
 /**
  * The warm look, Morning and Evening, as opensecond.ai has it: ink on warm paper in the Morning, warm charcoal in the
@@ -223,4 +224,9 @@ export function warmChrome(scheme: "light" | "dark"): WarmChrome {
     sheetRadius: 28,
     cardRadius: 24,
   };
+}
+
+/** The warm look reads its chat at the frames' 16/22.5 (the bubbles' own voice); every other look keeps 14.5/22. */
+export function warmType(scale: TypeScale, warm: boolean): TypeScale {
+  return warm ? { ...scale, chat: { ...scale.chat, fontSize: 16, lineHeight: 22.5 } } : scale;
 }

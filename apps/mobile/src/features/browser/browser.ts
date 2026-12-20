@@ -26,6 +26,20 @@ export function handoffLine(info: BrowserInfo | null | undefined, device: string
   return info.handoff ? `OpenSecond handed you the browser: ${info.handoff}` : "OpenSecond handed you the browser";
 }
 
+/** It waits on you: OpenSecond handed it over and nobody took it yet, or you hold it and it asked you something. */
+export const waitsOnYou = (info: BrowserInfo, device: string | null): boolean =>
+  isUnclaimed(info) || (isMine(info, device) && Boolean(info.handoff));
+
+/** Who has it, for the status pill under the top bar: its words and its tint (the sun only while it waits on you). */
+export function browserStatus(info: BrowserInfo, device: string | null): { text: string; tone: "waiting" | "you" | "agent" | "idle" } {
+  if (waitsOnYou(info, device)) return { text: "Paused · waiting on you", tone: "waiting" };
+  if (info.control === OWNER) return { text: statusText(info, device), tone: "you" };
+  return { text: statusText(info, device), tone: info.driver ? "agent" : "idle" };
+}
+
+/** The teammate that drives, or handed it to you, by name ("OpenSecond" when the server names none). */
+export const driverName = (info: BrowserInfo): string => info.driver?.trim() || "OpenSecond";
+
 export const activeTab = (info: BrowserInfo): BrowserTab | undefined => info.tabs?.find((t) => t.active);
 
 /** The tab on screen as the address bar shows it: its site, "New tab", or the title of one of Chrome's own pages. */
@@ -36,6 +50,14 @@ export function site(info: BrowserInfo): string {
   const m = /^https?:\/\/([^/?#:]+)/.exec(url);
   if (m) return m[1]!.replace(/^www\./, "");
   return tab?.title || url;
+}
+
+/** The address row's two halves: the site, set in ink, and the rest of the path after it, muted ("/book"). */
+export function addressParts(info: BrowserInfo): { host: string; rest: string } {
+  const url = activeTab(info)?.url ?? info.url;
+  const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/.exec(url);
+  const path = m?.[1] ?? "";
+  return { host: site(info), rest: path === "/" ? "" : path };
 }
 
 export const isSecure = (info: BrowserInfo): boolean => (activeTab(info)?.url ?? info.url).startsWith("https://");
