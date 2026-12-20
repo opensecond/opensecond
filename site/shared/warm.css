@@ -15,18 +15,18 @@
 
 /* Evening */
 :root,html[data-theme="dark"]{
-  --paper:#171411;--wash:#1e1a16;--ink:#f7f0e6;--muted:#c2b6a7;--faint:#a0948a;
-  --line:rgba(255,236,210,.12);--line-2:rgba(255,236,210,.18);--line-3:rgba(255,236,210,.32);
-  --sun:#ffb84d;--sun-hover:#ffc56b;--sun-ink:#1b1712;--ok:#7fd3a3;
+  --paper:#0d0d0f;--wash:#131316;--ink:#f3f3f5;--muted:#a1a1aa;--faint:#7e7e88;
+  --line:rgba(255,255,255,.09);--line-2:rgba(255,255,255,.15);--line-3:rgba(255,255,255,.28);
+  --sun:#ffb84d;--sun-hover:#ffc56b;--sun-ink:#121214;--ok:#7fd3a3;
   --lift:0 1px 2px rgba(0,0,0,.3),0 24px 48px -20px rgba(0,0,0,.7);
   /* hand-written inner pages (site.css) */
-  --sheet:#1e1a16;--paper-2:#2a241e;--card:#211c18;--card-2:#2a241e;--surface:#211c18;--surface-2:#2a241e;--surface-3:#332c25;
-  --ink-2:#e6dccf;--paper-line:var(--line);--accent:var(--ink);--accent-fill:var(--ink);
-  --accent-muted:rgba(255,184,77,.28);--accent-soft:rgba(255,236,210,.07);
+  --sheet:#131316;--paper-2:#1c1c20;--card:#151518;--card-2:#1c1c20;--surface:#151518;--surface-2:#1c1c20;--surface-3:#242429;
+  --ink-2:#dcdce0;--paper-line:var(--line);--accent:var(--ink);--accent-fill:var(--ink);
+  --accent-muted:rgba(255,184,77,.28);--accent-soft:rgba(255,255,255,.06);
   --cta-bg:var(--sun);--cta-solid:var(--sun);--cta-fg:var(--sun-ink);
-  --scroll-thumb:rgba(255,236,210,.18);--scroll-thumb-hover:rgba(255,236,210,.32);
+  --scroll-thumb:rgba(255,255,255,.18);--scroll-thumb-hover:rgba(255,255,255,.32);
   /* marketing pages (web.css) */
-  --color-paper:var(--paper);--color-card:#211c18;--color-card-2:#2a241e;--color-ink:var(--ink);--color-ink-muted:var(--muted);--color-ink-faint:var(--faint);
+  --color-paper:var(--paper);--color-card:#151518;--color-card-2:#1c1c20;--color-ink:var(--ink);--color-ink-muted:var(--muted);--color-ink-faint:var(--faint);
   --color-line:var(--line);--color-line-2:var(--line-2);--color-line-3:var(--line-3);--color-selected:var(--ink);--color-ok:var(--ok);
   --color-cta-bg:var(--ink);--color-cta-fg:var(--paper);
   /* the place */
@@ -45,7 +45,7 @@
 html[data-theme="light"]{
   --paper:#ffffff;--wash:#fbf8f2;--ink:#1b1712;--muted:#5f564b;--faint:#756b5f;
   --line:rgba(40,28,12,.11);--line-2:rgba(40,28,12,.18);--line-3:rgba(40,28,12,.34);
-  --sun-hover:#ffa92b;--ok:#1f7a4d;
+  --sun-hover:#ffa92b;--sun-ink:#1b1712;--ok:#1f7a4d;
   --lift:0 1px 2px rgba(60,40,10,.06),0 20px 44px -22px rgba(60,40,10,.3);
   --cta-bg:var(--sun);--cta-solid:var(--sun);--cta-fg:var(--sun-ink);
   --sheet:#fbf8f2;--paper-2:#f5f0e7;--card:#ffffff;--card-2:#fbf8f2;--surface:#ffffff;--surface-2:#fbf8f2;--surface-3:#f5f0e7;
@@ -63,6 +63,9 @@ html[data-theme="light"]{
   --p-stars:0;--p-lit:0;
   color-scheme:light;
 }
+/* the faint grey is too quiet on a code box in the Evening */
+html:not([data-theme="light"]) .code{--color-ink-faint:var(--muted)}
+
 html.is-turning body,html.is-turning :is(.sn,.sf,.nav,.foot,.talk){transition:background-color .7s ease,color .7s ease,border-color .7s ease}
 html.is-turning .place{transition:--sky-1 .8s ease,--sky-2 .8s ease,--sky-3 .8s ease}
 html.is-turning .place-art :is(circle,path,rect,g){transition:fill .8s ease,opacity .8s ease}
