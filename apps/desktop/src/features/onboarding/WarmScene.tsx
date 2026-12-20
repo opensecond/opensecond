@@ -183,25 +183,25 @@ export function VillageScene({ mode, className, fit = "slice" }: SceneProps) {
     >
       <Sky p={p} id={id} />
       {evening ? STARS.map(([x, y, r]) => <circle key={`${x}-${y}`} cx={x} cy={y} r={r} fill={p.star} />) : null}
-      <Orb p={p} id={id} x={850} y={260} r={95} />
+      <Orb p={p} id={id} x={740} y={250} r={88} />
       {evening ? null : (
         <>
-          <Cloud x={190} y={190} s={1.15} fill={p.cloud} />
-          <Cloud x={520} y={110} s={0.75} fill={p.cloud} />
-          <Cloud x={380} y={430} s={0.6} fill={p.cloud} />
-          <Cloud x={1080} y={520} s={0.9} fill={p.cloud} />
+          <Cloud x={360} y={190} s={1.15} fill={p.cloud} />
+          <Cloud x={600} y={110} s={0.75} fill={p.cloud} />
+          <Cloud x={470} y={440} s={0.6} fill={p.cloud} />
+          <Cloud x={900} y={530} s={0.9} fill={p.cloud} />
         </>
       )}
       <path d="M0 600 Q300 470 620 560 T1200 520 V900 H0Z" fill={p.hillFar} />
-      <Pine x={300} y={630} s={1.2} fill={p.pine} />
-      <Pine x={340} y={640} s={1.5} fill={p.pine} />
-      <Pine x={380} y={640} s={1.0} fill={p.pine} />
-      <Pine x={1110} y={600} s={1.5} fill={p.pine} />
-      <Pine x={1150} y={620} s={1.1} fill={p.pine} />
+      <Pine x={420} y={630} s={1.2} fill={p.pine} />
+      <Pine x={460} y={640} s={1.5} fill={p.pine} />
+      <Pine x={500} y={640} s={1.0} fill={p.pine} />
+      <Pine x={960} y={600} s={1.5} fill={p.pine} />
+      <Pine x={1000} y={620} s={1.1} fill={p.pine} />
       <path d="M0 700 Q250 620 560 680 T1200 640 V900 H0Z" fill={p.hillMid} />
-      <DomeHouse x={190} y={740} s={1.05} p={p} />
+      <DomeHouse x={330} y={740} s={1.05} p={p} />
       <House
-        x={800}
+        x={690}
         y={700}
         s={1.15}
         wall={p.wall}
@@ -211,13 +211,13 @@ export function VillageScene({ mode, className, fit = "slice" }: SceneProps) {
         window={p.window}
         chimney={{ fill: p.roofCoral, smoke: evening ? p.cloud : p.cloud }}
       />
-      <House x={1060} y={740} s={0.95} wall={p.wall} side={p.wallSide} roof={p.roofGold} door={p.doorGreen} window={p.window} />
-      <Tree x={60} y={760} s={1.1} p={p} />
-      <Tree x={640} y={740} s={1.2} p={p} />
-      <Tree x={1170} y={700} s={1.1} p={p} />
-      <Lamp x={300} y={700} p={p} />
-      <Lamp x={960} y={700} p={p} />
-      <path d="M760 760 C700 820 980 860 1000 900 L1080 900 C1060 830 840 820 840 760Z" fill={p.path} />
+      <House x={890} y={740} s={0.95} wall={p.wall} side={p.wallSide} roof={p.roofGold} door={p.doorGreen} window={p.window} />
+      <Tree x={250} y={760} s={1.1} p={p} />
+      <Tree x={540} y={740} s={1.2} p={p} />
+      <Tree x={1010} y={700} s={1.1} p={p} />
+      <Lamp x={440} y={700} p={p} />
+      <Lamp x={810} y={700} p={p} />
+      <path d="M650 760 C590 820 870 860 890 900 L970 900 C950 830 730 820 730 760Z" fill={p.path} />
       <path d="M0 780 Q400 740 800 790 T1200 780 V900 H0Z" fill={p.hillNear} />
       <path d="M0 860 Q600 820 1200 860 V900 H0Z" fill={p.meadow} />
       {FLOWERS.map(([x, y]) => (

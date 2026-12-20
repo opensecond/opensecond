@@ -96,8 +96,8 @@ export function WelcomeStep({ windowChrome, onGetStarted, onSignIn }: WelcomeSte
       <section aria-hidden="false" className="relative hidden min-h-0 overflow-hidden md:block" data-testid="onboarding-welcome-scene">
         <VillageScene mode={mode} />
         <MorningEveningToggle className="absolute top-6 right-6" />
-        <div className="ob-peek pointer-events-none absolute bottom-[-28px] left-[34%]">
-          <TeammateAvatar role="lead" state="happy" size={220} decorative />
+        <div className="ob-peek pointer-events-none absolute bottom-[-30px] left-[30%]">
+          <TeammateAvatar role="lead" state="idle" size={240} decorative />
         </div>
       </section>
     </div>
@@ -185,8 +185,8 @@ export function HomeStep({ choice, onChoose }: { choice: HomeChoice; onChoose: (
           art={
             <>
               <CottageVignette mode={mode} />
-              <div className="absolute top-[47%] left-[50%] translate-x-[8%]">
-                <TeammateAvatar role="lead" state="idle" size={58} decorative />
+              <div className="absolute top-[56%] left-[51%]">
+                <TeammateAvatar role="lead" state="idle" size={50} decorative />
               </div>
             </>
           }
@@ -238,7 +238,7 @@ export function TeammatesStep({ picks, onToggle }: { picks: readonly StarterId[]
               )}
             >
               <div
-                className="relative flex h-[236px] flex-col items-center justify-end px-4 pb-4"
+                className="relative flex h-[256px] flex-col items-center justify-end px-4 pb-4"
                 style={{ background: CAST_WASH[mode][t.role] }}
               >
                 <span
@@ -252,7 +252,7 @@ export function TeammatesStep({ picks, onToggle }: { picks: readonly StarterId[]
                 >
                   {on ? <Icon name="check" className="h-4 w-4" /> : null}
                 </span>
-                <TeammateAvatar role={t.role} state={on ? "happy" : "idle"} size={124} decorative className="mb-[-14px]" />
+                <TeammateAvatar role={t.role} state={on ? "happy" : "idle"} size={150} decorative className="mb-[-6px]" />
                 <span className="relative w-full rounded-[16px] bg-[var(--eh-card-bg)] px-4 py-3 shadow-[var(--eh-shadow-xs)]">
                   <span className="block text-list font-semibold text-[var(--eh-text)]">{t.moment.title}</span>
                   <span className="block text-caption text-[var(--eh-text-muted)]">{t.moment.when}</span>

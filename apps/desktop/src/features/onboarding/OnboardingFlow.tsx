@@ -63,6 +63,8 @@ export interface OnboardingFlowProps {
   onSyncServerTheme: (page: import("@/design-system/theme/types.ts").ThemePage) => void;
   /** macOS: the setup header is the window's top bar, inset for the traffic lights. */
   windowChrome?: boolean;
+  /** Opens on a later step (the browser preview's `?demo=setup-<step>`); real setup always starts at the welcome. */
+  initialStage?: OnboardingDemoStage;
 }
 
 const LazyConnectFlowDialog = lazy(() =>
@@ -93,6 +95,9 @@ type Stage =
   | "lite"
   | "teammates"
   | "apps";
+/** The steps a preview can open on. */
+export type OnboardingDemoStage = "welcome" | "home" | "think" | "teammates" | "apps";
+
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
 /** AIs signed in with a plan that are set up from Connections for now (their sign-in lives there). */
@@ -215,6 +220,7 @@ export function OnboardingFlow({
   onSaveSession,
   onSyncServerTheme,
   windowChrome = false,
+  initialStage,
 }: OnboardingFlowProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
@@ -225,7 +231,7 @@ export function OnboardingFlow({
   // The browser demo: no server of its own to start, so every step runs against preview data.
   const isPreview = connectionMode === "preview" && !hutStatus?.available;
 
-  const [stage, setStageRaw] = useState<Stage>("welcome");
+  const [stage, setStageRaw] = useState<Stage>(initialStage ?? "welcome");
   const [direction, setDirection] = useState<StepDirection>("forward");
   const setStage = (next: Stage, dir: StepDirection = next === "welcome" ? "back" : "forward") => {
     setDirection(dir);
