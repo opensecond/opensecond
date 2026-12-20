@@ -4,707 +4,210 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenSecond by Calico: an assistant that notices what needs doing</title>
-<meta name="description" content="OpenSecond keeps an eye on your email, calendar and chats, gets the small jobs done, even overnight, and asks before anything important. Free and open source.">
+<meta name="description" content="OpenSecond looks after renewals, bills and replies on your own computer, and always asks before anything important. Free and open source.">
 <link rel="canonical" href="https://opensecond.ai/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OpenSecond">
 <meta property="og:title" content="OpenSecond by Calico: an assistant that notices what needs doing">
-<meta property="og:description" content="OpenSecond keeps an eye on your email, calendar and chats, gets the small jobs done, even overnight, and asks before anything important. Free and open source.">
+<meta property="og:description" content="OpenSecond looks after renewals, bills and replies on your own computer, and always asks before anything important. Free and open source.">
 <meta property="og:url" content="https://opensecond.ai/">
 <meta property="og:image" content="https://opensecond.ai/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#121212">
-<script src="/shared/theme.js?v=9cef7b7a28"></script>
+<meta name="theme-color" content="#171411">
+<script src="/shared/theme.js?v=8adc8ce589"></script>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/shared/fonts/inter-var-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/shared/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/shared/web.css?v=9cef7b7a28">
-<style>:root{--ease:cubic-bezier(.2,.7,.2,1)}
-@keyframes d-pop{to{opacity:1;transform:none}}
-@keyframes d-hide{to{display:none;opacity:0;height:0;padding:0}}
-@keyframes d-dot{50%{transform:translateY(-3px);opacity:.5}}
-@keyframes d-fill{0%{transform:scaleX(0)}60%,100%{transform:scaleX(1)}}
-@keyframes d-inflow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-@keyframes d-tilep{0%,100%{border-color:var(--color-line-2)}10%{border-color:var(--color-ink-faint)}}
-@keyframes d-fdlit{0%,30%{border-color:var(--color-ink-faint);transform:translateX(6px);color:var(--color-ink)}36%,100%{border-color:var(--color-line);transform:none}}
-@keyframes d-up{from{opacity:0;transform:translateY(18px)}}
-@keyframes d-tap{40%{transform:scale(.92);box-shadow:0 0 0 6px rgba(255,255,255,.18)}}
-@keyframes d-draw{0%{transform:scaleX(0);opacity:1}45%,80%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
-@keyframes d-lit{0%,100%{background:transparent;color:var(--color-ink)}6%,55%{background:var(--color-cta-bg);color:var(--color-cta-fg);border-color:transparent}}
-@keyframes d-cyc{0%{opacity:0;transform:translateY(6px)}6%,30%{opacity:1;transform:none}36%,100%{opacity:0}}
-@keyframes d-rot{to{transform:rotate(360deg)}}
-@keyframes d-bob{0%,100%{transform:none;background:var(--color-card-2)}50%{transform:translateY(-4px);background:var(--color-line-3)}}
-@keyframes d-wig{25%{transform:rotate(-12deg)}75%{transform:rotate(10deg)}}
-@keyframes d-shine{from{background-position:130% 0}to{background-position:-130% 0}}
-@keyframes d-float{50%{transform:translateY(-6px)}}
-@keyframes d-breathe{0%,100%{transform:scale(.92)}50%{transform:scale(1.06)}}
-@keyframes d-hit{0%,45%{border-color:var(--color-line-2);transform:none}55%,92%{border-color:var(--color-ink);transform:translateY(-4px);box-shadow:0 10px 24px -10px rgba(0,0,0,.8)}}
-@keyframes d-lens{0%{transform:translateX(0)}25%{transform:translateX(200px)}50%,90%{transform:translateX(104px) translateY(4px)}100%{transform:translateX(0)}}
-@keyframes d-fillin{0%{transform:scaleX(0)}20%,90%{transform:scaleX(1)}100%{transform:scaleX(0)}}
-@keyframes d-stamp{0%,40%{transform:scale(0)}48%,90%{transform:scale(1)}100%{transform:scale(0)}}
-@keyframes d-drop{0%{transform:translateY(-30px);opacity:0}12%,100%{transform:none;opacity:1}}
-@keyframes d-press{0%,48%{background:var(--color-cta-bg)}52%,100%{background:var(--color-ok)}}
-@keyframes d-tapd{0%,40%{opacity:0;transform:scale(1.8) translateY(30px)}48%{opacity:1;transform:scale(1)}56%,100%{opacity:0;transform:scale(2.2)}}
-@keyframes d-pulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,.12)}}
-@keyframes d-sortin{0%{opacity:0;transform:translateX(-24px)}10%,88%{opacity:1;transform:none}100%{opacity:0}}
-@keyframes d-chart{0%{stroke-dashoffset:300}45%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:300}}
-@keyframes d-dotin{0%,44%{opacity:0}50%,90%{opacity:1}100%{opacity:0}}
-@keyframes d-rise{0%{transform:translateY(40px);opacity:.3}50%,100%{transform:none;opacity:1}}
-@keyframes d-buzz{0%,70%,100%{transform:none}72%,76%,80%{transform:rotate(-4deg)}74%,78%{transform:rotate(4deg)}}
-@keyframes d-orbit{from{transform:rotate(0) translateX(56px) rotate(0)}to{transform:rotate(360deg) translateX(56px) rotate(-360deg)}}
-.d-only{
-
-
-
-em.s{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;letter-spacing:-.01em;font-size:1.08em}
-.wrap{max-width:1120px;margin:0 auto;padding:0 40px}
-.eb{font-size:var(--text-caption);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
-h2{font-size:44px;font-weight:600;letter-spacing:-.035em;line-height:1.1;margin-top:12px}
-.big{font-size:20px;line-height:1.6;color:var(--color-ink-muted)}
-section.wrap{padding-top:150px}
-.cta .btn,.cta>*{flex:none}
-.hero .cta{flex-wrap:wrap}
-.hero .cta small{flex-basis:100%;margin:4px 0 0 4px}
-/* hero */
-.hero{display:grid;grid-template-columns:1fr 460px;gap:72px;align-items:center;padding-top:110px}
-.hero h1{font-size:68px;font-weight:600;letter-spacing:-.045em;line-height:1.04}
-.hero .big{margin-top:24px;max-width:540px}
-.cta{display:flex;gap:12px;margin-top:34px;align-items:center}
-.cta small{font-size:var(--text-list);color:var(--color-ink-faint);margin-left:6px}
-.chat{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:22px;padding:22px;display:flex;flex-direction:column;gap:14px;box-shadow:0 50px 100px -50px rgba(0,0,0,.8)}
-.msg{max-width:84%;padding:13px 16px;border-radius:18px;font-size:16px;line-height:1.45;opacity:0;transform:translateY(8px);animation:d-pop .6s var(--ease) forwards}
-.msg.me{align-self:flex-end;background:var(--color-cta-bg);color:var(--color-cta-fg);border-bottom-right-radius:6px}
-.msg.it{align-self:flex-start;background:var(--color-card-2);border-bottom-left-radius:6px}
-.msg.it b{font-weight:600}
-.m2{animation-delay:1.4s}.m3{animation-delay:2.6s}
-.typing{align-self:flex-start;display:flex;gap:5px;padding:14px 16px;border-radius:18px;background:var(--color-card-2);animation:d-hide .1s 1.4s forwards}
-.typing i{width:7px;height:7px;border-radius:50%;background:var(--color-ink-faint);animation:d-dot 1s infinite}
-.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
-.acts{display:flex;gap:8px;opacity:0;animation:d-pop .6s 3.4s var(--ease) forwards}
-.chip{height:38px;padding:0 16px;border-radius:999px;display:inline-flex;align-items:center;font-size:var(--text-list);font-weight:600;border:1px solid var(--color-line-2)}
-.chip.p{background:var(--color-cta-bg);color:var(--color-cta-fg);border-color:transparent}
-.chat .lbl{font-size:var(--text-caption);color:var(--color-ink-faint);display:flex;align-items:center;gap:8px}
-.chat .lbl b{width:7px;height:7px;border-radius:50%;background:var(--color-ok)}
-
-
-
-/* how */
-.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:48px}
-.step{background:var(--color-card);border:1px solid var(--color-line);border-radius:22px;padding:32px}
-.step .n{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--color-line-3);font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:24px}
-.step h3{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-top:22px}
-.step p{font-size:16px;line-height:1.6;color:var(--color-ink-muted);margin-top:10px}
-.step q{display:block;margin-top:18px;padding:12px 14px;border-radius:14px;background:var(--color-card-2);font-size:var(--text-list);color:var(--color-ink);quotes:none}
-/* uses */
-.uses{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:48px}
-.use{padding:28px;border-radius:22px;border:1px solid var(--color-line);background:var(--color-card);transition:transform .4s var(--ease)}
-.use:hover{transform:translateY(-6px)}
-.use .ic{width:42px;height:42px;border-radius:12px;background:var(--color-card-2);display:grid;place-items:center}
-.use h3{font-size:18px;font-weight:600;margin-top:18px}
-.use p{font-size:15px;line-height:1.55;color:var(--color-ink-muted);margin-top:6px}
-.use p i{font-style:normal;color:var(--color-ink)}
-/* safe */
-.safe{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;padding:56px;border-radius:28px;border:1px solid var(--color-line-2);background:var(--color-card)}
-.ticks{display:flex;flex-direction:column;gap:18px}
-.tk{display:flex;gap:14px;align-items:flex-start;font-size:17px;line-height:1.5}
-.tk svg{flex:none;margin-top:3px;color:var(--color-ok)}
-.tk span{color:var(--color-ink-muted)}
-.tk b{display:block;color:var(--color-ink);font-weight:600}
-/* cost */
-.cost{text-align:center}
-.cost .price{font-size:120px;font-weight:600;letter-spacing:-.06em;line-height:1;margin-top:18px}
-.cost .big{max-width:640px;margin:18px auto 0}
-.plans{display:flex;justify-content:center;gap:10px;margin-top:28px;flex-wrap:wrap}
-.plans span{display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;border:1px solid var(--color-line-2);font-size:var(--text-list)}
-.plans img{width:16px;height:16px}
-.mono{display:block;width:16px;height:16px;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
-.cost .note{font-size:var(--text-list);color:var(--color-ink-faint);margin-top:18px}
-/* start */
-.start{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:48px;border:1px solid var(--color-line-2);border-radius:22px;overflow:hidden}
-.st{padding:30px;border-right:1px solid var(--color-line)}
-.st:last-child{border-right:0}
-.st small{font-size:var(--text-caption);color:var(--color-ink-faint);font-variant-numeric:tabular-nums}
-.st h3{font-size:20px;font-weight:600;margin-top:12px}
-.st p{font-size:15px;line-height:1.55;color:var(--color-ink-muted);margin-top:6px}
-.bar{height:3px;background:var(--color-line-2);margin-top:22px;border-radius:3px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--color-ink);transform-origin:left;animation:d-fill 6s var(--ease) infinite}
-.st:nth-child(2) .bar i{animation-delay:-4s}.st:nth-child(3) .bar i{animation-delay:-2s}
-
-/* faq */
-.faq{display:grid;grid-template-columns:380px 1fr;gap:72px}
-.qa{padding:24px 0;border-top:1px solid var(--color-line)}
-.qa:last-child{border-bottom:1px solid var(--color-line)}
-.qa h4{font-size:18px;font-weight:600}
-.qa p{font-size:16px;line-height:1.6;color:var(--color-ink-muted);margin-top:8px}
-.end{text-align:center;padding:160px 0 150px}
-.end h2{font-size:56px}
-.end .cta{justify-content:center}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.msg,.acts{opacity:1;transform:none}.typing{display:none}}
-
-
-.apps{display:grid;grid-template-columns:500px 1fr;gap:80px;align-items:center}
-.ring{position:relative;width:500px;height:500px}
-.ring svg.w{position:absolute;inset:0}
-.ring .wl{stroke:var(--color-line-2);stroke-width:1}
-.ring .fl{fill:none;stroke:var(--color-ink);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:.07 .93;animation:d-inflow 2.8s linear infinite}
-
-.ring .orbit{fill:none;stroke:var(--color-line);stroke-dasharray:3 6}
-.tile{position:absolute;width:68px;margin:-34px 0 0 -34px;text-align:center;font-size:12px;color:var(--color-ink-muted)}
-.tile span{display:grid;place-items:center;width:68px;height:68px;border-radius:20px;background:var(--color-card);border:1px solid var(--color-line-2);margin-bottom:8px;box-shadow:0 16px 30px -18px rgba(0,0,0,.9);animation:d-tilep 2.8s ease-in-out infinite}
-.tile img{width:32px;height:32px}
-
-.core{position:absolute;left:250px;top:250px;width:128px;height:128px;margin:-64px;border-radius:50%;background:var(--color-paper);border:1px solid var(--color-line-3);display:grid;place-items:center;text-align:center;font-size:11px;color:var(--color-ink-faint)}
-.core svg{display:block;margin:0 auto 6px}
-.core::before{content:"";position:absolute;inset:-40px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.16),transparent);animation:d-breathe 2.8s ease-in-out infinite;z-index:-1}
-.found{display:flex;flex-direction:column;gap:12px;margin-top:30px}
-.fd{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:16px;border:1px solid var(--color-line);background:var(--color-card);font-size:15px;line-height:1.5;color:var(--color-ink-muted);animation:d-fdlit 9s infinite}
-.fd:nth-child(2){animation-delay:-6s}.fd:nth-child(3){animation-delay:-3s}
-
-.fd .from{flex:none;display:flex}
-.fd .from img{width:22px;height:22px;padding:3px;border-radius:7px;background:var(--color-card-2);border:1px solid var(--color-line-2)}
-.fd .from img+img{margin-left:-6px}
-.apps .note{font-size:var(--text-list);color:var(--color-ink-faint);margin-top:18px}
-@media (prefers-reduced-motion:reduce){.ring .fl{stroke-dasharray:none;opacity:.25}}
-/* phones */
-@media (max-width:600px){
-
-.sn{flex-wrap:wrap;height:auto;padding:12px 20px 8px}
-.sn .sn-gh{display:none}
-.sn .sn-links{display:flex;order:3;width:100%;margin:10px 0 0 -12px;overflow-x:auto;scrollbar-width:none}
-.wrap{padding:0 20px}
-section.wrap{padding-top:96px}
-h2{font-size:32px}
-.big{font-size:17px}
-.hero{grid-template-columns:1fr;gap:44px;padding-top:44px}
-.hero h1{font-size:44px}
-.chat{padding:16px;border-radius:18px}
-.msg{font-size:15px}
-.apps{grid-template-columns:1fr;gap:36px}
-.ring{zoom:.7;margin:0 auto}
-.steps{grid-template-columns:1fr;margin-top:40px}
-.link{display:none}
-.uses{grid-template-columns:1fr}
-.safe{grid-template-columns:1fr;gap:36px;padding:28px}
-.home-pic .cloud{left:auto;right:0;top:0}
-.cost .price{font-size:88px}
-.plans span{animation:none}
-.start{grid-template-columns:1fr}
-.st{border-right:0;border-bottom:1px solid var(--color-line)}
-.st:last-child{border-bottom:0}
-.faq{grid-template-columns:1fr;gap:20px}
-.end{padding:110px 0 96px}
-.end h2{font-size:36px}
-.cta{flex-wrap:wrap}
-.end .cta{justify-content:center}
-.sf{padding:44px 20px 28px}
-.sf-top{grid-template-columns:1fr 1fr!important;gap:32px 20px!important}
-.sf-brand{grid-column:1/-1}
-}
-
-
-/* hero comes in line by line */
-.hero>div:first-child>*{animation:d-up 1s var(--ease) both}
-.hero>div:first-child>*:nth-child(2){animation-delay:.1s}.hero>div:first-child>*:nth-child(3){animation-delay:.2s}.hero>div:first-child>*:nth-child(4){animation-delay:.3s}
-.chat{animation:d-up 1.1s .25s var(--ease) both}
-
-/* the chat finishes the job */
-.tap{animation:d-tap .5s 4.3s var(--ease)}
-
-.booked{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;border:1px solid var(--color-line-2);font-size:15px;line-height:1.45;color:var(--color-ink-muted);opacity:0;transform:translateY(8px);animation:d-pop .6s 4.9s var(--ease) forwards}
-.booked svg{flex:none;margin-top:3px;color:var(--color-ok)}
-.booked b{color:var(--color-ink);font-weight:600}
-/* scroll reveals */
-.rv{opacity:0;transform:translateY(22px);transition:opacity .9s var(--ease),transform .8s var(--ease)}
-.rv.in{opacity:1;transform:none}
-/* steps: a line runs 1 → 2 → 3 and each number lights as it arrives */
-.steps{position:relative;margin-top:84px}
-.link{position:absolute;left:16.6%;right:16.6%;top:-34px;height:1px;background:var(--color-line-2)}
-.link::before,.link::after{content:"";position:absolute;top:-3px;width:7px;height:7px;border-radius:50%;background:var(--color-line-3)}
-.link::before{left:-3px}.link::after{right:-3px}
-.link i{position:absolute;inset:0;background:var(--color-ink);transform-origin:left;animation:d-draw 6s var(--ease) infinite}
-.link i::after{content:"";position:absolute;right:-5px;top:-4px;width:9px;height:9px;border-radius:50%;background:var(--color-ink);box-shadow:0 0 14px rgba(255,255,255,.7)}
-
-.step .n{animation:d-lit 6s infinite}
-.step:nth-of-type(3) .n{animation-delay:1.35s}.step:nth-of-type(4) .n{animation-delay:2.7s}
-
-.cyc{display:grid}
-.cyc span{grid-area:1/1;display:flex;align-items:center;gap:8px;opacity:0;animation:d-cyc 6s infinite}
-.cyc span:nth-child(2){animation-delay:2s}.cyc span:nth-child(3){animation-delay:4s}
-.cyc .ok{color:var(--color-ok)}
-
-.spin{width:11px;height:11px;flex:none;border-radius:50%;border:1.5px solid var(--color-line-3);border-top-color:var(--color-ink);animation:d-rot .8s linear infinite}
-
-/* everyday jobs: icons breathe in turn, and wiggle on hover */
-.use .ic{animation:d-bob 5s ease-in-out infinite}
-.use:nth-child(2) .ic{animation-delay:-.8s}.use:nth-child(3) .ic{animation-delay:-1.6s}.use:nth-child(4) .ic{animation-delay:-2.4s}.use:nth-child(5) .ic{animation-delay:-3.2s}.use:nth-child(6) .ic{animation-delay:-4s}
-
-.use.in{transition:transform .4s var(--ease),border-color .3s}
-.use:hover{border-color:var(--color-line-3)}
-.use:hover .ic svg{animation:d-wig .6s var(--ease)}
-
-/* safety: each tick draws itself */
-.tk path{stroke-dasharray:16;stroke-dashoffset:16;transition:stroke-dashoffset .7s .35s var(--ease)}
-.tk.in path{stroke-dashoffset:0}
-/* cost: a light runs across "Free." and the plans float */
-.price em{background:linear-gradient(100deg,var(--color-ink) 42%,var(--color-ink-faint) 50%,var(--color-ink) 58%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:d-shine 5s linear infinite}
-
-.plans span{animation:d-float 6s ease-in-out infinite}
-.plans span:nth-child(2){animation-delay:-2s}.plans span:nth-child(3){animation-delay:-4s}
-
-.qa{transition:padding .3s var(--ease)}
-.qa:hover{padding-left:10px}
-/* the end: the mark breathes */
-.glow{position:relative;width:120px;height:120px;margin:0 auto 34px;display:grid;place-items:center}
-.glow::before{content:"";position:absolute;inset:-60px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.14),transparent 70%);animation:d-breathe 6s ease-in-out infinite}
-.glow svg{position:relative;animation:d-float 6s ease-in-out infinite}
-
-/* pictures */
-.vis{position:relative;height:150px;border-radius:16px;background:var(--color-card-2);overflow:hidden;display:grid;place-items:center;margin:-8px -8px 22px}
-.use .ic{display:none}
-.use .vis{height:132px;margin:-10px -10px 18px}
-.card-mini{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.35}
-.card-mini b{display:block;font-size:13px;font-weight:600;color:var(--color-ink)}
-.card-mini small{color:var(--color-ink-faint);font-size:11px}
-.ln{display:block;height:6px;border-radius:3px;background:var(--color-line-3);margin-top:6px}
-/* step 1: a lens moves over your things and stops on the passport */
-.v-notice{grid-template-columns:repeat(3,92px);gap:10px;place-content:center}
-.v-notice .card-mini{height:74px}
-.v-notice .hit{animation:d-hit 6s infinite}
-
-.lens{position:absolute;width:46px;height:46px;border-radius:50%;border:2px solid var(--color-ink);top:38px;left:30px;animation:d-lens 6s var(--ease) infinite;box-shadow:0 0 0 999px rgba(0,0,0,.0)}
-.lens::after{content:"";position:absolute;width:16px;height:2px;background:var(--color-ink);right:-13px;bottom:-4px;transform:rotate(45deg)}
-
-/* step 2: the form fills itself */
-.v-work .card-mini{width:220px;display:grid;grid-template-columns:52px 1fr;gap:9px 10px;align-items:center;padding:14px}
-.v-work .card-mini span{color:var(--color-ink-faint);font-size:11px}
-.v-work .f{height:8px;border-radius:4px;background:var(--color-line-2);overflow:hidden}
-.v-work .f i{display:block;height:100%;width:var(--w);background:var(--color-ink);transform-origin:left;transform:scaleX(0);animation:d-fillin 6s var(--ease) infinite}
-.v-work .f:nth-of-type(2) i{animation-delay:.7s}.v-work .f:nth-of-type(3) i{animation-delay:1.4s}
-
-.v-work .stamp{position:absolute;right:28px;bottom:18px;width:34px;height:34px;border-radius:50%;background:var(--color-ok);display:grid;place-items:center;color:#0b0b0b;transform:scale(0);animation:d-stamp 6s var(--ease) infinite}
-
-/* step 3: a phone, a question, a tap */
-.ph{width:96px;height:168px;border-radius:20px;border:2px solid var(--color-line-3);background:var(--color-paper);position:relative;margin-top:40px;padding:22px 7px}
-.ph::before{content:"";position:absolute;top:7px;left:50%;width:26px;height:5px;border-radius:3px;background:var(--color-line-3);transform:translateX(-50%)}
-.ph .card-mini{padding:7px;font-size:10px;text-align:center;animation:d-drop 6s var(--ease) infinite}
-.ph .card-mini b{font-size:10.5px}
-.ph .y{display:block;margin-top:6px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-weight:600;padding:4px 0;animation:d-press 6s infinite}
-
-
-.tapdot{position:absolute;left:50%;top:84px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:rgba(255,255,255,.5);opacity:0;animation:d-tapd 6s infinite}
-
-/* use cards */
-.bill{width:170px}
-.bill .amt{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;font-size:20px;font-weight:600;color:var(--color-ink)}
-.bill .up{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;border:1px solid var(--color-ink);animation:d-pulse 2.4s ease-in-out infinite}
-
-.inbox{display:flex;flex-direction:column;gap:6px;width:200px}
-.inbox .card-mini{display:flex;align-items:center;gap:8px;padding:7px 10px;opacity:0;animation:d-sortin 7s var(--ease) infinite}
-.inbox .card-mini:nth-child(2){animation-delay:.5s}.inbox .card-mini:nth-child(3){animation-delay:1s}
-.inbox .tag{margin-left:auto;font-size:10px;color:var(--color-ink-faint)}
-.inbox .tag.d{color:var(--color-ok)}
-
-.moon{position:absolute;top:14px;right:18px;width:18px;height:18px;border-radius:50%;box-shadow:-5px 3px 0 0 var(--color-ink-muted);transform:rotate(-20deg)}
-.chart{width:210px;height:96px}
-.chart path{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-dasharray:300;stroke-dashoffset:300;animation:d-chart 6s var(--ease) infinite}
-.chart circle{fill:var(--color-ok);opacity:0;animation:d-dotin 6s infinite}
-
-
-.held{position:absolute;right:20px;bottom:16px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);opacity:0;animation:d-dotin 6s infinite}
-.tags{display:flex;gap:14px;align-items:center}
-.ptag{padding:10px 14px 10px 20px;border-radius:6px 12px 12px 6px;border:1px solid var(--color-line-3);background:var(--color-card);font-weight:600;font-size:17px;position:relative}
-.ptag::before{content:"";position:absolute;left:7px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--color-line-3)}
-.ptag.old{color:var(--color-ink-faint);text-decoration:line-through}
-.ptag.new{border-color:var(--color-ink);animation:d-float 3s ease-in-out infinite}
-.ptag.new small{display:block;font-size:10px;font-weight:500;color:var(--color-ok)}
-.sun{position:absolute;bottom:-34px;left:50%;width:86px;height:86px;margin-left:-43px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.55),rgba(255,255,255,.08) 60%,transparent 70%);animation:d-rise 6s var(--ease) infinite}
-
-.brief{position:relative;z-index:1;width:180px;margin-bottom:18px}
-.buzz{animation:d-buzz 4s infinite}
-
-.v-ph .ph{margin-top:28px;height:120px;width:78px;padding:20px 6px}
-/* loops start mid-story, so the first frame already tells it */
-.lens,.v-notice .hit,.chart path,.chart circle,.held,.ph .card-mini,.ph .y,.tapdot,.sun{animation-delay:-4s}
-.v-work .f:nth-of-type(1) i{animation-delay:-3s}.v-work .f:nth-of-type(2) i{animation-delay:-2.6s}.v-work .f:nth-of-type(3) i{animation-delay:-2.2s}
-.v-work .stamp{animation-delay:-3.5s}
-.inbox .card-mini:nth-child(1){animation-delay:-3s}.inbox .card-mini:nth-child(2){animation-delay:-2.5s}.inbox .card-mini:nth-child(3){animation-delay:-2s}
-/* safety picture: your things stay inside your house */
-.home-pic{position:relative;height:250px;margin-top:34px}
-.home-pic svg.h{position:absolute;left:0;top:0;width:250px;height:250px;color:var(--color-line-3)}
-.home-pic .dot{position:absolute;left:125px;top:150px;width:8px;height:8px;margin:-4px;border-radius:50%;background:var(--color-ink);animation:d-orbit 5s linear infinite}
-.home-pic .dot:nth-of-type(2){animation-delay:-1.7s}.home-pic .dot:nth-of-type(3){animation-delay:-3.3s}
-
-.home-pic .lap{position:absolute;left:101px;top:136px;width:48px;height:30px;border:2px solid var(--color-ink);border-radius:4px 4px 0 0}
-.home-pic .lap::after{content:"";position:absolute;left:-10px;right:-10px;bottom:-6px;height:4px;border-radius:2px;background:var(--color-ink)}
-.home-pic .cloud{position:absolute;left:300px;top:40px;font-size:13px;color:var(--color-ink-faint);text-align:center}
-.home-pic .cloud svg{display:block;margin:0 auto 6px;color:var(--color-line-3)}
-.home-pic .cloud::after{content:"";position:absolute;left:4px;right:4px;top:24px;height:2px;background:var(--color-ink-muted);transform:rotate(-24deg)}
-.home-pic .lbl2{position:absolute;left:0;width:250px;top:258px;text-align:center;font-size:13px;color:var(--color-ink-muted)}
-@media (prefers-reduced-motion:reduce){.rv{opacity:1;transform:none}.inbox .card-mini,.held,.chart circle{opacity:1}.chart path{stroke-dashoffset:0}.v-work .f i{transform:none}.v-work .stamp{transform:none}.booked{opacity:1;transform:none}.cyc span{opacity:0}.cyc span.ok{opacity:1}.link i{transform:none}.tk path{stroke-dashoffset:0}.price em{color:var(--color-ink);background:none}}
-}
-@keyframes p-drop{0%{opacity:0;transform:translateY(-14px) scale(.97)}6%,92%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-6px)}}
-@keyframes p-yes{0%,8%{transform:none}4%{transform:scale(.94)}}
-@keyframes p-slide{to{transform:translateX(-50%)}}
-@keyframes p-fall{from{top:-4px;opacity:0}20%{opacity:1}to{top:80px;opacity:0}}
-@keyframes p-breathe{0%,100%{transform:scale(.9)}50%{transform:scale(1.08)}}
-@keyframes p-nudge{50%{transform:translateX(5px)}}
-@keyframes p-pulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,.12)}}
-@keyframes p-chart{0%{stroke-dashoffset:300}45%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:300}}
-@keyframes p-grow{0%{transform:scaleY(0)}50%,90%{transform:scaleY(1)}100%{transform:scaleY(1);opacity:0}}
-@keyframes p-lit{0%,100%{background:var(--color-paper);color:var(--color-ink)}5%,40%{background:var(--color-cta-bg);color:var(--color-cta-fg)}}
-@keyframes p-orb{from{transform:rotate(0) translateX(14px) rotate(0)}to{transform:rotate(360deg) translateX(14px) rotate(-360deg)}}
-@keyframes p-shine{from{background-position:130% 0}to{background-position:-130% 0}}
-.p-only{
-
-
-
-em.s{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-weight:400;font-size:1.08em;letter-spacing:-.01em}
-.mark{display:block}
-.pmain{padding:0 20px}
-.top{display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 20px;border-bottom:1px solid var(--color-line)}
-.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px}
-.pill{height:34px;padding:0 14px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg);font-size:13px;font-weight:600;display:inline-flex;align-items:center}
-.eb{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--color-ink-faint)}
-h1{font-size:42px;font-weight:600;letter-spacing:-.045em;line-height:1.02;margin-top:12px}
-h2{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1.12;margin-top:8px}
-.sub{font-size:16px;line-height:1.55;color:var(--color-ink-muted);margin-top:14px}
-section{padding-top:72px}
-.hero{padding-top:36px}
-/* lock screen */
-.lock{position:relative;margin-top:28px;border-radius:30px;padding:26px 14px 16px;background:radial-gradient(120% 70% at 50% 0%,var(--color-card-2),var(--color-card) 70%);border:1px solid var(--color-line-2);overflow:hidden}
-.clock{text-align:center;font-size:58px;font-weight:300;letter-spacing:-.03em;line-height:1}
-.date{text-align:center;font-size:13px;color:var(--color-ink-muted);margin-top:6px}
-.stack{display:flex;flex-direction:column;gap:8px;margin-top:26px}
-.nt{display:flex;gap:10px;padding:12px;border-radius:18px;background:rgba(255,255,255,.07);backdrop-filter:blur(10px);border:1px solid var(--color-line-2);animation:p-drop 10s var(--ease) infinite}
-.nt:nth-child(1){animation-delay:-6.6s}.nt:nth-child(2){animation-delay:-6.1s}.nt:nth-child(3){animation-delay:-5.6s}
-
-.nt .ic{flex:none;width:30px;height:30px;border-radius:9px;background:var(--color-ink);color:var(--color-paper);display:grid;place-items:center}
-.nt .tx{font-size:13px;line-height:1.4;color:var(--color-ink-muted);flex:1}
-.nt .tx b{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--color-ink);margin-bottom:2px}
-.nt .tx b small{font-weight:400;color:var(--color-ink-faint)}
-.btns{display:flex;gap:6px;margin-top:9px}
-.btns span{flex:1;text-align:center;padding:7px 0;border-radius:10px;font-size:12px;font-weight:600;background:rgba(255,255,255,.08)}
-.btns span.p{background:var(--color-cta-bg);color:var(--color-cta-fg);animation:p-yes 6s 3.4s infinite}
-
-/* apps */
-.apps{text-align:center}
-.marq{margin:22px -20px 0;overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
-.mrow{display:flex;gap:12px;width:max-content;animation:p-slide 18s linear infinite}
-
-.app{width:58px;height:58px;border-radius:17px;background:var(--color-card);border:1px solid var(--color-line-2);display:grid;place-items:center}
-.app img,.app i{width:28px;height:28px}
-.mono{display:block;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
-.flow{position:relative;height:84px;margin:6px auto 0;width:2px;background:linear-gradient(var(--color-line-2),var(--color-line-3))}
-.flow i{position:absolute;left:-3px;width:8px;height:8px;border-radius:50%;background:var(--color-ink);box-shadow:0 0 10px rgba(255,255,255,.7);animation:p-fall 1.6s linear infinite}
-.flow i:nth-child(2){animation-delay:-.55s}.flow i:nth-child(3){animation-delay:-1.1s}
-
-.core{width:76px;height:76px;margin:0 auto;border-radius:50%;border:1px solid var(--color-line-3);display:grid;place-items:center;position:relative}
-.core::before{content:"";position:absolute;inset:-26px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.16),transparent);animation:p-breathe 3s ease-in-out infinite}
-
-.apps .sub{max-width:300px;margin:18px auto 0}
-/* swipe cards */
-.swipe{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:22px -20px 0;padding:0 20px 4px;scrollbar-width:none}
-.card{flex:none;width:272px;scroll-snap-align:center;border-radius:22px;border:1px solid var(--color-line);background:var(--color-card);padding:12px 12px 18px}
-.vis{height:138px;border-radius:14px;background:var(--color-card-2);display:grid;place-items:center;position:relative;overflow:hidden}
-.card h3{font-size:17px;font-weight:600;margin:16px 6px 0}
-.card p{font-size:14px;line-height:1.5;color:var(--color-ink-muted);margin:4px 6px 0}
-.dots{display:flex;justify-content:center;gap:6px;margin-top:16px}
-.dots i{width:6px;height:6px;border-radius:3px;background:var(--color-line-3)}
-.dots i:first-child{width:18px;background:var(--color-ink)}
-.hint{display:flex;justify-content:space-between;align-items:baseline}
-.hint small{font-size:12px;color:var(--color-ink-faint);animation:p-nudge 2s ease-in-out infinite}
-
-.mini{background:var(--color-card);border:1px solid var(--color-line-2);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.35}
-.mini b{display:block;font-size:13px;font-weight:600}
-.mini small{color:var(--color-ink-faint);font-size:11px}
-.amt{display:flex;justify-content:space-between;align-items:baseline;gap:18px;margin-top:6px;font-size:22px;font-weight:600}
-.up{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--color-ink);animation:p-pulse 2.4s ease-in-out infinite}
-
-.inbox{display:flex;flex-direction:column;gap:5px;width:210px}
-.inbox .mini{display:flex;align-items:center;padding:7px 10px}
-.inbox .tag{margin-left:auto;font-size:10px;color:var(--color-ink-faint)}
-.inbox .tag.d{color:var(--color-ok)}
-.chart{width:200px;height:90px}
-.chart path{fill:none;stroke:var(--color-ink);stroke-width:2;stroke-dasharray:300;animation:p-chart 6s -4s var(--ease) infinite}
-
-.held{position:absolute;right:14px;bottom:12px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:var(--color-cta-bg);color:var(--color-cta-fg)}
-.chart circle{fill:var(--color-ok)}
-.sun{position:absolute;bottom:-34px;left:50%;width:86px;height:86px;margin-left:-43px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.5),rgba(255,255,255,.06) 60%,transparent 70%);animation:p-breathe 4s ease-in-out infinite}
-/* steps */
-.steps{margin-top:24px;position:relative}
-.steps::before{content:"";position:absolute;left:17px;top:18px;bottom:18px;width:1px;background:var(--color-line-2)}
-.steps::after{content:"";position:absolute;left:17px;top:18px;width:1px;height:calc(100% - 36px);background:var(--color-ink);transform-origin:top;animation:p-grow 6s var(--ease) infinite}
-
-.sp{display:flex;gap:16px;align-items:flex-start;padding:10px 0;position:relative;z-index:1}
-.sp .n{flex:none;width:35px;height:35px;border-radius:50%;background:var(--color-paper);border:1px solid var(--color-line-3);display:grid;place-items:center;font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:20px;animation:p-lit 6s infinite}
-.sp:nth-child(2) .n{animation-delay:1.5s}.sp:nth-child(3) .n{animation-delay:3s}
-
-.sp h3{font-size:17px;font-weight:600;padding-top:6px}
-.sp p{font-size:14px;line-height:1.5;color:var(--color-ink-muted);margin-top:2px}
-/* safe */
-.safe{border-radius:24px;border:1px solid var(--color-line-2);background:var(--color-card);padding:24px 20px}
-.safe-top{display:flex;gap:16px;align-items:center}
-.house{flex:none;width:72px;height:72px;position:relative;color:var(--color-line-3)}
-.house .d{position:absolute;left:36px;top:46px;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--color-ink);animation:p-orb 4s linear infinite}
-.house .d:nth-of-type(2){animation-delay:-2s}
-
-.tk{display:flex;gap:10px;font-size:15px;line-height:1.45;margin-top:14px;color:var(--color-ink-muted)}
-.tk svg{flex:none;margin-top:3px;color:var(--color-ok)}
-.tk b{color:var(--color-ink);font-weight:600}
-/* free */
-.free{text-align:center}
-.free .big{font-family:"Instrument Serif",Georgia,serif;font-style:italic;font-size:96px;line-height:1;margin-top:8px;background:linear-gradient(100deg,var(--color-ink) 42%,var(--color-ink-faint) 50%,var(--color-ink) 58%);background-size:260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:p-shine 5s linear infinite}
-
-.plans{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:18px}
-.plans span{display:flex;align-items:center;gap:7px;padding:8px 12px;border-radius:999px;border:1px solid var(--color-line-2);font-size:13px}
-.plans img,.plans i{width:15px;height:15px}
-/* faq */
-details{border-top:1px solid var(--color-line);padding:16px 0}
-details:last-child{border-bottom:1px solid var(--color-line)}
-summary{list-style:none;display:flex;justify-content:space-between;align-items:center;font-size:16px;font-weight:600;cursor:pointer}
-summary::after{content:"+";font-weight:300;font-size:22px;color:var(--color-ink-faint);transition:transform .3s}
-details[open] summary::after{transform:rotate(45deg)}
-details p{font-size:14px;line-height:1.55;color:var(--color-ink-muted);margin-top:8px}
-.faq{margin-top:18px}
-/* bottom */
-.foot{padding:56px 20px 110px;text-align:center;font-size:12px;color:var(--color-ink-faint)}
-.foot nav{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 18px;margin-bottom:14px}
-.foot a{color:var(--color-ink-muted)}
-.dock{position:sticky;bottom:12px;margin:0 12px;padding:8px;border-radius:20px;background:rgba(20,20,20,.82);backdrop-filter:blur(16px);border:1px solid var(--color-line-2);display:flex;align-items:center;gap:10px;box-shadow:0 20px 40px -10px rgba(0,0,0,.8);z-index:5}
-.dock .go{flex:1;height:46px;border-radius:14px;background:var(--color-cta-bg);color:var(--color-cta-fg);display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:15px}
-.dock small{font-size:11px;color:var(--color-ink-faint);line-height:1.3;padding-right:6px}
-.rv{opacity:0;transform:translateY(18px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
-.rv.in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.nt,.rv{opacity:1;transform:none}.free .big{color:var(--color-ink);background:none}}
-}
-/* computers get the wide layout, phones and small tablets the one drawn for phones */
-@media (max-width:999px){.d-only{display:none}}
-@media (min-width:1000px){.p-only{display:none}}
-.p-only{max-width:560px;margin:0 auto;overflow-x:clip}
-.p-only .hero h1{font-size:42px!important}
-.p-only .dock{position:fixed;left:12px;right:12px;max-width:536px;margin:0 auto}
-html[data-theme="light"] .p-only .nt,html[data-theme="light"] .p-only .btns span:not(.p){background:rgba(0,0,0,.05)}
-html[data-theme="light"] .p-only .dock{background:rgba(255,255,255,.86)}
-</style>
-<script type="module" src="/shared/download.js?v=9cef7b7a28"></script>
-<script defer src="/shared/home.js?v=9cef7b7a28"></script>
+<link rel="stylesheet" href="/shared/web.css?v=8adc8ce589">
+<link rel="stylesheet" href="/shared/warm.css?v=8adc8ce589">
+<link rel="stylesheet" href="/shared/home.css?v=8adc8ce589">
+<script type="module" src="/shared/download.js?v=8adc8ce589"></script>
+<script type="module" src="/shared/home.js?v=8adc8ce589"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a><div class="d-only">
+<a class="skip" href="#main">Skip to content</a>
+<header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><button type="button" class="tsw" role="switch" aria-checked="true" aria-label="Evening look" title="Morning or Evening" data-theme-toggle="switch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/><path d="M8 1.2v1.5M8 13.3v1.5M1.2 8h1.5M13.3 8h1.5M3.2 3.2l1 1M11.8 11.8l1 1M3.2 12.8l1-1M11.8 4.2l1-1"/></svg><svg viewBox="-19 -19 38 38" fill="currentColor" aria-hidden="true"><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" transform="rotate(-24) scale(.5) translate(-42)"/></svg></button><a class="sn-cta" data-k="download" href="/download/">Download</a></div></header>
+<main id="main" class="home">
 
-
-
-
-<header class="sn" data-active="home"><a class="sn-brand" href="/" aria-label="OpenSecond by Calico, home"><svg viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><span class="sn-name">OpenSecond</span><span class="sn-by">by Calico</span></a><nav class="sn-links" aria-label="Site"><a data-k="features" href="/features/">Features</a><a data-k="privacy" href="/security/">Privacy</a><a data-k="pricing" href="/pricing/">Pricing</a><a data-k="docs" href="/docs/">Docs</a><a data-k="download" href="/download/">Download</a></nav><div class="sn-end"><a class="sn-gh" href="https://github.com/opensecond/opensecond">GitHub</a><a class="sn-cta" href="/download/">Download</a></div></header></div>
-<div class="p-only">
-
-<div class="top"><a class="brand" href="/" aria-label="OpenSecond by Calico, home"><svg class="mark" viewBox="-54 -54 108 108" width="22" height="22" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>OpenSecond</a><a class="pill" href="/download/">Get it free</a></div>
+<div class="hero">
+<div class="hero-say">
+<h1>It notices what needs doing. <em class="s">Then it does it.</em></h1>
+<p class="sub">It looks after renewals, bills and replies, and always asks before anything important.</p>
+<div class="actions"><a class="btn big" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download free</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn big" data-tone="secondary" href="#how"><span>See how it works</span></a></div>
+<p class="fine">Two minutes to set up. No ads, no tracking.</p>
 </div>
-<main id="main">
-<div class="d-only"><div class="wrap hero">
-<div>
-<p class="eb">Your own AI assistant</p>
-<h1 style="margin-top:16px">It notices what needs doing. <em class="s">Then it does it.</em></h1>
-<p class="big">OpenSecond is a helper that lives on your computer. It keeps an eye on the things you let it see, like your email, calendar and bills, and gets on with what needs doing, even while you sleep. It always asks you before it spends money or sends anything.</p>
-<div class="cta"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="#how"><span>See how it works</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><small>Free · 2 minutes to set up</small></div>
+<div class="place porch">
+<svg class="place-art" viewBox="130 0 670 760" preserveAspectRatio="xMaxYMax slice" aria-hidden="true" focusable="false">
+<g class="pl-stars" fill="#fff"><circle cx="83" cy="167" r="1.5"/><circle cx="640" cy="265" r="2"/><circle cx="503" cy="251" r="1.1"/><circle cx="622" cy="184" r="1.5"/><circle cx="449" cy="290" r="2"/><circle cx="734" cy="249" r="1.5"/><circle cx="657" cy="205" r="2"/><circle cx="759" cy="269" r="1.1"/><circle cx="599" cy="34" r="1.5"/><circle cx="519" cy="288" r="2"/><circle cx="748" cy="262" r="1.5"/><circle cx="96" cy="75" r="2"/><circle cx="664" cy="11" r="1.1"/><circle cx="138" cy="213" r="1.5"/><circle cx="53" cy="25" r="2"/><circle cx="159" cy="325" r="1.5"/><circle cx="582" cy="162" r="2"/><circle cx="85" cy="285" r="1.1"/><circle cx="314" cy="125" r="1.5"/><circle cx="680" cy="237" r="2"/><circle cx="426" cy="117" r="1.5"/><circle cx="466" cy="42" r="2"/><circle cx="391" cy="277" r="1.1"/><circle cx="43" cy="136" r="1.5"/><circle cx="45" cy="116" r="2"/><circle cx="506" cy="314" r="1.5"/><circle cx="31" cy="190" r="2"/><circle cx="288" cy="204" r="1.1"/><circle cx="595" cy="172" r="1.5"/><circle cx="30" cy="208" r="2"/><circle cx="41" cy="38" r="1.5"/><circle cx="245" cy="113" r="2"/><circle cx="708" cy="175" r="1.1"/><circle cx="103" cy="124" r="1.5"/><circle cx="450" cy="201" r="2"/><circle cx="444" cy="308" r="1.5"/><circle cx="379" cy="18" r="2"/><circle cx="583" cy="331" r="1.1"/><circle cx="511" cy="95" r="1.5"/><circle cx="362" cy="85" r="2"/><circle cx="481" cy="144" r="1.5"/><circle cx="46" cy="254" r="2"/><circle cx="371" cy="101" r="1.1"/><g class="pl-twinkle"><circle cx="655" cy="36" r="1.1"/><circle cx="785" cy="217" r="1.1"/><circle cx="164" cy="160" r="1.1"/><circle cx="756" cy="182" r="1.1"/><circle cx="182" cy="147" r="1.1"/><circle cx="232" cy="139" r="1.1"/><circle cx="790" cy="86" r="1.1"/><circle cx="232" cy="167" r="1.1"/><circle cx="176" cy="11" r="1.1"/></g></g>
+<g transform="translate(566 172)"><circle class="pl-halo" r="137.5" fill="var(--p-halo)" opacity=".26"/><circle class="pl-halo" r="95" fill="var(--p-halo)" opacity=".4"/><g transform="scale(1.429) translate(-14)"><circle r="35" fill="var(--p-sun)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-moon)"/></g></g>
+<g class="pl-drift"><g transform="translate(206 128) scale(1.1)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g><g transform="translate(398 76) scale(0.62)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g></g>
+<g class="pl-drift pl-slow"><g transform="translate(704 300) scale(0.8)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g><g transform="translate(318 262) scale(0.5)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g></g>
+<path d="M0 424Q150 330 300 386Q430 296 560 368Q680 308 800 380V760H0Z" fill="var(--p-far)"/>
+<rect x="274" y="382" width="4" height="8" fill="var(--p-trunk)"/><path d="M276 348L288 384Q276 391 264 384Z" fill="var(--p-pine)"/><rect x="298" y="384" width="4" height="8" fill="var(--p-trunk)"/><path d="M300 336L316.2 386Q300 393 283.8 386Z" fill="var(--p-pine)"/><rect x="320" y="382" width="4" height="8" fill="var(--p-trunk)"/><path d="M322 352L332.8 384Q322 391 311.2 384Z" fill="var(--p-pine)"/><rect x="744" y="366" width="4" height="8" fill="var(--p-trunk)"/><path d="M746 322L761 368Q746 375 731 368Z" fill="var(--p-pine)"/><rect x="770" y="374" width="4" height="8" fill="var(--p-trunk)"/><path d="M772 342L783.4 376Q772 383 760.6 376Z" fill="var(--p-pine)"/>
+<path d="M0 470Q170 384 350 430T640 414T800 430V760H0Z" fill="var(--p-mid)"/>
+<rect x="144" y="457" width="4" height="27.5" fill="var(--p-trunk)" rx="1.98"/><circle cx="146" cy="446" r="22" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(146 446) rotate(38) scale(0.629) translate(-28)"/><rect x="469.8" y="424" width="4.3" height="30" fill="var(--p-trunk)" rx="2.16"/><circle cx="472" cy="412" r="24" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(472 412) rotate(38) scale(0.686) translate(-28)"/><rect x="783.5" y="432" width="5" height="35" fill="var(--p-trunk)" rx="2.52"/><circle cx="786" cy="418" r="28" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(786 418) rotate(38) scale(0.8) translate(-28)"/>
+<rect x="176" y="416" width="78" height="54" fill="var(--p-wall)"/><rect x="240" y="416" width="14" height="54" fill="var(--p-walld)"/><clipPath id="pca"><rect x="170" y="371" width="90" height="45"/></clipPath><g clip-path="url(#pca)"><circle cx="215" cy="416" r="45" fill="var(--p-roofb)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-roofbd)" transform="translate(215 416) rotate(-8) scale(1.286) translate(-28)"/></g><path d="M188.5 470v-26.3a9.4 9.4 0 0 1 18.7 0v26.3Z" fill="var(--p-door2)"/><circle cx="202.7" cy="455" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="211.1" y="423" width="34" height="35" rx="10" fill="var(--p-glow)"/><rect x="216.1" y="428" width="24" height="25" fill="var(--p-trim)" rx="3.5"/><rect x="218.1" y="430" width="20" height="21" fill="var(--p-win)" rx="2"/><path d="M228.1 430v21M218.1 440.1h20" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="215" cy="397.1" r="13" fill="var(--p-glow)" class="pl-glow"/><circle cx="215" cy="397.1" r="9" fill="var(--p-trim)"/><circle cx="215" cy="397.1" r="7" fill="var(--p-win)"/><path d="M208 397.1h14M215 390.1v14" stroke="var(--p-trim)" stroke-width="1.4"/>
+<g class="pl-smoke" fill="var(--p-cloud)"><circle cx="592.5" cy="350.8" r="3.6"/><circle cx="596.5" cy="340.8" r="5"/><circle cx="593.5" cy="327.8" r="6.6"/></g><rect x="586.6" y="353.2" width="10.8" height="36.1" fill="var(--p-brick)" rx="1.5"/><path d="M518 462V392L567 346.9L616 392V462Z" fill="var(--p-wall)"/><path d="M567 346.9L616 392V462h-15.7V387.5Z" fill="var(--p-walld)"/><path d="M510 399.4L567 346.9L624 399.4" fill="none" stroke="var(--p-roofa)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><path d="M536.6 462v-29.8a10.8 10.8 0 0 1 21.6 0v29.8Z" fill="var(--p-door1)"/><circle cx="553" cy="444.9" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="565.9" y="401.8" width="39" height="39" rx="10" fill="var(--p-glow)"/><rect x="570.9" y="406.8" width="29" height="29" fill="var(--p-trim)" rx="3.5"/><rect x="572.9" y="408.8" width="25" height="25" fill="var(--p-win)" rx="2"/><path d="M585.4 408.8v25M572.9 420.8h25" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="567" cy="379.4" r="13.3" fill="var(--p-glow)" class="pl-glow"/><circle cx="567" cy="379.4" r="9.3" fill="var(--p-trim)"/><circle cx="567" cy="379.4" r="7.3" fill="var(--p-win)"/><path d="M559.6 379.4h14.7M567 372v14.7" stroke="var(--p-trim)" stroke-width="1.4"/>
+<path d="M672 470V412L711 376.1L750 412V470Z" fill="var(--p-wall)"/><path d="M711 376.1L750 412V470h-12.5V408.4Z" fill="var(--p-walld)"/><path d="M664 419.4L711 376.1L758 419.4" fill="none" stroke="var(--p-roofc)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M716.5 470v-25.1a8.6 8.6 0 0 1 17.2 0v25.1Z" fill="var(--p-door3)"/><circle cx="729.5" cy="455.9" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="675.9" y="417.8" width="35" height="36" rx="10" fill="var(--p-glow)"/><rect x="680.9" y="422.8" width="25" height="26" fill="var(--p-trim)" rx="3.5"/><rect x="682.9" y="424.8" width="21" height="22" fill="var(--p-win)" rx="2"/><path d="M693.4 424.8v22M682.9 435.3h21" stroke="var(--p-trim)" stroke-width="1.6"/>
+<circle class="pl-glow" cx="645" cy="420" r="17" fill="var(--p-glow)"/><path d="M645 474v-48" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="645" cy="420" r="5" fill="var(--p-lamp)"/><circle class="pl-glow" cx="278" cy="426" r="17" fill="var(--p-glow)"/><path d="M278 476v-44" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="278" cy="426" r="5" fill="var(--p-lamp)"/>
+<path d="M0 520Q220 446 430 484T800 460V760H0Z" fill="var(--p-near)"/>
+<path d="M554 463Q566 496 622 520T694 612Q708 680 662 760H800V760H742Q772 660 744 592T616 498Q586 480 582 462Z" fill="var(--p-path)"/>
+<rect x="773.8" y="508" width="4.3" height="30" fill="var(--p-trunk)" rx="2.16"/><circle cx="776" cy="496" r="24" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(776 496) rotate(38) scale(0.686) translate(-28)"/>
+<path d="M0 640Q260 596 480 626T800 604V760H0Z" fill="var(--p-front)"/>
+<g fill="var(--p-flower)"><circle cx="277" cy="653.5" r="2"/><circle cx="667" cy="682.4" r="2.6"/><circle cx="549" cy="673" r="1.6"/><circle cx="373" cy="687.3" r="2"/><circle cx="796" cy="676.3" r="2.6"/><circle cx="784" cy="686.1" r="1.6"/><circle cx="589" cy="681.5" r="2"/><circle cx="238" cy="661.9" r="2.6"/><circle cx="749" cy="675.2" r="1.6"/><circle cx="514" cy="663.3" r="2"/><circle cx="683" cy="658.3" r="2.6"/><circle cx="262" cy="676.5" r="1.6"/><circle cx="372" cy="685.9" r="2"/><circle cx="349" cy="653" r="2.6"/><circle cx="445" cy="660" r="1.6"/><circle cx="272" cy="682.1" r="2"/><circle cx="320" cy="655.1" r="2.6"/><circle cx="519" cy="684.1" r="1.6"/><circle cx="310" cy="670.7" r="2"/><circle cx="624" cy="678.9" r="2.6"/><circle cx="703" cy="650.4" r="1.6"/><circle cx="288" cy="659.1" r="2"/><circle cx="436" cy="668.6" r="2.6"/><circle cx="788" cy="653" r="1.6"/><circle cx="524" cy="660.7" r="2"/><circle cx="256" cy="684.5" r="2.6"/><circle cx="573" cy="691.4" r="1.6"/><circle cx="311" cy="649.8" r="2"/><circle cx="600" cy="676.2" r="2.6"/><circle cx="174" cy="688.9" r="1.6"/><circle cx="229" cy="648.5" r="2"/><circle cx="645" cy="662.3" r="2.6"/><circle cx="191" cy="691.7" r="1.6"/><circle cx="195" cy="664.5" r="2"/><circle cx="783" cy="684.9" r="2.6"/><circle cx="329" cy="655.1" r="1.6"/><circle cx="216" cy="670.9" r="2"/><circle cx="341" cy="674.2" r="2.6"/><circle cx="588" cy="652.3" r="1.6"/><circle cx="452" cy="673.4" r="2"/></g>
+</svg>
+<div class="visit">
+<span class="peek" data-talk-face data-face="sun" data-state="waiting" aria-hidden="true"></span>
+<div class="talk" data-talk>
+<p class="talk-who">Your assistant <span><span class="t-morning">7:02 AM</span><span class="t-evening">7:02 PM</span></span></p>
+<p><span class="t-morning">Good morning</span><span class="t-evening">Good evening</span>, Alex. Your passport expires in 7 weeks, and renewals take about 6. I found a Tuesday 9 AM slot in downtown Seattle and filled in the form.</p>
+<p data-talk-line aria-live="polite">Want me to book it?</p>
+<div class="talk-acts" data-talk-choices><button type="button" class="btn" data-tone="primary" data-say="yes">Yes, book it</button><button type="button" class="btn" data-tone="secondary" data-say="no">Not now</button></div>
+<div class="talk-acts" data-talk-again hidden><button type="button" class="btn" data-tone="secondary" data-say="again">Ask me again</button></div>
 </div>
-<div class="chat">
-<p class="lbl"><b></b>Your assistant · 7:02 AM · you didn't ask</p>
-<div class="typing"><i></i><i></i><i></i></div>
-<div class="msg it m2">Good morning. I noticed <b>your passport expires in 7 weeks</b>, and renewals take about 6.</div>
-<div class="msg it m3">I found a free slot <b>Tuesday at 9 AM</b> and filled in the form for you. Should I book it?</div>
-<div class="acts"><span class="chip p tap">Yes, book it</span><span class="chip">Not now</span></div>
-<div class="booked"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Booked.</b> Tuesday 9 AM. I'll remind you the night before to bring your photos.</span></div>
 </div>
 </div>
-
+</div>
 
 <section class="wrap apps">
-<div class="ring">
-<svg class="w" viewBox="0 0 500 500"><circle class="orbit" cx="250" cy="250" r="200"/>
-<g class="wl"><path d="M250 112L250 186"/><path d="M349 151L295 205"/><path d="M390 250L314 250"/><path d="M349 349L295 295"/><path d="M250 390L250 314"/><path d="M151 349L205 295"/><path d="M110 250L186 250"/><path d="M151 151L205 205"/></g>
-<path class="fl" pathLength="1" d="M250 112L250 186"/><path class="fl" pathLength="1" style="animation-delay:-.35s" d="M349 151L295 205"/><path class="fl" pathLength="1" style="animation-delay:-.7s" d="M390 250L314 250"/><path class="fl" pathLength="1" style="animation-delay:-1.05s" d="M349 349L295 295"/><path class="fl" pathLength="1" style="animation-delay:-1.4s" d="M250 390L250 314"/><path class="fl" pathLength="1" style="animation-delay:-1.75s" d="M151 349L205 295"/><path class="fl" pathLength="1" style="animation-delay:-2.1s" d="M110 250L186 250"/><path class="fl" pathLength="1" style="animation-delay:-2.45s" d="M151 151L205 205"/></svg>
-<div class="tile" style="left:250px;top:50px"><span><img src="/shared/logos/gmail.png" alt=""></span>Gmail</div>
-<div class="tile" style="left:391px;top:109px"><span style="animation-delay:-.35s"><img src="/shared/logos/google-calendar.png" alt=""></span>Calendar</div>
-<div class="tile" style="left:450px;top:250px"><span style="animation-delay:-.7s"><img src="/shared/logos/whatsapp.svg" alt=""></span>WhatsApp</div>
-<div class="tile" style="left:391px;top:391px"><span style="animation-delay:-1.05s"><img src="/shared/logos/google-drive.svg" alt=""></span>Drive</div>
-<div class="tile" style="left:250px;top:450px"><span style="animation-delay:-1.4s"><img src="/shared/logos/slack.svg" alt=""></span>Slack</div>
-<div class="tile" style="left:109px;top:391px"><span style="animation-delay:-1.75s"><img src="/shared/logos/outlook.svg" alt=""></span>Outlook</div>
-<div class="tile" style="left:50px;top:250px"><span style="animation-delay:-2.1s"><i class="mono" style="--m:url(/shared/logos/icloud.svg);width:32px;height:32px"></i></span>iCloud</div>
-<div class="tile" style="left:109px;top:109px"><span style="animation-delay:-2.45s"><img src="/shared/logos/chrome.svg" alt=""></span>Your browser</div>
-<div class="core"><div><svg viewBox="-54 -54 108 108" width="40" height="40" fill="currentColor" style="color:var(--color-ink)"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg>Your assistant</div></div>
-</div>
+<ul class="ring" style="list-style:none;padding:0">
+<li class="mid"><span data-face="sun" aria-hidden="true"></span></li>
+<li class="tile" style="--x:0;--y:-1" title="Gmail"><img src="/shared/logos/gmail.png" alt="Gmail" width="30" height="30"></li>
+<li class="tile" style="--x:0.707;--y:-0.707" title="Google Calendar"><img src="/shared/logos/google-calendar.png" alt="Google Calendar" width="30" height="30"></li>
+<li class="tile" style="--x:1;--y:0" title="WhatsApp"><img src="/shared/logos/whatsapp.svg" alt="WhatsApp" width="30" height="30"></li>
+<li class="tile" style="--x:0.707;--y:0.707" title="Google Drive"><img src="/shared/logos/google-drive.svg" alt="Google Drive" width="30" height="30"></li>
+<li class="tile" style="--x:0;--y:1" title="Slack"><img src="/shared/logos/slack.svg" alt="Slack" width="30" height="30"></li>
+<li class="tile" style="--x:-0.707;--y:0.707" title="Outlook"><img src="/shared/logos/outlook.svg" alt="Outlook" width="30" height="30"></li>
+<li class="tile" style="--x:-1;--y:0" title="iCloud"><i class="mono" role="img" aria-label="iCloud" style="--m:url(/shared/logos/icloud.svg)"></i></li>
+<li class="tile" style="--x:-0.707;--y:-0.707" title="Your browser"><img src="/shared/logos/chrome.svg" alt="Your browser" width="30" height="30"></li>
+</ul>
 <div>
-<p class="eb">Connected to your apps</p>
 <h2>It sees the whole picture. <em class="s">You don't have to.</em></h2>
-<p class="big" style="margin-top:16px">Sign in to your apps once. It reads your email, calendar, chats and files, puts the pieces together, and tells you only what matters.</p>
-<div class="found">
-<div class="fd"><span class="from"><img src="/shared/logos/gmail.png" alt=""><img src="/shared/logos/google-calendar.png" alt=""></span><span>"Your flight leaves at 6 AM, but you have a call at 8. Should I move the call?"</span></div>
-<div class="fd"><span class="from"><img src="/shared/logos/whatsapp.svg" alt=""><img src="/shared/logos/google-calendar.png" alt=""></span><span>"Alex says dinner moved to 8. I updated your calendar."</span></div>
-<div class="fd"><span class="from"><img src="/shared/logos/gmail.png" alt=""><img src="/shared/logos/google-drive.svg" alt=""></span><span>"The school sent a trip form. I filled it in from last year's copy in your Drive. Want to check it?"</span></div>
-</div>
-<p class="note">You pick which apps it can see, and you can unplug any of them at any time. <a href="/apps/" class="ul">See every app</a></p>
+<p class="sub">Sign in to your apps once. It reads your email, calendar, chats and files, puts the pieces together, and tells you only what matters.</p>
+<ul class="said">
+<li><span><img src="/shared/logos/gmail.png" alt="" width="30" height="30"><img src="/shared/logos/google-calendar.png" alt="" width="30" height="30"></span>“Your flight to Toronto leaves at 6 AM, but you have a call at 8. Should I move the call?”</li>
+<li><span><img src="/shared/logos/whatsapp.svg" alt="" width="30" height="30"><img src="/shared/logos/google-calendar.png" alt="" width="30" height="30"></span>“Maya says dinner moved to 8. I updated your calendar.”</li>
+<li><span><img src="/shared/logos/gmail.png" alt="" width="30" height="30"><img src="/shared/logos/google-drive.svg" alt="" width="30" height="30"></span>“The school sent a trip form. I filled it in from last year's copy in your Drive. Want to check it?”</li>
+</ul>
+<p class="fine">You pick which apps it can see, and you can unplug any of them at any time. <a href="/apps/" class="ul">See every app</a></p>
 </div>
 </section>
 
 <section class="wrap" id="how">
-<p class="eb">How it works</p>
 <h2>It works ahead of you. <em class="s">You just say yes.</em></h2>
-<div class="steps">
-<div class="link"><i></i></div>
-<div class="step"><div class="vis v-notice"><div class="card-mini"><b>Email</b><i class="ln" style="width:80%"></i><i class="ln" style="width:55%"></i></div><div class="card-mini hit"><b>Passport</b><small>expires in 7 weeks</small></div><div class="card-mini"><b>Bills</b><i class="ln" style="width:70%"></i><i class="ln" style="width:40%"></i></div><span class="lens"></span></div><span class="n">1</span><h3>It notices</h3><p>It quietly watches the things you let it see, and spots what needs doing before you have to think of it.</p><q>"Your passport expires in 7 weeks."</q></div>
-<div class="step"><div class="vis v-work"><div class="card-mini"><span>Name</span><span class="f"><i style="--w:80%"></i></span><span>Date</span><span class="f"><i style="--w:50%"></i></span><span>Time</span><span class="f"><i style="--w:35%"></i></span></div><span class="stamp"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span></div><span class="n">2</span><h3>It does the work</h3><p>It looks things up, compares options and gets everything ready, often overnight. You don't have to watch.</p><q class="cyc"><span><i class="spin"></i>Finding a free slot</span><span><i class="spin"></i>Filling in the form</span><span class="ok"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>Ready for your yes</span></q></div>
-<div class="step"><div class="vis"><div class="ph"><div class="card-mini"><b>Book Tue 9 AM?</b><span class="y">Yes</span></div></div><span class="tapdot"></span></div><span class="n">3</span><h3>You say yes</h3><p>Before it pays, books, sends or deletes anything, it asks you first. One tap and it's done.</p><q>"Book Tuesday at 9 AM?" · Yes</q></div>
-</div>
+<ol class="steps">
+<li><div class="step-pic"><span data-face="sun" data-state="thinking" aria-hidden="true"></span><div class="note-card"><b>Passport</b><span>Expires in 7 weeks</span></div></div><h3>It notices</h3><p>It quietly watches the things you let it see, and spots what needs doing before you have to think of it.</p></li>
+<li><div class="step-pic"><span data-face="sun" data-state="working" aria-hidden="true"></span><div class="note-card"><ul><li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Found a free slot</li><li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Filled in the form</li><li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Ready for you</li></ul></div></div><h3>It does the work</h3><p>It looks things up, compares options and gets everything ready, often overnight. You don't have to watch.</p></li>
+<li><div class="step-pic"><span data-face="sun" data-state="waiting" aria-hidden="true"></span><div class="note-card"><b>Book Tue 9 AM?</b><span class="yes">Yes</span></div></div><h3>You say yes</h3><p>Before it pays, books, sends or deletes anything, it asks you first. One tap and it's done.</p></li>
+</ol>
 </section>
 
 <section class="wrap">
-<p class="eb">What it does without being asked</p>
 <h2>It handles the small jobs <em class="s">before you remember them.</em></h2>
-<div class="uses">
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg></span><div class="vis"><div class="card-mini bill"><small>Electricity · March</small><div class="amt">€142<span class="up">+38%</span></div></div></div><h3>Catches what you'd miss</h3><p>A bill that's higher than usual, a renewal coming up, a parcel that's late. <i>It tells you first.</i></p></div>
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span><div class="vis"><span class="moon"></span><div class="inbox"><div class="card-mini"><b>School trip form</b><span class="tag">Important</span></div><div class="card-mini"><b>Re: Friday dinner</b><span class="tag d">Reply drafted</span></div><div class="card-mini"><b>Weekly deals</b><span class="tag">Archived</span></div></div></div><h3>Clears your inbox overnight</h3><p>You wake up to the important emails sorted and replies already drafted. <i>You just say "send".</i></p></div>
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16l20-8-7 13-3-6z"/></svg></span><div class="vis"><svg class="chart" viewBox="0 0 210 96"><path d="M4 30 L40 22 L70 34 L100 26 L130 40 L160 36 L186 78 L206 74"/><circle cx="186" cy="78" r="5"/></svg><span class="held">€241 · held</span></div><h3>Watches prices for you</h3><p>It keeps checking flights for your May trip, and <i>holds a seat the day the price drops.</i></p></div>
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l3 12h11l2-8H6"/></svg></span><div class="vis"><div class="tags"><span class="ptag old">€18.90</span><span class="ptag new">€14.50<small>same item, other shop</small></span></div></div><h3>Spots a better deal</h3><p>When something you buy often is cheaper somewhere else, <i>it lets you know.</i></p></div>
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg></span><div class="vis"><span class="sun"></span><div class="card-mini brief"><b>Good morning ☀</b><small>2 meetings · rent due Friday · 1 thing needs you</small></div></div><h3>Briefs you every morning</h3><p>Before you open anything: <i>your meetings, what's due, and the one thing that needs you today.</i></p></div>
-<div class="use"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span><div class="vis v-ph"><div class="ph buzz"><div class="card-mini"><b>Send 4 replies?</b><span class="y">Yes</span></div></div></div><h3>Finds you anywhere</h3><p>When it needs a yes, <i>it taps you on your phone.</i> One tap, wherever you are.</p></div>
-</div>
+<p class="sub" style="margin-top:18px">Here's what one Tuesday can look like.</p>
+<ol class="day">
+<li><time datetime="02:10">2:10 AM</time><span data-face="inbox" data-state="done" aria-hidden="true"></span><div class="job"><h3>Clears your inbox overnight</h3><p>You wake up to the important emails sorted and replies already drafted. You just say “send”.</p></div><div class="slip"><span><b>Re: Friday dinner</b><small>and 3 other replies</small></span><span class="tag ok">Drafted</span></div></li>
+<li><time datetime="07:00">7:00 AM</time><span data-face="sun" aria-hidden="true"></span><div class="job"><h3>Briefs you every morning</h3><p>Your meetings, what's due, and the one thing that needs you today.</p></div><div class="slip"><span><b>2 meetings, rent due Friday</b><small>1 thing needs you</small></span></div></li>
+<li><time datetime="11:30">11:30 AM</time><span data-face="travel" data-state="done" aria-hidden="true"></span><div class="job"><h3>Watches prices for you</h3><p>It keeps checking flights for your May trip, and holds a seat the day the price drops.</p></div><div class="slip"><span><b>Seattle to Toronto</b><small><s>$298</s> now $214</small></span><span class="tag ok">Seat held</span></div></li>
+<li><time datetime="13:45">1:45 PM</time><span data-face="calendar" data-state="waiting" aria-hidden="true"></span><div class="job"><h3>Finds you anywhere</h3><p>When it needs a yes, it taps you on your phone. One tap, wherever you are.</p></div><div class="slip"><span><b>Send 4 replies?</b><small>On your phone</small></span><span class="tag you">Yes</span></div></li>
+<li><time datetime="16:20">4:20 PM</time><span data-face="bills" data-state="thinking" aria-hidden="true"></span><div class="job"><h3>Catches what you'd miss</h3><p>A bill that's higher than usual, a renewal coming up, a parcel that's late. It tells you first.</p></div><div class="slip"><span><b>Electricity, $142</b><small>March</small></span><span class="tag">Up 38%</span></div></li>
+<li><time datetime="20:05">8:05 PM</time><span data-face="sun" data-state="working" aria-hidden="true"></span><div class="job"><h3>Spots a better deal</h3><p>When something you buy often is cheaper somewhere else, it lets you know.</p></div><div class="slip"><span><b>Coffee filters, $14.50</b><small>Same item, other store</small></span><span class="tag"><s>$18.90</s></span></div></li>
+</ol>
 </section>
 
-<section class="wrap">
-<div class="safe">
-<div><p class="eb">Is it safe?</p><h2>Your life stays <em class="s">yours.</em></h2><p class="big" style="margin-top:16px">We built it so you don't have to trust us. Here's what that means, in plain words.</p>
-<div class="home-pic"><svg class="h" viewBox="0 0 250 250" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M30 110 L125 30 L220 110 V230 H30 Z"/></svg><span class="lap"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><div class="cloud"><svg width="56" height="36" viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 32a10 10 0 0 1 0-20 14 14 0 0 1 27-2 11 11 0 0 1 1 22z"/></svg>Our servers</div><p class="lbl2">Your things stay home</p></div></div>
-<div class="ticks">
-<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Your things stay on your computer</b>Your chats, notes and accounts are kept on your own machine, not on ours.</span></div>
-<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Nothing happens without your OK</b>Paying, sending or deleting always waits for you to say yes.</span></div>
-<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>You can see everything it did</b>Every job has a clear list of steps, so nothing happens behind your back.</span></div>
-<div class="tk"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>No ads, no tracking</b>We don't collect what you do. Anyone can read the code to check.</span></div>
+<section class="wrap safe">
+<figure style="margin:0">
+<div class="place">
+<svg class="place-art" viewBox="0 0 520 400" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+<g class="pl-stars" fill="#fff"><circle cx="188" cy="96" r="1.5"/><circle cx="395" cy="139" r="2"/><circle cx="85" cy="66" r="1.1"/><circle cx="172" cy="144" r="1.5"/><circle cx="54" cy="26" r="2"/><circle cx="68" cy="45" r="1.5"/><circle cx="218" cy="83" r="2"/><circle cx="171" cy="82" r="1.1"/><circle cx="127" cy="31" r="1.5"/><circle cx="178" cy="21" r="2"/><circle cx="38" cy="108" r="1.5"/><circle cx="376" cy="66" r="2"/><circle cx="184" cy="8" r="1.1"/><circle cx="139" cy="86" r="1.5"/><circle cx="296" cy="28" r="2"/><circle cx="181" cy="132" r="1.5"/><circle cx="188" cy="80" r="2"/><circle cx="348" cy="105" r="1.1"/><circle cx="511" cy="147" r="1.5"/><circle cx="216" cy="17" r="2"/><g class="pl-twinkle"><circle cx="322" cy="131" r="1.1"/><circle cx="107" cy="112" r="1.1"/><circle cx="505" cy="43" r="1.1"/><circle cx="169" cy="114" r="1.1"/></g></g>
+<g transform="translate(386 80)"><circle class="pl-halo" r="71.5" fill="var(--p-halo)" opacity=".26"/><circle class="pl-halo" r="49.4" fill="var(--p-halo)" opacity=".4"/><g transform="scale(0.743) translate(-14)"><circle r="35" fill="var(--p-sun)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-moon)"/></g></g>
+<g class="pl-drift pl-slow"><g transform="translate(44 96) scale(0.8)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g></g>
+<path d="M0 262Q120 196 270 238T520 216V400H0Z" fill="var(--p-far)"/>
+<path d="M0 312Q160 252 330 288T520 276V400H0Z" fill="var(--p-mid)"/>
+<rect x="56.9" y="299" width="6.1" height="42.5" fill="var(--p-trunk)" rx="3.06"/><circle cx="60" cy="282" r="34" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(60 282) rotate(38) scale(0.971) translate(-28)"/><rect x="110" y="307" width="4" height="27.5" fill="var(--p-trunk)" rx="1.98"/><circle cx="112" cy="296" r="22" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(112 296) rotate(38) scale(0.629) translate(-28)"/><rect x="459.3" y="297" width="5.4" height="37.5" fill="var(--p-trunk)" rx="2.6999999999999997"/><circle cx="462" cy="282" r="30" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(462 282) rotate(38) scale(0.857) translate(-28)"/>
+<g class="pl-smoke" fill="var(--p-cloud)"><circle cx="317" cy="135.8" r="3.6"/><circle cx="321" cy="125.8" r="5"/><circle cx="318" cy="112.8" r="6.6"/></g><rect x="305.2" y="135.2" width="21.6" height="65.9" fill="var(--p-brick)" rx="1.5"/><path d="M168 344V206L266 123.7L364 206V344Z" fill="var(--p-wall)"/><path d="M266 123.7L364 206V344h-31.4V197.8Z" fill="var(--p-walld)"/><path d="M160 213.4L266 123.7L372 213.4" fill="none" stroke="var(--p-roofa)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M189.6 344v-58.5a21.6 21.6 0 0 1 43.1 0v58.5Z" fill="var(--p-door1)"/><circle cx="222.3" cy="310.4" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="243.3" y="226.6" width="92" height="78" rx="10" fill="var(--p-glow)"/><rect x="248.3" y="231.6" width="82" height="68" fill="var(--p-trim)" rx="3.5"/><rect x="250.3" y="233.6" width="78" height="64" fill="var(--p-win)" rx="2"/><path d="M289.3 233.6v64M250.3 264.3h78" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="266" cy="183" r="20.7" fill="var(--p-glow)" class="pl-glow"/><circle cx="266" cy="183" r="16.7" fill="var(--p-trim)"/><circle cx="266" cy="183" r="14.7" fill="var(--p-win)"/><path d="M251.3 183h29.4M266 168.3v29.4" stroke="var(--p-trim)" stroke-width="1.4"/>
+<path d="M272 270h32a3 3 0 0 1 3 3v20h-38v-20a3 3 0 0 1 3 -3Z" fill="var(--p-lap)"/><path d="M262 293h52v1.600a3 3 0 0 1 -3 3h-46a3 3 0 0 1 -3 -3Z" fill="var(--p-lap)"/>
+<circle class="pl-glow" cx="404" cy="286" r="17" fill="var(--p-glow)"/><path d="M404 350v-58" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="404" cy="286" r="5" fill="var(--p-lamp)"/>
+<path d="M0 356Q200 326 360 342T520 336V400H0Z" fill="var(--p-near)"/>
+<path d="M196 343h42Q246 366 276 400H196Q206 366 196 343Z" fill="var(--p-path)"/>
+<g fill="var(--p-flower)"><circle cx="16" cy="386.7" r="2"/><circle cx="149" cy="375.7" r="2.6"/><circle cx="167" cy="372" r="1.6"/><circle cx="184" cy="369.8" r="2"/><circle cx="44" cy="374.6" r="2.6"/><circle cx="177" cy="375.4" r="1.6"/><circle cx="4" cy="393.7" r="2"/><circle cx="89" cy="373.5" r="2.6"/><circle cx="176" cy="405.1" r="1.6"/><circle cx="25" cy="406.5" r="2"/><circle cx="33" cy="404.8" r="2.6"/><circle cx="41" cy="363.6" r="1.6"/><circle cx="168" cy="381.5" r="2"/><circle cx="137" cy="385.8" r="2.6"/></g><g fill="var(--p-flower)"><circle cx="440" cy="389.7" r="2"/><circle cx="294" cy="368.7" r="2.6"/><circle cx="433" cy="365.4" r="1.6"/><circle cx="360" cy="368.7" r="2"/><circle cx="405" cy="384.4" r="2.6"/><circle cx="417" cy="358.8" r="1.6"/><circle cx="475" cy="350.4" r="2"/><circle cx="304" cy="357.6" r="2.6"/><circle cx="396" cy="359.4" r="1.6"/><circle cx="425" cy="360.6" r="2"/><circle cx="388" cy="390.1" r="2.6"/><circle cx="489" cy="394.6" r="1.6"/><circle cx="443" cy="353.8" r="2"/><circle cx="494" cy="355.3" r="2.6"/><circle cx="346" cy="384.9" r="1.6"/><circle cx="461" cy="388.9" r="2"/><circle cx="515" cy="380.4" r="2.6"/><circle cx="310" cy="356.1" r="1.6"/><circle cx="457" cy="379.8" r="2"/><circle cx="290" cy="373.3" r="2.6"/></g>
+</svg>
 </div>
+<figcaption>Your things stay home, on your own computer. Not on our servers.</figcaption>
+</figure>
+<div>
+<h2>Your life stays <em class="s">yours.</em></h2>
+<p class="sub" style="margin-top:16px">We built it so you don't have to trust us. Here's what that means, in plain words.</p>
+<ul class="ticks">
+<li><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Your things stay on your computer</b>Your chats, notes and accounts are kept on your own machine, not on ours.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Nothing happens without your OK</b>Paying, sending or deleting always waits for you to say yes.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>You can see everything it did</b>Every job has a clear list of steps, so nothing happens behind your back.</span></li>
+<li><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>No ads, no tracking</b>We don't collect what you do. Anyone can read the code to check.</span></li>
+</ul>
 </div>
 </section>
 
 <section class="wrap cost">
-<p class="eb">What does it cost?</p>
-<p class="price"><em class="s" style="font-size:1em">Free.</em></p>
-<p class="big">The app costs nothing. For the thinking, it uses an AI plan you may already pay for. No second bill.</p>
-<div class="plans"><span><i class="mono" style="--m:url(/shared/logos/openai.svg)"></i>ChatGPT Plus</span><span><img src="/shared/logos/claude.svg" alt="">Claude Pro</span><span><img src="/shared/logos/antigravity.svg" alt="">Google AI Pro</span></div>
-<p class="note">No AI plan? You can still start free with OpenSecond Lite.</p>
+<h2>And it's <em class="s">free.</em></h2>
+<p class="sub">The app costs nothing. For the thinking, it uses an AI plan you may already pay for. No second bill.</p>
+<div class="plans"><span><i class="mono" style="--m:url(/shared/logos/openai.svg)"></i>ChatGPT Plus</span><span><img src="/shared/logos/claude.svg" alt="" width="19" height="19">Claude Pro</span><span><img src="/shared/logos/antigravity.svg" alt="" width="19" height="19">Google AI Pro</span></div>
+<p class="fine">No AI plan? You can still start free with OpenSecond Lite.</p>
 </section>
 
-<section class="wrap">
-<p class="eb">Getting started</p>
+<section class="wrap start">
 <h2>Up and running <em class="s">in 2 minutes.</em></h2>
-<div class="start">
-<div class="st"><small>Step 1 · 1 min</small><h3>Download the app</h3><p>Open it like any other app on your Mac or PC.</p><div class="bar"><i></i></div></div>
-<div class="st"><small>Step 2 · 30 sec</small><h3>Sign in to your AI</h3><p>Use the ChatGPT, Claude or Google account you already have.</p><div class="bar"><i></i></div></div>
-<div class="st"><small>Step 3 · 30 sec</small><h3>Let it settle in</h3><p>Connect your email and calendar. Within a day it starts helping on its own.</p><div class="bar"><i></i></div></div>
-</div>
+<ol>
+<li><time datetime="PT1M">1 minute</time><h3>Download the app</h3><p>Open it like any other app on your Mac or PC.</p></li>
+<li><time datetime="PT30S">30 seconds</time><h3>Sign in to your AI</h3><p>Use the ChatGPT, Claude or Google account you already have.</p></li>
+<li><time datetime="PT30S">30 seconds</time><h3>Let it settle in</h3><p>Connect your email and calendar. Within a day it starts helping on its own.</p></li>
+</ol>
 </section>
 
 <section class="wrap faq">
-<div><p class="eb">Questions</p><h2>Good to <em class="s">know.</em></h2></div>
-<div>
-<div class="qa"><h4>Do I have to tell it what to do?</h4><p>No. It notices things on its own and comes to you. You can still ask it anything, in normal words, whenever you like.</p></div>
-<div class="qa"><h4>Do I need to be good with computers?</h4><p>No. If you can send a text message, you can use it. You talk to it in normal words.</p></div>
-<div class="qa"><h4>Does my computer need to stay on?</h4><p>It works while your computer is awake. Want it working all night? Leave your computer on, or keep it on a small home computer later.</p></div>
-<div class="qa"><h4>What if it gets something wrong?</h4><p>Anything important waits for your yes, so you can catch it first. You can also just tell it "that's not right" and it will fix it.</p></div>
-<div class="qa"><h4>Can I use it on my phone?</h4><p>Yes. Install the phone app and scan a code on your computer. That's it.</p></div>
-</div>
-</section>
-
-<div class="wrap end">
-<div class="glow"><svg viewBox="-54 -54 108 108" width="56" height="56" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
-<h2>Let it take something <em class="s">off your plate.</em></h2>
-<p class="big" style="margin-top:16px">Free to download. Nothing to learn.</p>
-<div class="cta"><a class="btn" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download for Mac</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn" data-tone="secondary" data-arrow="false" href="/download/"><span>Other computers</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a></div>
-</div>
-</div>
-<div class="p-only"><div class="pmain">
-<section class="hero">
-<p class="eb">Your own AI assistant</p>
-<h1>It notices. <em class="s">Then it does it.</em></h1>
-<p class="sub">A helper on your computer that takes care of life's small jobs, and always asks before anything important.</p>
-<div class="lock">
-<p class="clock">7:02</p><p class="date">Tuesday, 18 March</p>
-<div class="stack">
-<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>now</small></b>Your passport expires in 7 weeks. I found a slot Tuesday at 9 AM. Book it?<div class="btns"><span class="p">Book it</span><span>Later</span></div></div></div>
-<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>2 AM</small></b>I drafted 4 email replies while you slept. Ready when you are.</div></div>
-<div class="nt"><span class="ic"><svg viewBox="-54 -54 108 108" width="16" height="16" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></span><div class="tx"><b>OpenSecond<small>4 AM</small></b>Your Lisbon flight dropped to €241. I held a seat.</div></div>
-</div>
-</div>
-</section>
-
-<section class="apps">
-<p class="eb">Connected to your apps</p>
-<h2>It sees the <em class="s">whole picture.</em></h2>
-<div class="marq"><div class="mrow">
-<span class="app"><img src="/shared/logos/gmail.png" alt=""></span><span class="app"><img src="/shared/logos/google-calendar.png" alt=""></span><span class="app"><img src="/shared/logos/whatsapp.svg" alt=""></span><span class="app"><img src="/shared/logos/google-drive.svg" alt=""></span><span class="app"><img src="/shared/logos/slack.svg" alt=""></span><span class="app"><img src="/shared/logos/outlook.svg" alt=""></span><span class="app"><i class="mono" style="--m:url(/shared/logos/icloud.svg)"></i></span><span class="app"><img src="/shared/logos/chrome.svg" alt=""></span>
-<span class="app"><img src="/shared/logos/gmail.png" alt=""></span><span class="app"><img src="/shared/logos/google-calendar.png" alt=""></span><span class="app"><img src="/shared/logos/whatsapp.svg" alt=""></span><span class="app"><img src="/shared/logos/google-drive.svg" alt=""></span><span class="app"><img src="/shared/logos/slack.svg" alt=""></span><span class="app"><img src="/shared/logos/outlook.svg" alt=""></span><span class="app"><i class="mono" style="--m:url(/shared/logos/icloud.svg)"></i></span><span class="app"><img src="/shared/logos/chrome.svg" alt=""></span>
-</div></div>
-<div class="flow"><i></i><i></i><i></i></div>
-<div class="core"><svg viewBox="-54 -54 108 108" width="34" height="34" fill="currentColor"><circle cx="-14" r="35"/><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"/></svg></div>
-<p class="sub">Sign in to your email, calendar and chats once. It puts the pieces together and only tells you what matters. <a href="/apps/" class="ul">See every app</a></p>
-</section>
-
-<section>
-<div class="hint"><p class="eb">What it does for you</p><small>Swipe →</small></div>
-<h2>Small jobs, <em class="s">handled.</em></h2>
-<div class="swipe">
-<div class="card"><div class="vis"><div class="mini" style="width:180px"><small>Electricity · March</small><div class="amt">€142<span class="up">+38%</span></div></div></div><h3>Catches what you'd miss</h3><p>A bill that's too high, a renewal coming up. It tells you first.</p></div>
-<div class="card"><div class="vis"><div class="inbox"><div class="mini"><b>School trip form</b><span class="tag">Important</span></div><div class="mini"><b>Re: Friday dinner</b><span class="tag d">Drafted</span></div><div class="mini"><b>Weekly deals</b><span class="tag">Archived</span></div></div></div><h3>Clears your inbox overnight</h3><p>You wake up to replies already written.</p></div>
-<div class="card"><div class="vis"><svg class="chart" viewBox="0 0 210 96"><path d="M4 30 L40 22 L70 34 L100 26 L130 40 L160 36 L186 78 L206 74"/><circle cx="186" cy="78" r="5"/></svg><span class="held">€241 · held</span></div><h3>Watches prices</h3><p>Holds your seat the day the price drops.</p></div>
-<div class="card"><div class="vis"><span class="sun"></span><div class="mini" style="width:200px;position:relative;margin-bottom:16px"><b>Good morning</b><small>2 meetings · rent due Friday · 1 thing needs you</small></div></div><h3>Briefs you every morning</h3><p>The one thing that needs you today.</p></div>
-</div>
-<div class="dots"><i></i><i></i><i></i><i></i></div>
-</section>
-
-<section>
-<p class="eb">How it works</p>
-<h2>You just <em class="s">say yes.</em></h2>
-<div class="steps">
-<div class="sp"><span class="n">1</span><div><h3>It notices</h3><p>It spots what needs doing before you think of it.</p></div></div>
-<div class="sp"><span class="n">2</span><div><h3>It does the work</h3><p>Looks things up and gets it all ready, often overnight.</p></div></div>
-<div class="sp"><span class="n">3</span><div><h3>You say yes</h3><p>Before it pays, sends or books, one tap from you.</p></div></div>
-</div>
-</section>
-
-<section>
-<div class="safe">
-<div class="safe-top"><div class="house"><svg viewBox="0 0 72 72" width="72" height="72" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 32 L36 9 L64 32 V66 H8 Z"/></svg><span class="d"></span><span class="d"></span></div><div><p class="eb">Is it safe?</p><h2 style="margin-top:4px">Your life stays <em class="s">yours.</em></h2></div></div>
-<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Stays on your computer.</b> Not on our servers.</span></div>
-<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>Nothing without your OK.</b> Paying and sending wait for you.</span></div>
-<div class="tk"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg><span><b>No ads, no tracking.</b> Anyone can check the code.</span></div>
-</div>
-</section>
-
-<section class="free">
-<p class="eb">What does it cost?</p>
-<p class="big">Free.</p>
-<p class="sub">It uses the AI plan you already pay for.</p>
-<div class="plans"><span><i class="mono" style="--m:url(/shared/logos/openai.svg)"></i>ChatGPT</span><span><img src="/shared/logos/claude.svg" alt="">Claude</span><span><img src="/shared/logos/antigravity.svg" alt="">Google AI</span></div>
-</section>
-
-<section>
-<p class="eb">Questions</p>
 <h2>Good to <em class="s">know.</em></h2>
-<div class="faq">
-<details open><summary>Do I have to tell it what to do?</summary><p>No. It notices things on its own and comes to you. You can still ask it anything, in normal words.</p></details>
-<details><summary>Do I need to be good with computers?</summary><p>No. If you can send a text, you can use it.</p></details>
-<details><summary>Does my computer need to stay on?</summary><p>It works while your computer is awake. Leave it on to let it work overnight.</p></details>
-<details><summary>What if it gets something wrong?</summary><p>Anything important waits for your yes, so you can catch it first.</p></details>
+<dl>
+<dt>Do I have to tell it what to do?</dt><dd>No. It notices things on its own and comes to you. You can still ask it anything, in normal words, whenever you like.</dd>
+<dt>Do I need to be good with computers?</dt><dd>No. If you can send a text message, you can use it.</dd>
+<dt>Does my computer need to stay on?</dt><dd>It works while your computer is awake. Want it working all night? Leave your computer on, or keep it on a small home computer later.</dd>
+<dt>What if it gets something wrong?</dt><dd>Anything important waits for your yes, so you can catch it first. You can also tell it “that's not right” and it will fix it.</dd>
+<dt>Can I use it on my phone?</dt><dd>Yes. Install the phone app and scan a code on your computer. That's it.</dd>
+</dl>
+</section>
+
+<section class="end">
+<div class="wrap">
+<h2>Let it take something <em class="s">off your plate.</em></h2>
+<p class="sub">Free to download. Nothing to learn.</p>
+<div class="actions"><a class="btn big" data-tone="primary" data-arrow="true" href="/download/" data-dl-button data-dl-plain><span>Download free</span><svg aria-hidden="true" class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"></path></svg></a><a class="btn big" data-tone="secondary" href="/download/"><span>Other computers</span></a></div>
+</div>
+<div class="place">
+<svg class="place-art" viewBox="0 0 1440 440" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+<g class="pl-stars" fill="#fff"><circle cx="464" cy="102" r="1.5"/><circle cx="1091" cy="32" r="2"/><circle cx="733" cy="93" r="1.1"/><circle cx="80" cy="80" r="1.5"/><circle cx="154" cy="150" r="2"/><circle cx="436" cy="22" r="1.5"/><circle cx="602" cy="163" r="2"/><circle cx="893" cy="182" r="1.1"/><circle cx="688" cy="83" r="1.5"/><circle cx="497" cy="196" r="2"/><circle cx="1250" cy="60" r="1.5"/><circle cx="0" cy="192" r="2"/><circle cx="831" cy="173" r="1.1"/><circle cx="1033" cy="155" r="1.5"/><circle cx="132" cy="194" r="2"/><circle cx="927" cy="92" r="1.5"/><circle cx="1362" cy="114" r="2"/><circle cx="1105" cy="55" r="1.1"/><circle cx="1266" cy="30" r="1.5"/><circle cx="1242" cy="84" r="2"/><circle cx="1357" cy="22" r="1.5"/><circle cx="1280" cy="63" r="2"/><circle cx="943" cy="155" r="1.1"/><circle cx="427" cy="95" r="1.5"/><circle cx="503" cy="132" r="2"/><circle cx="1318" cy="102" r="1.5"/><circle cx="588" cy="176" r="2"/><circle cx="1222" cy="184" r="1.1"/><circle cx="871" cy="62" r="1.5"/><circle cx="543" cy="95" r="2"/><circle cx="51" cy="148" r="1.5"/><circle cx="1368" cy="30" r="2"/><circle cx="828" cy="164" r="1.1"/><circle cx="459" cy="28" r="1.5"/><circle cx="646" cy="169" r="2"/><circle cx="293" cy="201" r="1.5"/><circle cx="1365" cy="204" r="2"/><circle cx="891" cy="193" r="1.1"/><circle cx="1392" cy="107" r="1.5"/><circle cx="642" cy="144" r="2"/><circle cx="360" cy="212" r="1.5"/><circle cx="1275" cy="99" r="2"/><circle cx="969" cy="118" r="1.1"/><circle cx="1034" cy="91" r="1.5"/><circle cx="613" cy="75" r="2"/><circle cx="674" cy="108" r="1.5"/><circle cx="1002" cy="156" r="2"/><circle cx="1315" cy="84" r="1.1"/><circle cx="778" cy="211" r="1.5"/><circle cx="58" cy="184" r="2"/><g class="pl-twinkle"><circle cx="860" cy="41" r="1.1"/><circle cx="955" cy="205" r="1.1"/><circle cx="1431" cy="145" r="1.1"/><circle cx="897" cy="94" r="1.1"/><circle cx="503" cy="18" r="1.1"/><circle cx="652" cy="151" r="1.1"/><circle cx="224" cy="136" r="1.1"/><circle cx="390" cy="45" r="1.1"/><circle cx="205" cy="81" r="1.1"/><circle cx="763" cy="56" r="1.1"/></g></g>
+<g transform="translate(1086 120)"><circle class="pl-halo" r="110" fill="var(--p-halo)" opacity=".26"/><circle class="pl-halo" r="76" fill="var(--p-halo)" opacity=".4"/><g transform="scale(1.143) translate(-14)"><circle r="35" fill="var(--p-sun)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-moon)"/></g></g>
+<g class="pl-drift"><g transform="translate(188 132) scale(1)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g><g transform="translate(846 84) scale(0.62)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g></g>
+<g class="pl-drift pl-slow"><g transform="translate(468 96) scale(0.7)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g><g transform="translate(1270 196) scale(0.85)" fill="var(--p-cloud)"><circle cx="2" r="16"/><circle cx="26" cy="-11" r="23"/><circle cx="55" cy="-2" r="18"/><rect x="-14" y="-8" width="84" height="24" rx="12"/></g></g>
+<path d="M0 262Q160 176 330 236T690 208T1040 244T1440 206V440H0Z" fill="var(--p-far)"/>
+<rect x="60" y="234" width="4" height="8" fill="var(--p-trunk)"/><path d="M62 192L76.4 236Q62 243 47.6 236Z" fill="var(--p-pine)"/><rect x="88" y="238" width="4" height="8" fill="var(--p-trunk)"/><path d="M90 208L100.8 240Q90 247 79.2 240Z" fill="var(--p-pine)"/><rect x="798" y="200" width="4" height="8" fill="var(--p-trunk)"/><path d="M800 166L812 202Q800 209 788 202Z" fill="var(--p-pine)"/><rect x="826" y="200" width="4" height="8" fill="var(--p-trunk)"/><path d="M828 152L844.2 202Q828 209 811.8 202Z" fill="var(--p-pine)"/><rect x="1382" y="208" width="4" height="8" fill="var(--p-trunk)"/><path d="M1384 164L1399 210Q1384 217 1369 210Z" fill="var(--p-pine)"/><rect x="1408" y="208" width="4" height="8" fill="var(--p-trunk)"/><path d="M1410 178L1420.8 210Q1410 217 1399.2 210Z" fill="var(--p-pine)"/>
+<path d="M0 306Q220 238 460 280T900 268T1440 266V440H0Z" fill="var(--p-mid)"/>
+<rect x="57.8" y="286" width="4.3" height="30" fill="var(--p-trunk)" rx="2.16"/><circle cx="60" cy="274" r="24" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(60 274) rotate(38) scale(0.686) translate(-28)"/><rect x="100.5" y="285.5" width="3.1" height="21.3" fill="var(--p-trunk)" rx="1.53"/><circle cx="102" cy="277" r="17" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(102 277) rotate(38) scale(0.486) translate(-28)"/><rect x="342.1" y="273.5" width="3.8" height="26.3" fill="var(--p-trunk)" rx="1.89"/><circle cx="344" cy="263" r="21" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(344 263) rotate(38) scale(0.6) translate(-28)"/><rect x="598.4" y="287" width="3.2" height="22.5" fill="var(--p-trunk)" rx="1.6199999999999999"/><circle cx="600" cy="278" r="18" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(600 278) rotate(38) scale(0.514) translate(-28)"/><rect x="843.8" y="272" width="4.3" height="30" fill="var(--p-trunk)" rx="2.16"/><circle cx="846" cy="260" r="24" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(846 260) rotate(38) scale(0.686) translate(-28)"/><rect x="1008.5" y="275.5" width="3.1" height="21.3" fill="var(--p-trunk)" rx="1.53"/><circle cx="1010" cy="267" r="17" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(1010 267) rotate(38) scale(0.486) translate(-28)"/><rect x="1259.8" y="271.5" width="4.5" height="31.3" fill="var(--p-trunk)" rx="2.25"/><circle cx="1262" cy="259" r="25" fill="var(--p-tree)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-treed)" transform="translate(1262 259) rotate(38) scale(0.714) translate(-28)"/><rect x="1304.6" y="280" width="2.9" height="20" fill="var(--p-trunk)" rx="1.44"/><circle cx="1306" cy="272" r="16" fill="var(--p-tree2)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-tree2d)" transform="translate(1306 272) rotate(38) scale(0.457) translate(-28)"/>
+<g class="pl-smoke" fill="var(--p-cloud)"><circle cx="207.8" cy="214.7" r="3.6"/><circle cx="211.8" cy="204.7" r="5"/><circle cx="208.8" cy="191.7" r="6.6"/></g><rect x="203.2" y="217.9" width="8.4" height="28" fill="var(--p-brick)" rx="1.5"/><path d="M150 302V248L188 213L226 248V302Z" fill="var(--p-wall)"/><path d="M188 213L226 248V302h-12.2V244.5Z" fill="var(--p-walld)"/><path d="M142 255.4L188 213L234 255.4" fill="none" stroke="var(--p-roofa)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M164.4 302v-23a8.4 8.4 0 0 1 16.7 0v23Z" fill="var(--p-door1)"/><circle cx="177.1" cy="288.8" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="185.6" y="255" width="33" height="33" rx="10" fill="var(--p-glow)"/><rect x="190.6" y="260" width="23" height="23" fill="var(--p-trim)" rx="3.5"/><rect x="192.6" y="262" width="19" height="19" fill="var(--p-win)" rx="2"/><path d="M202.1 262v19M192.6 271.2h19" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="188" cy="238.2" r="11.7" fill="var(--p-glow)" class="pl-glow"/><circle cx="188" cy="238.2" r="7.7" fill="var(--p-trim)"/><circle cx="188" cy="238.2" r="5.7" fill="var(--p-win)"/><path d="M182.3 238.2h11.4M188 232.5v11.4" stroke="var(--p-trim)" stroke-width="1.4"/>
+<rect x="258" y="254" width="60" height="42" fill="var(--p-wall)"/><rect x="307.2" y="254" width="10.8" height="42" fill="var(--p-walld)"/><clipPath id="pcb"><rect x="252" y="218" width="72" height="36"/></clipPath><g clip-path="url(#pcb)"><circle cx="288" cy="254" r="36" fill="var(--p-roofb)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-roofbd)" transform="translate(288 254) rotate(-8) scale(1.029) translate(-28)"/></g><path d="M267.6 296v-20.5a7.2 7.2 0 0 1 14.4 0v20.5Z" fill="var(--p-door2)"/><circle cx="278.5" cy="284.4" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="283.4" y="258.8" width="30" height="31" rx="10" fill="var(--p-glow)"/><rect x="288.4" y="263.8" width="20" height="21" fill="var(--p-trim)" rx="3.5"/><rect x="290.4" y="265.8" width="16" height="17" fill="var(--p-win)" rx="2"/><path d="M298.4 265.8v17M290.4 273.9h16" stroke="var(--p-trim)" stroke-width="1.6"/>
+<path d="M486 304V256L516 228.4L546 256V304Z" fill="var(--p-wall)"/><path d="M516 228.4L546 256V304h-9.6V253.2Z" fill="var(--p-walld)"/><path d="M478 263.4L516 228.4L554 263.4" fill="none" stroke="var(--p-roofc)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M520.2 304v-21.2a6.6 6.6 0 0 1 13.2 0v21.2Z" fill="var(--p-door3)"/><circle cx="530.2" cy="292.3" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="487.4" y="260.5" width="31" height="32" rx="10" fill="var(--p-glow)"/><rect x="492.4" y="265.5" width="21" height="22" fill="var(--p-trim)" rx="3.5"/><rect x="494.4" y="267.5" width="17" height="18" fill="var(--p-win)" rx="2"/><path d="M502.9 267.5v18M494.4 276.2h17" stroke="var(--p-trim)" stroke-width="1.6"/>
+<rect x="732.4" y="214.4" width="10.1" height="29.4" fill="var(--p-brick)" rx="1.5"/><path d="M668 306V246L714 209.2L760 246V306Z" fill="var(--p-wall)"/><path d="M714 209.2L760 246V306h-14.7V242.3Z" fill="var(--p-walld)"/><path d="M660 253.4L714 209.2L768 253.4" fill="none" stroke="var(--p-roofb)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M703.9 306v-24.7a10.1 10.1 0 0 1 20.2 0v24.7Z" fill="var(--p-door1)"/><circle cx="719.3" cy="291.4" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="670.2" y="254.6" width="32" height="34" rx="10" fill="var(--p-glow)"/><rect x="675.2" y="259.6" width="22" height="24" fill="var(--p-trim)" rx="3.5"/><rect x="677.2" y="261.6" width="18" height="20" fill="var(--p-win)" rx="2"/><path d="M686.2 261.6v20M677.2 271.2h18" stroke="var(--p-trim)" stroke-width="1.6"/><rect class="pl-glow" x="725.4" y="254.6" width="32" height="34" rx="10" fill="var(--p-glow)"/><rect x="730.4" y="259.6" width="22" height="24" fill="var(--p-trim)" rx="3.5"/><rect x="732.4" y="261.6" width="18" height="20" fill="var(--p-win)" rx="2"/><path d="M741.4 261.6v20M732.4 271.2h18" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="714" cy="235.7" r="12.9" fill="var(--p-glow)" class="pl-glow"/><circle cx="714" cy="235.7" r="8.9" fill="var(--p-trim)"/><circle cx="714" cy="235.7" r="6.9" fill="var(--p-win)"/><path d="M707.1 235.7h13.8M714 228.8v13.8" stroke="var(--p-trim)" stroke-width="1.4"/>
+<rect x="900" y="258" width="58" height="40" fill="var(--p-wall)"/><rect x="947.6" y="258" width="10.4" height="40" fill="var(--p-walld)"/><clipPath id="pcc"><rect x="894" y="223" width="70" height="35"/></clipPath><g clip-path="url(#pcc)"><circle cx="929" cy="258" r="35" fill="var(--p-roofa)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-roofad)" transform="translate(929 258) rotate(-8) scale(1) translate(-28)"/></g><path d="M933.6 298v-19.4a7 7 0 0 1 13.9 0v19.4Z" fill="var(--p-door2)"/><circle cx="944.2" cy="286.9" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="902.3" y="261.4" width="30" height="31" rx="10" fill="var(--p-glow)"/><rect x="907.3" y="266.4" width="20" height="21" fill="var(--p-trim)" rx="3.5"/><rect x="909.3" y="268.4" width="16" height="17" fill="var(--p-win)" rx="2"/><path d="M917.3 268.4v17M909.3 276.6h16" stroke="var(--p-trim)" stroke-width="1.6"/>
+<g class="pl-smoke" fill="var(--p-cloud)"><circle cx="1157.3" cy="208" r="3.6"/><circle cx="1161.3" cy="198" r="5"/><circle cx="1158.3" cy="185" r="6.6"/></g><rect x="1152.6" y="211.1" width="8.6" height="28.7" fill="var(--p-brick)" rx="1.5"/><path d="M1098 298V242L1137 206.1L1176 242V298Z" fill="var(--p-wall)"/><path d="M1137 206.1L1176 242V298h-12.5V238.4Z" fill="var(--p-walld)"/><path d="M1090 249.4L1137 206.1L1184 249.4" fill="none" stroke="var(--p-roofc)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M1144 298v-23.9a8.6 8.6 0 0 1 17.2 0v23.9Z" fill="var(--p-door2)"/><circle cx="1157.1" cy="284.4" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="1101.9" y="249.6" width="34" height="34" rx="10" fill="var(--p-glow)"/><rect x="1106.9" y="254.6" width="24" height="24" fill="var(--p-trim)" rx="3.5"/><rect x="1108.9" y="256.6" width="20" height="20" fill="var(--p-win)" rx="2"/><path d="M1118.9 256.6v20M1108.9 266.2h20" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="1137" cy="232" r="11.8" fill="var(--p-glow)" class="pl-glow"/><circle cx="1137" cy="232" r="7.8" fill="var(--p-trim)"/><circle cx="1137" cy="232" r="5.8" fill="var(--p-win)"/><path d="M1131.2 232h11.7M1137 226.1v11.7" stroke="var(--p-trim)" stroke-width="1.4"/>
+<rect x="1336" y="250" width="60" height="42" fill="var(--p-wall)"/><rect x="1385.2" y="250" width="10.8" height="42" fill="var(--p-walld)"/><clipPath id="pcd"><rect x="1330" y="214" width="72" height="36"/></clipPath><g clip-path="url(#pcd)"><circle cx="1366" cy="250" r="36" fill="var(--p-roofb)"/><path d="M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z" fill="var(--p-roofbd)" transform="translate(1366 250) rotate(-8) scale(1.029) translate(-28)"/></g><path d="M1345.6 292v-20.5a7.2 7.2 0 0 1 14.4 0v20.5Z" fill="var(--p-door3)"/><circle cx="1356.5" cy="280.4" r="1.3" fill="var(--p-trim)"/><rect class="pl-glow" x="1361.4" y="254.8" width="30" height="31" rx="10" fill="var(--p-glow)"/><rect x="1366.4" y="259.8" width="20" height="21" fill="var(--p-trim)" rx="3.5"/><rect x="1368.4" y="261.8" width="16" height="17" fill="var(--p-win)" rx="2"/><path d="M1376.4 261.8v17M1368.4 269.9h16" stroke="var(--p-trim)" stroke-width="1.6"/><circle cx="1366" cy="234.9" r="11.4" fill="var(--p-glow)" class="pl-glow"/><circle cx="1366" cy="234.9" r="7.4" fill="var(--p-trim)"/><circle cx="1366" cy="234.9" r="5.4" fill="var(--p-win)"/><path d="M1360.6 234.9h10.8M1366 229.5v10.8" stroke="var(--p-trim)" stroke-width="1.4"/>
+<circle class="pl-glow" cx="450" cy="260" r="17" fill="var(--p-glow)"/><path d="M450 302v-36" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="450" cy="260" r="5" fill="var(--p-lamp)"/><circle class="pl-glow" cx="800" cy="262" r="17" fill="var(--p-glow)"/><path d="M800 304v-36" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="800" cy="262" r="5" fill="var(--p-lamp)"/><circle class="pl-glow" cx="1206" cy="254" r="17" fill="var(--p-glow)"/><path d="M1206 296v-36" stroke="var(--p-post)" stroke-width="2.6" stroke-linecap="round"/><circle cx="1206" cy="254" r="5" fill="var(--p-lamp)"/>
+<path d="M0 338Q300 286 640 314T1440 296V440H0Z" fill="var(--p-near)"/>
+<path d="M0 396Q360 352 760 372T1440 356V440H0Z" fill="var(--p-front)"/>
+<g fill="var(--p-flower)"><circle cx="336" cy="398.1" r="2"/><circle cx="630" cy="414.4" r="2.6"/><circle cx="721" cy="418.1" r="1.6"/><circle cx="242" cy="436.2" r="2"/><circle cx="803" cy="434.3" r="2.6"/><circle cx="720" cy="411.5" r="1.6"/><circle cx="153" cy="398.2" r="2"/><circle cx="728" cy="397.2" r="2.6"/><circle cx="555" cy="392.9" r="1.6"/><circle cx="784" cy="395.8" r="2"/><circle cx="43" cy="419.2" r="2.6"/><circle cx="821" cy="434.9" r="1.6"/><circle cx="69" cy="413.2" r="2"/><circle cx="1375" cy="405" r="2.6"/><circle cx="532" cy="418.7" r="1.6"/><circle cx="774" cy="401.4" r="2"/><circle cx="334" cy="415.4" r="2.6"/><circle cx="723" cy="434.7" r="1.6"/><circle cx="310" cy="419.1" r="2"/><circle cx="877" cy="433.3" r="2.6"/><circle cx="1292" cy="420.1" r="1.6"/><circle cx="1029" cy="400.1" r="2"/><circle cx="96" cy="392.1" r="2.6"/><circle cx="684" cy="409.3" r="1.6"/><circle cx="235" cy="437.6" r="2"/><circle cx="1165" cy="425.2" r="2.6"/><circle cx="23" cy="425" r="1.6"/><circle cx="68" cy="420.1" r="2"/><circle cx="661" cy="408.2" r="2.6"/><circle cx="1376" cy="419" r="1.6"/><circle cx="612" cy="432.1" r="2"/><circle cx="775" cy="430.7" r="2.6"/><circle cx="354" cy="420.1" r="1.6"/><circle cx="893" cy="436.5" r="2"/><circle cx="513" cy="430.8" r="2.6"/><circle cx="192" cy="397.1" r="1.6"/><circle cx="728" cy="397" r="2"/><circle cx="477" cy="402.4" r="2.6"/><circle cx="1176" cy="395.4" r="1.6"/><circle cx="1247" cy="395.1" r="2"/><circle cx="1369" cy="422.9" r="2.6"/><circle cx="1275" cy="405.5" r="1.6"/><circle cx="1417" cy="413.4" r="2"/><circle cx="505" cy="436.3" r="2.6"/><circle cx="689" cy="404" r="1.6"/><circle cx="96" cy="417.8" r="2"/><circle cx="682" cy="419.2" r="2.6"/><circle cx="441" cy="395.5" r="1.6"/><circle cx="450" cy="419.9" r="2"/><circle cx="818" cy="420.5" r="2.6"/><circle cx="805" cy="392.7" r="1.6"/><circle cx="1401" cy="408.8" r="2"/></g>
+</svg>
+<div class="cast"><span data-face="inbox" data-state="done" aria-hidden="true"></span><span data-face="calendar" aria-hidden="true"></span><span data-face="sun" aria-hidden="true"></span><span data-face="travel" aria-hidden="true"></span><span data-face="bills" data-state="sleep" aria-hidden="true"></span></div>
 </div>
 </section>
-</div></div>
 </main>
-<div class="d-only"><footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="https://opensecond.github.io/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle aria-pressed="false">Light mode</button></span></div></footer>
-
-</div>
-<div class="p-only">
-<div class="foot"><nav><a href="/features/">Features</a><a href="/security/">Privacy</a><a href="/pricing/">Pricing</a><a href="/docs/">Docs</a><a href="https://github.com/opensecond/opensecond">GitHub</a></nav>© 2026 Calico · No trackers on this site</div>
-<div class="dock"><a class="go" href="/download/">Download free <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a><small>For Mac<br>and PC</small></div>
-</div>
+<footer class="sf"><div class="sf-top"><div class="sf-brand"><div class="sf-lock"><svg viewBox="-54 -54 108 108" width="20" height="20" fill="currentColor"><circle cx="-14" r="35"></circle><path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z"></path></svg><b>OpenSecond</b><span>by Calico</span></div><p>Your personal AI, on a machine you choose. Your keys, your memory, your OK before it acts.</p></div><div class="sf-col"><h4>Product</h4><a href="/features/">Features</a><a href="/security/">Privacy &amp; security</a><a href="/pricing/">Pricing &amp; hosting</a><a href="/download/">Download</a><a href="https://github.com/opensecond/opensecond/releases">Release notes</a></div><div class="sf-col"><h4>Open source</h4><a href="https://github.com/opensecond/opensecond">GitHub</a><a href="/docs/">Docs</a><a href="https://opensecond.github.io/">Research</a><a href="/docs/servers/">Self-host a server</a></div><div class="sf-col"><h4>Company</h4><a href="mailto:hello@opensecond.ai">Calico</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy policy</a><a href="/trademarks/">Trademarks</a></div></div><div class="sf-bot"><span>© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0.</span><span>No trackers on this site. <button type="button" class="sf-theme" data-theme-toggle>Switch to Morning</button></span></div></footer>
 </body>
 </html>
