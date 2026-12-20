@@ -1,10 +1,11 @@
 import type { Author } from "../wire.ts";
 import type { BusySendMode, QueueEdit, QueueTarget } from "./chat.ts";
+import type { AgentBrainView } from "./compute.ts";
 import type { Day, Instant } from "./common.ts";
 import type { EngineInfo } from "./providers.ts";
 import type { AssistantAccount, UsageRow } from "./runtime.ts";
 import type { RoomNotificationPrefs } from "./roomNotifications.ts";
-import type { ChannelVisibility, ExternalConnection, ScopeAgent, ScopeKind } from "./scopes.ts";
+import type { AgentPrincipalKind, AgentSpaceRelation, ChannelVisibility, ExternalConnection, ScopeAgent, ScopeKind } from "./scopes.ts";
 import type { Issue, TaskArtifact, TaskLive, NeedKind } from "./tasks.ts";
 
 export interface RoomRow {
@@ -165,6 +166,8 @@ export interface SettingsChange {
   ultra?: boolean;
   goal?: number;
   project?: number;
+  spaceId?: number | null;
+  channelId?: number | null;
   projectSet?: {
     id: number;
     priority?: number;
@@ -184,6 +187,8 @@ export interface SettingsChange {
     ultra?: boolean;
     model?: string;
     owner?: Author;
+    spaceId?: number | null;
+    channelId?: number | null;
   };
   busySendMode?: BusySendMode;
   showContextIndicator?: boolean;
@@ -663,6 +668,8 @@ export interface AgentRow {
   name: string;
   principal: string;
   room: number;
+  homeSpace?: number | null;
+  principalKind?: AgentPrincipalKind | null;
   enabled: boolean;
   pendingApprovals: number;
 }
@@ -673,6 +680,15 @@ export interface Agent extends AgentRow {
   spendCapCents?: number | null;
   spendCurrency?: string | null;
   workerShell?: boolean;
+  relation?: AgentSpaceRelation | null;
+  brain?: AgentBrainView | null;
+}
+
+export interface AgentsQuery {
+  space?: number;
+  principalKind?: AgentPrincipalKind;
+  includeGuests?: boolean;
+  includeDisabled?: boolean;
 }
 
 export interface AgentsPage {
@@ -702,6 +718,7 @@ export interface AgentChange {
   principal?: string;
   enabled?: boolean;
   workerShell?: boolean;
+  principalKind?: AgentPrincipalKind | null;
 }
 
 export interface Approver {

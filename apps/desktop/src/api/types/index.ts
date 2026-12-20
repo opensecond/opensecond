@@ -22,3 +22,5 @@ export * from "./state.ts";
 export * from "./scopes.ts";
 export * from "./connections.ts";
 export * from "./onboarding.ts";
+export * from "./goals.ts";
+export * from "./compute.ts";

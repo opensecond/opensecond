@@ -1,5 +1,5 @@
 import { useState, type Ref } from "react";
-import type { Project } from "@/api/types.ts";
+import type { Project, RoomRow } from "@/api/types.ts";
 import { DropdownMenu, Icon, cn, type DropdownMenuProps } from "@/design-system/index.ts";
 import { fireAndForget, goalDotVar } from "@/features/phase3Data.ts";
 import { EFFORTS, type DateChoice, type Effort } from "./personalTasks.ts";
@@ -7,12 +7,15 @@ import { EFFORTS, type DateChoice, type Effort } from "./personalTasks.ts";
 export interface QuickAddDraft {
   title: string;
   projectId: number | null;
+  channelId?: number | null;
   date: DateChoice;
   effort: Effort | null;
 }
 
 export interface QuickAddBarProps {
   projects: readonly Project[];
+  channels?: readonly RoomRow[];
+  defaultChannelId?: number | null;
   /** The day new tasks start on (Today on the Today tab). */
   defaultDate: DateChoice;
   onAdd: (draft: QuickAddDraft) => Promise<boolean>;
@@ -30,22 +33,25 @@ const PILL =
   "inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
 
 /** One line to capture a personal task: Enter adds it at once; project, day and effort sit inline beside it. */
-export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAddBarProps) {
+export function QuickAddBar({ projects, channels = [], defaultChannelId = null, defaultDate, onAdd, inputRef }: QuickAddBarProps) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState<number | null>(null);
+  const [channelId, setChannelId] = useState<number | null>(defaultChannelId);
   const [date, setDate] = useState<DateChoice | null>(null);
   const [effort, setEffort] = useState<Effort | null>(null);
   const [adding, setAdding] = useState(false);
 
   const effectiveDate = date ?? defaultDate;
   const project = projectId != null ? (projects.find((p) => p.id === projectId) ?? null) : null;
+  const activeChannelId = channelId ?? defaultChannelId;
+  const channel = activeChannelId != null ? (channels.find((c) => c.id === activeChannelId) ?? null) : null;
 
   const submit = async () => {
     const clean = title.trim();
     if (!clean || adding) return;
     setAdding(true);
     try {
-      const ok = await onAdd({ title: clean, projectId, date: effectiveDate, effort });
+      const ok = await onAdd({ title: clean, projectId, channelId: activeChannelId, date: effectiveDate, effort });
       if (ok) {
         setTitle("");
         setDate(null);
@@ -63,6 +69,15 @@ export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAdd
       label: p.name,
       icon: <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: goalDotVar(p.goal) }} />,
       onSelect: () => setProjectId(p.id),
+    })),
+  ];
+  const channelItems: DropdownMenuProps["items"] = [
+    { id: "ch-none", label: "No channel", onSelect: () => setChannelId(null) },
+    ...channels.map((c) => ({
+      id: `ch-${c.id}`,
+      label: c.name,
+      icon: <Icon name={c.visibility === "public" ? "hash" : "lock"} className="h-3 w-3" aria-hidden="true" />,
+      onSelect: () => setChannelId(c.id),
     })),
   ];
   const dateItems: DropdownMenuProps["items"] = (Object.keys(DATE_LABELS) as DateChoice[]).map((choice) => ({
@@ -94,6 +109,26 @@ export function QuickAddBar({ projects, defaultDate, onAdd, inputRef }: QuickAdd
         }}
         className="h-[30px] min-w-0 flex-1 bg-transparent text-list text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
       />
+
+      {channels.length > 0 && (
+        <DropdownMenu
+          align="end"
+          aria-label="Channel"
+          items={channelItems}
+          trigger={({ toggle, ...aria }) => (
+            <button
+              type="button"
+              data-testid="quick-add-channel"
+              onClick={toggle}
+              className={cn(PILL, "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]")}
+              {...aria}
+            >
+              <Icon name={channel?.visibility === "public" ? "hash" : "lock"} className="h-3 w-3" aria-hidden="true" />
+              <span className="max-w-[110px] truncate">{channel?.name ?? "Channel"}</span>
+            </button>
+          )}
+        />
+      )}
 
       <DropdownMenu
         align="end"

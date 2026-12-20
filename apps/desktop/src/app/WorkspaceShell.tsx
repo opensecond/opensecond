@@ -7,7 +7,7 @@ import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
 import { AgentSpaceSidebar } from "@/features/shell/AgentSpaceSidebar.tsx";
 import { SpacesRail } from "@/features/shell/SpacesRail.tsx";
-import { SPACES_RAIL_PX, TOP_STRIP_PX, useSpaces } from "@/features/shell/spaces.ts";
+import { SPACES_RAIL_PX, TOP_STRIP_PX, useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { SpotlightDialog } from "@/features/shell/SpotlightDialog.tsx";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
@@ -92,8 +92,9 @@ export function WorkspaceShell({
   const settingsOpen = route.kind === "settings";
   const panelRoute = settingsOpen ? pageUnderSettings(history, activeRoom) : route;
   const { spaces, spaceOf } = useSpaces();
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   const space = spaceOf(panelRoute);
-  const hasRail = spaces.length > 0;
+  const hasRail = spaces.length > 0 || sharedSpaces.length > 0;
   const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
 
   const handleBackToMain = () => {
@@ -117,10 +118,19 @@ export function WorkspaceShell({
       data-testid="workspace-shell"
       data-connection-mode={connectionMode}
       data-sidebar={sidebarOpen ? "open" : "rail"}
-      data-space={space?.agent.id ?? "personal"}
+      data-space={space?.agent.id ?? (activeSpaceId === 1 ? "personal" : `space-${activeSpaceId}`)}
       className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-sidebar-bg)]"
     >
-      {hasRail && <SpacesRail spaces={spaces} spaceOf={spaceOf} active={space} hidden={settingsOpen} />}
+      {hasRail && (
+        <SpacesRail
+          spaces={spaces}
+          spaceOf={spaceOf}
+          active={space}
+          sharedSpaces={sharedSpaces}
+          activeSpaceId={activeSpaceId}
+          hidden={settingsOpen}
+        />
+      )}
       <SidebarFrame
         hidden={settingsOpen}
         open={sidebarOpen}

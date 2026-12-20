@@ -124,9 +124,13 @@ function AssistantMark() {
 }
 
 export interface ChannelsSectionsProps {
-  /** The Personal Space's own Channels (no Main, no Threads, no external agents' rooms). */
+  /** The active Space's own Channels (no Main, no Threads, no external agents' rooms). */
   channels: readonly RoomRow[];
   mainRoom: RoomRow | undefined;
+  /** Active Space id (`1` = Personal). */
+  spaceId?: number;
+  /** Optional display label for a non-Personal Space. */
+  spaceName?: string;
   isOpen: (roomId: number) => boolean;
   assistantBusy: boolean;
   assistantDoing?: string | null;
@@ -136,7 +140,15 @@ export interface ChannelsSectionsProps {
  * The Space's Slack-style sections (ADR 0045 §6): Starred, External connections with `+ Add external people`, Channels with
  * `+`, filter and `⋮`, and the Agents.
  */
-export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, assistantDoing }: ChannelsSectionsProps) {
+export function ChannelsSections({
+  channels,
+  mainRoom,
+  spaceId = 1,
+  spaceName,
+  isOpen,
+  assistantBusy,
+  assistantDoing,
+}: ChannelsSectionsProps) {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const activeRoom = useWorkspace((s) => s.activeRoom);
@@ -164,7 +176,10 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
     setShowState(v);
   };
 
-  const starred = useMemo(() => starredRooms(state), [state]);
+  const starred = useMemo(() => {
+    const all = starredRooms(state);
+    return spaceId > 1 ? all.filter((r) => (r.space ?? 1) === spaceId) : all;
+  }, [spaceId, state]);
   const people = useMemo(() => externalConnections(state), [state]);
   const agents = useMemo(() => sidebarAgents(state, channels, mainRoomId), [state, channels, mainRoomId]);
   const workingAgents = useWorkingAgents();
@@ -476,7 +491,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
         )}
       </section>
 
-      <CreateChannelDialog open={creating} onOpenChange={setCreating} />
+      <CreateChannelDialog open={creating} onOpenChange={setCreating} spaceId={spaceId} spaceName={spaceName} />
       <AddExternalPeopleDialog open={addingPeople} onOpenChange={setAddingPeople} />
       <RoomNotificationModal
         roomId={iconRoomId}

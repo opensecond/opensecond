@@ -1,6 +1,7 @@
 import type {
   ConnectionEvent,
   ConnectionEventKind,
+  GoalsEvent,
   LiveDelta,
   LiveMessageEvent,
   LivePlanEvent,
@@ -257,6 +258,16 @@ export function decodeOnboardingChangedEvent(data: string): OnboardingChangedEve
     return undefined;
   }
   return p as OnboardingChangedEvent;
+}
+
+/** Decodes a `goals` SSE frame payload from `/api/live`. */
+export function decodeGoalsEvent(data: string): GoalsEvent | undefined {
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<GoalsEvent>;
+  if (typeof p.change !== "string") return undefined;
+  if (p.goalId !== undefined && p.goalId !== null && typeof p.goalId !== "number") return undefined;
+  return p as GoalsEvent;
 }
 
 const CONNECTION_EVENT_KINDS = new Set<string>(Object.values(CONNECTION_SSE_EVENTS));

@@ -19,6 +19,8 @@ export function ApprovalDetailPage({ approvalId }: ApprovalDetailPageProps) {
 
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const storeApprovals = useWorkspace((s) => s.state?.approvals ?? EMPTY_APPROVALS);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
+  const spaces = useWorkspace((s) => s.spaces);
   const isPreview = connectionMode === "preview";
 
   const cached =
@@ -55,6 +57,14 @@ export function ApprovalDetailPage({ approvalId }: ApprovalDetailPageProps) {
       });
     return () => ctrl.abort();
   }, [approvalId, cached, client, reloadTick]);
+
+  useEffect(() => {
+    if (!client || isPreview || connectionsCache.length > 0) return;
+    store
+      .getState()
+      .refreshConnections()
+      .catch(() => undefined);
+  }, [client, connectionsCache.length, isPreview, store]);
 
   const handleDecide = async (decision: ApprovalDecision, reason?: string) => {
     if (!approval) return;
@@ -137,11 +147,14 @@ export function ApprovalDetailPage({ approvalId }: ApprovalDetailPageProps) {
           {approval ? (
             <ApprovalDetailPanel
               approval={approval}
+              connections={connectionsCache}
+              spaces={spaces}
               notice={notice}
               submitting={submitting}
               onDecide={handleDecide}
               onWithdraw={handleWithdraw}
               onOpenTask={(taskId) => store.getState().navigate({ kind: "task", taskId })}
+              onOpenConnection={() => store.getState().navigate({ kind: "connections" })}
             />
           ) : (
             <EmptyState

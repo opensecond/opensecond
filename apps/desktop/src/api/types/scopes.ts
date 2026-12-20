@@ -20,6 +20,12 @@ export type LanePolicy = "per_channel" | "per_agent";
 /** `member` of the Scope, or `thread_guest` in this one Thread or Task only. */
 export type ScopeRole = "member" | "thread_guest";
 
+/** Security boundary classification of a persistent Agent. */
+export type AgentPrincipalKind = "internal_specialist" | "external_principal" | (string & {});
+
+/** Relation of an Agent to a queried Space. */
+export type AgentSpaceRelation = "home" | "guest" | (string & {});
+
 /** One Agent in a Scope's roster. */
 export interface ScopeAgent {
   /** The Agent's id (`main` for the owner's assistant). */
@@ -30,6 +36,10 @@ export interface ScopeAgent {
   lanePolicy: string;
   /** A `ScopeRole`; a newer server may send others. */
   role: string;
+  /** Owning Space id (`1` for the Personal Space). */
+  homeSpace?: number | null;
+  /** Principal classification (`internal_specialist` or `external_principal`). */
+  principalKind?: AgentPrincipalKind | null;
 }
 
 /** A person from outside a Space, let into one of its Scopes. */
@@ -69,6 +79,8 @@ export interface RosterAgent {
 /** `POST /api/channels`. */
 export interface NewChannel {
   name: string;
+  /** Owning Space id (`1` for Personal Space when left out). */
+  spaceId?: number | null;
   /** Private when left out. */
   visibility?: ChannelVisibility;
   /** The owner's assistant (`active`) when empty. */

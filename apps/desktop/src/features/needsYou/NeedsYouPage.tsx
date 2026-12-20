@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { Approval, Decision, Issue, Project, RoomRow, WorkRow } from "@/api/types.ts";
+import type { Approval, ConnectionView, Decision, Issue, Project, RoomRow, WorkRow } from "@/api/types.ts";
 import { Badge, Button, EmptyState, Icon, SegmentedControl, cn, useToast } from "@/design-system/index.ts";
+import { isFixedCoreAction, matchConnectionForApproval } from "@/features/approvals/capabilityGate.ts";
 import {
   PREVIEW_APPROVALS,
   PREVIEW_DECISIONS_BY_TASK,
@@ -106,10 +107,15 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
   const agents = useWorkspace((s) => s.state?.agents);
   const taskThreads = useWorkspace((s) => s.state?.taskThreads);
   const storeApprovals = useWorkspace((s) => s.state?.approvals ?? EMPTY_APPROVALS);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
+  const connectionsVersion = useWorkspace((s) => s.connectionsVersion);
+  const spaces = useWorkspace((s) => s.spaces);
 
   const isPreview = connectionMode === "preview";
 
   const [fetchedApprovals, setFetchedApprovals] = useState<Approval[] | null>(null);
+  const [fetchedConnections, setFetchedConnections] = useState<ConnectionView[] | null>(null);
+  const [reconnectingIds, setReconnectingIds] = useState<Set<string>>(() => new Set());
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [focusedProjectKey, setFocusedProjectKey] = useState<string | null>(null);
   const [weightFilter, setWeightFilter] = useState<DecisionWeightFilter>("all");
@@ -140,6 +146,22 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [client]);
+
+  useEffect(() => {
+    if (!client || isPreview) return undefined;
+    const ctrl = new AbortController();
+    client
+      .listConnections(undefined, ctrl.signal)
+      .then((page) => {
+        if (!ctrl.signal.aborted && Array.isArray(page?.connections)) {
+          setFetchedConnections(page.connections);
+        }
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [client, connectionsVersion, isPreview]);
+
+  const connectionsSource = useMemo(() => fetchedConnections ?? connectionsCache, [connectionsCache, fetchedConnections]);
 
   useEffect(() => {
     if (!parkedSwitcherOpen) return undefined;
@@ -210,6 +232,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         issues: issuesSource,
         approvals: approvalsSource,
         projects: storeProjects,
+        connections: connectionsSource,
         deferredIds,
         resolvedIds,
         previewDecisions: isPreview ? PREVIEW_DECISIONS_BY_TASK : undefined,
@@ -219,6 +242,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
       agentId,
       agents,
       approvalsSource,
+      connectionsSource,
       deferredIds,
       isPreview,
       issuesSource,
@@ -511,6 +535,68 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
     [focusSweepOpen, pushToast, splitSections.orderedActiveItems, sweepPool.length],
   );
 
+  const handleReconnectConnection = useCallback(
+    async (item: NeedsItem) => {
+      const conn = item.connectionView;
+      const connId = item.connectionAlert?.connection ?? conn?.id;
+      if (!connId) return;
+      if (!client) {
+        store.getState().navigate({ kind: "connections" });
+        return;
+      }
+      mutateSet(setReconnectingIds, connId, true);
+      try {
+        const flow = await client.reauthConnection(connId);
+        onOpenExternal(flow.authorizeUrl);
+        pushToast({
+          tone: "info",
+          title: `Sign in opened for ${conn?.label ?? connId}`,
+          description: "Paused work resumes automatically once signed in.",
+        });
+      } catch (err: unknown) {
+        pushToast({
+          tone: "danger",
+          title: "Could not start sign-in",
+          description: err instanceof Error ? err.message : "Open Connections to reconnect.",
+        });
+        store.getState().navigate({ kind: "connections" });
+      } finally {
+        mutateSet(setReconnectingIds, connId, false);
+      }
+    },
+    [client, onOpenExternal, pushToast, store],
+  );
+
+  const handleSnoozeConnection = useCallback(
+    async (item: NeedsItem) => {
+      const conn = item.connectionView;
+      const connId = item.connectionAlert?.connection ?? conn?.id;
+      if (!connId) return;
+      mutateSet(setDeferredIds, item.id, true);
+      advanceSelectionAfter(item.id);
+      try {
+        if (client) {
+          await client.patchConnection(connId, { snoozedUntil: new Date(Date.now() + 86_400_000).toISOString() });
+          await store.getState().refreshConnections();
+          await store.getState().refreshRoomState();
+        }
+        pushToast({
+          tone: "info",
+          title: `Snoozed ${conn?.label ?? connId} for 24 hours`,
+        });
+      } catch (err: unknown) {
+        mutateSet(setDeferredIds, item.id, false);
+        setSelectedItemId(item.id);
+        pushToast({
+          tone: "danger",
+          title: "Could not snooze connection",
+          description: err instanceof Error ? err.message : "Server refused update.",
+        });
+      }
+    },
+    [advanceSelectionAfter, client, pushToast, store],
+  );
+
   const handleRequestTweak = useCallback(
     async (item: NeedsItem, note: string) => {
       if (client && item.taskId) {
@@ -726,12 +812,48 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
           runs: iss?.runs ?? null,
         }}
         browserHandoff={
-          item.gate === "handoff"
+          item.gate === "handoff" && !item.connectionAlert
             ? {
                 url: browser?.url ?? null,
                 control: browser?.control ?? null,
                 onOpenBrowser: () => store.getState().navigate({ kind: "browser" }),
               }
+            : null
+        }
+        connectionAuth={
+          item.connectionAlert
+            ? {
+                connectionId: item.connectionAlert.connection,
+                label: item.connectionView?.label ?? item.connectionAlert.connection,
+                connector: item.connectionView?.connector ?? item.connectionAlert.connection,
+                dependents: item.connectionView?.dependents,
+                reconnecting: reconnectingIds.has(item.connectionAlert.connection),
+                onReconnect: () => handleReconnectConnection(item),
+                onSnooze: () => handleSnoozeConnection(item),
+                onOpenConnections: () => store.getState().navigate({ kind: "connections" }),
+              }
+            : null
+        }
+        matchedConnection={
+          item.approval
+            ? (() => {
+                const matched = matchConnectionForApproval(item.approval, connectionsSource);
+                if (!matched) {
+                  return isFixedCoreAction(item.approval.kind)
+                    ? { id: "", label: "Fixed-core", connector: "", spaceNames: [], fixedCore: true }
+                    : null;
+                }
+                const spaceNames = matched.allSpaces
+                  ? ["All spaces"]
+                  : matched.spaces.map((id) => spaces.find((sp) => sp.id === id)?.name).filter((n): n is string => Boolean(n));
+                return {
+                  id: matched.id,
+                  label: matched.label,
+                  connector: matched.connector,
+                  spaceNames,
+                  fixedCore: isFixedCoreAction(item.approval.kind),
+                };
+              })()
             : null
         }
         selectedChoiceIndex={selectedIdx}

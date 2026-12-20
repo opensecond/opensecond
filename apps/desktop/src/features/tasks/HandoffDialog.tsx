@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Issue, RoomRow } from "@/api/types.ts";
-import { Button, Dialog, DialogBody, Icon, Select, Textarea, useToast } from "@/design-system/index.ts";
+import type { ComputePreviewResponse, Issue, RoomRow } from "@/api/types.ts";
+import { Badge, Button, Dialog, DialogBody, Icon, Select, Textarea, useToast } from "@/design-system/index.ts";
 import { fireAndForget, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { defaultHandoffRoom, handoffMessage, handoffRooms } from "./personalTasks.ts";
@@ -9,7 +9,7 @@ const EMPTY_ROOMS: readonly RoomRow[] = [];
 
 export interface HandoffDialogProps {
   /** The personal task to hand over; null keeps the dialog closed. */
-  task: Pick<Issue, "id" | "key" | "title" | "body" | "pid"> | null;
+  task: Pick<Issue, "id" | "key" | "title" | "body" | "pid" | "spaceId" | "channelId"> | null;
   onClose: () => void;
   /** Called once the task belongs to the assistant (before the app moves to its room). */
   onHandedOff?: (taskId: number, roomId: number) => void;
@@ -24,18 +24,46 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
   const client = usePhase3Client();
   const { pushToast } = useToast();
   const rooms = useWorkspace((s) => s.state?.rooms ?? EMPTY_ROOMS);
+  const spaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const emberName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Ember");
+  const isPreview = useWorkspace((s) => s.connectionMode === "preview");
 
   const choices = useMemo(() => handoffRooms(rooms), [rooms]);
+  const spaceNameById = useMemo(() => new Map(spaces.map((s) => [s.id, s.name])), [spaces]);
   const [roomId, setRoomId] = useState<string>("1");
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [computePreview, setComputePreview] = useState<ComputePreviewResponse | null>(null);
 
   useEffect(() => {
     if (!task) return;
-    setRoomId(String(defaultHandoffRoom(task, rooms)));
+    const preferred =
+      task.channelId != null && choices.some((r) => r.id === task.channelId) ? task.channelId : defaultHandoffRoom(task, rooms);
+    setRoomId(String(preferred));
     setNote("");
-  }, [rooms, task]);
+  }, [choices, rooms, task]);
+
+  const targetRoomId = Number.parseInt(roomId, 10) || 1;
+  const targetRoom = choices.find((r) => r.id === targetRoomId);
+  const targetSpaceId = targetRoom?.space ?? task?.spaceId ?? activeSpaceId;
+
+  useEffect(() => {
+    if (!task || !client || isPreview) {
+      setComputePreview(null);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    client
+      .previewCompute({ spaceId: targetSpaceId, actor: { kind: "team_lead", agentId: "main" } }, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted && res?.selected && res?.directive) setComputePreview(res);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setComputePreview(null);
+      });
+    return () => ctrl.abort();
+  }, [client, isPreview, targetSpaceId, task]);
 
   const handOff = async () => {
     if (!task) return;
@@ -44,7 +72,16 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
     setSending(true);
     try {
       // Ownership first: if it fails, nothing was said in the room.
-      if (client) await client.applySettings({ taskSet: { id: task.id, owner: "assistant" } });
+      if (client) {
+        await client.applySettings({
+          taskSet: {
+            id: task.id,
+            owner: "assistant",
+            ...(targetSpaceId ? { spaceId: targetSpaceId } : {}),
+            channelId: target,
+          },
+        });
+      }
       await store.getState().sendPrompt(target, handoffMessage(task, note, emberName));
       onHandedOff?.(task.id, target);
       onClose();
@@ -99,7 +136,11 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
               aria-label="Room"
               value={roomId}
               onChange={setRoomId}
-              options={choices.map((r) => ({ value: String(r.id), label: r.name }))}
+              options={choices.map((r) => {
+                const sp = spaces.length > 1 && r.space ? spaceNameById.get(r.space) : undefined;
+                const prefix = r.visibility === "public" ? "# " : "";
+                return { value: String(r.id), label: sp ? `${prefix}${r.name} · ${sp}` : `${prefix}${r.name}` };
+              })}
             />
             <Textarea
               label="Note (optional)"
@@ -109,6 +150,17 @@ export function HandoffDialog({ task, onClose, onHandedOff }: HandoffDialogProps
               autoGrow
               maxRows={6}
             />
+            {computePreview && (
+              <div
+                data-testid="handoff-compute-preview"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-2 text-caption"
+              >
+                <span className="truncate text-[var(--eh-text)]">
+                  Routes to {computePreview.selected.driver} · {computePreview.selected.model}
+                </span>
+                {computePreview.requiresCrossEngineHandoff && <Badge tone="warn">Lossless cross-engine handoff</Badge>}
+              </div>
+            )}
           </div>
         )}
       </DialogBody>

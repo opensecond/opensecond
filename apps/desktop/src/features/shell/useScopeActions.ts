@@ -88,7 +88,7 @@ export function useScopeActions() {
             return {
               room: id,
               name: request.name,
-              space: 1,
+              space: request.spaceId ?? 1,
               visibility: request.visibility ?? "private",
               kind: "ongoing",
               starred: false,

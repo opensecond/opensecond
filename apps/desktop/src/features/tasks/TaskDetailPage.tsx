@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/client.ts";
-import type { ChatMsg, Issue, NodeCard, NodeLink, Project, RoomRow, RunnerSession, TaskArtifact, TaskPage } from "@/api/types.ts";
+import type {
+  ChatMsg,
+  ComputePreviewResponse,
+  ConnectionView,
+  FailoverEventView,
+  Issue,
+  NodeCard,
+  NodeLink,
+  Project,
+  RoomRow,
+  RunnerSession,
+  TaskArtifact,
+  TaskPage,
+} from "@/api/types.ts";
 import type { Author } from "@/api/wire.ts";
 import {
   Badge,
@@ -43,6 +56,7 @@ import { assistantName } from "@/features/shell/channels.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { TaskPlanChecklist } from "./TaskPlanChecklist.tsx";
+import { collectBlockedConnections, connectionOutageLabel } from "./connectionBlocking.ts";
 import { Disclosure, ExecutionTrace, LiveActivityCard, OutputSummary, ParallelRun, stepOf } from "./ThreadHero.tsx";
 import { MediaGallery } from "./MediaGallery.tsx";
 import { groupResultRounds } from "./resultRounds.ts";
@@ -137,11 +151,20 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   const storeMySessions = useWorkspace((s) => s.state?.mySessions ?? EMPTY_SESSIONS);
   const storeRooms = useWorkspace((s) => s.state?.rooms ?? EMPTY_ROOMS);
   const storeTaskThreads = useWorkspace((s) => s.state?.taskThreads);
+  const spaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
+  const connectionsVersion = useWorkspace((s) => s.connectionsVersion);
 
   const isPreview = connectionMode === "preview";
 
   const [fetchedPage, setFetchedPage] = useState<TaskPage | null>(null);
   const [fetchedSessions, setFetchedSessions] = useState<RunnerSession[]>([]);
+  const [fetchedConnections, setFetchedConnections] = useState<Record<string, ConnectionView>>({});
+  const [resumingConnId, setResumingConnId] = useState<string | null>(null);
+  const [computePreview, setComputePreview] = useState<ComputePreviewResponse | null>(null);
+  const [failoverEvents, setFailoverEvents] = useState<FailoverEventView[]>([]);
+  const prevConnVersionRef = useRef(connectionsVersion);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [localThreadMsgs, setLocalThreadMsgs] = useState<ChatMsg[]>([]);
   const [nodeContextSeed, setNodeContextSeed] = useState<{ card?: NodeCard | null; links?: NodeLink[] }>({});
@@ -246,6 +269,13 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     return () => clearTimeout(timer);
   }, [client, refreshTaskAndSessions, taskLive?.updatedAt]);
 
+  useEffect(() => {
+    if (prevConnVersionRef.current !== connectionsVersion) {
+      prevConnVersionRef.current = connectionsVersion;
+      if (client) refreshTaskAndSessions();
+    }
+  }, [client, connectionsVersion, refreshTaskAndSessions]);
+
   const previewFallback = useMemo(
     () =>
       resolvePreviewTaskPage(
@@ -258,6 +288,42 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
 
   const rawTask: TaskPage | null = fetchedPage ?? previewFallback;
   const task: TaskPage | null = rawTask ? applyTaskLiveOverlay(rawTask, taskLive) : null;
+
+  const mergedConnections = useMemo(() => {
+    const byId = new Map<string, ConnectionView>();
+    for (const c of connectionsCache) byId.set(c.id, c);
+    for (const c of Object.values(fetchedConnections)) byId.set(c.id, c);
+    return [...byId.values()];
+  }, [connectionsCache, fetchedConnections]);
+
+  const blockedConnections = useMemo(() => collectBlockedConnections(task, mergedConnections), [mergedConnections, task]);
+
+  const missingBlockerIdsKey = useMemo(
+    () =>
+      blockedConnections
+        .filter((bc) => !bc.connection)
+        .map((bc) => bc.connectionId)
+        .sort()
+        .join(","),
+    [blockedConnections],
+  );
+
+  useEffect(() => {
+    if (!client || isPreview || !missingBlockerIdsKey) return undefined;
+    const ids = missingBlockerIdsKey.split(",").filter(Boolean);
+    const ctrl = new AbortController();
+    for (const connId of ids) {
+      client
+        .getConnection(connId, ctrl.signal)
+        .then((conn) => {
+          if (!ctrl.signal.aborted) {
+            setFetchedConnections((prev) => ({ ...prev, [conn.id]: conn }));
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => ctrl.abort();
+  }, [client, isPreview, missingBlockerIdsKey]);
 
   const linkedSessions = useMemo(() => {
     const candidates: RunnerSession[] = [
@@ -317,6 +383,35 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
 
   // Every task has its own Scope (`threadRoom`): its chat posts there like any Channel. Older servers may not send one.
   const threadRoomId = task ? (task.threadRoom ?? task.thread?.room ?? null) : null;
+  const currentTaskId = task?.id ?? null;
+  const taskSpaceId = task?.spaceId ?? activeSpaceId;
+
+  useEffect(() => {
+    if (!client || isPreview || currentTaskId === null) {
+      setComputePreview(null);
+      setFailoverEvents([]);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    client
+      .previewCompute({ spaceId: taskSpaceId, actor: { kind: "task_worker", profile: "coding" } }, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted && res?.selected && res?.directive) setComputePreview(res);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setComputePreview(null);
+      });
+    client
+      .getFailoverHistory({ ...(threadRoomId !== null ? { room: threadRoomId } : {}), limit: 5 }, ctrl.signal)
+      .then((page) => {
+        if (!ctrl.signal.aborted && Array.isArray(page?.events)) setFailoverEvents(page.events);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setFailoverEvents([]);
+      });
+    return () => ctrl.abort();
+  }, [client, currentTaskId, isPreview, taskSpaceId, threadRoomId]);
+
   // A run picked with its Reply takes the next message; everything else goes into the task's Scope.
   const replyRun = replyTo ? (linkedSessions.find((s) => s.id === replyTo) ?? null) : null;
 
@@ -522,6 +617,62 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       const fresh = await client.getTask(task.id).catch(() => null);
       if (fresh) setFetchedPage(fresh);
       await store.getState().refreshRoomState();
+    }
+  };
+
+  const handleOwnershipChange = async (nextSpaceId: number, nextChannelId: number | null) => {
+    patchLocalTask({ spaceId: nextSpaceId, channelId: nextChannelId });
+    if (client) {
+      try {
+        await client.patchTask(task.id, { spaceId: nextSpaceId, channelId: nextChannelId });
+        const fresh = await client.getTask(task.id).catch(() => null);
+        if (fresh) setFetchedPage(fresh);
+        await store.getState().refreshRoomState();
+        pushToast({ tone: "success", title: "Task ownership updated", description: task.key });
+      } catch (err: unknown) {
+        pushToast({
+          tone: "danger",
+          title: "Could not move task",
+          description: err instanceof Error ? err.message : "Server refused the update.",
+        });
+      }
+    }
+  };
+
+  const handleResumeConnection = async (connectionId: string, conn?: ConnectionView) => {
+    if (!client) {
+      store.getState().navigate({ kind: "connections" });
+      return;
+    }
+    setResumingConnId(connectionId);
+    try {
+      if (conn?.state === "paused") {
+        await client.patchConnection(connectionId, { paused: false });
+        await store.getState().refreshConnections();
+        refreshTaskAndSessions();
+        pushToast({
+          tone: "success",
+          title: `Resumed ${conn.label}`,
+          description: "Blocked steps will carry on automatically.",
+        });
+      } else {
+        const flow = await client.reauthConnection(connectionId);
+        onOpenExternal(flow.authorizeUrl);
+        pushToast({
+          tone: "info",
+          title: `Sign in to ${conn?.label ?? connectionId}`,
+          description: "Blocked steps resume automatically once signed in.",
+        });
+      }
+    } catch (err: unknown) {
+      pushToast({
+        tone: "danger",
+        title: "Could not resume connection",
+        description: err instanceof Error ? err.message : "Open Connections to finish reconnecting.",
+      });
+      store.getState().navigate({ kind: "connections" });
+    } finally {
+      setResumingConnId(null);
     }
   };
 
@@ -864,8 +1015,60 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
   );
 
   // The output canvas: what the task produced, first, in every state.
+  const taskSpaceName =
+    spaces.find((s) => s.id === (task.spaceId ?? 1))?.name ?? ((task.spaceId ?? 1) === 1 ? "Personal" : `Space ${task.spaceId}`);
+  const taskChannel = task.channelId != null ? (storeRooms.find((r) => r.id === task.channelId) ?? null) : null;
+  const scopedChannelOptions = storeRooms.filter((r) => !r.task && r.status !== "archived" && (r.space ?? 1) === (task.spaceId ?? 1));
+  const latestFailover = failoverEvents[0] ?? null;
+  const showHandoffBadge = Boolean(computePreview?.requiresCrossEngineHandoff || computePreview?.directive?.handoff || latestFailover);
+
   const canvas = (
     <>
+      {blockedConnections.length > 0 && (
+        <Card data-testid="task-connection-blocker">
+          <CardBody className="flex flex-col gap-3 p-4">
+            {blockedConnections.map((bc) => {
+              const conn = bc.connection;
+              const isPaused = conn?.state === "paused";
+              const label = conn?.label ?? bc.connectionId;
+              return (
+                <div key={bc.connectionId} className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <Icon name="plug-zap" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-list font-semibold text-[var(--eh-text)]">Paused on {label}</span>
+                        <Badge tone={conn?.state === "needs_you" ? "warn" : "neutral"}>{connectionOutageLabel(conn)}</Badge>
+                      </div>
+                      {bc.steps.length > 0 && (
+                        <p className="mt-0.5 text-caption text-[var(--eh-text-muted)]">
+                          Waiting steps: {bc.steps.map((s) => s.title).join(", ")}
+                        </p>
+                      )}
+                      {bc.note && <p className="mt-0.5 text-caption text-[var(--eh-text-faint)]">{bc.note}</p>}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      data-testid={isPaused ? `task-resume-connection-${bc.connectionId}` : `task-reauth-connection-${bc.connectionId}`}
+                      loading={resumingConnId === bc.connectionId}
+                      onClick={() => fireAndForget(handleResumeConnection(bc.connectionId, conn))}
+                    >
+                      {isPaused ? "Resume connection" : "Sign in & resume"}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => store.getState().navigate({ kind: "connections" })}>
+                      Open Connections
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </CardBody>
+        </Card>
+      )}
+
       {idleDiagnostic && (
         <Card data-testid="task-idle-diagnostic">
           <CardBody className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -1227,11 +1430,65 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           key={isLiveRunning || waitingNow ? "live" : "settled"}
           plan={task.fullPlan}
           summary={task.plan ?? task.fullPlan?.summary}
+          connections={mergedConnections}
           isRunning={isLiveRunning}
           waiting={waitingNow}
           defaultOpen={isLiveRunning || waitingNow || status.state === "done"}
           onOpenExternal={onOpenExternal}
         />
+      )}
+
+      {(computePreview || latestFailover) && (
+        <section
+          data-testid="task-compute-status"
+          className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5 text-caption"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--eh-text)]">
+              <Icon name="cpu" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Compute &amp; handoff
+            </span>
+            {computePreview?.directive.strictDirective && <Badge tone="neutral">Strict directive</Badge>}
+          </div>
+          {computePreview && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[var(--eh-text-muted)]">
+              <span className="font-medium text-[var(--eh-text)]">
+                {computePreview.selected.driver} · {computePreview.selected.model}
+              </span>
+              <span>on {computePreview.selected.device}</span>
+              <Badge tone="neutral">{computePreview.selected.continuationFamily}</Badge>
+              {computePreview.selected.costClass && <Badge tone="neutral">{computePreview.selected.costClass.replace(/_/g, " ")}</Badge>}
+              {computePreview.swarm && (
+                <Badge tone={computePreview.swarm.requiresOwnerApproval ? "warn" : "neutral"}>
+                  {computePreview.swarm.mode.mode.replace(/_/g, " ")}
+                </Badge>
+              )}
+            </div>
+          )}
+          {showHandoffBadge && (
+            <div data-testid="task-handoff-status" className="flex flex-col gap-1 border-t border-[var(--eh-border-subtle)] pt-2">
+              <Badge tone="warn" className="w-fit">
+                Lossless cross-engine handoff
+              </Badge>
+              {computePreview?.directive.handoff?.fromTarget && computePreview.directive.handoff.toTarget && (
+                <span className="text-[var(--eh-text-muted)]">
+                  {computePreview.directive.handoff.fromTarget.join(":")} to {computePreview.directive.handoff.toTarget.join(":")}
+                </span>
+              )}
+              {(computePreview?.directive.handoff?.branch || computePreview?.directive.handoff?.worktreePath) && (
+                <span className="font-mono text-micro text-[var(--eh-text-faint)]">
+                  {[computePreview.directive.handoff.branch, computePreview.directive.handoff.worktreePath].filter(Boolean).join(" · ")}
+                </span>
+              )}
+              {latestFailover && !computePreview?.directive.handoff && (
+                <span className="text-[var(--eh-text-muted)]">
+                  Last handoff: {latestFailover.fromLabel ?? latestFailover.fromInstance} to{" "}
+                  {latestFailover.toLabel ?? latestFailover.toInstance ?? "next tier"} ({latestFailover.outcome})
+                </span>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       <div data-testid="task-folds" className="mt-1">
@@ -1264,21 +1521,30 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         <Disclosure label="Details" testId="task-details-fold" defaultOpen={status.state === "done" || roundsAsk}>
           <div className="flex flex-col gap-3.5">
             <dl className="flex flex-col text-caption">
-              {(
-                [
-                  task.project ? ["Project", task.project] : null,
-                  [isPersonal ? "List" : "Channel", backLabel],
-                  ["Task", task.key],
-                  ["Updated", formatRelativeTime(task.updated)],
-                ] as const
-              )
-                .filter((row) => row !== null)
-                .map(([k, v]) => (
-                  <div key={k} className="flex justify-between gap-3 py-[5px]">
-                    <dt className="text-[var(--eh-text-faint)]">{k}</dt>
-                    <dd className="truncate text-right text-[var(--eh-text)]">{v}</dd>
-                  </div>
-                ))}
+              {[
+                ...(spaces.length > 1 || (task.spaceId ?? 1) > 1 ? ([["Space", taskSpaceName]] as const) : []),
+                taskChannel
+                  ? ([
+                      "Channel",
+                      <button
+                        key="ch-link"
+                        type="button"
+                        onClick={() => store.getState().navigate({ kind: "room", roomId: taskChannel.id })}
+                        className="underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] hover:text-[var(--eh-text)]"
+                      >
+                        {taskChannel.name}
+                      </button>,
+                    ] as const)
+                  : ([isPersonal ? "List" : "Channel", backLabel] as const),
+                ...(task.project ? ([["Project", task.project]] as const) : []),
+                ["Task", task.key] as const,
+                ["Updated", formatRelativeTime(task.updated)] as const,
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3 py-[5px]">
+                  <dt className="text-[var(--eh-text-faint)]">{k}</dt>
+                  <dd className="truncate text-right text-[var(--eh-text)]">{v}</dd>
+                </div>
+              ))}
             </dl>
             <button
               type="button"
@@ -1305,6 +1571,31 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                     ]}
                   />
                 </div>
+                {spaces.length > 1 && (
+                  <div data-testid="task-detail-space-select">
+                    <Select
+                      label="Space"
+                      value={String(task.spaceId ?? 1)}
+                      onChange={(v) => fireAndForget(handleOwnershipChange(Number.parseInt(v, 10), null))}
+                      options={spaces.map((sp) => ({ value: String(sp.id), label: sp.name }))}
+                    />
+                  </div>
+                )}
+                {scopedChannelOptions.length > 0 && (
+                  <div data-testid="task-detail-channel-select">
+                    <Select
+                      label="Channel"
+                      value={task.channelId != null ? String(task.channelId) : "none"}
+                      onChange={(v) =>
+                        fireAndForget(handleOwnershipChange(task.spaceId ?? 1, v === "none" ? null : Number.parseInt(v, 10)))
+                      }
+                      options={[
+                        { value: "none", label: "No channel" },
+                        ...scopedChannelOptions.map((r) => ({ value: String(r.id), label: r.name })),
+                      ]}
+                    />
+                  </div>
+                )}
                 <Select
                   label="Project"
                   value={task.pid ? String(task.pid) : "none"}

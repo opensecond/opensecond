@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Branches, Effort, FolderEntry } from "@/api/types.ts";
+import type { Branches, ComputePreviewResponse, Effort, FolderEntry } from "@/api/types.ts";
 import {
   Badge,
   Button,
@@ -40,6 +40,7 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
   const stateSessions = useWorkspace((s) => s.state?.sessions);
   const stateRooms = useWorkspace((s) => s.state?.rooms);
   const activeRoom = useWorkspace((s) => s.activeRoom);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const { pushToast } = useToast();
 
   const [runners, setRunners] = useState<{ id: string; label: string }[]>([]);
@@ -48,9 +49,17 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
     for (const s of stateSessions ?? []) if (!map.has(s.machine)) map.set(s.machine, s.place || s.machine);
     return Array.from(map, ([id, label]) => ({ id, label }));
   }, [runners, stateSessions]);
-  // Top-level rooms only: a task thread is never the home of a new task.
-  const rooms = useMemo(() => (stateRooms ?? []).filter((r) => !r.task), [stateRooms]);
+  // Top-level rooms only (preferring the active Space when available): a task thread is never the home of a new task.
+  const rooms = useMemo(() => {
+    const top = (stateRooms ?? []).filter((r) => !r.task);
+    if (activeSpaceId > 1) {
+      const scoped = top.filter((r) => (r.space ?? 1) === activeSpaceId);
+      if (scoped.length > 0) return scoped;
+    }
+    return top;
+  }, [activeSpaceId, stateRooms]);
   const [roomId, setRoomId] = useState<string>("");
+  const [computePreview, setComputePreview] = useState<ComputePreviewResponse | null>(null);
 
   const [machine, setMachine] = useState<string>(machines[0]?.id ?? "workstation-1");
   const [cwd, setCwd] = useState<string>(isPreview ? "~/workspace/opensecond" : "");
@@ -71,6 +80,27 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
   const models = modelChoices(picker, machine);
   const reasoning = reasoningOf(findModel(picker, model));
   const effortNow = reasoning?.choices?.some((c) => c.value === effort) ? effort : (reasoning?.default ?? "");
+  const effectiveSpaceId = useMemo(() => {
+    const r = rooms.find((rm) => rm.id === pickerRoom);
+    return r?.space ?? activeSpaceId;
+  }, [activeSpaceId, pickerRoom, rooms]);
+
+  useEffect(() => {
+    if (!open || !client || isPreview) {
+      setComputePreview(null);
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    client
+      .previewCompute({ spaceId: effectiveSpaceId, actor: { kind: "task_worker", profile: "coding" } }, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted && res?.selected && res?.directive) setComputePreview(res);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setComputePreview(null);
+      });
+    return () => ctrl.abort();
+  }, [client, effectiveSpaceId, isPreview, open]);
   const [title, setTitle] = useState<string>("");
   const [prompt, setPrompt] = useState<string>("");
   const [starting, setStarting] = useState(false);
@@ -120,13 +150,15 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
       .then((roots) => {
         if (cancelled) return;
         if ("recent" in roots) {
-          const firstPath = roots.recent[0]?.path ?? roots.projects[0]?.path ?? roots.home;
-          setCwd(firstPath);
-          setFolders(roots.recent.map((r) => ({ path: r.path, name: r.name, git: r.git })));
+          if (Array.isArray(roots.recent)) {
+            const firstPath = roots.recent[0]?.path ?? (Array.isArray(roots.projects) ? roots.projects[0]?.path : undefined) ?? roots.home;
+            if (typeof firstPath === "string") setCwd(firstPath);
+            setFolders(roots.recent.map((r) => ({ path: r.path, name: r.name, git: r.git })));
+          }
         } else {
-          setCwd(roots.path);
-          setFolders(roots.folders);
-          setIsGitRepo(roots.git);
+          if (typeof roots.path === "string") setCwd(roots.path);
+          if (Array.isArray(roots.folders)) setFolders(roots.folders);
+          if (typeof roots.git === "boolean") setIsGitRepo(roots.git);
         }
       })
       .catch(() => undefined);
@@ -149,10 +181,10 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
     client
       .listFolders<string>(machine, targetPath)
       .then((listing) => {
-        setCwd(listing.path);
-        setFolders(listing.folders);
-        setIsGitRepo(listing.git);
-        if (listing.git) {
+        if (typeof listing.path === "string") setCwd(listing.path);
+        if (Array.isArray(listing.folders)) setFolders(listing.folders);
+        if (typeof listing.git === "boolean") setIsGitRepo(listing.git);
+        if (listing.git && typeof listing.path === "string") {
           client
             .listBranches(machine, listing.path)
             .then((b) => {
@@ -207,7 +239,8 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
     }
   };
 
-  const parentPath = cwd.includes("/") ? cwd.slice(0, cwd.lastIndexOf("/")) || "/" : cwd;
+  const safeCwd = typeof cwd === "string" ? cwd : "";
+  const parentPath = safeCwd.includes("/") ? safeCwd.slice(0, safeCwd.lastIndexOf("/")) || "/" : safeCwd;
 
   return (
     <Dialog
@@ -354,6 +387,31 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
           rows={3}
           maxRows={8}
         />
+
+        {computePreview && (
+          <div
+            data-testid="run-compute-preview"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-2 text-caption"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Icon name="cpu" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
+              <span className="font-medium text-[var(--eh-text)]">
+                {computePreview.selected.driver} · {computePreview.selected.model}
+              </span>
+              <span className="text-[var(--eh-text-faint)]">on {computePreview.selected.device}</span>
+              <Badge tone="neutral">{computePreview.selected.continuationFamily}</Badge>
+              {computePreview.selected.costClass && <Badge tone="neutral">{computePreview.selected.costClass.replace(/_/g, " ")}</Badge>}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {computePreview.requiresCrossEngineHandoff && <Badge tone="warn">Lossless cross-engine handoff</Badge>}
+              {computePreview.swarm && (
+                <Badge tone={computePreview.swarm.requiresOwnerApproval ? "warn" : "neutral"}>
+                  {computePreview.swarm.mode.mode.replace(/_/g, " ")}
+                </Badge>
+              )}
+            </div>
+          </div>
+        )}
       </DialogBody>
     </Dialog>
   );

@@ -33,6 +33,7 @@ export const SSE_EVENTS = {
   TASK_LIVE: "task_live",
   ONBOARDING_CHANGED: "onboarding_changed",
   PLUGIN_EVENT: "plugin_event",
+  GOALS: "goals",
 } as const;
 
 export const CONNECTION_SSE_EVENTS = {

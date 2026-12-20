@@ -1,5 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Approval, ApprovalDecision, Decision, NeedKind, RunInfo, TaskArtifact, TaskMoment } from "@/api/types.ts";
+import type {
+  Approval,
+  ApprovalDecision,
+  ConnectionDependents,
+  Decision,
+  NeedKind,
+  RunInfo,
+  TaskArtifact,
+  TaskMoment,
+} from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, Chip, Icon, Input, Textarea, cn } from "@/design-system/index.ts";
 import { XReplyCard } from "@/features/chat/XReplyCard.tsx";
 import {
@@ -78,6 +87,23 @@ export interface DecisionCardProps {
   approval?: Approval | null;
   evidence?: DecisionEvidenceData | null;
   browserHandoff?: { url?: string | null; control?: string | null; onOpenBrowser?: () => void } | null;
+  connectionAuth?: {
+    connectionId: string;
+    label: string;
+    connector: string;
+    dependents?: ConnectionDependents;
+    reconnecting?: boolean;
+    onReconnect: () => Promise<void> | void;
+    onSnooze?: () => Promise<void> | void;
+    onOpenConnections?: () => void;
+  } | null;
+  matchedConnection?: {
+    id: string;
+    label: string;
+    connector: string;
+    spaceNames: string[];
+    fixedCore: boolean;
+  } | null;
   selectedChoiceIndex?: number;
   onSelectedChoiceIndexChange?: (index: number) => void;
   onApproveApproval?: (reason?: string) => Promise<void> | void;
@@ -120,6 +146,8 @@ export function DecisionCard({
   approval = null,
   evidence = null,
   browserHandoff = null,
+  connectionAuth = null,
+  matchedConnection = null,
   selectedChoiceIndex: controlledChoiceIdx,
   onSelectedChoiceIndexChange,
   onApproveApproval,
@@ -979,6 +1007,12 @@ export function DecisionCard({
                 </Badge>
               )}
               <Badge tone={gateInfo.tone}>{gateInfo.full}</Badge>
+              {approval && (
+                <Badge tone={matchedConnection?.fixedCore ? "danger" : "neutral"}>
+                  {matchedConnection?.fixedCore ? "Fixed-core gate" : "Capability gate"}
+                </Badge>
+              )}
+              {matchedConnection && <Badge tone="neutral">{matchedConnection.label}</Badge>}
               {(taskKey || approval) && (
                 <span className="font-mono text-micro font-medium text-[var(--eh-text-faint)]">
                   {taskKey ?? (approval ? `#${approval.id}` : "")}
@@ -1021,6 +1055,53 @@ export function DecisionCard({
         </div>
 
         {/* Question + Context + Brief bullets */}
+        {connectionAuth && (
+          <div
+            data-testid={`connection-auth-card-${connectionAuth.connectionId}`}
+            className="flex flex-col gap-2.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-3.5"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Icon name="plug-zap" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
+              <Badge tone="warn">Sign-in expired</Badge>
+              <span className="text-caption font-medium text-[var(--eh-text)]">{connectionAuth.label}</span>
+              {connectionAuth.dependents && (connectionAuth.dependents.tasks > 0 || connectionAuth.dependents.steps > 0) && (
+                <span className="text-caption text-[var(--eh-text-muted)]">
+                  {connectionAuth.dependents.steps > 0
+                    ? `${connectionAuth.dependents.steps} ${connectionAuth.dependents.steps === 1 ? "step" : "steps"} paused — exact resume once signed in`
+                    : `${connectionAuth.dependents.tasks} ${connectionAuth.dependents.tasks === 1 ? "task" : "tasks"} waiting`}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                data-testid={`reconnect-connection-${connectionAuth.connectionId}`}
+                loading={connectionAuth.reconnecting}
+                onClick={() => fireAndForget(connectionAuth.onReconnect())}
+              >
+                Sign in &amp; resume
+              </Button>
+              {connectionAuth.onSnooze && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid={`snooze-connection-${connectionAuth.connectionId}`}
+                  disabled={connectionAuth.reconnecting}
+                  onClick={() => fireAndForget(connectionAuth.onSnooze!())}
+                >
+                  Snooze 24h
+                </Button>
+              )}
+              {connectionAuth.onOpenConnections && (
+                <Button size="sm" variant="ghost" onClick={connectionAuth.onOpenConnections}>
+                  Open Connections
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2.5">
           <p className="text-list font-medium leading-relaxed text-[var(--eh-text)]">{decision.question}</p>
           {decision.context && <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">{decision.context}</p>}

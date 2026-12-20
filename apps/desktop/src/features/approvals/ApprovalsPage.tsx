@@ -4,10 +4,12 @@ import { Badge, Chip, EmptyState, Input, Section, SplitPane, Tab, TabList, Tabs,
 import { PREVIEW_APPROVALS, formatCurrency, formatRelativeTime, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ApprovalDetailPanel, actionKindTone, approvalStateTone } from "./ApprovalDetailPanel.tsx";
+import { isFixedCoreAction, matchConnectionForApproval } from "./capabilityGate.ts";
 
 const EMPTY_APPROVALS: readonly Approval[] = [];
 
 type StateTab = "pending" | "approved" | "rejected" | "all";
+type GateFilter = "all" | "fixed_core" | "external";
 
 /** Approvals inbox grouped by requesting agent with split-pane verbatim payload inspection and optimistic decisions; `agentId` keeps it to one agent's. */
 export function ApprovalsPage({ agentId }: { agentId?: string }) {
@@ -17,6 +19,8 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
 
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const storeApprovals = useWorkspace((s) => s.state?.approvals ?? EMPTY_APPROVALS);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
+  const spaces = useWorkspace((s) => s.spaces);
 
   const isPreview = connectionMode === "preview";
 
@@ -24,6 +28,7 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
   const [localOverrides, setLocalOverrides] = useState<Record<number, Approval>>({});
   const [tab, setTab] = useState<StateTab>("pending");
   const [agentFilter, setAgentFilter] = useState<string>("all");
+  const [gateFilter, setGateFilter] = useState<GateFilter>("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [listWidthPx, setListWidthPx] = useState(370);
@@ -39,8 +44,14 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
         if (!ctrl.signal.aborted) setFetchedApprovals(list);
       })
       .catch(() => undefined);
+    if (!isPreview && connectionsCache.length === 0) {
+      store
+        .getState()
+        .refreshConnections()
+        .catch(() => undefined);
+    }
     return () => ctrl.abort();
-  }, [client]);
+  }, [client, connectionsCache.length, isPreview, store]);
 
   const allApprovals = useMemo(() => {
     const base = fetchedApprovals ?? (storeApprovals.length > 0 ? storeApprovals : isPreview ? PREVIEW_APPROVALS : []);
@@ -67,6 +78,12 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [allApprovals]);
 
+  const hasMultipleGates = useMemo(() => {
+    const hasFixed = allApprovals.some((a) => isFixedCoreAction(a.kind));
+    const hasExternal = allApprovals.some((a) => !isFixedCoreAction(a.kind));
+    return hasFixed && hasExternal;
+  }, [allApprovals]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allApprovals.filter((a) => {
@@ -74,11 +91,13 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
       if (tab === "approved" && a.state !== "approved" && a.state !== "used") return false;
       if (tab === "rejected" && a.state !== "rejected") return false;
       if (agentFilter !== "all" && a.agent !== agentFilter) return false;
+      if (gateFilter === "fixed_core" && !isFixedCoreAction(a.kind)) return false;
+      if (gateFilter === "external" && isFixedCoreAction(a.kind)) return false;
       if (!q) return true;
       const hay = `${a.summary} ${a.target} ${a.agentName ?? a.agent} ${a.text ?? ""} ${a.kind}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [agentFilter, allApprovals, search, tab]);
+  }, [agentFilter, allApprovals, gateFilter, search, tab]);
 
   const groupedByAgent = useMemo(() => {
     const map = new Map<string, { agent: string; label: string; items: Approval[] }>();
@@ -240,6 +259,13 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
                   ))}
                 </div>
               )}
+              {hasMultipleGates && (
+                <div data-testid="approvals-gate-filter" className="flex flex-wrap gap-1">
+                  <Chip label="All gates" selected={gateFilter === "all"} onClick={() => setGateFilter("all")} />
+                  <Chip label="Fixed-core" selected={gateFilter === "fixed_core"} onClick={() => setGateFilter("fixed_core")} />
+                  <Chip label="External actions" selected={gateFilter === "external"} onClick={() => setGateFilter("external")} />
+                </div>
+              )}
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -271,8 +297,9 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
                               )}
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <Badge tone={actionKindTone(item.kind)}>{item.kind}</Badge>
+                                  {isFixedCoreAction(item.kind) && <Badge tone="danger">Fixed-core</Badge>}
                                   <Badge tone={approvalStateTone(item.state)}>{item.state}</Badge>
                                   {item.state === "pending" && item.waitsOnOwner !== false && <Badge tone="danger">Only you</Badge>}
                                 </div>
@@ -280,7 +307,9 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
                               </div>
                               <div className="line-clamp-2 text-list font-semibold leading-snug text-[var(--eh-text)]">{item.summary}</div>
                               <div className="flex items-center justify-between gap-2 text-caption text-[var(--eh-text-muted)]">
-                                <span className="truncate font-mono">{item.target}</span>
+                                <span className="truncate font-mono">
+                                  {matchConnectionForApproval(item, connectionsCache)?.label ?? item.target}
+                                </span>
                                 {amount && <span className="shrink-0 font-semibold text-[var(--eh-text)]">{amount}</span>}
                               </div>
                             </button>
@@ -300,11 +329,14 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
             {selectedApproval ? (
               <ApprovalDetailPanel
                 approval={selectedApproval}
+                connections={connectionsCache}
+                spaces={spaces}
                 notice={noticesById[selectedApproval.id]}
                 submitting={submittingId === selectedApproval.id}
                 onDecide={(decision, reason) => handleDecide(selectedApproval, decision, reason)}
                 onWithdraw={(reason) => handleWithdraw(selectedApproval, reason)}
                 onOpenTask={(taskId) => store.getState().navigate({ kind: "task", taskId })}
+                onOpenConnection={() => store.getState().navigate({ kind: "connections" })}
               />
             ) : (
               <EmptyState
