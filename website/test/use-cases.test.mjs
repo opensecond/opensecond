@@ -11,7 +11,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const SITE_DIR = path.join(ROOT, "site");
 const html = fs.readFileSync(path.join(SITE_DIR, "use-cases/index.html"), "utf8");
 const js = fs.readFileSync(path.join(SITE_DIR, "shared/use-cases.js"), "utf8");
-const CATEGORIES = ["home", "engineering", "research", "work", "money"];
+const COUNTS = { home: 3, engineering: 4, research: 3, work: 3, money: 3 };
+const CATEGORIES = Object.keys(COUNTS);
 const FACES = ["sun", "inbox", "calendar", "bills", "travel"];
 const LOCAL = ["family-home-calendar", "receipt-expense-tracker"];
 
@@ -48,10 +49,11 @@ test("use cases: every card is complete, in a known category, and the counts are
 test("use cases: filterTeammates narrows by category, by every word, and ignores case and accents", () => {
   const slugs = (opts) => filterTeammates(cards, opts).map((c) => c.slug);
   assert.equal(slugs().length, cards.length);
-  for (const category of CATEGORIES) assert.equal(slugs({ category }).length, 3, category);
+  for (const category of CATEGORIES) assert.equal(slugs({ category }).length, COUNTS[category], category);
   assert.deepEqual(slugs({ query: "passport" }), ["passport-renewals"]);
   assert.ok(slugs({ query: "GITHUB" }).includes("pr-release-keeper"));
   assert.ok(slugs({ query: "taxes  receipts" }).includes("receipt-expense-tracker"));
+  assert.deepEqual(slugs({ query: "mockup" }), ["product-friend"]);
   assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-fare-watcher"]);
   assert.deepEqual(slugs({ category: "home", query: "airline" }), []);
   assert.deepEqual(slugs({ query: "no-such-teammate" }), []);
@@ -188,7 +190,7 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   await page.evaluate(() => { window.sameLoad = true; });
   assert.equal((await shown()).length, cards.length);
   await page.click('[data-filter="engineering"]');
-  assert.deepEqual(await shown(), ["pr-release-keeper", "ci-bug-watcher", "docs-changelog-keeper"]);
+  assert.deepEqual(await shown(), ["pr-release-keeper", "ci-bug-watcher", "docs-changelog-keeper", "product-friend"]);
   assert.equal(await page.getAttribute('[data-filter="engineering"]', "aria-pressed"), "true");
   assert.equal(await page.getAttribute('[data-filter="all"]', "aria-pressed"), "false");
   assert.equal(await page.locator("[data-group]:visible").count(), 1);
@@ -241,7 +243,8 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   // Nothing runs off the side of a phone, with or without a window open.
   for (const width of [320, 390]) {
     const phone = await open({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
-    const wide = () => phone.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    // Against the phone's own width: innerWidth grows with a page that is too wide.
+    const wide = async () => (await phone.page.evaluate(() => document.documentElement.scrollWidth)) - width;
     assert.equal(await wide(), 0, `${width}px`);
     await phone.page.click("#competitor-feature-scout [data-import]");
     assert.equal(await phone.page.locator("[data-modal]").evaluate((el) => el.scrollWidth - el.clientWidth), 0, `${width}px import window`);

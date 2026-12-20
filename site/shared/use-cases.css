@@ -36,6 +36,8 @@
 .uc-group h2{font-size:26px;font-weight:600;letter-spacing:-.025em;line-height:1.2}
 .uc-group>header p{margin-top:6px;font-size:16px;line-height:1.5;color:var(--muted)}
 .uc-grid{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+/* four sit two by two */
+@media (min-width:701px){.uc-grid:has(>:nth-child(4):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}}
 .uc-card{display:flex;flex-direction:column;padding:var(--pad);border:1px solid var(--line-2);border-radius:20px;background:var(--color-card);scroll-margin-top:24px;transition:border-color .2s}
 .uc-card:hover,.uc-card:target{border-color:var(--line-3)}
 .uc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
