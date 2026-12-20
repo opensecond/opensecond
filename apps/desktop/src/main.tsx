@@ -2,7 +2,7 @@
 import "./state/legacyStorageStartup.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/inter/opsz.css";
+import "./design-system/theme/inter.css";
 import "./design-system/theme/tokens.css";
 import { App } from "./app/App.tsx";
 
