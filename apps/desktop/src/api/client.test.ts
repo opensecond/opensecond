@@ -650,6 +650,8 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     await client.listInboundClients();
     await client.createInboundClient({ name: "Desk AI", spaces: [1], scopes: ["mcp:read"] });
     await client.revokeInboundClient(3);
+    await client.getInboundMemoryConfig();
+    await client.updateInboundMemoryConfig({ externalMemoryEnabled: true, allowedSpaces: [2] });
     await client.listDiscoveredChromeProfiles();
     await client.startEngineSetup("laptop", { engine: "codex", spaces: [2] });
     await client.getOnboarding();
@@ -683,6 +685,8 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "GET http://127.0.0.1:18990/api/connections/inbound",
       "POST http://127.0.0.1:18990/api/connections/inbound",
       "DELETE http://127.0.0.1:18990/api/connections/inbound/3",
+      "GET http://127.0.0.1:18990/api/connections/inbound/memory",
+      "PUT http://127.0.0.1:18990/api/connections/inbound/memory",
       "GET http://127.0.0.1:18990/api/chrome/discovered",
       "POST http://127.0.0.1:18990/api/runners/laptop/setup-engine",
       "GET http://127.0.0.1:18990/api/onboarding",
@@ -691,7 +695,8 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "POST http://127.0.0.1:18990/api/onboarding/steps/memory",
       "POST http://127.0.0.1:18990/api/onboarding/dismiss",
     ]);
-    expect(calls[23]?.body).toEqual({ engine: "codex", spaces: [2] });
+    expect(calls[23]?.body).toEqual({ externalMemoryEnabled: true, allowedSpaces: [2] });
+    expect(calls[25]?.body).toEqual({ engine: "codex", spaces: [2] });
   });
 
   it("delivers onboarding_changed SSE frames to onOnboardingChanged", async () => {

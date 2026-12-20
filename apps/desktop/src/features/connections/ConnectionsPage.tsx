@@ -9,6 +9,7 @@ import type {
   DiscoveredChromeProfile,
   EnvironmentsPage,
   InboundClientsPage,
+  InboundMemoryConfig,
   MacStatus,
   Machine,
   RunnerRow,
@@ -155,6 +156,7 @@ interface LiveConnectionsState {
   requests: ConnectorRequestView[];
   discoveredChrome: DiscoveredChromeProfile[];
   inbound: InboundClientsPage | null;
+  memoryConfig: InboundMemoryConfig;
   mac: MacStatus | null;
   machines: Machine[];
   runners: RunnerRow[];
@@ -174,6 +176,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
   const [requests, setRequests] = useState<ConnectorRequestView[]>([]);
   const [discoveredChrome, setDiscoveredChrome] = useState<DiscoveredChromeProfile[]>([]);
   const [inbound, setInbound] = useState<InboundClientsPage | null>(null);
+  const [memoryConfig, setMemoryConfig] = useState<InboundMemoryConfig>({ externalMemoryEnabled: false, allowedSpaces: [] });
   const [mac, setMac] = useState<MacStatus | null>(null);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [runners, setRunners] = useState<RunnerRow[]>([]);
@@ -183,7 +186,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     if (!enabled || !client) return;
     const spaceOpt = spaceId !== null ? { space: spaceId } : undefined;
     const q = searchQuery.trim() || undefined;
-    const [spacesRes, connsRes, catalogRes, sugRes, reqRes, chromeRes, inboundRes, macRes, machinesRes, runnersRes] =
+    const [spacesRes, connsRes, catalogRes, sugRes, reqRes, chromeRes, inboundRes, memoryRes, macRes, machinesRes, runnersRes] =
       await Promise.allSettled([
         client.listSpaces(),
         client.listConnections(spaceOpt),
@@ -192,6 +195,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
         client.listConnectorRequests(),
         client.listDiscoveredChromeProfiles(),
         client.listInboundClients(),
+        client.getInboundMemoryConfig(),
         client.getMacStatus(),
         client.listMachines(undefined, { history: false }),
         client.listRunners(),
@@ -218,6 +222,9 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     }
     if (inboundRes.status === "fulfilled" && Array.isArray(inboundRes.value?.clients)) {
       setInbound(inboundRes.value);
+    }
+    if (memoryRes.status === "fulfilled" && typeof memoryRes.value?.externalMemoryEnabled === "boolean") {
+      setMemoryConfig(memoryRes.value);
     }
     if (macRes.status === "fulfilled" && typeof macRes.value?.online === "boolean") {
       setMac(macRes.value);
@@ -285,6 +292,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     requests,
     discoveredChrome,
     inbound,
+    memoryConfig,
     mac,
     machines,
     runners,
@@ -1303,6 +1311,7 @@ export function ConnectionsPage() {
                       onOpen: () => openCatalogEntry(e),
                     }))}
                   activeInboundCount={activeInboundCount}
+                  memoryConfig={live.memoryConfig}
                   onUseElsewhere={() => setInboundOpen(true)}
                 />
               ) : (
@@ -1732,7 +1741,18 @@ function RailItem({ on, label, n, onClick, testId }: { on: boolean; label: strin
   );
 }
 
-function UseElsewhereCard({ activeCount, onUseElsewhere }: { activeCount?: number; onUseElsewhere: () => void }) {
+function UseElsewhereCard({
+  activeCount,
+  memoryConfig,
+  onUseElsewhere,
+}: {
+  activeCount?: number;
+  memoryConfig?: InboundMemoryConfig;
+  onUseElsewhere: () => void;
+}) {
+  const memorySummary = memoryConfig?.externalMemoryEnabled
+    ? `Memory sharing: ${memoryConfig.allowedSpaces.length} ${memoryConfig.allowedSpaces.length === 1 ? "Space" : "Spaces"}`
+    : "Memory sharing off";
   return (
     <div
       data-testid="connections-use-elsewhere"
@@ -1760,6 +1780,7 @@ function UseElsewhereCard({ activeCount, onUseElsewhere }: { activeCount?: numbe
         <p className="mt-[3px] text-caption text-[var(--eh-text-faint)]">
           Ask Claude, ChatGPT or Cursor about your tasks and notes, with the same rules and approvals.
           {activeCount ? ` · ${activeCount} active` : ""}
+          {` · ${memorySummary}`}
         </p>
       </span>
       <Button variant="secondary" size="lg" data-testid="connections-use-elsewhere-btn" onClick={onUseElsewhere}>
@@ -1781,10 +1802,12 @@ interface AiItem {
 function AiCategory({
   items,
   activeInboundCount,
+  memoryConfig,
   onUseElsewhere,
 }: {
   items: readonly AiItem[];
   activeInboundCount?: number;
+  memoryConfig?: InboundMemoryConfig;
   onUseElsewhere: () => void;
 }) {
   const connected = items.filter((e) => e.connected);
@@ -1837,7 +1860,7 @@ function AiCategory({
             }
           />
         ))}
-        <UseElsewhereCard activeCount={activeInboundCount} onUseElsewhere={onUseElsewhere} />
+        <UseElsewhereCard activeCount={activeInboundCount} memoryConfig={memoryConfig} onUseElsewhere={onUseElsewhere} />
       </div>
     </div>
   );

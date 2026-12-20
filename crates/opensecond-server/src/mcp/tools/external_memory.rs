@@ -1,0 +1,520 @@
+//! Space-scoped external memory MCP tools exposed over `/mcp/external`:
+//!
+//! - Read (`memory:read`): `memory_profile`, `memory_recall`, `memory_facts`, `memory_graph`
+//! - Write (`memory:write`): `memory_remember`, `memory_forget`
+//!
+//! Gates 1–3 (master kill-switch, token Space allow-list + server per-Space opt-in, and scope)
+//! are enforced in `ConnectionService::admit_external_memory` before any tool executes. Every
+//! tool here also enforces Gate 4 (excluding sensitive, `health`, and `money` facts) and strict
+//! Space isolation.
+
+use std::collections::HashSet;
+
+use opensecond_core::SpaceId;
+use opensecond_core::memory::external::{EXTERNAL_WRITABLE_CATEGORIES, is_external_readable_fact};
+use opensecond_core::memory::facts::{CATEGORIES, origin};
+use opensecond_core::memory::recall::{Filter, LIMITS, base_reference, read_bound, render};
+use opensecond_plugin_memory::dto::MemoryGraphQuery;
+use opensecond_plugin_memory::profile::build_prompt_profile_in_space;
+use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin};
+use opensecond_plugin_sdk::PluginError;
+use serde::Deserialize;
+use serde_json::json;
+
+use super::recall::RecallSource;
+use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, tool};
+use crate::services::connections::inbound::InboundCaller;
+use crate::services::facts::{FactError, ProjectChange, SetFact, SpaceChange};
+
+/// Returns the 6 Space-scoped memory tools served on `/mcp/external` (subject to Gates 1–4).
+pub(crate) fn tools() -> Vec<Box<dyn AnyTool>> {
+    vec![
+        tool(ExternalMemoryProfile),
+        tool(ExternalMemoryRecall),
+        tool(ExternalMemoryFacts),
+        tool(ExternalMemoryGraph),
+        tool(ExternalMemoryRemember),
+        tool(ExternalMemoryForget),
+    ]
+}
+
+fn require_inbound(ctx: &ToolContext) -> Result<(&InboundCaller, SpaceId), ToolError> {
+    let caller = ctx
+        .inbound
+        .as_ref()
+        .ok_or_else(|| ToolError::refused("external memory tools require an inbound caller"))?;
+    let space = ctx
+        .inbound_space
+        .ok_or_else(|| ToolError::refused("external memory tools require an inbound space"))?;
+    Ok((caller, space))
+}
+
+fn fact_error(error: FactError) -> ToolError {
+    match error {
+        FactError::Refused(text) => ToolError::refused(text),
+        other => ToolError::failed(other),
+    }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde's custom rules take their context by reference"
+)]
+fn known_category(category: &str, (): &()) -> garde::Result {
+    if CATEGORIES.contains(&category) {
+        Ok(())
+    } else {
+        Err(garde::Error::new(format!(
+            "must be one of {}",
+            CATEGORIES.join(", ")
+        )))
+    }
+}
+
+const fn default_recall_limit() -> usize {
+    LIMITS.0
+}
+
+/// Synthesizes the non-sensitive Space-scoped owner profile for `/mcp/external`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryProfile;
+
+/// Arguments for `memory_profile`.
+#[derive(Clone, Debug, Default, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct ExternalMemoryProfileArgs {
+    /// Optional project name to include its non-sensitive slice.
+    #[garde(length(min = 1, max = 200))]
+    project: Option<String>,
+}
+
+impl Tool for ExternalMemoryProfile {
+    type Args = ExternalMemoryProfileArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_profile"
+    }
+
+    fn description(&self) -> &'static str {
+        "Read the synthesized non-sensitive owner profile (and optional project slice) for the \
+         selected opted-in Space. Sensitive, health, and money facts are always excluded."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryProfileArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (_caller, space) = require_inbound(ctx)?;
+        let safe_facts: Vec<_> = ctx
+            .app
+            .facts()
+            .facts_in_space(None, Some(space))
+            .await
+            .map_err(fact_error)?
+            .into_iter()
+            .filter(is_external_readable_fact)
+            .collect();
+        let today = ctx
+            .app
+            .clock()
+            .now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
+            .to_string();
+        let rendered = build_prompt_profile_in_space(
+            &safe_facts,
+            args.project.as_deref(),
+            &today,
+            Some(space.get()),
+        );
+        ToolOutput::json(&json!({
+            "space": space.get(),
+            "project": args.project,
+            "profile": rendered.profile.body,
+            "projectSlice": rendered.project_slice,
+            "eligibleFacts": rendered.profile.eligible_facts,
+            "estimatedTokens": rendered.profile.estimated_tokens,
+        }))
+    }
+}
+
+/// Lists non-sensitive Space-scoped facts for `/mcp/external`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryFacts;
+
+/// Arguments for `memory_facts`.
+#[derive(Clone, Debug, Default, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct ExternalMemoryFactsArgs {
+    /// Optional category filter (`people`, `work`, `money`, `preferences`, `health`, `home`, `projects`).
+    /// `health`, `money`, and sensitive facts are always excluded and return empty results.
+    #[garde(inner(custom(known_category)))]
+    category: Option<String>,
+}
+
+impl Tool for ExternalMemoryFacts {
+    type Args = ExternalMemoryFactsArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_facts"
+    }
+
+    fn description(&self) -> &'static str {
+        "List non-sensitive facts visible in the selected opted-in Space. Sensitive, health, \
+         and money facts are always excluded."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryFactsArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (_caller, space) = require_inbound(ctx)?;
+        let facts: Vec<_> = ctx
+            .app
+            .facts()
+            .facts_in_space(args.category.as_deref(), Some(space))
+            .await
+            .map_err(fact_error)?
+            .into_iter()
+            .filter(is_external_readable_fact)
+            .map(|fact| ctx.app.facts().enrich_fact(fact))
+            .collect();
+        ToolOutput::json(&json!({
+            "space": space.get(),
+            "facts": facts,
+        }))
+    }
+}
+
+/// Hybrid recall search scoped to one opted-in Space, excluding sensitive facts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryRecall;
+
+/// Arguments for `memory_recall`.
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct ExternalMemoryRecallArgs {
+    /// Search query.
+    #[garde(length(chars, min = 2, max = 2000))]
+    q: String,
+    /// Maximum hits, 1 to 30 (default 8).
+    #[serde(default = "default_recall_limit")]
+    #[garde(range(min = 1, max = 30))]
+    limit: usize,
+    /// Optional recall source filter.
+    #[garde(skip)]
+    source: Option<RecallSource>,
+    /// Only pieces at or after this ISO date or instant.
+    #[garde(length(max = 64))]
+    since: Option<String>,
+    /// Only pieces at or before this ISO date or instant.
+    #[garde(length(max = 64))]
+    until: Option<String>,
+}
+
+impl Tool for ExternalMemoryRecall {
+    type Args = ExternalMemoryRecallArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_recall"
+    }
+
+    fn description(&self) -> &'static str {
+        "Search memory in the selected opted-in Space by words and meaning. Sensitive, health, \
+         and money facts are always excluded."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryRecallArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (_caller, space) = require_inbound(ctx)?;
+        let filter = Filter {
+            source: args.source.map(|kind| kind.as_str().to_owned()),
+            since: args.since.as_deref().and_then(read_bound),
+            until: args.until.as_deref().and_then(read_bound),
+            without_notes: false,
+            room: None,
+            space: Some(space),
+            exclude_sensitive_facts: true,
+        };
+        let mut found = ctx
+            .app
+            .recall()
+            .search(&args.q, args.limit, &filter)
+            .await
+            .map_err(ToolError::failed)?;
+
+        // Defense-in-depth Gate 4 post-filter for fact hits.
+        let safe_fact_ids: HashSet<String> = ctx
+            .app
+            .facts()
+            .facts_in_space(None, Some(space))
+            .await
+            .map_err(fact_error)?
+            .into_iter()
+            .filter(is_external_readable_fact)
+            .map(|f| f.id)
+            .collect();
+        found.hits.retain(|hit| {
+            if hit.source != opensecond_core::memory::recall::source::FACT {
+                return true;
+            }
+            let base = base_reference(&hit.reference);
+            !opensecond_core::memory::facts::SENSITIVE
+                .iter()
+                .any(|cat| base.starts_with(cat) && base.as_bytes().get(cat.len()) == Some(&b'/'))
+                && safe_fact_ids.contains(base)
+        });
+
+        let hits: Vec<_> = found
+            .hits
+            .iter()
+            .map(|hit| {
+                json!({
+                    "id": hit.id,
+                    "source": hit.source,
+                    "reference": hit.reference,
+                    "at": hit.at.map(opensecond_core::memory::iso),
+                    "title": hit.title,
+                    "text": hit.text,
+                    "place": hit.place,
+                })
+            })
+            .collect();
+        ToolOutput::json(&json!({
+            "space": space.get(),
+            "query": args.q,
+            "hits": hits,
+            "rendered": render(&found),
+        }))
+    }
+}
+
+/// Reads the Space-scoped concept graph, excluding sensitive, `health`, and `money` nodes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryGraph;
+
+/// Arguments for `memory_graph`.
+#[derive(Clone, Debug, Default, Deserialize, utoipa::ToSchema, garde::Validate)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExternalMemoryGraphArgs {
+    /// Optional center concept id to expand a local neighborhood around.
+    #[garde(length(min = 1, max = 200))]
+    concept_id: Option<String>,
+    /// Maximum hop radius when `conceptId` is set (1 to 4).
+    #[garde(range(min = 1, max = 4))]
+    max_hops: Option<usize>,
+}
+
+impl Tool for ExternalMemoryGraph {
+    type Args = ExternalMemoryGraphArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_graph"
+    }
+
+    fn description(&self) -> &'static str {
+        "Inspect the Space-scoped concept graph and prerequisite links for the selected opted-in \
+         Space. Sensitive, health, and money nodes and edges touching them are always excluded."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryGraphArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (_caller, space) = require_inbound(ctx)?;
+        let excluded_fact_ids: HashSet<String> = ctx
+            .app
+            .facts()
+            .facts(None)
+            .await
+            .map_err(fact_error)?
+            .into_iter()
+            .filter(|fact| !is_external_readable_fact(fact))
+            .map(|fact| fact.id)
+            .collect();
+        let plugin = ctx
+            .app
+            .plugins()
+            .plugin_as::<MemoryPlugin>(MEMORY_PLUGIN_ID)
+            .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
+        let response = plugin
+            .concept_graph_filtered(
+                MemoryGraphQuery {
+                    space_id: Some(space.get()),
+                    concept_id: args.concept_id,
+                    max_hops: args.max_hops,
+                },
+                true,
+                &excluded_fact_ids,
+            )
+            .await
+            .map_err(|err| match err {
+                PluginError::ToolRefused(msg) => ToolError::refused(msg),
+                other => ToolError::failed(other),
+            })?;
+        ToolOutput::json(&response)
+    }
+}
+
+/// Saves or updates a non-sensitive fact inside the selected opted-in Space.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryRemember;
+
+/// Arguments for `memory_remember`.
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct ExternalMemoryRememberArgs {
+    /// Existing fact id to update (must live in the selected Space and not be sensitive).
+    #[garde(length(max = 200))]
+    id: Option<String>,
+    /// Non-sensitive category: `people`, `work`, `preferences`, `home`, or `projects`.
+    #[garde(length(min = 1, max = 32))]
+    category: String,
+    /// Short fact title.
+    #[garde(length(min = 1, max = 200))]
+    title: String,
+    /// Fact content (one or two plain sentences).
+    #[garde(length(min = 1, max = 20_000))]
+    text: String,
+    /// Optional source note; defaults to `external:<client_id>`.
+    #[garde(length(max = 500))]
+    source: Option<String>,
+    /// Optional project name.
+    #[garde(length(max = 200))]
+    project: Option<String>,
+}
+
+impl Tool for ExternalMemoryRemember {
+    type Args = ExternalMemoryRememberArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_remember"
+    }
+
+    fn description(&self) -> &'static str {
+        "Store or update a non-sensitive fact inside the selected opted-in Space. Categories \
+         `health` and `money` are not writable over /mcp/external."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryRememberArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (caller, space) = require_inbound(ctx)?;
+        if !EXTERNAL_WRITABLE_CATEGORIES.contains(&args.category.as_str()) {
+            return Err(ToolError::refused(format!(
+                "category must be one of {}",
+                EXTERNAL_WRITABLE_CATEGORIES.join(", ")
+            )));
+        }
+        let id = args.id.filter(|value| !value.is_empty());
+        let all_facts = ctx.app.facts().facts(None).await.map_err(fact_error)?;
+        if let Some(existing_id) = id.as_deref() {
+            let Some(existing) = all_facts.iter().find(|f| f.id == existing_id) else {
+                return Err(ToolError::refused(format!("no fact {existing_id}")));
+            };
+            if existing.effective_space_id() != Some(space.get())
+                || !is_external_readable_fact(existing)
+            {
+                return Err(ToolError::refused(format!("no fact {existing_id}")));
+            }
+        } else {
+            let needle = opensecond_core::memory::facts::plain(&args.title);
+            if all_facts.iter().any(|existing| {
+                existing.category == args.category
+                    && existing.effective_space_id() == Some(space.get())
+                    && !is_external_readable_fact(existing)
+                    && opensecond_core::memory::facts::plain(&existing.title) == needle
+            }) {
+                return Err(ToolError::refused(
+                    "a protected fact already uses that title",
+                ));
+            }
+        }
+        let project = match args.project {
+            Some(name) if !name.trim().is_empty() => ProjectChange::In(name),
+            _ => ProjectChange::Keep,
+        };
+        let source = args
+            .source
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("external:{}", caller.client_id));
+        let outcome = ctx
+            .app
+            .facts()
+            .set_fact_with_outcome(SetFact {
+                id,
+                category: args.category.clone(),
+                title: args.title.clone(),
+                text: args.text,
+                source: Some(source),
+                project,
+                space: SpaceChange::In(space.get()),
+                origin: Some(origin::ASSISTANT.to_owned()),
+                from: Some(format!("inbound:{}", caller.client_id)),
+                pending: false,
+            })
+            .await
+            .map_err(fact_error)?;
+        ToolOutput::json(&json!({
+            "id": outcome.id,
+            "space": space.get(),
+            "category": args.category,
+            "title": args.title,
+            "rejectedByEntrenchment": outcome.rejected_by_entrenchment,
+        }))
+    }
+}
+
+/// Forgets a non-sensitive fact inside the selected opted-in Space.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExternalMemoryForget;
+
+/// Arguments for `memory_forget`.
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct ExternalMemoryForgetArgs {
+    /// Fact id to forget (must live exclusively in the selected Space and not be sensitive).
+    #[garde(length(min = 1, max = 200))]
+    id: String,
+}
+
+impl Tool for ExternalMemoryForget {
+    type Args = ExternalMemoryForgetArgs;
+
+    fn name(&self) -> &'static str {
+        "memory_forget"
+    }
+
+    fn description(&self) -> &'static str {
+        "Forget a non-sensitive fact belonging exclusively to the selected opted-in Space."
+    }
+
+    async fn call(
+        &self,
+        ctx: &ToolContext,
+        args: ExternalMemoryForgetArgs,
+    ) -> Result<ToolOutput, ToolError> {
+        let (_caller, space) = require_inbound(ctx)?;
+        let all_facts = ctx.app.facts().facts(None).await.map_err(fact_error)?;
+        let allowed = all_facts.iter().any(|fact| {
+            fact.id == args.id
+                && fact.effective_space_id() == Some(space.get())
+                && is_external_readable_fact(fact)
+        });
+        if !allowed {
+            return Err(ToolError::refused(format!("no fact {}", args.id)));
+        }
+        ctx.app
+            .facts()
+            .drop_fact(&args.id)
+            .await
+            .map_err(fact_error)?;
+        ToolOutput::json(&json!({
+            "forgotten": args.id,
+            "space": space.get(),
+        }))
+    }
+}

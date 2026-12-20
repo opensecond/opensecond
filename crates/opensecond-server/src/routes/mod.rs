@@ -214,6 +214,10 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         ))
         .routes(routes!(connections_browse::withdraw))
         .routes(routes!(inbound::list, inbound::create))
+        .routes(routes!(
+            inbound::memory_config,
+            inbound::update_memory_config
+        ))
         .routes(routes!(inbound::revoke))
         .routes(routes!(inbound::protected_resource))
         .routes(routes!(inbound::protected_resource_mcp))

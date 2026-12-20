@@ -18,13 +18,27 @@ pub const PROTECTED_RESOURCE_MCP: &str = "/.well-known/oauth-protected-resource/
 pub const INBOUND_CLIENTS: &str = "/api/connections/inbound";
 /// `DELETE`: revoke one grant at once. A signed-in device only.
 pub const INBOUND_CLIENT: &str = "/api/connections/inbound/{id}";
+/// `GET` / `PUT`: server-wide external memory sharing config (master switch + opted-in Spaces).
+/// A signed-in device only.
+pub const INBOUND_MEMORY: &str = "/api/connections/inbound/memory";
 
 /// The scope that lists tools and calls the ones that only read.
 pub const SCOPE_READ: &str = "mcp:read";
 /// The scope that calls every tool the gate lets through.
 pub const SCOPE_TOOLS: &str = "mcp:tools";
+/// The scope that reads Space-scoped non-sensitive memory over `/mcp/external`.
+pub const SCOPE_MEMORY_READ: &str = "memory:read";
+/// The scope that writes or forgets Space-scoped memory over `/mcp/external`.
+pub const SCOPE_MEMORY_WRITE: &str = "memory:write";
+/// Default scopes when a new client grant omits `scopes` (memory scopes stay OFF by default).
+pub const DEFAULT_SCOPES: [&str; 2] = [SCOPE_READ, SCOPE_TOOLS];
 /// Every scope a grant or token may carry.
-pub const SCOPES: [&str; 2] = [SCOPE_READ, SCOPE_TOOLS];
+pub const SCOPES: [&str; 4] = [
+    SCOPE_READ,
+    SCOPE_TOOLS,
+    SCOPE_MEMORY_READ,
+    SCOPE_MEMORY_WRITE,
+];
 
 /// The grant `id` ([`INBOUND_CLIENT`]).
 #[must_use]
@@ -62,7 +76,7 @@ pub struct InboundClientView {
     pub client_id: String,
     /// The Spaces it may act in.
     pub spaces: Vec<i64>,
-    /// What it may do (`mcp:read`, `mcp:tools`).
+    /// What it may do (`mcp:read`, `mcp:tools`, `memory:read`, `memory:write`).
     pub scopes: Vec<String>,
     /// When it was made.
     pub created_at: Timestamp,
@@ -102,10 +116,25 @@ pub struct InboundClientCreate {
     /// The Spaces it may act in, at least one.
     #[cfg_attr(feature = "validate", garde(length(min = 1, max = 64)))]
     pub spaces: Vec<i64>,
-    /// What it may do; left out: both `mcp:read` and `mcp:tools`.
+    /// What it may do; left out: `mcp:read` and `mcp:tools` (memory scopes stay off by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 2))))]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 4))))]
     pub scopes: Option<Vec<String>>,
+}
+
+/// `GET` / `PUT /api/connections/inbound/memory`: server-wide external memory sharing config.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct InboundMemoryConfig {
+    /// Master switch for sharing memory over `/mcp/external` (strictly `false` by default).
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub external_memory_enabled: bool,
+    /// Spaces explicitly opted in for external memory sharing (strictly empty by default).
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(length(max = 64)))]
+    pub allowed_spaces: Vec<i64>,
 }
 
 /// `POST /api/connections/inbound` → `201`: the grant and its bearer token, shown this once

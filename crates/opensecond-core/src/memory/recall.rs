@@ -471,6 +471,8 @@ pub struct Filter {
     pub room: Option<crate::RoomId>,
     /// Only items visible inside this Space partition (plus globally shared items).
     pub space: Option<crate::SpaceId>,
+    /// Exclude sensitive, `health`, and `money` facts (used by external `/mcp/external` reads).
+    pub exclude_sensitive_facts: bool,
 }
 
 impl Filter {

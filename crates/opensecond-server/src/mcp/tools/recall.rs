@@ -26,7 +26,7 @@ pub(crate) enum RecallSource {
 }
 
 impl RecallSource {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Session => "session",
             Self::Summary => "summary",
@@ -107,6 +107,7 @@ impl Tool for Recall {
             without_notes: false,
             room: args.room.map(opensecond_core::RoomId::new),
             space: Some(space),
+            exclude_sensitive_facts: false,
         };
         let found = ctx
             .app

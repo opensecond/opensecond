@@ -169,8 +169,9 @@ pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
 pub use settings::{
-    MACHINE_ID, PRIMARY_MACHINE_ID, SettingKey, SettingStore, WORKSPACE_ROLE, agent_session_key,
-    hut_unattended_key, room_target_key,
+    EXTERNAL_MEMORY_SHARING, MACHINE_ID, PRIMARY_MACHINE_ID, SettingKey, SettingStore,
+    StoredExternalMemorySettings, WORKSPACE_ROLE, agent_session_key, hut_unattended_key,
+    room_target_key,
 };
 pub use snapshot::{HistoryPage, RoomLine, Snapshot, SnapshotStore};
 pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};

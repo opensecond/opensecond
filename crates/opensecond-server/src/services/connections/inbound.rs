@@ -26,17 +26,20 @@ use base64::Engine as _;
 use jsonwebtoken::jwk::{AlgorithmParameters, JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use opensecond_api::inbound::{
-    InboundClientCreate, InboundClientCreated, InboundClientView, InboundClientsPage, MCP_EXTERNAL,
-    PROTECTED_RESOURCE_MCP, ProtectedResourceMetadata, SCOPE_READ, SCOPE_TOOLS, SCOPES,
+    DEFAULT_SCOPES, InboundClientCreate, InboundClientCreated, InboundClientView,
+    InboundClientsPage, InboundMemoryConfig, MCP_EXTERNAL, PROTECTED_RESOURCE_MCP,
+    ProtectedResourceMetadata, SCOPE_MEMORY_READ, SCOPE_MEMORY_WRITE, SCOPE_READ, SCOPE_TOOLS,
+    SCOPES,
 };
 use opensecond_capability::PayloadDigest;
+use opensecond_core::memory::external::ExternalMemorySettings;
 use opensecond_core::{RandomSource, SpaceId};
-use opensecond_db::{InboundClient, InboundClientStore, NewInboundClient};
+use opensecond_db::{InboundClient, InboundClientStore, LedgerEntry, NewInboundClient};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::gate::GateCall;
-use super::{ConnectionError, ConnectionService};
+use super::{Admission, ConnectionError, ConnectionService, Pass};
 use crate::convert::timestamp_to_api;
 
 /// How old the issuer's keys may get before they are fetched again.
@@ -108,6 +111,18 @@ impl InboundCaller {
         self.spaces.first().copied().unwrap_or(SpaceId::PERSONAL)
     }
 
+    /// Whether this caller holds `scope`.
+    #[must_use]
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope)
+    }
+
+    /// Whether this caller holds either connection tool scope (`mcp:read` or `mcp:tools`).
+    #[must_use]
+    pub fn has_connection_scope(&self) -> bool {
+        self.has_scope(SCOPE_READ) || self.has_scope(SCOPE_TOOLS)
+    }
+
     /// Binds a gated call to this caller: its Space, its agent id, and the caller's limits,
     /// which the gate checks.
     pub fn scope_call(&self, args: &Value, call: &mut GateCall) {
@@ -118,7 +133,8 @@ impl InboundCaller {
         call.inbound = Some(InboundGate {
             client_id: self.client_id.clone(),
             spaces: self.spaces.clone(),
-            may_change: self.scopes.iter().any(|s| s == SCOPE_TOOLS),
+            may_read: self.has_connection_scope(),
+            may_change: self.has_scope(SCOPE_TOOLS),
         });
     }
 }
@@ -130,9 +146,14 @@ pub struct InboundGate {
     pub client_id: String,
     /// The Spaces it may act in.
     pub spaces: Vec<SpaceId>,
+    /// It holds `mcp:read` or `mcp:tools`: connection reads may go on.
+    pub may_read: bool,
     /// It holds `mcp:tools`: calls beyond reading may go on to the connection's policy.
     pub may_change: bool,
 }
+
+/// The connection ledger id under which external memory MCP tool calls are recorded.
+pub const EXTERNAL_MEMORY_CONNECTION_ID: &str = "memory";
 
 /// The tools outside clients get: each one binds to a connection, so every call passes the
 /// gate.
@@ -143,6 +164,39 @@ pub const EXTERNAL_TOOLS: [&str; 5] = [
     "add_reminder",
     "mcp_call",
 ];
+
+/// Read-only external memory tools requiring `memory:read`.
+pub const EXTERNAL_MEMORY_READ_TOOLS: [&str; 4] = [
+    "memory_profile",
+    "memory_recall",
+    "memory_facts",
+    "memory_graph",
+];
+
+/// Mutating external memory tools requiring `memory:write`.
+pub const EXTERNAL_MEMORY_WRITE_TOOLS: [&str; 2] = ["memory_remember", "memory_forget"];
+
+/// Every external memory tool exposed over `/mcp/external` when opted in and scoped.
+pub const EXTERNAL_MEMORY_TOOLS: [&str; 6] = [
+    "memory_profile",
+    "memory_recall",
+    "memory_facts",
+    "memory_graph",
+    "memory_remember",
+    "memory_forget",
+];
+
+/// Whether `name` is one of the 6 external memory MCP tools.
+#[must_use]
+pub fn is_external_memory_tool(name: &str) -> bool {
+    EXTERNAL_MEMORY_TOOLS.contains(&name)
+}
+
+/// Whether external memory tool `name` mutates memory (requires `memory:write`).
+#[must_use]
+pub fn external_memory_tool_is_write(name: &str) -> bool {
+    EXTERNAL_MEMORY_WRITE_TOOLS.contains(&name)
+}
 
 /// The gateway's own state: where it is, the issuer and its cached keys.
 #[derive(Debug)]
@@ -528,11 +582,12 @@ impl ConnectionService {
             }
         }
         let scopes = match &create.scopes {
-            None => SCOPES.iter().map(|s| (*s).to_owned()).collect(),
+            None => DEFAULT_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
             Some(asked) => {
                 if let Some(bad) = asked.iter().find(|s| !SCOPES.contains(&s.as_str())) {
                     return Err(ConnectionError::Invalid(format!(
-                        "{bad} is not a scope: {SCOPE_READ} or {SCOPE_TOOLS}."
+                        "{bad} is not a scope: {SCOPE_READ}, {SCOPE_TOOLS}, {SCOPE_MEMORY_READ} \
+                         or {SCOPE_MEMORY_WRITE}."
                     )));
                 }
                 SCOPES
@@ -586,6 +641,204 @@ impl ConnectionService {
         } else {
             Err(ConnectionError::NotFound)
         }
+    }
+
+    /// Reads the persisted external memory sharing settings (strictly OFF and empty by default).
+    ///
+    /// # Errors
+    ///
+    /// The database's.
+    pub async fn external_memory_settings(
+        &self,
+    ) -> Result<ExternalMemorySettings, ConnectionError> {
+        Ok(self.inner.settings.external_memory_settings().await?)
+    }
+
+    /// Reads the external memory sharing config for the REST API, omitting deleted Spaces.
+    ///
+    /// # Errors
+    ///
+    /// The database's.
+    pub async fn inbound_memory_config(&self) -> Result<InboundMemoryConfig, ConnectionError> {
+        let settings = self.external_memory_settings().await?;
+        let existing: BTreeSet<i64> = self
+            .inner
+            .spaces
+            .list()
+            .await?
+            .into_iter()
+            .map(|s| s.id.get())
+            .collect();
+        let allowed_spaces = settings
+            .allowed_spaces
+            .into_iter()
+            .map(SpaceId::get)
+            .filter(|id| existing.contains(id))
+            .collect();
+        Ok(InboundMemoryConfig {
+            external_memory_enabled: settings.external_memory_enabled,
+            allowed_spaces,
+        })
+    }
+
+    /// Validates and persists the external memory sharing config.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectionError::Invalid`] if any Space id is unknown or non-positive; the database's.
+    pub async fn update_inbound_memory_config(
+        &self,
+        config: &InboundMemoryConfig,
+    ) -> Result<InboundMemoryConfig, ConnectionError> {
+        let unknown = self.unknown_spaces(&config.allowed_spaces).await?;
+        if let Some(space) = unknown.first() {
+            return Err(ConnectionError::Invalid(format!("No Space {space}.")));
+        }
+        let settings = ExternalMemorySettings {
+            external_memory_enabled: config.external_memory_enabled,
+            allowed_spaces: config
+                .allowed_spaces
+                .iter()
+                .copied()
+                .map(SpaceId::new)
+                .collect(),
+        }
+        .normalized();
+        self.inner
+            .settings
+            .set_external_memory_settings(&settings)
+            .await?;
+        Ok(InboundMemoryConfig {
+            external_memory_enabled: settings.external_memory_enabled,
+            allowed_spaces: settings
+                .allowed_spaces
+                .into_iter()
+                .map(SpaceId::get)
+                .collect(),
+        })
+    }
+
+    /// Enforces Gates 1–3 for an external memory MCP tool call and appends a ledger row naming
+    /// `caller.client_id` for every decision (allowed or refused).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "enforces Gates 1-3 in order and records the ledger entry"
+    )]
+    pub async fn admit_external_memory(
+        &self,
+        caller: &InboundCaller,
+        tool: &str,
+        args: &Value,
+    ) -> Admission {
+        let space = caller.space_of(args);
+        let is_write = external_memory_tool_is_write(tool);
+        let action_group = if is_write { "write" } else { "read" };
+        let required_scope = if is_write {
+            SCOPE_MEMORY_WRITE
+        } else {
+            SCOPE_MEMORY_READ
+        };
+        let payload_bytes = serde_json::to_vec(args).unwrap_or_default();
+        let entry = LedgerEntry {
+            at: self.now(),
+            connection_id: EXTERNAL_MEMORY_CONNECTION_ID.to_owned(),
+            kind: "mcp".to_owned(),
+            action_group: action_group.to_owned(),
+            tool: tool.to_owned(),
+            space_id: space.get().to_string(),
+            scope_id: None,
+            task_id: None,
+            agent_id: format!("inbound:{}", caller.client_id),
+            inbound_client: Some(caller.client_id.clone()),
+            standing_ok: false,
+            as_owner: false,
+            payload_digest: Some(
+                PayloadDigest::sha256_raw(&payload_bytes)
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            ..LedgerEntry::default()
+        };
+
+        // Gate 1: master external memory switch (instant kill-switch when OFF).
+        let settings = match self.external_memory_settings().await {
+            Ok(settings) => settings,
+            Err(error) => {
+                return self
+                    .refuse(
+                        entry,
+                        "paused",
+                        format!(
+                            "external_memory_disabled: external memory settings couldn't be \
+                             checked ({error}); nothing was done."
+                        ),
+                    )
+                    .await;
+            }
+        };
+        if !settings.external_memory_enabled {
+            return self
+                .refuse(
+                    entry,
+                    "paused",
+                    "external_memory_disabled: external memory sharing is off. The owner can \
+                     turn it on in Connections."
+                        .to_owned(),
+                )
+                .await;
+        }
+
+        // Gate 2a: caller token's allowed Spaces.
+        if !caller.spaces.contains(&space) {
+            return self
+                .refuse(
+                    entry,
+                    "space_denied",
+                    format!(
+                        "inbound_space_denied: this client may act only in the Spaces the owner \
+                         granted it, and Space {} isn't one.",
+                        space.get()
+                    ),
+                )
+                .await;
+        }
+
+        // Gate 2b: server-wide per-Space opt-in allow-list.
+        if !settings.allowed_spaces.contains(&space) {
+            return self
+                .refuse(
+                    entry,
+                    "space_denied",
+                    format!(
+                        "external_memory_space_denied: Space {} is not opted in for external \
+                         memory sharing. The owner can enable it in Connections.",
+                        space.get()
+                    ),
+                )
+                .await;
+        }
+
+        // Gate 3: caller token's memory scope.
+        if !caller.has_scope(required_scope) {
+            return self
+                .refuse(
+                    entry,
+                    "never",
+                    format!(
+                        "inbound_scope: {tool} requires the {required_scope} scope, which only \
+                         the owner can grant."
+                    ),
+                )
+                .await;
+        }
+
+        Admission::Run(Pass {
+            entry: Some(Box::new(LedgerEntry {
+                decision: "allowed".to_owned(),
+                ..entry
+            })),
+            observed: None,
+        })
     }
 }
 

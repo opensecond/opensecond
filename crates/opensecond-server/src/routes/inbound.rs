@@ -10,9 +10,11 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::inbound::{
-    InboundClientCreate, InboundClientCreated, InboundClientsPage, ProtectedResourceMetadata,
+    InboundClientCreate, InboundClientCreated, InboundClientsPage, InboundMemoryConfig,
+    ProtectedResourceMetadata, SCOPE_MEMORY_READ, SCOPE_MEMORY_WRITE,
 };
 use opensecond_api::mcp::{RpcRequest, RpcResponse};
+use opensecond_core::memory::external::ExternalMemorySettings;
 use serde_json::{Value, json};
 
 use super::mcp::bearer;
@@ -22,7 +24,10 @@ use crate::extract::{Invalid, SignedIn, Valid};
 use crate::mcp::tools::{ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
 use crate::services::connections::ConnectionError;
-use crate::services::connections::inbound::{EXTERNAL_TOOLS, InboundCaller, InboundRefusal};
+use crate::services::connections::inbound::{
+    EXTERNAL_MEMORY_READ_TOOLS, EXTERNAL_MEMORY_WRITE_TOOLS, EXTERNAL_TOOLS, InboundCaller,
+    InboundRefusal, is_external_memory_tool,
+};
 
 /// RFC 9728 protected-resource metadata for the server: its one protected resource,
 /// `/mcp/external`, the authorization server that issues tokens for it, and its scopes.
@@ -85,7 +90,7 @@ pub(super) async fn protected_resource_mcp(State(app): State<AppState>) -> Respo
         ),
         (
             status = 403,
-            description = "An account token that grants none of mcp:read and mcp:tools",
+            description = "An account token that grants none of mcp:read, mcp:tools, memory:read and memory:write",
             body = ErrorBody,
             headers(("WWW-Authenticate" = String, description = "`Bearer error=\"insufficient_scope\"`, with the scopes and the metadata's address"))
         ),
@@ -112,6 +117,11 @@ pub(super) async fn mcp_external(
         }
     };
     let tools = external_tools(&app);
+    let memory_settings = app
+        .connections()
+        .external_memory_settings()
+        .await
+        .unwrap_or_default();
     let room = app
         .connections()
         .home_room(caller.default_space())
@@ -130,7 +140,7 @@ pub(super) async fn mcp_external(
     match mcp::answer(&body, &tools, &ctx).await {
         Answer::Reply(mut reply) => {
             if let Some(result) = reply.result.as_mut() {
-                with_space_argument(result, &caller);
+                with_space_argument(result, &caller, &memory_settings);
             }
             (StatusCode::OK, Json(reply)).into_response()
         }
@@ -139,7 +149,8 @@ pub(super) async fn mcp_external(
     }
 }
 
-/// The tools outside clients get: the room's tools that bind to a connection.
+/// The tools outside clients get: the room's connection-bound tools plus the Space-scoped
+/// external memory tools (filtered per-caller and kill-switch on `tools/list`).
 fn external_tools(app: &AppState) -> ToolSet {
     let all = app.plugins().tools().room_tools();
     let others: Vec<String> = all
@@ -148,17 +159,53 @@ fn external_tools(app: &AppState) -> ToolSet {
         .filter(|name| !EXTERNAL_TOOLS.contains(&name.as_str()))
         .collect();
     let others: Vec<&str> = others.iter().map(String::as_str).collect();
-    all.without(&others)
+    let mut set = all.without(&others);
+    set.extend(mcp::tools::external_memory_tools());
+    set
 }
 
-/// A `tools/list` result with each tool's `space` argument: the Space the call acts in, one of
-/// the client's.
-fn with_space_argument(result: &mut Value, caller: &InboundCaller) {
+/// Filters a `tools/list` result to the caller's scopes and external memory opt-in, and attaches
+/// each tool's `space` argument enum.
+fn with_space_argument(
+    result: &mut Value,
+    caller: &InboundCaller,
+    memory_settings: &ExternalMemorySettings,
+) {
     let Some(tools) = result.get_mut("tools").and_then(Value::as_array_mut) else {
         return;
     };
     let spaces: Vec<i64> = caller.spaces.iter().map(|s| s.get()).collect();
+    let memory_spaces: Vec<i64> = if memory_settings.external_memory_enabled {
+        caller
+            .spaces
+            .iter()
+            .filter(|s| memory_settings.allowed_spaces.contains(s))
+            .map(|s| s.get())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let show_connections = caller.has_connection_scope();
+    let show_mem_read = !memory_spaces.is_empty() && caller.has_scope(SCOPE_MEMORY_READ);
+    let show_mem_write = !memory_spaces.is_empty() && caller.has_scope(SCOPE_MEMORY_WRITE);
+    tools.retain(|tool| {
+        let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
+        if EXTERNAL_TOOLS.contains(&name) {
+            show_connections
+        } else if EXTERNAL_MEMORY_READ_TOOLS.contains(&name) {
+            show_mem_read
+        } else if EXTERNAL_MEMORY_WRITE_TOOLS.contains(&name) {
+            show_mem_write
+        } else {
+            false
+        }
+    });
     for tool in tools {
+        let is_memory = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(is_external_memory_tool);
+        let enum_spaces = if is_memory { &memory_spaces } else { &spaces };
         if let Some(properties) = tool
             .pointer_mut("/inputSchema/properties")
             .and_then(Value::as_object_mut)
@@ -167,7 +214,7 @@ fn with_space_argument(result: &mut Value, caller: &InboundCaller) {
                 "space".to_owned(),
                 json!({
                     "type": "integer",
-                    "enum": spaces,
+                    "enum": enum_spaces,
                     "description": "The Space this call acts in; left out: the first one.",
                 }),
             );
@@ -197,9 +244,9 @@ fn challenge(app: &AppState, refusal: &InboundRefusal) -> Response {
             StatusCode::FORBIDDEN,
             format!(
                 "Bearer resource_metadata=\"{metadata}\", error=\"insufficient_scope\", \
-                 scope=\"mcp:read mcp:tools\""
+                 scope=\"mcp:read mcp:tools memory:read memory:write\""
             ),
-            "The token grants neither mcp:read nor mcp:tools.".to_owned(),
+            "The token grants none of mcp:read, mcp:tools, memory:read or memory:write.".to_owned(),
         ),
     };
     let mut response = (status, Json(ErrorBody::new(&words))).into_response();
@@ -298,6 +345,66 @@ pub(super) async fn revoke(
         Err(ConnectionError::NotFound) => {
             super::connections::refusal(StatusCode::NOT_FOUND, "No such client grant.")
         }
+        Err(error) => super::connections::failure(&error),
+    }
+}
+
+/// Reads the server-wide external memory sharing config (master switch and opted-in Spaces).
+#[utoipa::path(
+    get,
+    path = "/api/connections/inbound/memory",
+    tag = "connections",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "External memory sharing config (OFF and empty by default)", body = InboundMemoryConfig),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn memory_config(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    match app.connections().inbound_memory_config().await {
+        Ok(config) => Json(config).into_response(),
+        Err(error) => super::connections::failure(&error),
+    }
+}
+
+/// Updates the server-wide external memory sharing config (master switch and opted-in Spaces).
+/// Toggling `externalMemoryEnabled` off immediately cuts off active tokens.
+#[utoipa::path(
+    put,
+    path = "/api/connections/inbound/memory",
+    tag = "connections",
+    security(("bearer" = [])),
+    request_body = InboundMemoryConfig,
+    responses(
+        (status = 200, description = "The saved external memory sharing config", body = InboundMemoryConfig),
+        (status = 400, description = "An unknown or invalid Space id", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn update_memory_config(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<InboundMemoryConfig>, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let config = match body {
+        Ok(Valid(config)) => config,
+        Err(error) => return error.into_response(),
+    };
+    match app
+        .connections()
+        .update_inbound_memory_config(&config)
+        .await
+    {
+        Ok(saved) => Json(saved).into_response(),
         Err(error) => super::connections::failure(&error),
     }
 }

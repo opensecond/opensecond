@@ -199,6 +199,30 @@ impl MemoryPlugin {
     pub fn record_search_observed(&self) {
         self.service.record_search_observed();
     }
+
+    /// Reads the Space-partitioned `ConceptGraph`, optionally excluding sensitive, `health`, and
+    /// `money` nodes (and any edges touching them) for external `/mcp/external` reads.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::ToolRefused`] when the requested concept is missing or invalid; internal
+    /// plugin errors otherwise.
+    pub async fn concept_graph_filtered(
+        &self,
+        query: dto::MemoryGraphQuery,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &std::collections::HashSet<String>,
+    ) -> Result<dto::MemoryGraphResponse, PluginError> {
+        self.service
+            .concept_graph_filtered(query, exclude_sensitive, excluded_fact_ids)
+            .await
+            .map_err(|err| match err {
+                service::MemoryOpError::NotFound(msg) | service::MemoryOpError::BadRequest(msg) => {
+                    PluginError::ToolRefused(msg)
+                }
+                service::MemoryOpError::Internal(inner) => inner,
+            })
+    }
 }
 
 impl OpenSecondPlugin for MemoryPlugin {

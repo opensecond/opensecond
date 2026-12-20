@@ -115,6 +115,7 @@ import type {
   InboundClientCreate,
   InboundClientCreated,
   InboundClientsPage,
+  InboundMemoryConfig,
   McpAddRequest,
   McpAddResult,
   McpProbe,
@@ -1967,6 +1968,14 @@ export class OpenSecondApiClient {
 
   revokeInboundClient(id: number): Promise<void> {
     return this.del<void>(`/api/connections/inbound/${encodeURIComponent(String(id))}`);
+  }
+
+  getInboundMemoryConfig(signal?: AbortSignal): Promise<InboundMemoryConfig> {
+    return this.get<InboundMemoryConfig>("/api/connections/inbound/memory", undefined, signal ? { signal } : undefined);
+  }
+
+  updateInboundMemoryConfig(config: InboundMemoryConfig): Promise<InboundMemoryConfig> {
+    return this.put<InboundMemoryConfig>("/api/connections/inbound/memory", config);
   }
 
   listDiscoveredChromeProfiles(signal?: AbortSignal): Promise<DiscoveredChromeProfilesPage> {

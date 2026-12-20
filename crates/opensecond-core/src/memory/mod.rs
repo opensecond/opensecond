@@ -5,6 +5,7 @@
 //! The server keeps the files and the rows; these modules decide what they hold and how they
 //! read.
 
+pub mod external;
 pub mod facts;
 pub mod forget;
 pub mod learning;

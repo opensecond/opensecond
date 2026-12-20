@@ -303,3 +303,48 @@ async fn deleting_an_account_forgets_it_on_one_machine_or_all() {
     assert_eq!(usage.delete_account("max-1", None).await.unwrap(), 0);
     assert_eq!(usage.all().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn external_memory_settings_default_off_and_round_trip() {
+    use opensecond_core::SpaceId;
+    use opensecond_core::memory::external::ExternalMemorySettings;
+
+    let (_dir, db) = database().await;
+    let settings = db.settings();
+    let initial = settings.external_memory_settings().await.unwrap();
+    assert!(!initial.external_memory_enabled);
+    assert_eq!(initial.allowed_spaces, []);
+
+    let updated = ExternalMemorySettings {
+        external_memory_enabled: true,
+        allowed_spaces: vec![
+            SpaceId::new(2),
+            SpaceId::new(2),
+            SpaceId::new(0),
+            SpaceId::PERSONAL,
+        ],
+    };
+    settings
+        .set_external_memory_settings(&updated)
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.external_memory_settings().await.unwrap(),
+        ExternalMemorySettings {
+            external_memory_enabled: true,
+            allowed_spaces: vec![SpaceId::new(2), SpaceId::PERSONAL],
+        }
+    );
+
+    settings
+        .set_external_memory_settings(&ExternalMemorySettings {
+            external_memory_enabled: false,
+            allowed_spaces: vec![SpaceId::new(2)],
+        })
+        .await
+        .unwrap();
+    let disabled = settings.external_memory_settings().await.unwrap();
+    assert!(!disabled.external_memory_enabled);
+    assert_eq!(disabled.allowed_spaces, vec![SpaceId::new(2)]);
+    assert!(!disabled.allows_space(SpaceId::new(2)));
+}
