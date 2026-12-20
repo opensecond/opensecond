@@ -906,4 +906,227 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "POST /api/plugins/wake/config",
     ]);
   });
+
+  it("handles Wave 4 workspace transfer, restore headers, handover, and migration SSE streams", async () => {
+    const encoder = new TextEncoder();
+    const seen: { method: string; path: string; headers: Headers }[] = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "dev-tok",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        const method = init?.method ?? "GET";
+        const headers = new Headers(init?.headers);
+        seen.push({ method, path: u.pathname, headers });
+        if (u.pathname === "/api/workspace/export") {
+          return Promise.resolve(
+            new Response(new Uint8Array([1, 2, 3, 4]), {
+              status: 200,
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "x-workspace-fingerprint": "0123456789abcdef",
+              },
+            }),
+          );
+        }
+        if (u.pathname === "/api/workspace/restore") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                restored: true,
+                machineKeyRestored: true,
+                restartRequired: true,
+                manifest: {
+                  formatVersion: 1,
+                  createdAt: "2026-12-20T12:00:00Z",
+                  includesMachineKey: true,
+                  entries: [{ path: "opensecond.db", size: 4, sha256: "aaaa" }],
+                  totalBytes: 4,
+                  sha256: "bbbb",
+                },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        if (u.pathname === "/api/workspace/migrations/mig_1/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(
+                encoder.encode(
+                  `event: migration\ndata: ${JSON.stringify({
+                    id: "mig_1",
+                    seq: 1,
+                    phase: "preparing",
+                    bytesTransferred: 0,
+                    message: "Preparing",
+                    timestamp: "2026-12-20T12:00:00Z",
+                  })}\n\n`,
+                ),
+              );
+              ctrl.enqueue(
+                encoder.encode(
+                  `event: migration\ndata: ${JSON.stringify({
+                    id: "mig_1",
+                    seq: 1,
+                    phase: "preparing",
+                    bytesTransferred: 0,
+                    message: "Duplicate",
+                    timestamp: "2026-12-20T12:00:00Z",
+                  })}\n\n`,
+                ),
+              );
+              ctrl.enqueue(
+                encoder.encode(
+                  `event: migration\ndata: ${JSON.stringify({
+                    id: "mig_1",
+                    seq: 2,
+                    phase: "completed",
+                    bytesTransferred: 4096,
+                    totalBytes: 4096,
+                    message: "Done",
+                    timestamp: "2026-12-20T12:00:02Z",
+                  })}\n\n`,
+                ),
+              );
+              ctrl.close();
+            },
+          });
+          return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: "mig_1" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+        );
+      },
+    });
+
+    await client.createWorkspaceTransferCode({ ttlSeconds: 600, includeMachineKey: true });
+    const exported = await client.exportWorkspaceBundle({ transferKey: "key-b64url" });
+    expect(exported.fingerprint).toBe("0123456789abcdef");
+    expect(exported.blob.size).toBe(4);
+
+    const restored = await client.restoreWorkspaceBundle(new Uint8Array([1, 2, 3, 4]), {
+      transferKey: "key-b64url",
+      restoreMachineKey: true,
+    });
+    expect(restored.restored).toBe(true);
+    const restoreCall = seen.find((c) => c.path === "/api/workspace/restore");
+    expect(restoreCall?.headers.get("x-workspace-transfer-key")).toBe("key-b64url");
+    expect(restoreCall?.headers.get("x-workspace-restore-machine-key")).toBe("true");
+
+    await client.workspaceHandover({
+      action: "sign",
+      token: "tok-handover",
+      targetPublicKey: "pk-target",
+      time: 1700000000000,
+    });
+    await client.startWorkspaceMigration({ code: "oswt_demo_1234", sourceUrl: "https://src.example.com", promotePrimary: true });
+    await client.getWorkspaceMigration("mig_1");
+
+    const phases: string[] = [];
+    const ctrl = new AbortController();
+    await client.followWorkspaceMigration("mig_1", {
+      signal: ctrl.signal,
+      retryMs: 5,
+      onEvent: (ev) => phases.push(ev.phase),
+    });
+    expect(phases).toEqual(["preparing", "completed"]);
+    expect(seen.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /api/workspace/transfer-code",
+      "POST /api/workspace/export",
+      "POST /api/workspace/restore",
+      "POST /api/workspace/handover",
+      "POST /api/workspace/migrations",
+      "GET /api/workspace/migrations/mig_1",
+      "GET /api/workspace/migrations/mig_1/events",
+    ]);
+  });
+
+  it("handles Wave 4 cloud provisioner CRUD, token header, provision SSE stream, and /api/live provision frames", async () => {
+    const encoder = new TextEncoder();
+    const seen: { method: string; path: string; headers: Headers }[] = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "dev-tok",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        seen.push({ method: init?.method ?? "GET", path: u.pathname, headers: new Headers(init?.headers) });
+        if (u.pathname === "/api/provisioning/runs/prov_1/events" || u.pathname === "/api/live") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(
+                encoder.encode(
+                  `event: provision\ndata: ${JSON.stringify({
+                    runId: "prov_1",
+                    sequence: 0,
+                    stage: "creating_server",
+                    elapsedMs: 100,
+                    event: { kind: "entered" },
+                    timestamp: "2026-12-20T12:00:00Z",
+                  })}\n\n`,
+                ),
+              );
+              ctrl.enqueue(
+                encoder.encode(
+                  `event: provision\ndata: ${JSON.stringify({
+                    runId: "prov_1",
+                    sequence: 1,
+                    stage: "ready",
+                    elapsedMs: 5000,
+                    serverId: "42",
+                    ipv4: "198.51.100.10",
+                    event: { kind: "entered" },
+                    timestamp: "2026-12-20T12:00:05Z",
+                  })}\n\n`,
+                ),
+              );
+              ctrl.close();
+            },
+          });
+          return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: "prov_1", deleted: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
+        );
+      },
+    });
+
+    await client.getProvisionProviders();
+    await client.renderProvisionTemplate({ provider: "generic_linux", joinPrimary: true });
+    await client.startProvisionRun({
+      provider: "hetzner",
+      apiToken: "tok-test-hetzner",
+      region: "ash",
+      size: "cpx21",
+      hostname: "os-1",
+      sshPublicKeys: ["ssh-ed25519 AAAA user@host"],
+    });
+    await client.listProvisionRuns();
+    await client.getProvisionRun("prov_1");
+    await client.destroyProvisionRun("prov_1", { apiToken: "tok-test-hetzner" });
+    await client.deleteProvisionRun("prov_1", { apiToken: "tok-test-hetzner" });
+    expect(seen.find((c) => c.method === "DELETE")?.headers.get("x-provider-api-token")).toBe("tok-test-hetzner");
+
+    const stages: string[] = [];
+    const ctrl = new AbortController();
+    await client.followProvisionRun("prov_1", {
+      signal: ctrl.signal,
+      retryMs: 5,
+      onEvent: (ev) => stages.push(ev.stage),
+    });
+    expect(stages).toEqual(["creating_server", "ready"]);
+
+    const liveStages: string[] = [];
+    const liveCtrl = new AbortController();
+    await client.followRoomLive({
+      room: 1,
+      signal: liveCtrl.signal,
+      retryMs: 5,
+      onProvision: (ev) => {
+        liveStages.push(ev.stage);
+        if (ev.stage === "ready") liveCtrl.abort();
+      },
+    });
+    expect(liveStages).toEqual(["creating_server", "ready"]);
+  });
 });
