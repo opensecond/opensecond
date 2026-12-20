@@ -996,7 +996,7 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
   const shortcuts: readonly ShortcutItem[] = useMemo(
     () => [
       { category: "Navigation", combo: `${mod}K`, action: "Open Spotlight command palette" },
-      { category: "Navigation", combo: isMac ? "⌘B" : "Ctrl+B", action: "Toggle sidebar" },
+      { category: "Navigation", combo: isMac ? "⌘\\" : "Ctrl+\\", action: "Toggle sidebar" },
       { category: "Navigation", combo: `${mod}[`, action: "Go back in navigation history" },
       { category: "Navigation", combo: `${mod},`, action: "Open Settings" },
       { category: "Navigation", combo: `${mod}0 .. ${mod}9`, action: "Quick-switch chat rooms" },

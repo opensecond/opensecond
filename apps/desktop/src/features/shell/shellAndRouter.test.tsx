@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -150,12 +151,15 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
 
-    // Show all sidebar sections keeps one Tasks row: no With Ember, Approvals or Goals rows come back.
+    // Show all sidebar sections does not bring back Tasks, Notes, Review, With Ember, Approvals or Goals.
     store.getState().setShowAllSidebarSections(true);
-    expect(await screen.findByTestId("sidebar-nav-tasks")).toHaveTextContent("Tasks");
+    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-diary")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-review")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-nav-approvals")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("sidebar-nav-tasks"));
+    // Underlying routes remain reachable directly.
+    store.getState().navigate({ kind: "tasks" });
     expect(store.getState().route).toEqual({ kind: "tasks" });
     expect(await screen.findByTestId("tasks-page")).toBeInTheDocument();
     // Every section is out, and none of them offers the Dark room.
@@ -381,10 +385,11 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(screen.queryByRole("menu", { name: "Workspace actions" })).not.toBeInTheDocument();
   });
 
-  it("leads with Search, Needs you, Tasks, Notes and Review, with no Vault, keeps every moved page in Settings, and preserves deep links", async () => {
+  it("hides Tasks, Notes and Review, moves Search above Apps and user row, updates icons/avatars/shortcut, and preserves deep links", async () => {
     expect(routeTitle({ kind: "machines" }, null)).toBe("Devices");
     expect(routeTitle({ kind: "jobs" }, null)).toBe("Activity");
     expect(routeTitle({ kind: "environment" }, null)).toBe("Connection Diagnostics");
+    expect(routeTitle({ kind: "connections" }, null)).toBe("Apps");
     expect(routeTitle({ kind: "settings", pane: "connections" }, null)).toBe("Connections");
 
     expect(parseDeepLink("opensecond://devices")).toEqual({ route: { kind: "machines" } });
@@ -397,6 +402,7 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(parseDeepLink("opensecond://environments")).toEqual({ route: { kind: "environment" } });
     expect(parseDeepLink("opensecond://environment/gmail")).toEqual({ route: { kind: "environment", environmentId: "gmail" } });
     expect(parseDeepLink("opensecond://connections")).toEqual({ route: { kind: "connections" } });
+    expect(parseDeepLink("opensecond://apps")).toEqual({ route: { kind: "connections" } });
     expect(parseDeepLink("opensecond://plugins")).toEqual({ route: { kind: "connections" } });
     expect(parseDeepLink("opensecond://settings/activity")).toEqual({ route: { kind: "settings", pane: "activity" } });
     expect(parseDeepLink("opensecond://plugin/whatsapp")).toEqual({
@@ -408,26 +414,53 @@ describe("WorkspaceSidebar external agent separation", () => {
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
-            <WorkspaceSidebar isMac={false} />
+            <WorkspaceSidebar isMac={true} />
           </WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,
     );
 
     const sidebar = screen.getByTestId("workspace-sidebar");
+    expect(sidebar).toHaveAttribute("data-sidebar-stage", "active");
     expect(within(sidebar).queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("button", { name: /^Vault/ })).not.toBeInTheDocument();
-    // The canvas sidebar: Search, Needs you, Tasks & calendar, Notes and Review lead; Work and Tools are gone.
+    // Generic + button and 16px / 4px-radius avatars with 11px OpenSecond mark.
+    expect(screen.getByTestId("sidebar-new")).toHaveAttribute("aria-label", "New");
+    const homeRow = screen.getByTestId("sidebar-nav-home");
+    const homeSvg = homeRow.querySelector("svg");
+    expect(homeSvg).toHaveAttribute("width", "11");
+    expect(homeSvg).toHaveAttribute("height", "11");
+    expect(homeSvg?.parentElement).toHaveClass("h-4", "w-4", "rounded-[4px]");
+
+    // Collapse button announces Cmd+\ on macOS.
+    const collapseBtn = screen.getByRole("button", { name: "Collapse sidebar" });
+    fireEvent.mouseEnter(collapseBtn);
+    fireEvent.focus(collapseBtn);
+    expect(await screen.findByText("⌘\\")).toBeInTheDocument();
+
+    // Hidden rows stay out of the sidebar, while their routes still resolve.
+    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-diary")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-review")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
+
+    // Footer order: Search -> Apps (grid+plus icon) -> user row.
+    const searchRow = screen.getByTestId("sidebar-nav-search");
+    const appsRow = screen.getByTestId("sidebar-nav-connections");
+    const settingsRow = screen.getByTestId("sidebar-nav-settings");
+    expect(searchRow).toHaveTextContent("Search");
+    expect(searchRow).toHaveTextContent("⌘K");
+    expect(appsRow).toHaveTextContent("Apps");
+    expect(appsRow.querySelector('svg[data-icon-name="apps-grid-plus"]')).not.toBeNull();
+    expect(Boolean(searchRow.compareDocumentPosition(appsRow) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(appsRow.compareDocumentPosition(settingsRow) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(
-      ["sidebar-nav-search", "sidebar-nav-needs", "sidebar-nav-tasks", "sidebar-nav-diary", "sidebar-nav-review"].map((id) =>
-        within(sidebar)
-          .getByTestId(id)
-          .textContent?.replace(/[\d⌘K]+$|Ctrl\+K$/, ""),
-      ),
-    ).toEqual(["Search", "Needs you", "Tasks & calendar", "Notes", "Review"]);
+      Boolean(screen.getByTestId("sidebar-channels-section").compareDocumentPosition(searchRow) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
     expect(screen.queryByTestId("sidebar-work-group")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-tools-group")).not.toBeInTheDocument();
-    for (const gone of ["Memory", "Devices", "Activity", "Approvals", "Goals", "Weekly Report"]) {
+    for (const gone of ["Memory", "Devices", "Activity", "Approvals", "Goals", "Weekly Report", "Tasks & calendar", "Notes", "Review"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
     // Agents is the Space's own section of Agents (ADR 0045), not the Settings page.
@@ -440,15 +473,139 @@ describe("WorkspaceSidebar external agent separation", () => {
     // ADR 0038: no standalone Sessions anywhere in the sidebar, folded or open, nor with every section shown.
     expect(within(sidebar).queryByText("Sessions")).not.toBeInTheDocument();
     store.getState().setShowAllSidebarSections(true);
-    expect(await screen.findByTestId("sidebar-nav-tasks")).toHaveTextContent("Tasks");
+    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-diary")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-review")).not.toBeInTheDocument();
     expect(within(sidebar).queryByText("Sessions")).not.toBeInTheDocument();
     for (const gone of ["Approvals", "Goals", "Weekly Report", "Memory", "Devices", "Activity"]) {
       expect(within(sidebar).queryByText(gone)).not.toBeInTheDocument();
     }
     store.getState().setShowAllSidebarSections(false);
 
-    fireEvent.click(screen.getByTestId("sidebar-nav-review"));
-    expect(store.getState().route).toEqual({ kind: "report" });
+    // Clicking Apps opens the connections route.
+    fireEvent.click(appsRow);
+    expect(store.getState().route).toEqual({ kind: "connections" });
+  });
+
+  it("shows live connected count beside Apps and uses minimal first-run sidebar during stage='new'", async () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    store.setState({
+      connectionsCache: [
+        {
+          id: "gmail:1",
+          kind: "app",
+          connector: "gmail",
+          label: "Gmail",
+          spaces: [1],
+          state: "connected",
+          auth: "connected",
+          groups: [],
+          actionsThisWeek: 0,
+        },
+        {
+          id: "slack:1",
+          kind: "app",
+          connector: "slack",
+          label: "Slack",
+          spaces: [1],
+          state: "read_only",
+          auth: "connected",
+          groups: [],
+          actionsThisWeek: 0,
+        },
+        {
+          id: "notion:1",
+          kind: "app",
+          connector: "notion",
+          label: "Notion",
+          spaces: [1],
+          state: "paused",
+          auth: "connected",
+          groups: [],
+          actionsThisWeek: 0,
+        },
+        {
+          id: "lin:1",
+          kind: "app",
+          connector: "linear",
+          label: "Linear",
+          spaces: [1],
+          state: "needs_you",
+          auth: "expired",
+          groups: [],
+          actionsThisWeek: 0,
+        },
+      ],
+    });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <WorkspaceSidebar isMac={false} />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("sidebar-apps-count")).toHaveTextContent("2");
+    expect(screen.getByTestId("sidebar-nav-connections")).toHaveTextContent("Apps2");
+
+    // Flip to minimal first-run via onboardingState stage='new'
+    store.getState().setOnboardingState({
+      stage: "new",
+      doneCount: 0,
+      totalCount: 9,
+      requiredDoneCount: 0,
+      requiredTotalCount: 7,
+      dismissed: false,
+      completed: false,
+      steps: [],
+    });
+
+    const sidebar = await screen.findByTestId("workspace-sidebar");
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-sidebar-stage", "new"));
+    expect(screen.getByTestId("sidebar-nav-needs")).toHaveTextContent(/^Needs you$/);
+    expect(screen.queryByTestId("sidebar-needs-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond$/);
+    expect(screen.getByTestId("sidebar-nav-main-channel")).toHaveTextContent(/^#Main$/);
+    expect(screen.getByTestId("sidebar-nav-search")).toHaveTextContent("Search");
+    expect(screen.getByTestId("sidebar-nav-connections")).toHaveTextContent("Apps2");
+    expect(screen.getByTestId("sidebar-nav-settings")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-starred-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-external-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-agents-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-channels-section")).not.toBeInTheDocument();
+
+    // With zero connected apps in first-run mode, Apps shows 1.
+    store.setState({ connectionsCache: [] });
+    await waitFor(() => expect(screen.getByTestId("sidebar-apps-count")).toHaveTextContent("1"));
+
+    // Dismissing onboarding restores full active sidebar.
+    store.getState().setOnboardingState({
+      stage: "new",
+      doneCount: 0,
+      totalCount: 9,
+      requiredDoneCount: 0,
+      requiredTotalCount: 7,
+      dismissed: true,
+      completed: false,
+      steps: [],
+    });
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-sidebar-stage", "active"));
+    expect(screen.getByTestId("sidebar-channels-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-apps-count")).not.toBeInTheDocument();
+  });
+
+  it("toggles the sidebar with both Ctrl+\\ and fallback Ctrl+B", async () => {
+    window.history.replaceState({}, "", "/?demo=preview&route=needs");
+    render(<App />);
+    const shell = await screen.findByTestId("workspace-shell");
+    const initial = shell.getAttribute("data-sidebar");
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
+    await waitFor(() => expect(shell.getAttribute("data-sidebar")).not.toBe(initial));
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+    await waitFor(() => expect(shell.getAttribute("data-sidebar")).toBe(initial));
+    window.history.replaceState({}, "", "/");
   });
 
   it("aggregates System Health issues across Machines, Activity, and Connections and navigates in 1 click", async () => {

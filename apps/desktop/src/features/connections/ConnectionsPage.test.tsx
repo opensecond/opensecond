@@ -25,8 +25,10 @@ function renderPage(mode: "preview" | "offline" = "preview") {
 }
 
 describe("Connections · Yours", () => {
-  it("shows what is set up, with the one that needs you first and in the banner", async () => {
+  it("shows what is set up, with the one that needs you first and in the banner, under the Apps heading", async () => {
     renderPage();
+    expect(screen.getByRole("heading", { name: "Apps" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Apps" })).toBeInTheDocument();
     const banner = await screen.findByTestId("connections-needs-banner");
     expect(within(banner).getByText("slack-socket")).toBeTruthy();
     expect(screen.getByTestId("connection-tile-gmail").getAttribute("data-state")).toBe("connected");
@@ -34,11 +36,12 @@ describe("Connections · Yours", () => {
     await waitFor(() => expect(screen.getByTestId("connection-tile-claude").getAttribute("data-state")).toBe("connected"));
   });
 
-  it("opens a connected app on its own page, with its full setup one click away", async () => {
+  it("opens a connected app on its own page with an Apps breadcrumb, and its full setup one click away", async () => {
     const store = renderPage();
     const navigate = vi.spyOn(store.getState(), "navigate");
     fireEvent.click(await screen.findByTestId("connection-tile-gmail"));
     const page = screen.getByTestId("connection-detail");
+    expect(screen.getByTestId("connection-detail-back")).toHaveTextContent("Apps");
     expect(page).toHaveTextContent("Gmail");
     expect(page).toHaveTextContent("Connected");
     expect(page).toHaveTextContent("What your assistant may do");
@@ -145,6 +148,7 @@ describe("on a real server", () => {
     renderPage("offline");
     expect(await screen.findByTestId("connections-first-time")).toBeTruthy();
     expect(screen.getByText("Nothing connected yet")).toBeTruthy();
+    expect(screen.getByTestId("connections-browse-all")).toHaveTextContent("Browse all apps");
     fireEvent.click(screen.getByTestId("connections-browse-all"));
     expect(screen.getByTestId("connection-row-airbnb")).toBeTruthy();
   });
@@ -178,8 +182,9 @@ describe("server addresses", () => {
 });
 
 describe("links", () => {
-  it("opensecond://connections opens the page; with an app it opens that app's setup", () => {
+  it("opensecond://connections and opensecond://apps open the Apps page; with an app it opens that app's setup", () => {
     expect(parseDeepLink("opensecond://connections")?.route).toEqual({ kind: "connections" });
+    expect(parseDeepLink("opensecond://apps")?.route).toEqual({ kind: "connections" });
     expect(parseDeepLink("opensecond://connections/gmail")?.route).toEqual({ kind: "settings", pane: "connections", pluginId: "gmail" });
   });
 });

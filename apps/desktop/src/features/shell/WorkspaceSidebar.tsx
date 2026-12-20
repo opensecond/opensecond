@@ -1,12 +1,14 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { PHASE_ROUTE_META, routeKey, type DesktopRoute } from "@/app/routes.ts";
 import { DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
+import { useIsFirstChat } from "@/features/onboarding/firstChat.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
-import { LiveAgentPill } from "./LiveAgentPill.tsx";
 import { ChannelsSections } from "./ChannelsSections.tsx";
 import {
+  AppsGridPlusIcon,
+  AssistantMark,
   NAV_ICON,
   NavRow,
   SB_HEAD_BUTTON,
@@ -33,11 +35,11 @@ export interface WorkspaceSidebarProps {
 }
 
 /**
- * Personal's sidebar: its menu, what waits on you (Needs You, Tasks), Connections, then the Slack-style sections (Starred, External
- * connections, Channels and Agents, ADR 0045), two quiet folded groups (Work, Tools) and a quiet footer with a live pill
- * only while agent work runs. External
- * agents never show here; each has its own Space on the rail. Memory, Agents & Approvals, Devices, Activity
- * and the Weekly Review & Goals live in Settings (and Spotlight); Approvals also under Needs You.
+ * Personal's sidebar: its menu, what waits on you (Needs you), the Slack-style sections (Starred, External, Agents,
+ * Channels, ADR 0045), and a footer stack with Search, Apps, and the user row. During first run (`stage="new"`), it shows
+ * only Needs you, the assistant, Main, Search, Apps 1, and the user row. External agents never show here; each has its
+ * own Space on the rail. Tasks, Notes, Review, Memory, Agents & Approvals, Devices, and Activity stay reachable via
+ * Search and routes.
  */
 export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   const store = useWorkspaceStoreApi();
@@ -49,9 +51,21 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   const inRoom = (id: number) => (route.kind === "room" && activeRoom === id) || navRoom === id;
   const showAllSidebarSections = useWorkspace((s) => s.showAllSidebarSections);
   const developerMode = useWorkspace((s) => s.developerMode);
-  const { openTaskCount, needsCount } = useShellCounts();
+  const onboardingState = useWorkspace((s) => s.onboardingState);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
+  const firstChatActive = useIsFirstChat();
+  const { needsCount } = useShellCounts();
   const { sharedSpaces, activeSpace, activeSpaceId } = useWorkspaceSpaces();
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
+
+  const isFirstRun = onboardingState
+    ? onboardingState.stage === "new" && !onboardingState.dismissed && !onboardingState.completed
+    : firstChatActive;
+  const liveConnectedAppsCount = useMemo(
+    () => connectionsCache.filter((c) => c.state === "connected" || c.state === "read_only").length,
+    [connectionsCache],
+  );
+  const appsCount = isFirstRun ? Math.max(1, liveConnectedAppsCount) : liveConnectedAppsCount;
 
   const rooms = useMemo(() => state?.rooms ?? [], [state?.rooms]);
   const { mainRoom, regularRooms } = useMemo(() => listSidebarRooms(rooms, state?.agents), [rooms, state?.agents]);
@@ -59,6 +73,11 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
     () => (sharedSpaces.length > 0 || activeSpaceId > 1 ? regularRooms.filter((r) => (r.space ?? 1) === activeSpaceId) : regularRooms),
     [activeSpaceId, regularRooms, sharedSpaces.length],
   );
+
+  const mainRoomId = mainRoom?.id ?? 1;
+  const mainChannelRoom = scopedChannels.find((r) => r.name.toLowerCase() === "main");
+  const mainChannelId = mainChannelRoom?.id ?? mainRoomId;
+  const firstRunAssistantLabel = state?.emberName?.custom && state.emberName.name?.trim() ? state.emberName.name.trim() : "OpenSecond";
 
   const projects = state?.projects ?? [];
   const activeRouteKey = routeKey(route);
@@ -74,14 +93,14 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   const online = connectionMode === "live" || connectionMode === "preview";
 
   return (
-    <SidebarBox>
+    <SidebarBox stage={isFirstRun ? "new" : "active"}>
       <SidebarHeader
         isMac={isMac}
         extra={
-          <Tooltip content="New task">
+          <Tooltip content="New">
             <button
               type="button"
-              aria-label="New task"
+              aria-label="New"
               data-testid="sidebar-new"
               onClick={() => store.getState().openTaskLauncher({ mode: "create" })}
               className={`${SB_HEAD_BUTTON} h-7 w-7 border border-[var(--eh-border)] text-[var(--eh-text)]`}
@@ -147,108 +166,104 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
       </SidebarHeader>
 
       <div className="flex flex-1 flex-col overflow-y-auto px-2.5 pb-3">
-        <SbRow
-          data-testid="sidebar-nav-search"
-          label="Search"
-          leading={<Icon name="search" className={SB_ICON} />}
-          trailing={
-            <kbd className="rounded-[5px] border border-[var(--eh-border)] px-[5px] py-px font-sans text-micro text-[var(--eh-text-faint)]">
-              {modKey}K
-            </kbd>
-          }
-          onClick={() => store.getState().setSpotlightOpen(true)}
-        />
-        <SbRow
-          data-testid="sidebar-nav-needs"
-          label="Needs you"
-          selected={activeRouteKey === "needs"}
-          leading={<Icon name="inbox" className={SB_ICON} />}
-          trailing={<SbBadge value={needsCount} testId="sidebar-needs-badge" />}
-          onClick={() => navigateTo({ kind: "needs" })}
-        />
-        <SbRow
-          data-testid="sidebar-nav-tasks"
-          label="Tasks & calendar"
-          selected={
-            route.kind === "tasks" || route.kind === "calendar" || ((route.kind === "task" || route.kind === "session") && navRoom === null)
-          }
-          leading={<Icon name="check-square" className={SB_ICON} />}
-          trailing={<SbCount value={openTaskCount} />}
-          onClick={() => navigateTo({ kind: "tasks" })}
-        />
-        <SbRow
-          data-testid="sidebar-nav-diary"
-          label="Notes"
-          selected={route.kind === "diary" || route.kind === "note"}
-          leading={<Icon name="file-text" className={SB_ICON} />}
-          onClick={() => navigateTo({ kind: "diary" })}
-        />
-        <SbRow
-          data-testid="sidebar-nav-review"
-          label="Review"
-          selected={route.kind === "report"}
-          leading={
-            <svg
-              viewBox="0 0 24 24"
-              className={SB_ICON}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.7}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M5 20V11M12 20V4M19 20v-6" />
-            </svg>
-          }
-          onClick={() => navigateTo({ kind: "report" })}
-        />
-        {developerMode && (
-          <SbRow
-            data-testid="sidebar-nav-lab"
-            label={PHASE_ROUTE_META.lab.label}
-            selected={route.kind === "lab"}
-            leading={<Icon name="activity" className={SB_ICON} />}
-            onClick={() => navigateTo({ kind: "lab" })}
-          />
-        )}
-
-        <ChannelsSections
-          channels={scopedChannels}
-          mainRoom={mainRoom}
-          spaceId={activeSpaceId}
-          spaceName={activeSpaceId > 1 ? activeSpace?.name : undefined}
-          isOpen={inRoom}
-          assistantBusy={emberBusy}
-          assistantDoing={mainRoom?.doing}
-        />
-
-        {showAllSidebarSections && !state?.ui?.hideProjects && projects.length > 0 && (
-          <SidebarGroup id="projects" title="Projects" count={projects.length} defaultOpen={false}>
-            {projects.map((p) => (
-              <NavRow
-                key={p.id}
-                title={p.name}
-                selected={route.kind === "project" && route.projectId === p.id}
-                leading={<Icon name="folder-kanban" className={NAV_ICON} />}
-                trailing={<Count value={p.open} />}
-                onClick={() => navigateTo({ kind: "project", projectId: p.id })}
+        {isFirstRun ? (
+          <>
+            <SbRow
+              data-testid="sidebar-nav-needs"
+              label="Needs you"
+              selected={activeRouteKey === "needs"}
+              leading={<Icon name="inbox" className={SB_ICON} />}
+              onClick={() => navigateTo({ kind: "needs" })}
+            />
+            <SbRow
+              data-testid="sidebar-nav-home"
+              label={firstRunAssistantLabel}
+              selected={mainChannelRoom ? inRoom(mainRoomId) : false}
+              leading={<AssistantMark />}
+              onClick={() => store.getState().selectRoom(mainRoomId)}
+            />
+            <SbRow
+              data-testid="sidebar-nav-main-channel"
+              label="Main"
+              selected={inRoom(mainChannelId)}
+              leading={
+                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                  #
+                </span>
+              }
+              onClick={() => store.getState().selectRoom(mainChannelId)}
+            />
+          </>
+        ) : (
+          <>
+            <SbRow
+              data-testid="sidebar-nav-needs"
+              label="Needs you"
+              selected={activeRouteKey === "needs"}
+              leading={<Icon name="inbox" className={SB_ICON} />}
+              trailing={<SbBadge value={needsCount} testId="sidebar-needs-badge" />}
+              onClick={() => navigateTo({ kind: "needs" })}
+            />
+            {developerMode && (
+              <SbRow
+                data-testid="sidebar-nav-lab"
+                label={PHASE_ROUTE_META.lab.label}
+                selected={route.kind === "lab"}
+                leading={<Icon name="activity" className={SB_ICON} />}
+                onClick={() => navigateTo({ kind: "lab" })}
               />
-            ))}
-          </SidebarGroup>
-        )}
+            )}
 
-        {showAllSidebarSections && <PluginSlot slot="sidebar.section" context={{ route, activeRoom }} />}
+            <ChannelsSections
+              channels={scopedChannels}
+              mainRoom={mainRoom}
+              spaceId={activeSpaceId}
+              spaceName={activeSpaceId > 1 ? activeSpace?.name : undefined}
+              isOpen={inRoom}
+              assistantBusy={emberBusy}
+              assistantDoing={mainRoom?.doing}
+            />
+
+            {showAllSidebarSections && !state?.ui?.hideProjects && projects.length > 0 && (
+              <SidebarGroup id="projects" title="Projects" count={projects.length} defaultOpen={false}>
+                {projects.map((p) => (
+                  <NavRow
+                    key={p.id}
+                    title={p.name}
+                    selected={route.kind === "project" && route.projectId === p.id}
+                    leading={<Icon name="folder-kanban" className={NAV_ICON} />}
+                    trailing={<Count value={p.open} />}
+                    onClick={() => navigateTo({ kind: "project", projectId: p.id })}
+                  />
+                ))}
+              </SidebarGroup>
+            )}
+
+            {showAllSidebarSections && <PluginSlot slot="sidebar.section" context={{ route, activeRoom }} />}
+          </>
+        )}
       </div>
 
       <SidebarFooter
         bottom={
           <>
-            <LiveAgentPill />
+            <SbRow
+              data-testid="sidebar-nav-search"
+              label="Search"
+              leading={<Icon name="search" className={SB_ICON} />}
+              trailing={
+                <kbd className="rounded-[5px] border border-[var(--eh-border)] px-[5px] py-px font-sans text-micro text-[var(--eh-text-faint)]">
+                  {modKey}K
+                </kbd>
+              }
+              onClick={() => store.getState().setSpotlightOpen(true)}
+            />
             <SbRow
               data-testid="sidebar-nav-connections"
               label={PHASE_ROUTE_META.connections.label}
               selected={route.kind === "connections"}
-              leading={<Icon name="plug" className={SB_ICON} />}
+              leading={<AppsGridPlusIcon className={SB_ICON} />}
+              trailing={<SbCount value={appsCount} testId="sidebar-apps-count" />}
               onClick={() => navigateTo({ kind: "connections" })}
             />
             <div className="mt-1.5 flex h-11 items-center gap-2.5 rounded-[var(--eh-radius-sm)] px-2 hover:bg-[var(--eh-surface-raised)]">

@@ -93,13 +93,15 @@ describe("Two or more Spaces", () => {
     expect(frame().style.width).toBe("248px");
   });
 
-  it("puts Needs You and Tasks first in Personal, then the assistant by name under Agents, then Channels, with nothing of the agents", () => {
+  it("puts Needs you first in Personal, then the assistant by name under Agents, then Channels, with Search above Apps in footer", () => {
     const store = renderShell({ emberName: { name: "Cinder", custom: true, at: null } });
     const home = screen.getByTestId("sidebar-nav-home");
     expect(home).toHaveTextContent("Cinder");
-    expect(before(screen.getByTestId("sidebar-nav-needs"), screen.getByTestId("sidebar-nav-tasks"))).toBe(true);
-    expect(before(screen.getByTestId("sidebar-nav-tasks"), screen.getByTestId("sidebar-channels-section"))).toBe(true);
+    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
+    expect(before(screen.getByTestId("sidebar-nav-needs"), screen.getByTestId("sidebar-channels-section"))).toBe(true);
     expect(before(home, screen.getByTestId("sidebar-channels-section"))).toBe(true);
+    expect(before(screen.getByTestId("sidebar-channels-section"), screen.getByTestId("sidebar-nav-search"))).toBe(true);
+    expect(before(screen.getByTestId("sidebar-nav-search"), screen.getByTestId("sidebar-nav-connections"))).toBe(true);
     expect(within(screen.getByTestId("sidebar-agents-section")).getByTestId("sidebar-nav-home")).toBe(home);
     for (const gone of ["Chat", "External Agents", "Proof", "content-review"]) {
       expect(within(sidebar()).queryByText(gone)).not.toBeInTheDocument();

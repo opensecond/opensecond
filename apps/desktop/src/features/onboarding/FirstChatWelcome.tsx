@@ -506,7 +506,7 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
             </div>
             <span className="flex items-center gap-3.5">
               <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
-                Browse all apps in Connections
+                Browse all apps
               </button>
               <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
                 Have two Gmail accounts? Add both

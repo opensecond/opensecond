@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 /**
  * First Chat: set when onboarding finishes on "Start on this computer", so the main room's empty state opens on a
  * conversational welcome with setup chips. Cleared once the person sends a message or dismisses it.
@@ -5,6 +7,19 @@
 const KEY = "opensecond.firstChat";
 /** The AI onboarding connected, shown once at the top of the First Chat instead of a toast over the composer. */
 const BRAIN_KEY = "opensecond.firstChat.brain";
+
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+export function subscribeFirstChat(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function storage(): Storage | null {
   try {
@@ -18,11 +33,16 @@ export function isFirstChat(): boolean {
   return storage()?.getItem(KEY) === "1";
 }
 
+export function useIsFirstChat(): boolean {
+  return useSyncExternalStore(subscribeFirstChat, isFirstChat, () => false);
+}
+
 export function markFirstChat(brain?: string): void {
   const store = storage();
   store?.setItem(KEY, "1");
   if (brain) store?.setItem(BRAIN_KEY, brain);
   else store?.removeItem(BRAIN_KEY);
+  notify();
 }
 
 /** The AI onboarding just connected (e.g. "Claude Code"), or null. */
@@ -34,6 +54,7 @@ export function clearFirstChat(): void {
   storage()?.removeItem(KEY);
   storage()?.removeItem(BRAIN_KEY);
   storage()?.removeItem(STEPS_KEY);
+  notify();
 }
 
 const STEPS_KEY = "opensecond.firstChat.steps";

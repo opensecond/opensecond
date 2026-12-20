@@ -319,9 +319,9 @@ function AppInner({ startup }: { startup: StartupParams }) {
       const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       const lower = e.key.toLowerCase();
 
-      // Sidebar open / 52px rail: Cmd/Ctrl+B, plus the earlier Ctrl+Cmd+S (macOS) / Ctrl+Shift+S (Win/Linux)
+      // Sidebar open / 52px rail: Cmd/Ctrl+\ (primary), Cmd/Ctrl+B fallback, plus earlier Ctrl+Cmd+S / Ctrl+Shift+S
       const toggleSidebar =
-        (mod && !e.shiftKey && !e.altKey && lower === "b") ||
+        (mod && !e.shiftKey && !e.altKey && (e.key === "\\" || e.code === "Backslash" || lower === "b")) ||
         (isMac ? e.ctrlKey && e.metaKey && lower === "s" : e.ctrlKey && e.shiftKey && lower === "s");
       if (toggleSidebar) {
         e.preventDefault();

@@ -200,7 +200,7 @@ export function WorkspaceShell({
             aria-label="Open sidebar"
             data-testid="strip-open-sidebar"
             tooltip="Open sidebar"
-            shortcut={isMac ? "⌘B" : "Ctrl+B"}
+            shortcut={isMac ? "⌘\\" : "Ctrl+\\"}
             onClick={() => store.getState().setSidebarOpen(true)}
             icon={<Icon name="panel-left" className="h-4 w-4" />}
           />

@@ -151,7 +151,7 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   settings: { kind: "settings", label: "Settings", phase: 4, summary: "Appearance, devices, agents, accounts, connections, and updates." },
   connections: {
     kind: "connections",
-    label: "Connections",
+    label: "Apps",
     phase: 4,
     summary: "Everything your assistant can reach, and what it may do there.",
   },
@@ -352,6 +352,7 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
         ? { route: { kind: "settings", pane: candidate } }
         : { route: { kind: "settings" } };
     }
+    case "apps":
     case "connections":
     case "plugins":
     case "plugin": {

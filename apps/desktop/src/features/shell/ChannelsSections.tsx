@@ -18,7 +18,7 @@ import {
   type ChannelShow,
   type ChannelSort,
 } from "./channels.ts";
-import { SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
+import { AssistantMark, SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
 import { isPaused } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 
@@ -108,18 +108,6 @@ function ScopeRow({
         onClick={onOpen}
       />
     </ContextMenu>
-  );
-}
-
-/** The assistant's mark: the OpenSecond emblem, ink on a light square. */
-function AssistantMark() {
-  return (
-    <SbAvatar me>
-      <svg viewBox="-54 -54 108 108" width="11" height="11" fill="currentColor" aria-hidden="true">
-        <circle cx="-14" r="35" />
-        <path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" />
-      </svg>
-    </SbAvatar>
   );
 }
 

@@ -10,6 +10,7 @@ export interface CheckboxProps {
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
+  "data-testid"?: string;
 }
 
 /** Accessible checkbox supporting checked, unchecked, and indeterminate states. */
@@ -21,6 +22,7 @@ export function Checkbox({
   disabled = false,
   className,
   "aria-label": ariaLabel,
+  "data-testid": testId,
 }: CheckboxProps) {
   const id = useId();
   const labelId = label ? `${id}-label` : undefined;
@@ -38,6 +40,7 @@ export function Checkbox({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabel ? undefined : labelId}
         aria-describedby={descId}
+        data-testid={testId}
         disabled={disabled}
         onClick={() => onCheckedChange(!isChecked)}
         className={cn(

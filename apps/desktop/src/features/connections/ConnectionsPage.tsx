@@ -207,6 +207,9 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     if (connsRes.status === "fulfilled" && Array.isArray(connsRes.value?.connections)) {
       setConnections(connsRes.value.connections);
       setKpis(connsRes.value.kpis ?? null);
+      if (spaceId === null) {
+        store.setState({ connectionsCache: connsRes.value.connections });
+      }
     }
     if (catalogRes.status === "fulfilled" && Array.isArray(catalogRes.value?.entries)) {
       setCatalog(catalogRes.value);
@@ -700,7 +703,7 @@ export function ConnectionsPage() {
       <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
         <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
           <div>
-            <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Connections</h1>
+            <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Apps</h1>
             <p className="mt-1 text-list text-[var(--eh-text-faint)]">
               {tab === "yours" && firstTime
                 ? "Nothing connected yet"
@@ -715,7 +718,7 @@ export function ConnectionsPage() {
         </header>
 
         <div className="flex flex-wrap items-center gap-3 px-8 pb-4">
-          <div role="tablist" aria-label="Connections" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
+          <div role="tablist" aria-label="Apps" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
             {(
               [
                 ["yours", "Yours", sortedConns.length],
@@ -1470,7 +1473,7 @@ export function ConnectionsPage() {
     <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
       <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
         <div>
-          <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Connections</h1>
+          <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Apps</h1>
           <p className="mt-1 text-list text-[var(--eh-text-faint)]">
             {tab === "yours" && firstTime
               ? "Nothing connected yet"
@@ -1485,7 +1488,7 @@ export function ConnectionsPage() {
       </header>
 
       <div className="flex items-center gap-3 px-8 pb-4">
-        <div role="tablist" aria-label="Connections" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
+        <div role="tablist" aria-label="Apps" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
           {(
             [
               ["yours", "Yours", yours.length],
@@ -1907,7 +1910,7 @@ function FirstTime({
       </div>
       <div className="mt-[22px]">
         <Button variant="primary" size="lg" data-testid="connections-browse-all" onClick={onBrowse}>
-          Browse all connections
+          Browse all apps
         </Button>
       </div>
       <p className="mt-[22px] text-caption text-[var(--eh-text-faint)]">{footnote}</p>
