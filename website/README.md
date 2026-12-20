@@ -23,7 +23,7 @@ Node 22.23.4 or newer, and pnpm. The website is its own pnpm workspace, so its t
 ```sh
 pnpm --dir website install
 pnpm --dir website exec playwright install chromium   # once: draws the Mermaid diagrams
-pnpm --dir website test                               # unit tests for release feeds, downloads & site
+pnpm --dir website test                               # release feeds, downloads & site; the home page in Chromium
 pnpm --dir website build                              # dist/, the whole site + /releases/v1/
 ```
 
