@@ -91,6 +91,13 @@ impl ConnectionService {
             }
         }
         let spaces = self.spaces_named(start.spaces.as_ref()).await?;
+        let (copied_policies, copied_send) = self
+            .resolve_starter_policies(
+                app.connector,
+                start.starter_rules,
+                start.copy_rules_from.as_deref(),
+            )
+            .await?;
         let name = match start.name.as_deref() {
             Some(raw) => short_name(raw).ok_or_else(|| {
                 ConnectionError::Invalid("name is lowercase letters, digits and dashes.".to_owned())
@@ -112,7 +119,8 @@ impl ConnectionService {
                 ..StoredConnector::default()
             });
         let mut config = ConnectorConfig::of(&stored);
-        let elevated = start.write.or(start.send).unwrap_or(config.send);
+        let default_send = if copied_send { true } else { config.send };
+        let elevated = start.write.or(start.send).unwrap_or(default_send);
         config.send = elevated;
         config.scopes = app.scopes(elevated);
         if let Some(client) = &start.client {
@@ -153,6 +161,14 @@ impl ConnectionService {
                 .set_bindings(&source.object(), &spaces, now)
                 .await?;
         }
+        self.apply_starter_rules_and_projects(
+            app.connector,
+            &id,
+            start.starter_rules,
+            &copied_policies,
+            start.projects.as_deref(),
+        )
+        .await?;
         Ok(self
             .inner
             .broker
@@ -269,6 +285,7 @@ impl ConnectionService {
                 connection: Some(view),
                 flow: None,
                 lifecycle: None,
+                routing: None,
             });
         }
         // Signed in (again): what waited on it carries on, its Needs-you item withdrawn.
@@ -559,6 +576,7 @@ impl ConnectionService {
             connection: Some(view.clone()),
             flow: None,
             lifecycle: None,
+            routing: None,
         });
         Ok(Added::Ready(Box::new(view)))
     }

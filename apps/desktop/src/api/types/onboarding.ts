@@ -1,3 +1,4 @@
+import type { AccountPickerBlock } from "./connections.ts";
 import type { ChatMsg, SuggestedReply } from "./chat.ts";
 import type { Instant } from "./common.ts";
 
@@ -173,4 +174,5 @@ export type MessageBlock =
   | { kind: "hosting_choices"; payload: HostingChoicesBlock }
   | { kind: "phone_pair_qr"; payload: PhonePairQrBlock }
   | { kind: "how_tasks_work"; payload: HowTasksWorkBlock }
+  | { kind: "account_picker"; payload: AccountPickerBlock }
   | { kind: string; payload: unknown };

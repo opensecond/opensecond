@@ -462,6 +462,57 @@ export const PREVIEW_ROOM_TARGET: RoomTargetPage = {
   ],
 };
 
+export const PREVIEW_ACCOUNT_PICKER_MESSAGES: readonly ChatMsg[] = [
+  {
+    id: 941,
+    mine: true,
+    text: "Email the kitchen contractor and ask if they can start on the 12th instead",
+    time: "just now",
+    at: "2026-12-20T12:00:00Z",
+  },
+  {
+    id: 942,
+    mine: false,
+    text: "I wrote the email. You have written to them from both accounts before, so I want to check which one to use.",
+    time: "just now",
+    at: "2026-12-20T12:00:05Z",
+    blocks: [
+      {
+        kind: "account_picker",
+        payload: {
+          requestId: "preview-gmail-kitchen",
+          connector: "gmail",
+          connectorLabel: "Gmail",
+          question: "Send from which account?",
+          summary: 'To: Marco Costa, Costa Renovações · "Can you start on the 12th?"',
+          actionVerb: "Send from",
+          previewLabel: "Show the email",
+          previewBody:
+            "Subject: Kitchen start date\n\nHi Marco,\n\nCould your team start on the 12th instead? Let me know if that works for you.\n\nThanks!",
+          projectKey: "Kitchen project",
+          projectLabel: "Kitchen",
+          options: [
+            {
+              connectionId: "gmail:personal",
+              label: "Personal",
+              account: "personal@example.com",
+              reason: "The quote came here",
+              recommended: true,
+            },
+            {
+              connectionId: "gmail:work",
+              label: "Work",
+              account: "work@example.com",
+              reason: "Last 2 emails were from here",
+              recommended: false,
+            },
+          ],
+        },
+      },
+    ],
+  },
+];
+
 export function buildPreviewState(roomId = 1, demoMode: string | null = null): OpenSecondState {
   const showLiveDemo = demoMode === "live" || demoMode === "queue";
   // `?demo=idle`: nothing of the assistant's is running, so the live pill stays away.
@@ -472,6 +523,7 @@ export function buildPreviewState(roomId = 1, demoMode: string | null = null): O
       : [
           ...(PREVIEW_MESSAGES_BY_ROOM[roomId] ?? []),
           ...(demoMode === "approval" && roomId === 1 ? [PREVIEW_RECAP_REPLY] : []),
+          ...(demoMode === "account-picker" && roomId === 1 ? PREVIEW_ACCOUNT_PICKER_MESSAGES : []),
           ...(import.meta.env.DEV && demoMode === "proposals" && roomId === 1 ? [PREVIEW_PROPOSAL_REPLY] : []),
           ...(import.meta.env.DEV && demoMode === "quick-replies" && roomId === 1 ? PREVIEW_QUICK_REPLIES : []),
         ];

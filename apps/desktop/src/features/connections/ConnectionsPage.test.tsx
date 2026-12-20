@@ -40,9 +40,12 @@ describe("Connections · Yours", () => {
     const store = renderPage();
     const navigate = vi.spyOn(store.getState(), "navigate");
     fireEvent.click(await screen.findByTestId("connection-tile-gmail"));
+    expect(screen.getByTestId("multi-account-view-gmail")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Personal account" }));
     const page = screen.getByTestId("connection-detail");
     expect(screen.getByTestId("connection-detail-back")).toHaveTextContent("Apps");
-    expect(page).toHaveTextContent("Gmail");
+    expect(screen.getByTestId("connection-detail-back-connector")).toHaveTextContent("Gmail");
+    expect(page).toHaveTextContent("Personal");
     expect(page).toHaveTextContent("Connected");
     expect(page).toHaveTextContent("What your assistant may do");
     expect(navigate).not.toHaveBeenCalled();

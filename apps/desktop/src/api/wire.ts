@@ -49,6 +49,7 @@ export const CONNECTION_SSE_EVENTS = {
   FLOW: "connection.flow",
   AUTH_EXPIRED: "connection.auth_expired",
   RECOVERED: "connection.recovered",
+  ROUTING_CHANGED: "connection.routing_changed",
 } as const;
 
 export const LIVE_STEP_KIND = {

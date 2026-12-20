@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  AccountPickerBlock,
   AgentsIntroBlock,
   ConnectAppsBlock,
   FirstStepsBlock,
@@ -13,6 +14,7 @@ import type {
 } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
+import { AccountPickerCard } from "./AccountPickerCard.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -650,6 +652,8 @@ export function MessageBlocks({ blocks, roomId, onNavigate, onOpenExternal }: Me
             );
           case "how_tasks_work":
             return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} onNavigate={onNavigate} />;
+          case "account_picker":
+            return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
           default:
             return null;
         }

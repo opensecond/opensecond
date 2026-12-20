@@ -5,6 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use opensecond_api::connections::{
     ConnectionDiscovery, ConnectionEvent, ConnectionView, ImapConnectRequest, ImapEndpointInput,
     ImapTlsMode,
@@ -272,6 +273,13 @@ impl ConnectionService {
     ) -> Result<ConnectionView, ConnectionError> {
         let config = build_imap_config(request)?;
         let spaces = self.spaces_named(request.spaces.as_ref()).await?;
+        let (copied_policies, _) = self
+            .resolve_starter_policies(
+                "imap",
+                request.starter_rules,
+                request.copy_rules_from.as_deref(),
+            )
+            .await?;
 
         let name = match request.name.as_deref() {
             Some(raw) => short_name(raw).ok_or_else(|| {
@@ -331,27 +339,16 @@ impl ConnectionService {
         stored.config = cfg.to_json();
         self.inner.connectors.put(&stored, now).await?;
 
-        if let Some(scope) = &request.scope {
-            let mut state =
-                self.inner
-                    .store
-                    .state(&id)
-                    .await?
-                    .unwrap_or_else(|| StoredConnectionState {
-                        connection_id: id.clone(),
-                        ..StoredConnectionState::default()
-                    });
-            state.scope = (!scope.is_null()).then(|| scope.to_string());
-            self.inner.store.put_state(&state, now).await?;
-        }
-
-        if let Some(spaces) = spaces {
-            let source = Source::Imap(name);
-            self.inner
-                .store
-                .set_bindings(&source.object(), &spaces, now)
-                .await?;
-        }
+        self.save_imap_scope_and_bindings(&id, &name, request, spaces, now)
+            .await?;
+        self.apply_starter_rules_and_projects(
+            "imap",
+            &id,
+            request.starter_rules,
+            &copied_policies,
+            request.projects.as_deref(),
+        )
+        .await?;
 
         let mut view = self.get(app, &id).await?;
         view.discovery = Some(discovery);
@@ -360,6 +357,7 @@ impl ConnectionService {
             connection: Some(view.clone()),
             flow: None,
             lifecycle: None,
+            routing: None,
         });
         if let Err(error) = Box::pin(self.reconcile(app)).await {
             tracing::warn!(%error, connection = %id, "connections: IMAP connect reconcile warning");
@@ -368,6 +366,38 @@ impl ConnectionService {
         detail.impact = Some(self.impact(&detail).await?);
         detail.discovery = view.discovery;
         Ok(detail)
+    }
+
+    async fn save_imap_scope_and_bindings(
+        &self,
+        id: &str,
+        name: &str,
+        request: &ImapConnectRequest,
+        spaces: Option<Vec<SpaceId>>,
+        now: Timestamp,
+    ) -> Result<(), ConnectionError> {
+        if let Some(scope) = &request.scope {
+            let mut state =
+                self.inner
+                    .store
+                    .state(id)
+                    .await?
+                    .unwrap_or_else(|| StoredConnectionState {
+                        connection_id: id.to_owned(),
+                        ..StoredConnectionState::default()
+                    });
+            state.scope = (!scope.is_null()).then(|| scope.to_string());
+            self.inner.store.put_state(&state, now).await?;
+        }
+
+        if let Some(spaces) = spaces {
+            let source = Source::Imap(name.to_owned());
+            self.inner
+                .store
+                .set_bindings(&source.object(), &spaces, now)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn free_imap_name(&self, username: &str) -> Result<String, ConnectionError> {

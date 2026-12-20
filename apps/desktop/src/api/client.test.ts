@@ -1134,4 +1134,58 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     });
     expect(liveStages).toEqual(["creating_server", "ready"]);
   });
+
+  it("reads, replaces, and patches per-connector multi-account routing rules", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    const baseView = {
+      connector: "gmail",
+      priorityOrder: ["gmail:personal", "gmail:work"],
+      replyUsesOriginal: true,
+      projectDefaults: { kitchen: "gmail:work" },
+      whenUnsure: "ask",
+      updatedAt: "2026-12-20T12:00:00Z",
+    };
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const method = init?.method ?? "GET";
+        const path = new URL(urlString(input)).pathname;
+        const body = parseJsonBody(init?.body);
+        calls.push({ method, path, body });
+        if (method === "GET") return Promise.resolve(jsonResponse(200, baseView));
+        if (method === "PUT") return Promise.resolve(jsonResponse(200, { ...baseView, ...(body as object) }));
+        if (method === "PATCH") {
+          return Promise.resolve(
+            jsonResponse(200, {
+              ...baseView,
+              projectDefaults: { kitchen: "gmail:personal" },
+            }),
+          );
+        }
+        return Promise.resolve(jsonResponse(404, { error: "not found" }));
+      },
+    });
+
+    const got = await client.getConnectorRouting("gmail");
+    expect(got.priorityOrder).toEqual(["gmail:personal", "gmail:work"]);
+
+    const put = await client.putConnectorRouting("gmail", {
+      priorityOrder: ["gmail:work", "gmail:personal"],
+      replyUsesOriginal: false,
+      projectDefaults: { lisbon: "gmail:personal" },
+      whenUnsure: "default",
+    });
+    expect(put.priorityOrder).toEqual(["gmail:work", "gmail:personal"]);
+
+    const patched = await client.patchConnectorRouting("gmail", {
+      setProjectDefaults: { kitchen: "gmail:personal" },
+    });
+    expect(patched.projectDefaults.kitchen).toBe("gmail:personal");
+
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /api/connections/connectors/gmail/routing",
+      "PUT /api/connections/connectors/gmail/routing",
+      "PATCH /api/connections/connectors/gmail/routing",
+    ]);
+  });
 });

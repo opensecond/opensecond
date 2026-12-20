@@ -110,6 +110,9 @@ import type {
   ConnectorRequestView,
   ConnectorRequestWrite,
   ConnectorRequestsPage,
+  ConnectorRoutingPatch,
+  ConnectorRoutingView,
+  ConnectorRoutingWrite,
   DiscoveredChromeProfilesPage,
   ImapConnectRequest,
   InboundClientCreate,
@@ -1956,6 +1959,22 @@ export class OpenSecondApiClient {
 
   deleteConnectorRequest(id: number): Promise<void> {
     return this.del<void>(`/api/connections/requests/${encodeURIComponent(String(id))}`);
+  }
+
+  getConnectorRouting(connector: string, signal?: AbortSignal): Promise<ConnectorRoutingView> {
+    return this.get<ConnectorRoutingView>(
+      `/api/connections/connectors/${encodeURIComponent(connector)}/routing`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  putConnectorRouting(connector: string, body: ConnectorRoutingWrite): Promise<ConnectorRoutingView> {
+    return this.put<ConnectorRoutingView>(`/api/connections/connectors/${encodeURIComponent(connector)}/routing`, body);
+  }
+
+  patchConnectorRouting(connector: string, body: ConnectorRoutingPatch): Promise<ConnectorRoutingView> {
+    return this.patch<ConnectorRoutingView>(`/api/connections/connectors/${encodeURIComponent(connector)}/routing`, body);
   }
 
   listInboundClients(signal?: AbortSignal): Promise<InboundClientsPage> {

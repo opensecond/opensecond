@@ -22,6 +22,8 @@ pub const CONNECTION_AUTH_EXPIRED_EVENT: &str = "connection.auth_expired";
 /// The SSE event name when a connection that was out works again: its Needs-you item is
 /// withdrawn, and the steps it blocked resume.
 pub const CONNECTION_RECOVERED_EVENT: &str = "connection.recovered";
+/// The SSE event name when a connector's multi-account routing rules change.
+pub const CONNECTION_ROUTING_CHANGED_EVENT: &str = "connection.routing_changed";
 /// The kind of a connection's Needs-you item.
 pub const CONNECTION_AUTH_ALERT: &str = "connection_auth";
 
@@ -508,6 +510,192 @@ pub struct ConnectionEvent {
     /// On a `connection.auth_expired` or `connection.recovered` event: what happened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<ConnectionLifecycle>,
+    /// On a `connection.routing_changed` event: the updated connector routing rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<ConnectorRoutingView>,
+}
+
+// ── Multi-account routing rules ──
+
+/// Fallback behavior when a connector has multiple accounts and context does not pick one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum WhenUnsurePolicy {
+    /// Ask the owner before acting when uncertain.
+    #[default]
+    Ask,
+    /// Fall back to the default account (`priorityOrder[0]`).
+    Default,
+}
+
+/// Starter rule preset selected when adding another account of a connector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum StarterRulePreset {
+    /// Read/search allowed; every mutating or send group set to `never`.
+    ReadOnly,
+    /// Copy effective group policies from an existing account of the same connector.
+    CopyFrom,
+}
+
+/// `GET /api/connections/connectors/{connector}/routing`: multi-account selection rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ConnectorRoutingView {
+    /// Connector slug (`gmail`, `outlook`, `slack`, ...).
+    pub connector: String,
+    /// Ordered connection IDs (`priorityOrder[0]` is default).
+    pub priority_order: Vec<String>,
+    /// Reply from the account that received the original message.
+    #[serde(default = "default_true")]
+    pub reply_uses_original: bool,
+    /// Mapping from project/channel/space key to connection ID.
+    #[serde(default)]
+    pub project_defaults: BTreeMap<String, String>,
+    /// Fallback when uncertain: `ask` or `default`.
+    #[serde(default)]
+    pub when_unsure: WhenUnsurePolicy,
+    /// When the rules were last persisted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Timestamp>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// `PUT /api/connections/connectors/{connector}/routing`: replaces routing rules whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ConnectorRoutingWrite {
+    /// Ordered connection IDs (`priorityOrder[0]` is default).
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(length(max = 64)))]
+    pub priority_order: Vec<String>,
+    /// Reply from the account that received the original message.
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub reply_uses_original: bool,
+    /// Mapping from project/channel/space key to connection ID.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(length(max = 128)))]
+    pub project_defaults: BTreeMap<String, String>,
+    /// Fallback when uncertain: `ask` or `default`.
+    #[serde(default)]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub when_unsure: WhenUnsurePolicy,
+}
+
+impl Default for ConnectorRoutingWrite {
+    fn default() -> Self {
+        Self {
+            priority_order: Vec::new(),
+            reply_uses_original: true,
+            project_defaults: BTreeMap::new(),
+            when_unsure: WhenUnsurePolicy::Ask,
+        }
+    }
+}
+
+/// `PATCH /api/connections/connectors/{connector}/routing`: updates selected routing fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ConnectorRoutingPatch {
+    /// Replaces `priorityOrder` when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 64))))]
+    pub priority_order: Option<Vec<String>>,
+    /// Replaces `replyUsesOriginal` when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub reply_uses_original: Option<bool>,
+    /// Merges project/channel/space defaults into the existing map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 128))))]
+    pub set_project_defaults: Option<BTreeMap<String, String>>,
+    /// Removes these keys from `projectDefaults`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 128))))]
+    pub clear_project_defaults: Option<Vec<String>>,
+    /// Replaces `whenUnsure` when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub when_unsure: Option<WhenUnsurePolicy>,
+}
+
+/// One candidate account in an inline chat account-picker card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccountPickerOption {
+    /// Connection ID (`gmail:personal`, `gmail:work`).
+    pub connection_id: String,
+    /// Display label (`Personal`, `Work`).
+    pub label: String,
+    /// Account handle or email address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Brief contextual reason shown beside the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether this choice is pre-selected by default.
+    #[serde(default)]
+    pub recommended: bool,
+}
+
+/// Inline `Needs you` card asking which account of a connector to act with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AccountPickerBlock {
+    /// Unique identifier for this disambiguation request.
+    pub request_id: String,
+    /// Connector slug (`gmail`, `outlook`, `slack`, ...).
+    pub connector: String,
+    /// Connector display name (`Gmail`, `Outlook`).
+    pub connector_label: String,
+    /// Prompt heading (`Send from which account?`).
+    pub question: String,
+    /// Action summary line shown below the heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Primary action verb prefix (`Send from`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_verb: Option<String>,
+    /// Toggle label for the expandable payload preview (`Show the email`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_label: Option<String>,
+    /// Expandable preview body text (email draft or payload summary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_body: Option<String>,
+    /// Project key persisted into `projectDefaults` when remembered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_key: Option<String>,
+    /// Human-readable project name for the checkbox copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_label: Option<String>,
+    /// Optional linked approval ID resolved when confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_id: Option<i64>,
+    /// Payload hash matching `approval_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_payload_hash: Option<String>,
+    /// Optional linked task ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<i64>,
+    /// Available accounts to choose between.
+    #[serde(default)]
+    pub options: Vec<AccountPickerOption>,
+    /// Connection ID chosen once resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_connection_id: Option<String>,
 }
 
 // ── Sign-in flows (the auth broker) ──
@@ -607,6 +795,18 @@ pub struct ConnectionStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub client: Option<OAuthClientCredentials>,
+    /// Starter rule preset (`read_only` or `copy_from`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub starter_rules: Option<StarterRulePreset>,
+    /// Existing connection ID of the same connector to copy policies from when `starterRules` is `copy_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 100))))]
+    pub copy_rules_from: Option<String>,
+    /// Project/channel/space keys to route to this account in `projectDefaults`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 64))))]
+    pub projects: Option<Vec<String>>,
 }
 
 /// TLS security mode for an `IMAP` or `SMTP` endpoint (plaintext is never offered).
@@ -694,6 +894,18 @@ pub struct ImapConnectRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub scope: Option<Value>,
+    /// Starter rule preset (`read_only` or `copy_from`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub starter_rules: Option<StarterRulePreset>,
+    /// Existing connection ID of the same connector to copy policies from when `starterRules` is `copy_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 100))))]
+    pub copy_rules_from: Option<String>,
+    /// Project/channel/space keys to route to this account in `projectDefaults`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(max = 64))))]
+    pub projects: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for ImapConnectRequest {
@@ -712,6 +924,9 @@ impl std::fmt::Debug for ImapConnectRequest {
             .field("drafts_folder", &self.drafts_folder)
             .field("spaces", &self.spaces)
             .field("scope", &self.scope)
+            .field("starter_rules", &self.starter_rules)
+            .field("copy_rules_from", &self.copy_rules_from)
+            .field("projects", &self.projects)
             .finish()
     }
 }

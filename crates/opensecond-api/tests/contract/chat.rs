@@ -135,6 +135,32 @@ fn chat_message_quotes_round_trip_and_omit_when_empty() {
     assert_eq!(from_value::<ChatMessage>(encoded), msg_multi);
 }
 
+fn sample_account_picker_block() -> opensecond_api::connections::AccountPickerBlock {
+    opensecond_api::connections::AccountPickerBlock {
+        request_id: "pick-1".to_owned(),
+        connector: "gmail".to_owned(),
+        connector_label: "Gmail".to_owned(),
+        question: "Send from which account?".to_owned(),
+        summary: Some("To: Marco Costa · \"Can you start on the 12th?\"".to_owned()),
+        action_verb: Some("Send from".to_owned()),
+        preview_label: Some("Show the email".to_owned()),
+        preview_body: Some("Hi Marco, can you start on the 12th instead?".to_owned()),
+        project_key: Some("kitchen".to_owned()),
+        project_label: Some("Kitchen".to_owned()),
+        approval_id: None,
+        approval_payload_hash: None,
+        task_id: None,
+        options: vec![opensecond_api::connections::AccountPickerOption {
+            connection_id: "gmail:personal".to_owned(),
+            label: "Personal".to_owned(),
+            account: Some("personal@example.com".to_owned()),
+            reason: Some("The quote came here".to_owned()),
+            recommended: true,
+        }],
+        resolved_connection_id: None,
+    }
+}
+
 fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
     use opensecond_api::chat::MessageBlock;
     use opensecond_api::ids::TaskId;
@@ -230,6 +256,7 @@ fn sample_message_blocks() -> Vec<opensecond_api::chat::MessageBlock> {
                 summary: "Each task has its own thread".to_owned(),
             }],
         }),
+        MessageBlock::AccountPicker(Box::new(sample_account_picker_block())),
         MessageBlock::Unknown {
             kind: "future_card".to_owned(),
             payload: json!({ "version": 2, "items": [1, 2] }),
@@ -269,6 +296,6 @@ fn chat_message_blocks_round_trip_all_variants_and_unknown_fallback() {
         ..msg_empty
     };
     let encoded = serde_json::to_value(&msg_with_blocks).unwrap();
-    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 8);
+    assert_eq!(encoded["blocks"].as_array().unwrap().len(), 9);
     assert_eq!(from_value::<ChatMessage>(encoded), msg_with_blocks);
 }

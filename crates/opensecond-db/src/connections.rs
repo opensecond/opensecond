@@ -17,7 +17,9 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{action_ledger, connection_policy, connection_state, space_binding};
+use crate::entity::{
+    action_ledger, connection_policy, connection_state, connector_routing_rule, space_binding,
+};
 use crate::time::{instant, millis};
 
 /// One connection's rule for one action group.
@@ -50,6 +52,36 @@ pub struct StoredConnectionState {
     pub snoozed_until: Option<Timestamp>,
     /// What it may read, as JSON.
     pub scope: Option<String>,
+}
+
+/// One connector's persisted multi-account routing rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredConnectorRouting {
+    /// Connector slug (`gmail`, `outlook`, `slack`, ...).
+    pub connector: String,
+    /// Ordered connection IDs (index 0 is default).
+    pub priority_order: Vec<String>,
+    /// Reply from the account that received the message.
+    pub reply_uses_original: bool,
+    /// Project/channel/space key -> connection ID.
+    pub project_defaults: BTreeMap<String, String>,
+    /// Fallback when unsure: `ask` or `default`.
+    pub when_unsure: String,
+    /// When it last changed.
+    pub updated_at: Option<Timestamp>,
+}
+
+impl Default for StoredConnectorRouting {
+    fn default() -> Self {
+        Self {
+            connector: String::new(),
+            priority_order: Vec::new(),
+            reply_uses_original: true,
+            project_defaults: BTreeMap::new(),
+            when_unsure: "ask".to_owned(),
+            updated_at: None,
+        }
+    }
 }
 
 /// One gate decision, as it is written.
@@ -329,6 +361,94 @@ impl ConnectionStore {
         Ok(())
     }
 
+    // ── Multi-account routing rules ──
+
+    /// Persisted routing rules for `connector`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::InstantOutOfRange`].
+    pub async fn connector_routing(
+        &self,
+        connector: &str,
+    ) -> Result<Option<StoredConnectorRouting>, DbError> {
+        connector_routing_rule::Entity::find_by_id(connector.to_owned())
+            .one(&self.conn)
+            .await?
+            .map(routing_from_row)
+            .transpose()
+    }
+
+    /// All persisted connector routing rules, ordered by connector slug.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::InstantOutOfRange`].
+    pub async fn list_connector_routing(&self) -> Result<Vec<StoredConnectorRouting>, DbError> {
+        connector_routing_rule::Entity::find()
+            .order_by_asc(connector_routing_rule::Column::Connector)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(routing_from_row)
+            .collect()
+    }
+
+    /// Upserts `rule` at `now`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn put_connector_routing(
+        &self,
+        rule: &StoredConnectorRouting,
+        now: Timestamp,
+    ) -> Result<(), DbError> {
+        let priority_order =
+            serde_json::to_string(&rule.priority_order).unwrap_or_else(|_| "[]".to_owned());
+        let project_defaults =
+            serde_json::to_string(&rule.project_defaults).unwrap_or_else(|_| "{}".to_owned());
+        let when_unsure = if rule.when_unsure == "default" {
+            "default"
+        } else {
+            "ask"
+        };
+        connector_routing_rule::Entity::insert(connector_routing_rule::ActiveModel {
+            connector: Set(rule.connector.clone()),
+            priority_order: Set(priority_order),
+            reply_uses_original: Set(rule.reply_uses_original),
+            project_defaults: Set(project_defaults),
+            when_unsure: Set(when_unsure.to_owned()),
+            updated_at: Set(millis(now)),
+        })
+        .on_conflict(
+            OnConflict::column(connector_routing_rule::Column::Connector)
+                .update_columns([
+                    connector_routing_rule::Column::PriorityOrder,
+                    connector_routing_rule::Column::ReplyUsesOriginal,
+                    connector_routing_rule::Column::ProjectDefaults,
+                    connector_routing_rule::Column::WhenUnsure,
+                    connector_routing_rule::Column::UpdatedAt,
+                ])
+                .to_owned(),
+        )
+        .exec_without_returning(&self.conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes persisted routing rules for `connector`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn delete_connector_routing(&self, connector: &str) -> Result<(), DbError> {
+        connector_routing_rule::Entity::delete_by_id(connector.to_owned())
+            .exec(&self.conn)
+            .await?;
+        Ok(())
+    }
+
     // ── The ledger ──
 
     /// Appends `entry`; its row's id.
@@ -473,6 +593,23 @@ fn state_from_row(row: connection_state::Model) -> Result<StoredConnectionState,
     })
 }
 
+fn routing_from_row(row: connector_routing_rule::Model) -> Result<StoredConnectorRouting, DbError> {
+    let priority_order = serde_json::from_str(&row.priority_order).unwrap_or_default();
+    let project_defaults = serde_json::from_str(&row.project_defaults).unwrap_or_default();
+    Ok(StoredConnectorRouting {
+        connector: row.connector,
+        priority_order,
+        reply_uses_original: row.reply_uses_original,
+        project_defaults,
+        when_unsure: if row.when_unsure == "default" {
+            "default".to_owned()
+        } else {
+            "ask".to_owned()
+        },
+        updated_at: Some(instant(row.updated_at)?),
+    })
+}
+
 fn ledger_from_row(row: action_ledger::Model) -> Result<LedgerRow, DbError> {
     Ok(LedgerRow {
         id: row.id,
@@ -496,4 +633,64 @@ fn ledger_from_row(row: action_ledger::Model) -> Result<LedgerRow, DbError> {
             payload_digest: row.payload_digest,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Database, DatabaseUrl};
+
+    #[tokio::test]
+    async fn connector_routing_round_trips_upsert_list_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("routing.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let store = db.connections();
+        let t1: Timestamp = "2026-12-20T12:00:00Z".parse().unwrap();
+        let t2: Timestamp = "2026-12-20T12:05:00Z".parse().unwrap();
+
+        assert_eq!(store.connector_routing("gmail").await.unwrap(), None);
+        assert_eq!(store.list_connector_routing().await.unwrap(), Vec::new());
+
+        let mut projects = BTreeMap::new();
+        projects.insert("kitchen".to_owned(), "gmail:work".to_owned());
+        projects.insert("lisbon".to_owned(), "gmail:personal".to_owned());
+        let first = StoredConnectorRouting {
+            connector: "gmail".to_owned(),
+            priority_order: vec!["gmail:personal".to_owned(), "gmail:work".to_owned()],
+            reply_uses_original: true,
+            project_defaults: projects.clone(),
+            when_unsure: "ask".to_owned(),
+            updated_at: None,
+        };
+        store.put_connector_routing(&first, t1).await.unwrap();
+
+        let got = store.connector_routing("gmail").await.unwrap().unwrap();
+        assert_eq!(got.connector, "gmail");
+        assert_eq!(got.priority_order, vec!["gmail:personal", "gmail:work"]);
+        assert!(got.reply_uses_original);
+        assert_eq!(got.project_defaults, projects);
+        assert_eq!(got.when_unsure, "ask");
+        assert_eq!(got.updated_at, Some(t1));
+
+        let mut updated = got.clone();
+        updated.priority_order.reverse();
+        updated.reply_uses_original = false;
+        updated.when_unsure = "default".to_owned();
+        updated
+            .project_defaults
+            .insert("q1-plan".to_owned(), "gmail:work".to_owned());
+        store.put_connector_routing(&updated, t2).await.unwrap();
+
+        let list = store.list_connector_routing().await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].priority_order, vec!["gmail:work", "gmail:personal"]);
+        assert!(!list[0].reply_uses_original);
+        assert_eq!(list[0].when_unsure, "default");
+        assert_eq!(list[0].project_defaults.len(), 3);
+        assert_eq!(list[0].updated_at, Some(t2));
+
+        store.delete_connector_routing("gmail").await.unwrap();
+        assert_eq!(store.connector_routing("gmail").await.unwrap(), None);
+    }
 }

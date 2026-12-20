@@ -107,7 +107,8 @@ pub use calls::{CallStore, LiveCall};
 pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
 pub use compute::{ComputeStore, StoredComputePolicy};
 pub use connections::{
-    ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState, StoredPolicy,
+    ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState,
+    StoredConnectorRouting, StoredPolicy,
 };
 pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};

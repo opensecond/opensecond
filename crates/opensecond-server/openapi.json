@@ -1188,6 +1188,193 @@
         ]
       }
     },
+    "/api/connections/connectors/{connector}/routing": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Reads the multi-account routing rules for `connector`, hydrated with live accounts.",
+        "operationId": "get_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connector's multi-account routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Replaces the multi-account routing rules for `connector`.",
+        "operationId": "put_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRoutingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug or invalid connection/project mapping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Partially updates the multi-account routing rules for `connector` (e.g. setting a project\ndefault from an inline chat account picker).",
+        "operationId": "patch_routing",
+        "parameters": [
+          {
+            "name": "connector",
+            "in": "path",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorRoutingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated routing rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorRoutingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed connector slug or invalid connection/project mapping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/connections/catalog": {
       "get": {
         "tags": [
@@ -22440,6 +22627,149 @@
           }
         }
       },
+      "AccountPickerBlock": {
+        "type": "object",
+        "description": "Inline `Needs you` card asking which account of a connector to act with.",
+        "required": [
+          "requestId",
+          "connector",
+          "connectorLabel",
+          "question"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "Unique identifier for this disambiguation request."
+          },
+          "connector": {
+            "type": "string",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`, ...)."
+          },
+          "connectorLabel": {
+            "type": "string",
+            "description": "Connector display name (`Gmail`, `Outlook`)."
+          },
+          "question": {
+            "type": "string",
+            "description": "Prompt heading (`Send from which account?`)."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Action summary line shown below the heading."
+          },
+          "actionVerb": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Primary action verb prefix (`Send from`)."
+          },
+          "previewLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Toggle label for the expandable payload preview (`Show the email`)."
+          },
+          "previewBody": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expandable preview body text (email draft or payload summary)."
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Project key persisted into `projectDefaults` when remembered."
+          },
+          "projectLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable project name for the checkbox copy."
+          },
+          "approvalId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional linked approval ID resolved when confirmed."
+          },
+          "approvalPayloadHash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Payload hash matching `approval_id`."
+          },
+          "taskId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional linked task ID."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountPickerOption"
+            },
+            "description": "Available accounts to choose between."
+          },
+          "resolvedConnectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Connection ID chosen once resolved."
+          }
+        }
+      },
+      "AccountPickerOption": {
+        "type": "object",
+        "description": "One candidate account in an inline chat account-picker card.",
+        "required": [
+          "connectionId",
+          "label"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "Connection ID (`gmail:personal`, `gmail:work`)."
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label (`Personal`, `Work`)."
+          },
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Account handle or email address."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Brief contextual reason shown beside the choice."
+          },
+          "recommended": {
+            "type": "boolean",
+            "description": "Whether this choice is pre-selected by default."
+          }
+        }
+      },
       "AccountRoom": {
         "type": "object",
         "description": "An open room and the account it runs on.",
@@ -28855,6 +29185,17 @@
                 "type": "null"
               }
             ]
+          },
+          "routing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorRoutingView",
+                "description": "On a `connection.routing_changed` event: the updated connector routing rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -29257,6 +29598,34 @@
                 "type": "null"
               }
             ]
+          },
+          "starterRules": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StarterRulePreset",
+                "description": "Starter rule preset (`read_only` or `copy_from`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copyRulesFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Existing connection ID of the same connector to copy policies from when `starterRules` is `copy_from`."
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Project/channel/space keys to route to this account in `projectDefaults`."
           }
         }
       },
@@ -29544,6 +29913,144 @@
               "$ref": "#/components/schemas/ConnectorRequestView"
             },
             "description": "Every request, newest first."
+          }
+        }
+      },
+      "ConnectorRoutingPatch": {
+        "type": "object",
+        "description": "`PATCH /api/connections/connectors/{connector}/routing`: updates selected routing fields.",
+        "properties": {
+          "priorityOrder": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces `priorityOrder` when supplied."
+          },
+          "replyUsesOriginal": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Replaces `replyUsesOriginal` when supplied."
+          },
+          "setProjectDefaults": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Merges project/channel/space defaults into the existing map.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "clearProjectDefaults": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Removes these keys from `projectDefaults`."
+          },
+          "whenUnsure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhenUnsurePolicy",
+                "description": "Replaces `whenUnsure` when supplied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConnectorRoutingView": {
+        "type": "object",
+        "description": "`GET /api/connections/connectors/{connector}/routing`: multi-account selection rules.",
+        "required": [
+          "connector",
+          "priorityOrder"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "Connector slug (`gmail`, `outlook`, `slack`, ...)."
+          },
+          "priorityOrder": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ordered connection IDs (`priorityOrder[0]` is default)."
+          },
+          "replyUsesOriginal": {
+            "type": "boolean",
+            "description": "Reply from the account that received the original message."
+          },
+          "projectDefaults": {
+            "type": "object",
+            "description": "Mapping from project/channel/space key to connection ID.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "whenUnsure": {
+            "$ref": "#/components/schemas/WhenUnsurePolicy",
+            "description": "Fallback when uncertain: `ask` or `default`."
+          },
+          "updatedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "When the rules were last persisted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConnectorRoutingWrite": {
+        "type": "object",
+        "description": "`PUT /api/connections/connectors/{connector}/routing`: replaces routing rules whole.",
+        "properties": {
+          "priorityOrder": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ordered connection IDs (`priorityOrder[0]` is default)."
+          },
+          "replyUsesOriginal": {
+            "type": "boolean",
+            "description": "Reply from the account that received the original message."
+          },
+          "projectDefaults": {
+            "type": "object",
+            "description": "Mapping from project/channel/space key to connection ID.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "whenUnsure": {
+            "$ref": "#/components/schemas/WhenUnsurePolicy",
+            "description": "Fallback when uncertain: `ask` or `default`."
           }
         }
       },
@@ -35911,6 +36418,34 @@
           },
           "scope": {
             "description": "Folder scope (`{\"folders\": [\"INBOX\", ...]}` or `[\"INBOX\", ...]`)."
+          },
+          "starterRules": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StarterRulePreset",
+                "description": "Starter rule preset (`read_only` or `copy_from`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copyRulesFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Existing connection ID of the same connector to copy policies from when `starterRules` is `copy_from`."
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Project/channel/space keys to route to this account in `projectDefaults`."
           }
         }
       },
@@ -42943,6 +43478,24 @@
               },
               "payload": {
                 "$ref": "#/components/schemas/HowTasksWorkBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_picker"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/AccountPickerBlock"
               }
             }
           },
@@ -53683,6 +54236,14 @@
           }
         }
       },
+      "StarterRulePreset": {
+        "type": "string",
+        "description": "Starter rule preset selected when adding another account of a connector.",
+        "enum": [
+          "read_only",
+          "copy_from"
+        ]
+      },
       "State": {
         "type": "object",
         "description": "The state of one room, and everything around it.",
@@ -59621,6 +60182,14 @@
             "description": "What it means now."
           }
         }
+      },
+      "WhenUnsurePolicy": {
+        "type": "string",
+        "description": "Fallback behavior when a connector has multiple accounts and context does not pick one.",
+        "enum": [
+          "ask",
+          "default"
+        ]
       },
       "WithdrawAskReply": {
         "type": "object",
