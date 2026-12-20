@@ -1,10 +1,10 @@
-import { Icon, PALETTES, cn, type Appearance, type Palette } from "@/design-system/index.ts";
+import { APPEARANCE_LABELS, Icon, PALETTES, cn, type Appearance, type Palette } from "@/design-system/index.ts";
 
-/** The three appearance choices: Light, Dark, or follow the system. */
+/** The three appearance choices: Morning (light), Evening (dark), or follow the sun (the system setting). */
 export const THEME_OPTIONS: readonly { appearance: Appearance; name: string }[] = [
-  { appearance: "light", name: "Light" },
-  { appearance: "dark", name: "Dark" },
-  { appearance: "system", name: "Match system" },
+  { appearance: "light", name: APPEARANCE_LABELS.light },
+  { appearance: "dark", name: APPEARANCE_LABELS.dark },
+  { appearance: "system", name: APPEARANCE_LABELS.system },
 ];
 
 export interface ThemeTileProps {
@@ -28,7 +28,7 @@ function Window({ p }: { p: Palette }) {
   );
 }
 
-/** One appearance choice: a miniature window drawn in that palette (split in two for Match system). */
+/** One appearance choice: a miniature window drawn in that palette (split in two for Follow the sun). */
 export function ThemeTile({ appearance, name, active, onSelect, testId, className }: ThemeTileProps) {
   return (
     <button

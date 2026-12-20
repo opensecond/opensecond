@@ -244,6 +244,56 @@ export function routeTitle(route: DesktopRoute, state?: OpenSecondState | null):
 export interface ParsedDeepLink {
   route: DesktopRoute;
   draftText?: string;
+  /**
+   * A teammate to import (`opensecond://import/teammate/<slug>`): the link opens the Import teammate window over
+   * wherever you are, so `route` (the Apps page) is only where a plain navigation would land.
+   */
+  importTeammate?: string;
+}
+
+/** A teammate's name in an import link or code: lowercase words joined by single hyphens, as the website writes them. */
+export const TEAMMATE_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const TEAMMATE_SLUG_MAX = 80;
+
+/** The import code someone pastes, as text: `opensecond:teammate/<slug>`. */
+export function teammateImportCode(slug: string): string {
+  return `opensecond:teammate/${slug}`;
+}
+
+/** The link that opens the Import teammate window: `opensecond://import/teammate/<slug>`. */
+export function teammateImportLink(slug: string): string {
+  return `opensecond://import/teammate/${slug}`;
+}
+
+function cleanTeammateSlug(raw: string | undefined): string | null {
+  if (!raw) return null;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const slug = decoded.trim().toLowerCase();
+  return slug.length <= TEAMMATE_SLUG_MAX && TEAMMATE_SLUG_RE.test(slug) ? slug : null;
+}
+
+/**
+ * Reads a teammate from what someone pasted or opened: an import code (`opensecond:teammate/<slug>`), an import link
+ * (`opensecond://import/teammate/<slug>`), or, when `allowBareSlug` is set, the bare name (`product-friend`). Spaces
+ * around it, a trailing slash, and a query or fragment are ignored; anything else that isn't a teammate is `null`.
+ */
+export function parseTeammateImport(text: string, options?: { allowBareSlug?: boolean }): string | null {
+  const trimmed = text.trim().replace(/^["'<]+|[>"']+$/g, "");
+  if (!trimmed) return null;
+  const withoutTail = (trimmed.split(/[?#]/)[0] ?? "").replace(/\/+$/, "");
+  const lower = withoutTail.toLowerCase();
+  for (const prefix of ["opensecond://import/teammate/", "opensecond:teammate/", "opensecond:import/teammate/"]) {
+    if (lower.startsWith(prefix)) {
+      const rest = withoutTail.slice(prefix.length);
+      return rest.includes("/") ? null : cleanTeammateSlug(rest);
+    }
+  }
+  return options?.allowBareSlug && !lower.includes(":") && !lower.includes("/") ? cleanTeammateSlug(withoutTail) : null;
 }
 
 const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set<SettingsPane>([
@@ -433,6 +483,12 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       return { route: { kind: "gallery" } };
     case "lab":
       return { route: { kind: "lab" } };
+    case "import": {
+      // opensecond://import/teammate/<slug>: the website's Import. It carries the teammate's name and nothing else.
+      if (segments[0]?.toLowerCase() !== "teammate") return null;
+      const slug = cleanTeammateSlug(segments[1]);
+      return slug ? { route: { kind: "connections" }, importTeammate: slug } : null;
+    }
     default:
       return null;
   }

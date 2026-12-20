@@ -109,6 +109,10 @@ export function MessageList({
     } else if (href.startsWith("opensecond://")) {
       const parsed = parseDeepLink(href);
       if (parsed) {
+        if (parsed.importTeammate) {
+          store.getState().handleDeepLink(href);
+          return;
+        }
         onNavigate(parsed.route);
         if (parsed.route.kind === "room" && parsed.draftText) {
           store.getState().setDraft(parsed.route.roomId, parsed.draftText);

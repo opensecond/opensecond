@@ -45,7 +45,7 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(screen.queryByRole("button", { name: /focus/i })).not.toBeInTheDocument();
   });
 
-  it("exposes Star / Unstar, Notifications, Run on device, Node card & links, and theme toggle in the actions menu", () => {
+  it("exposes Star / Unstar, Notifications, Run on device, and Node card & links in the actions menu", () => {
     const { store } = renderHeader({}, (s) => s.getState().selectRoom(3));
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
@@ -69,12 +69,47 @@ describe("WorkspaceHeader calm channel layout", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Node card & links" }));
     expect(store.getState().route).toEqual({ kind: "nodeDetails", roomId: 3 });
 
+    // Morning / Evening moved out of the menu to the header's own switch.
     act(() => store.getState().selectRoom(3));
-    const before = document.documentElement.getAttribute("data-scheme");
-    const target = before === "dark" ? "light" : "dark";
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
-    fireEvent.click(screen.getByRole("menuitem", { name: `Switch to ${target} theme` }));
-    expect(document.documentElement.getAttribute("data-scheme")).toBe(target);
+    expect(screen.queryByRole("menuitem", { name: /theme|Morning|Evening/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps one crisp Morning / Evening switch beside the actions, on every page, and remembers the pick", () => {
+    const { store } = renderHeader({}, (s) => s.getState().selectRoom(3));
+    const actions = screen.getByTestId("workspace-header-actions");
+    const toggle = within(actions).getByRole("switch", { name: "Evening" });
+    expect(toggle).toBe(screen.getByTestId("header-theme-toggle"));
+    // It sits first, before the actions menu and the sidebar toggle, and adds no other control.
+    expect(
+      within(actions)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("data-testid")),
+    ).toEqual(["room-actions-trigger", "room-right-sidebar-toggle"]);
+    expect(Boolean(toggle.compareDocumentPosition(screen.getByTestId("room-actions-trigger")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true,
+    );
+
+    // The test system prefers dark, so it opens in the Evening.
+    expect(document.documentElement.getAttribute("data-scheme")).toBe("dark");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.getAttribute("data-scheme")).toBe("light");
+    expect(screen.getByRole("switch", { name: "Evening" })).toHaveAttribute("aria-checked", "false");
+    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#FFFFFF");
+    expect(document.documentElement.style.getPropertyValue("--eh-sidebar-bg")).toBe("#FBF8F2");
+    expect(localStorage.getItem("opensecond:appearance")).toBe("light");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Evening" }));
+    expect(document.documentElement.getAttribute("data-scheme")).toBe("dark");
+    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#121110");
+    expect(localStorage.getItem("opensecond:appearance")).toBe("dark");
+
+    // Away from a room the calm header keeps only the switch.
+    act(() => store.getState().navigate({ kind: "projects" }));
+    expect(within(screen.getByTestId("workspace-header-actions")).getByRole("switch", { name: "Evening" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("workspace-header-actions")).queryAllByRole("button")).toHaveLength(0);
   });
 
   it("shows Linux Electron window controls only when not hidden", () => {

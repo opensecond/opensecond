@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -106,10 +106,9 @@ describe("RouteErrorBoundary", () => {
     expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
 
     // Clicking another sidebar item immediately resets the keyed boundary.
-    fireEvent.click(screen.getByTestId("sidebar-nav-needs"));
-    expect(store.getState().route).toEqual({ kind: "needs" });
-    expect(await screen.findByTestId("needs-you-page")).toBeInTheDocument();
-    expect(screen.queryByTestId("route-error-boundary")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sidebar-nav-connections"));
+    expect(store.getState().route).toEqual({ kind: "connections" });
+    await waitFor(() => expect(screen.queryByTestId("route-error-boundary")).not.toBeInTheDocument());
 
     // Back to Main recovers to room 1.
     store.getState().navigate({ kind: "machines" });

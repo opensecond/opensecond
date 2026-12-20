@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
 
 // jsdom does not implement window.matchMedia; provide a deterministic mock for theme tests.
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
@@ -31,3 +32,12 @@ if (typeof Element !== "undefined" && typeof Element.prototype.setPointerCapture
   Element.prototype.setPointerCapture = () => undefined;
   Element.prototype.releasePointerCapture = () => undefined;
 }
+
+// The appearance someone picks is kept on the device; each test starts without one.
+afterEach(() => {
+  try {
+    localStorage.removeItem("opensecond:appearance");
+  } catch {
+    // No storage in this environment.
+  }
+});

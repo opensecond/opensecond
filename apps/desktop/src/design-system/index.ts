@@ -1,5 +1,6 @@
 export * from "./theme/brandColors.ts";
 export * from "./theme/builtIn.ts";
+export * from "./theme/cast.ts";
 export * from "./theme/colorMath.ts";
 export * from "./theme/cssTokens.ts";
 export * from "./theme/palette.ts";
@@ -41,6 +42,7 @@ export * from "./primitives/splitPaneMath.ts";
 export * from "./primitives/Surface.tsx";
 export * from "./primitives/Switch.tsx";
 export * from "./primitives/Tabs.tsx";
+export * from "./primitives/TeammateAvatar.tsx";
 export * from "./primitives/Textarea.tsx";
 export * from "./primitives/Toast.tsx";
 export * from "./primitives/Tooltip.tsx";

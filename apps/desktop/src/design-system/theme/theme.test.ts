@@ -1,59 +1,55 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { builtInTheme } from "./builtIn.ts";
+import { APPEARANCE_LABELS, APPEARANCE_STORAGE_KEY, builtInTheme, readSavedAppearance, saveAppearance } from "./builtIn.ts";
 import { contrastRatio } from "./colorMath.ts";
 import { tokensToCssVars } from "./cssTokens.ts";
 import { PALETTES } from "./palette.ts";
 
-/** The design canvas tokens (Doop canvas 9LMVLypjIq), dark default and light theme. */
+/** Morning and Evening, the website's warm canvas: Evening is the dark default, Morning the light. */
 const CANVAS = {
   dark: {
-    paper: "#121212",
-    card: "#171717",
-    card2: "#212121",
-    raised: "#262626",
-    sidebar: "#0D0D0D",
-    ink: "#ECECEC",
-    muted: "#B4B4B4",
-    faint: "#8F8F8F",
-    ctaFg: "#0D0D0D",
+    paper: "#121110",
+    card: "#1C1A18",
+    sidebar: "#181715",
+    ink: "#F7F4EE",
+    muted: "#A8A29E",
+    ctaFg: "#121110",
+    border: "rgba(255, 248, 235, 0.08)",
   },
   light: {
     paper: "#FFFFFF",
     card: "#FFFFFF",
-    card2: "#F3F3F3",
-    raised: "#FFFFFF",
-    sidebar: "#F9F9F9",
-    ink: "#0D0D0D",
-    muted: "#5D5D5D",
-    faint: "#8F8F8F",
+    sidebar: "#FBF8F2",
+    ink: "#1C1917",
+    muted: "#78716C",
     ctaFg: "#FFFFFF",
+    border: "rgba(28, 25, 23, 0.08)",
   },
 } as const;
 
-/** True when a #RRGGBB colour has no hue: all three channels equal. */
-function isGrey(hex: string): boolean {
-  return hex.slice(1, 3) === hex.slice(3, 5) && hex.slice(3, 5) === hex.slice(5, 7);
+/** True when a #RRGGBB colour leans warm: red at or above green, green at or above blue, and not pure grey. */
+function isWarm(hex: string): boolean {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+  return r >= g && g >= b && r > b;
 }
 
 describe("Theme tokens", () => {
-  it("defaults to following the system appearance with the canvas layout", () => {
+  it("defaults to following the sun (the system appearance) with the canvas layout", () => {
     expect(builtInTheme.choice).toMatchObject({ appearance: "system", density: "comfortable", radius: "balanced", contrast: "standard" });
+    expect(APPEARANCE_LABELS).toEqual({ light: "Morning", dark: "Evening", system: "Follow the sun" });
   });
 
   for (const scheme of ["dark", "light"] as const) {
-    it(`emits the canvas ${scheme} palette exactly`, () => {
+    it(`emits the warm ${scheme === "dark" ? "Evening" : "Morning"} palette exactly`, () => {
       const c = CANVAS[scheme];
       const vars = tokensToCssVars(scheme);
       expect(vars["--eh-bg"]).toBe(c.paper);
       expect(vars["--eh-card-bg"]).toBe(c.card);
-      expect(vars["--eh-surface-raised"]).toBe(c.card2);
-      expect(vars["--eh-surface-popover"]).toBe(c.raised);
       expect(vars["--eh-sidebar-bg"]).toBe(c.sidebar);
       expect(vars["--eh-text"]).toBe(c.ink);
       expect(vars["--eh-text-muted"]).toBe(c.muted);
-      expect(vars["--eh-text-faint"]).toBe(c.faint);
+      expect(vars["--eh-border-subtle"]).toBe(c.border);
       expect(vars["--eh-cta"]).toBe(c.ink);
       expect(vars["--eh-cta-fg"]).toBe(c.ctaFg);
       expect(vars["--eh-radius-sm"]).toBe("8px");
@@ -61,41 +57,52 @@ describe("Theme tokens", () => {
       expect(vars["--eh-radius-card"]).toBe("18px");
     });
 
-    it(`keeps every ${scheme} ground, ink and action free of hue`, () => {
+    it(`keeps the sun for "yes" and waiting in ${scheme}, and the primary action in ink`, () => {
       const p = PALETTES[scheme];
-      for (const hex of [
-        p.bgPrimary,
-        p.desktopSidebar,
-        p.desktopRaised,
-        p.bgTertiary,
-        p.popoverBg,
-        p.textPrimary,
-        p.textSecondary,
-        p.textTertiary,
-        p.cta,
-        p.ctaFg,
-      ]) {
-        expect(isGrey(hex), hex).toBe(true);
-      }
       const vars = tokensToCssVars(scheme);
+      expect(vars["--eh-sun"]).toBe("#FFB84D");
+      expect(vars["--eh-sun-ink"]).toBe(p.sunInk);
+      expect(vars["--eh-sun-soft"]).toBe(p.sunSoft);
+      expect(contrastRatio(p.sunInk, p.sun)).toBeGreaterThanOrEqual(4.5);
+      for (const ground of [p.bgPrimary, p.desktopSidebar, p.desktopRaised]) {
+        expect(contrastRatio(p.sunText, ground)).toBeGreaterThanOrEqual(4.5);
+      }
+      // Selection, focus and the primary action stay ink: the sun never becomes chrome.
+      expect(vars["--eh-cta"]).toBe(p.textPrimary);
       expect(vars["--eh-focus-ring"]).toBe(p.textPrimary);
       expect(vars["--eh-selected-bg"]).toBe(p.selectedBg);
     });
 
-    it(`reads ink and muted text at WCAG AA on every ${scheme} ground, and faint at 3:1 where it sits`, () => {
+    it(`keeps every ${scheme} tinted ground and ink warm, never a cold grey`, () => {
       const p = PALETTES[scheme];
-      for (const ground of [p.bgPrimary, p.desktopSidebar, p.desktopRaised, p.bgTertiary, p.popoverBg]) {
+      const tinted = [p.desktopSidebar, p.bgTertiary, p.textPrimary, p.textSecondary, p.textTertiary, p.surfaceL3, p.surfaceL4];
+      if (scheme === "dark") tinted.push(p.bgPrimary, p.desktopRaised, p.popoverBg);
+      for (const hex of tinted) expect(isWarm(hex), hex).toBe(true);
+    });
+
+    it(`reads ink and muted text at WCAG AA on every ${scheme} reading ground, and faint at 3:1`, () => {
+      const p = PALETTES[scheme];
+      for (const ground of [p.bgPrimary, p.desktopSidebar, p.desktopRaised, p.popoverBg]) {
         expect(contrastRatio(p.textPrimary, ground)).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(p.textSecondary, ground)).toBeGreaterThanOrEqual(4.5);
-      }
-      // Faint text (canvas #8F8F8F) holds 3:1 on the paper, sidebar and cards; on Light's #F3F3F3 well it is 2.9:1,
-      // so faint text does not go on that well.
-      for (const ground of [p.bgPrimary, p.desktopSidebar, p.desktopRaised, p.popoverBg]) {
         expect(contrastRatio(p.textTertiary, ground)).toBeGreaterThanOrEqual(3);
       }
+      // The raised well (selected and hovered rows) carries ink; muted text there still clears 4:1.
+      expect(contrastRatio(p.textPrimary, p.bgTertiary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.textSecondary, p.bgTertiary)).toBeGreaterThanOrEqual(4);
       expect(contrastRatio(p.ctaFg, p.cta)).toBeGreaterThanOrEqual(4.5);
     });
   }
+
+  it("keeps the appearance someone picks on this device and ignores anything else stored there", () => {
+    localStorage.removeItem(APPEARANCE_STORAGE_KEY);
+    expect(readSavedAppearance()).toBeNull();
+    saveAppearance("dark");
+    expect(readSavedAppearance()).toBe("dark");
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, "sepia");
+    expect(readSavedAppearance()).toBeNull();
+    localStorage.removeItem(APPEARANCE_STORAGE_KEY);
+  });
 
   it("lifts faint text and lines in high contrast", () => {
     const vars = tokensToCssVars("dark", { contrast: "high" });

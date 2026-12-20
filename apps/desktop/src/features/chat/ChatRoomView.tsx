@@ -13,6 +13,7 @@ import { AskHome } from "./agent/AskHome.tsx";
 import { RoomAsks } from "./agent/RoomAsks.tsx";
 import { Composer, classifyAttachmentKind } from "./Composer.tsx";
 import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
+import { GreetingStrip } from "./GreetingStrip.tsx";
 import { LivePlanDock } from "./LivePlanDock.tsx";
 import { ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland.tsx";
 import { useRoomIsland } from "./roomIslandStore.ts";
@@ -228,6 +229,8 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
             )}
 
             {!stripOpen && <RoomIsland roomId={roomId} roomName={roomName} />}
+
+            <GreetingStrip roomId={roomId} />
 
             {isEmptyRoom ? (
               <AskHome
