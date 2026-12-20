@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StateStorage } from "zustand/middleware";
 import type { ThemeChange, ThemeChoice, ThemePage } from "@/api";
 import { createPrefsStore } from "@/state/prefs";
-import { applyLocally, createThemeStore, currentTheme } from "@/state/theme";
+import { applyLocally, createThemeStore, currentTheme, shownTheme } from "@/state/theme";
 import { fakeApi, json } from "@/test/fakes";
 import { builtInTheme, resolveThemeOptions } from "@/theme/builtIn";
 import { applyHighContrastTokens } from "@/theme/colors";
@@ -344,5 +344,36 @@ describe("a change before the server answers", () => {
 
   it("knows a custom accent only from its preview", () => {
     expect(applyLocally(page, { accent: "#BE123C" })).toBeNull();
+  });
+});
+
+describe("the look this phone shows", () => {
+  it("draws the server's page in the warm look by default, in the light the switch says", () => {
+    const page = builtInTheme;
+    expect(shownTheme(page, { look: "warm", light: "system" })).toMatchObject({ appearance: "system", choice: { preset: "warm" } });
+    expect(shownTheme(page, { look: "warm", light: "evening" }).appearance).toBe("dark");
+    expect(shownTheme(page, { look: "warm", light: "morning" }).choice.appearance).toBe("light");
+    // The classic look is the server's page, untouched.
+    expect(shownTheme(page, { look: "classic", light: "evening" })).toEqual({ appearance: page.choice.appearance, choice: page.choice });
+  });
+});
+
+describe("the warm look's switches on this phone", () => {
+  it("start warm, following the phone's light, on every Space, and are kept across launches", async () => {
+    const saved = new Map<string, string>();
+    const storage: StateStorage = {
+      getItem: (key) => saved.get(key) ?? null,
+      setItem: (key, value) => void saved.set(key, value),
+      removeItem: (key) => void saved.delete(key),
+    };
+    const store = createPrefsStore(storage);
+    expect(store.getState()).toMatchObject({ look: "warm", light: "system", space: null });
+    store.getState().setLight("evening");
+    store.getState().setLook("classic");
+    store.getState().setSpace(3);
+    await Promise.resolve();
+    const again = createPrefsStore(storage);
+    await again.persist.rehydrate();
+    expect(again.getState()).toMatchObject({ look: "classic", light: "evening", space: 3 });
   });
 });

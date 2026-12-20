@@ -6,11 +6,10 @@ import type { SettingsFocus, GroupId as SettingsGroupId } from "@/features/setti
 import type { PairRole } from "@/state/session";
 
 export type TabParamList = {
+  /** Your team: the Spaces switcher, the Waiting pill while something waits, your teammates and channels, the dock. */
+  Home: undefined;
   /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
   Chat: { room?: number; draft?: string } | undefined;
-  NeedsYou: undefined;
-  /** Today, the projects and their tasks. */
-  Tasks: undefined;
   /** What your ember knows about you, settings, the browser. */
   More: undefined;
 };
@@ -24,6 +23,14 @@ export type RootStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   /** The room switcher. */
   Rooms: undefined;
+  /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */
+  Waiting: undefined;
+  /** Today, the projects and their tasks (from More: there is no Tasks tab). */
+  TaskList: undefined;
+  /** Your apps, account by account, grouped by Space or by app, with Local only and external memory. */
+  Apps: undefined;
+  /** A shared teammate joins your team: from an `opensecond://import/teammate/<slug>` link, or a pasted one. */
+  ImportTeammate: { slug?: string } | undefined;
   Task: { id: number; details?: boolean };
   Project: { id: number };
   Area: { id: number };

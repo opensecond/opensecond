@@ -3,7 +3,8 @@ import { minTap, useTheme } from "@/theme";
 import { Icon, type IconName } from "./Icon";
 import { Text } from "./Text";
 
-export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive";
+/** `yes`: the sun, for Yes and a primary approval only (warm.ts). */
+export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive" | "yes";
 
 export interface ButtonProps {
   label: string;
@@ -31,12 +32,23 @@ export function Button({
   block = false,
   accessibilityLabel,
 }: ButtonProps) {
-  const { colors, radius, spacing } = useTheme();
-  // Shadowless pills: primary is the one loud action (the brand trio), secondary the resting control fill.
-  const fill = variant === "primary" ? colors.brand : variant === "plain" ? "transparent" : colors.controlFill;
-  const pressedFill = variant === "primary" ? colors.brandPressed : variant === "plain" ? colors.controlFill : colors.surfaceL4;
+  const { colors, radius, spacing, warm } = useTheme();
+  // Shadowless pills: primary is the one loud action (the brand trio), secondary the resting control fill, yes the sun.
+  const fill =
+    variant === "yes" ? warm.sun : variant === "primary" ? colors.brand : variant === "plain" ? "transparent" : colors.controlFill;
+  const pressedFill =
+    variant === "yes"
+      ? warm.sunPressed
+      : variant === "primary"
+        ? colors.brandPressed
+        : variant === "plain"
+          ? colors.controlFill
+          : colors.surfaceL4;
   const inactive = disabled || loading;
-  const toneColor = { primary: colors.onBrand, secondary: colors.text, plain: colors.text, destructive: colors.statusErrorText }[variant];
+  const toneColor =
+    variant === "yes"
+      ? warm.sunInk
+      : { primary: colors.onBrand, secondary: colors.text, plain: colors.text, destructive: colors.statusErrorText }[variant];
   return (
     <Pressable
       onPress={onPress}

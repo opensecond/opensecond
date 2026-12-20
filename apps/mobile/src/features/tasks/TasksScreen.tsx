@@ -4,7 +4,7 @@ import { OWNER, taskKey } from "@/api";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
 import { ConnectionPill } from "@/features/connection/ConnectionPill";
 import { inBackground } from "@/log";
-import type { TabScreenProps } from "@/navigation/types";
+import type { RootScreenProps } from "@/navigation/types";
 import { syncQueueStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { useActions, useConnection, useLite, usePrefs, useSession, useSyncQueue } from "@/state/hooks";
@@ -23,7 +23,7 @@ import { useDebounced } from "./useDebounced";
  * work lives in its rooms and the header's live pill; what waits on you has its own tab. The search finds any of your tasks,
  * done ones too.
  */
-export function TasksScreen({ navigation }: TabScreenProps<"Tasks">) {
+export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {
   const { colors, spacing } = useTheme();
   const state = useOpenSecondState();
   const pull = usePullRefresh(state.refetch);

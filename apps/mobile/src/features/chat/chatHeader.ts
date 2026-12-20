@@ -8,7 +8,7 @@ export type ChatHeaderLeftState =
     }
   | {
       kind: "rooms";
-      label: "Channels";
+      label: "Team";
       unreadCount: number;
       accessibilityLabel: string;
     };
@@ -24,7 +24,7 @@ export function countUnreadOtherRooms(rooms: readonly RoomRow[] | null | undefin
   return total;
 }
 
-/** Left header button model: returns back-to-parent inside a task thread, or the visible Channels button everywhere else. */
+/** Left header button model: returns back-to-parent inside a task thread, or the button back to your team everywhere else. */
 export function chatHeaderLeftState(thread: ThreadMeta | null, unreadOtherRooms: number): ChatHeaderLeftState {
   if (thread) {
     return {
@@ -36,8 +36,8 @@ export function chatHeaderLeftState(thread: ThreadMeta | null, unreadOtherRooms:
   const unreadCount = Math.max(0, unreadOtherRooms);
   return {
     kind: "rooms",
-    label: "Channels",
+    label: "Team",
     unreadCount,
-    accessibilityLabel: unreadCount > 0 ? `Channels, ${unreadCount} unread` : "Channels",
+    accessibilityLabel: unreadCount > 0 ? `Back to your team, ${unreadCount} unread` : "Back to your team",
   };
 }

@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { IMPORT_UNSUPPORTED, type ConnectionView } from "@/api";
+import { fakeApi, json } from "@/test/fakes";
+
+const slack = (id: string, account: string, spaces: number[]): ConnectionView => ({
+  id,
+  kind: "app",
+  connector: "slack",
+  label: "Slack",
+  account,
+  spaces,
+  state: "connected",
+  auth: "connected",
+});
+
+describe("Spaces' and Apps' endpoints", () => {
+  it("lists the Spaces, and every app account or one Space's", async () => {
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/spaces", () => json(200, { spaces: [{ id: 1, name: "Personal", kind: "personal", personal: true }] }));
+    server.on("GET", "/api/connections", () => json(200, { connections: [slack("slack:a", "acme", [1])], kpis: {} }));
+    expect((await api.spaces.list())?.spaces.map((s) => s.name)).toEqual(["Personal"]);
+    expect((await api.spaces.connections())?.connections).toHaveLength(1);
+    await api.spaces.connections({ space: 2, kind: "app" });
+    expect(server.to("/api/connections").map((r) => r.url.search)).toEqual(["", "?space=2&kind=app"]);
+  });
+
+  it("answers null, not an error, where the server is a version behind", async () => {
+    const { api } = fakeApi();
+    expect(await api.spaces.list()).toBeNull();
+    expect(await api.spaces.connections()).toBeNull();
+    expect(await api.spaces.privacyIntake()).toBeNull();
+    expect(await api.spaces.externalMemory()).toBeNull();
+  });
+
+  it("still fails on a real error", async () => {
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/privacy/intake", () => json(500, { error: "database is locked" }));
+    await expect(api.spaces.privacyIntake()).rejects.toThrow("database is locked");
+  });
+});
+
+describe("Local only and external memory", () => {
+  it("reads and turns on Local only at /api/privacy/intake", async () => {
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/privacy/intake", () => json(200, { localOnly: false }));
+    server.on("PUT", "/api/privacy/intake", (r) => json(200, r.body));
+    expect(await api.spaces.privacyIntake()).toEqual({ localOnly: false });
+    expect(await api.spaces.setPrivacyIntake({ localOnly: true })).toEqual({ localOnly: true });
+    expect(server.to("/api/privacy/intake")[1]).toMatchObject({ method: "PUT", body: { localOnly: true } });
+  });
+
+  it("opts a Space into external memory", async () => {
+    const { server, api } = fakeApi();
+    server.on("PUT", "/api/connections/inbound/memory", (r) => json(200, r.body));
+    const after = await api.spaces.setExternalMemory({ externalMemoryEnabled: true, allowedSpaces: [2] });
+    expect(after).toEqual({ externalMemoryEnabled: true, allowedSpaces: [2] });
+  });
+});
+
+describe("importing a teammate", () => {
+  it("posts its slug and answers with the teammate that joined", async () => {
+    const { server, api } = fakeApi();
+    server.on("POST", "/api/teammates/import", () => json(201, { id: "scout", name: "Scout", room: 12 }));
+    expect(await api.spaces.importTeammate({ slug: "scout" })).toEqual({ id: "scout", name: "Scout", room: 12 });
+    expect(server.to("/api/teammates/import")[0]!.body).toEqual({ slug: "scout" });
+  });
+
+  it("says in words when the server can't add shared teammates yet", async () => {
+    const { api } = fakeApi();
+    await expect(api.spaces.importTeammate({ slug: "scout" })).rejects.toThrow(IMPORT_UNSUPPORTED);
+  });
+});

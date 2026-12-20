@@ -18,7 +18,7 @@ import type { AgentsPlace } from "@/state/prefs";
 import { useOpenSecondState } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { currentTheme } from "@/state/theme";
-import { fontFamilyFor, minTap, resolveThemeOptions, useTheme } from "@/theme";
+import { fontFamilyFor, LIGHT_PREFERENCES, lightNames, minTap, resolveThemeOptions, useTheme, type LightPreference } from "@/theme";
 import { Button, Face, Icon, type IconName, ListRow, Section, Segmented, Text, TextField, Toggle } from "@/ui";
 import {
   APPEARANCE_OPTIONS,
@@ -72,6 +72,7 @@ export function Appearance() {
 
   return (
     <View style={{ gap: spacing.lg }}>
+      <WarmLook />
       <Section title="Appearance" footer={syncFooter}>
         <View key="mode" style={{ padding: spacing.md, gap: spacing.sm }}>
           <View
@@ -630,3 +631,39 @@ const styles = StyleSheet.create({
   tintRing: { borderRadius: 999, borderWidth: 2, padding: 2 },
   sample: { height: minTap, alignItems: "center", justifyContent: "center" },
 });
+
+/**
+ * The warm look, kept on this phone: on (the default), Morning or Evening, or the phone's own light; off, the theme
+ * OpenSecond keeps for every device below.
+ */
+export function WarmLook() {
+  const { spacing } = useTheme();
+  const look = usePrefs((s) => s.look);
+  const light = usePrefs((s) => s.light);
+  const warm = look === "warm";
+  return (
+    <Section
+      title="Look"
+      footer={warm ? "Morning and Evening, on this phone. The sun colour only ever means yes, or that something waits on you." : undefined}
+    >
+      <ListRow
+        title="Warm look"
+        subtitle={warm ? "Morning light and Evening charcoal" : "The theme below, from OpenSecond"}
+        trailing={<Toggle value={warm} label="Warm look" onChange={(on) => prefsStore.getState().setLook(on ? "warm" : "classic")} />}
+      />
+      {warm ? (
+        <View testID="warm-light" style={{ padding: spacing.md }}>
+          <Segmented<LightPreference>
+            accessibilityLabel="Light"
+            value={light}
+            options={LIGHT_PREFERENCES.map((value) => ({ value, label: lightNames[value] }))}
+            onChange={(value) => {
+              inBackground(Haptics.selectionAsync(), "Appearance: light");
+              prefsStore.getState().setLight(value);
+            }}
+          />
+        </View>
+      ) : null}
+    </Section>
+  );
+}

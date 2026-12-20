@@ -13,6 +13,7 @@ import type {
 import { builtInTheme, resolveThemeOptions } from "./builtIn";
 import { paletteFrom, type Palette } from "./colors";
 import { dividerWidthFor, radiusFor, spacingFor, typeFor, type RadiusScale, type SpacingScale, type TypeScale } from "./tokens";
+import { warmChrome, type WarmChrome } from "./warm";
 
 export interface Theme {
   scheme: "light" | "dark";
@@ -26,6 +27,8 @@ export interface Theme {
   contrast: ThemeContrastMode;
   chatStyle: ThemeChatStyle;
   borderWidth: number;
+  /** The sun, the cast and Liquid Glass's floating pills (warm.ts); the same in every look, so a face is always itself. */
+  warm: WarmChrome;
 }
 
 export function themeFor(
@@ -48,6 +51,7 @@ export function themeFor(
     contrast: options.contrast,
     chatStyle: options.chatStyle,
     borderWidth: dividerWidthFor(options.contrast, hairline),
+    warm: warmChrome(scheme),
   };
 }
 

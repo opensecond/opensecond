@@ -4,6 +4,7 @@ import { ApiError, type OpenSecondApi, type ThemeChange, type ThemeChoice, type 
 import { inBackground } from "@/log";
 import { builtInTheme, isCurrentThemePage, normalizeThemePage, resolveThemeOptions } from "@/theme/builtIn";
 import { applyHighContrastTokens } from "@/theme/colors";
+import { appearanceForLight, WARM_PRESET } from "@/theme/warm";
 import type { PrefsState } from "./prefs";
 
 export interface ThemeState {
@@ -29,6 +30,20 @@ export interface ThemeState {
 export function currentTheme(prefs: Pick<PrefsState, "themeCache" | "theme">): ThemePage {
   if (prefs.themeCache && isCurrentThemePage(prefs.themeCache)) return normalizeThemePage(prefs.themeCache);
   return { ...builtInTheme, choice: { ...builtInTheme.choice, appearance: prefs.theme } };
+}
+
+/**
+ * What the ThemeProvider draws: the page as OpenSecond keeps it, or, in the warm look (this phone's default), the same
+ * page's density, corners, type and contrast in Morning or Evening, whichever the light switch says (the phone's own
+ * light unless you picked one). The server's choice is left as it is, so the classic look comes back unchanged.
+ */
+export function shownTheme(
+  page: ThemePage,
+  prefs: Pick<PrefsState, "look" | "light">,
+): { appearance: ThemePage["choice"]["appearance"]; choice: ThemePage["choice"] } {
+  if (prefs.look !== "warm") return { appearance: page.choice.appearance, choice: page.choice };
+  const appearance = appearanceForLight(prefs.light);
+  return { appearance, choice: { ...page.choice, preset: WARM_PRESET, appearance } };
 }
 
 /** What a change looks like before the server answers; null when it can't be known here (a custom accent, unpreviewed). */

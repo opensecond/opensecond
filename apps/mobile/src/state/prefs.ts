@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import type { Appearance, ThemeChange, ThemePage } from "@/api";
 import { mainRoom } from "@/config/constants";
 import { isCurrentThemePage } from "@/theme/builtIn";
+import type { LightPreference, LookPreference } from "@/theme/warm";
 
 export type ThemePreference = Appearance;
 
@@ -46,6 +47,12 @@ export interface PrefsState {
   homeDeviceName: string | null;
   /** Whether the one-time HealthKit data-scope explanation sheet has been shown and accepted. */
   healthScopeExplained: boolean;
+  /** The warm look (the default) or the theme OpenSecond keeps for every device. */
+  look: LookPreference;
+  /** The warm look's light: Morning, Evening, or the phone's own (the default). */
+  light: LightPreference;
+  /** The Space the home list shows (null: every Space). */
+  space: number | null;
   setTheme: (theme: ThemePreference) => void;
   setThemeCache: (page: ThemePage | null) => void;
   setThemePending: (change: ThemeChange | null) => void;
@@ -60,6 +67,9 @@ export interface PrefsState {
   setSessionThinking: (on: boolean) => void;
   setHomeDeviceName: (name: string | null) => void;
   setHealthScopeExplained: () => void;
+  setLook: (look: LookPreference) => void;
+  setLight: (light: LightPreference) => void;
+  setSpace: (space: number | null) => void;
 }
 
 /** What this device keeps for itself (not secrets: those are in secure storage). */
@@ -81,6 +91,9 @@ export function createPrefsStore(storage: StateStorage) {
         sessionThinking: false,
         homeDeviceName: null,
         healthScopeExplained: false,
+        look: "warm",
+        light: "system",
+        space: null,
         setTheme: (theme) => set({ theme }),
         setThemeCache: (themeCache) => set({ themeCache }),
         setThemePending: (themePending) => set({ themePending }),
@@ -95,6 +108,9 @@ export function createPrefsStore(storage: StateStorage) {
         setSessionThinking: (sessionThinking) => set({ sessionThinking }),
         setHomeDeviceName: (homeDeviceName) => set({ homeDeviceName }),
         setHealthScopeExplained: () => set({ healthScopeExplained: true }),
+        setLook: (look) => set({ look }),
+        setLight: (light) => set({ light }),
+        setSpace: (space) => set({ space }),
       }),
       {
         name: "opensecond.prefs",
@@ -124,6 +140,9 @@ export function createPrefsStore(storage: StateStorage) {
           sessionThinking,
           homeDeviceName,
           healthScopeExplained,
+          look,
+          light,
+          space,
         }) => ({
           theme,
           themeCache,
@@ -139,6 +158,9 @@ export function createPrefsStore(storage: StateStorage) {
           sessionThinking,
           homeDeviceName,
           healthScopeExplained,
+          look,
+          light,
+          space,
         }),
       },
     ),

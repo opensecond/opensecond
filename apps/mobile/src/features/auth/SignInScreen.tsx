@@ -26,7 +26,7 @@ import { liteStore, sessionStore } from "@/services";
 import type { PairRole } from "@/state/session";
 import { useSession } from "@/state/hooks";
 import { useTheme } from "@/theme";
-import { Button, Card, Icon, KeyboardAvoider, Text, TextField } from "@/ui";
+import { Button, Card, CastLineup, Icon, KeyboardAvoider, Text, TextField } from "@/ui";
 import { codeLength, formatCode, isComplete } from "./code";
 import { Scanner } from "./Scanner";
 
@@ -139,7 +139,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
       <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]} edges={["top", "bottom"]}>
         <ScrollView contentContainerStyle={{ padding: spacing.xl, gap: spacing.lg, flexGrow: 1, justifyContent: "center" }}>
           <View style={{ alignItems: "center", gap: spacing.sm }}>
-            <Icon name="key" size={44} color={colors.accent} weight="duotone" />
+            <CastLineup />
             <Text variant="title" align="center" accessibilityRole="header">
               Welcome to OpenSecond
             </Text>
@@ -232,7 +232,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
           keyboardShouldPersistTaps="handled"
         >
           <View style={{ alignItems: "center", gap: spacing.sm }}>
-            <Icon name={signIn ? "key" : "swap-horizontal"} size={44} color={colors.accent} weight="duotone" />
+            {signIn ? <CastLineup /> : <Icon name="swap-horizontal" size={44} color={colors.accent} weight="duotone" />}
             <Text variant="title" align="center" accessibilityRole="header">
               {signIn && onPaired ? "Link a computer" : headings[role].title}
             </Text>

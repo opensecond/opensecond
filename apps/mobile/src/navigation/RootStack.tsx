@@ -8,6 +8,9 @@ import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
 import { AgentsScreen } from "@/features/agents/AgentsScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
 import { ApprovalsScreen } from "@/features/approvals/ApprovalsScreen";
+import { AppsScreen } from "@/features/apps/AppsScreen";
+import { ImportTeammateScreen } from "@/features/team/ImportTeammateScreen";
+import { NeedsYouScreen } from "@/features/needsYou/NeedsYouScreen";
 import { FactScreen } from "@/features/aboutYou/FactScreen";
 import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
@@ -39,12 +42,14 @@ import { ProjectScreen } from "@/features/tasks/ProjectScreen";
 import { RenameTaskScreen } from "@/features/tasks/RenameTaskScreen";
 import { TaskRunScreen } from "@/features/tasks/TaskRunScreen";
 import { TaskScreen } from "@/features/tasks/TaskScreen";
+import { TasksScreen } from "@/features/tasks/TasksScreen";
 import { TodayScreen } from "@/features/tasks/TodayScreen";
 import { shouldShowSignIn } from "@/features/account/onboardingGate";
 import { notificationLinking } from "@/push/native";
 import { useLite, useSession } from "@/state/hooks";
 import { useTheme } from "@/theme";
 import { Tabs } from "./Tabs";
+import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
 import { TopBar } from "./TopBar";
 import type { RootStackParamList } from "./types";
 
@@ -61,15 +66,16 @@ const AccountScreen = process.env.EXPO_PUBLIC_OPENSECOND_CLERK_PUBLISHABLE_KEY
 
 /**
  * opensecond://chat?room=4 is what a push opens; tasks, sessions, and approvals
- * (opensecond://approvals, opensecond://approval/7) have links of their own, as do the diary (opensecond://diary) and a quick
- * note (opensecond://note).
+ * (opensecond://approvals, opensecond://approval/7) have links of their own, as do the diary (opensecond://diary), a quick
+ * note (opensecond://note), what waits on you (opensecond://waiting), your apps (opensecond://apps) and a shared teammate
+ * (opensecond://import/teammate/<slug>).
  */
 export const linking: LinkingOptions<RootStackParamList> = {
   prefixes: [...linkSchemes],
   ...notificationLinking,
   config: {
     screens: {
-      Tabs: { screens: { Chat: { path: "chat", parse: { room: Number } } } },
+      Tabs: { screens: { Home: "home", Chat: { path: "chat", parse: { room: Number } } } },
       Task: { path: "task/:id", parse: { id: Number } },
       Project: { path: "project/:id", parse: { id: Number } },
       Session: "session/:id",
@@ -79,6 +85,9 @@ export const linking: LinkingOptions<RootStackParamList> = {
       Approval: { path: "approval/:id", parse: { id: Number } },
       Diary: "diary",
       QuickNote: "note",
+      Waiting: "waiting",
+      Apps: "apps",
+      ImportTeammate: TEAMMATE_IMPORT_PATH,
     },
   },
 };
@@ -130,6 +139,15 @@ export function RootStack() {
               // must be solid or the chat shows through the rows.
               contentStyle: { backgroundColor: Platform.OS === "ios" ? "transparent" : colors.surface },
             }}
+          />
+          {/* What waits on you, a card at a time, over the home list: a swipe down closes it. */}
+          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={{ title: "Waiting", presentation: "modal" }} />
+          <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
+          <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
+          <Stack.Screen
+            name="ImportTeammate"
+            component={ImportTeammateScreen}
+            options={{ title: "Add a teammate", presentation: "modal" }}
           />
           <Stack.Screen name="Task" component={TaskScreen} options={{ title: "Task" }} />
           <Stack.Screen name="Project" component={ProjectScreen} options={{ title: "Project" }} />

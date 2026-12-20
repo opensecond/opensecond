@@ -18,7 +18,7 @@ import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
 import { queryClient } from "@/state/query";
 import { ThemeProvider, useTheme } from "@/theme";
-import { currentTheme } from "@/state/theme";
+import { currentTheme, shownTheme } from "@/state/theme";
 import { reduceTransparencyStore } from "@/ui";
 
 followAppFocus();
@@ -60,7 +60,10 @@ function Navigation() {
 export default function App() {
   const themeCache = usePrefs((s) => s.themeCache);
   const theme = usePrefs((s) => s.theme);
+  const look = usePrefs((s) => s.look);
+  const light = usePrefs((s) => s.light);
   const page = useMemo(() => currentTheme({ themeCache, theme }), [themeCache, theme]);
+  const shown = useMemo(() => shownTheme(page, { look, light }), [page, look, light]);
   // Until secure storage is read, nothing knows yet whether to show sign-in or the app; until Reduce Transparency is,
   // whether its bars and message box may be see-through.
   const starting = useSession((s) => s.status === "starting");
@@ -71,7 +74,7 @@ export default function App() {
         <QueryClientProvider client={queryClient}>
           <AccountProvider>
             <LiteTokenSync />
-            <ThemeProvider appearance={page.choice.appearance} tokens={page.tokens} choice={page.choice}>
+            <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
               {starting || !transparencyKnown ? null : <Navigation />}
             </ThemeProvider>
           </AccountProvider>
