@@ -48,14 +48,14 @@ const COMPUTE_PREVIEW: ComputePreviewResponse = {
   sameFamilyAsCurrent: false,
   requiresCrossEngineHandoff: true,
   swarm: {
-    mode: { mode: "single_worker", downgradeReason: "native_swarm_unsupported" },
+    mode: { mode: "single", downgradeReason: "native_swarm_unsupported" },
     requiresOwnerApproval: false,
     reason: "Single lane",
   },
   directive: {
     directiveId: "dir-1",
     spaceId: 2,
-    actor: { kind: "task_worker", profile: "coding" },
+    actor: { kind: "task_worker", profile: "coding", taskId: 401 },
     target: {
       device: "server",
       instanceId: "codex-1",

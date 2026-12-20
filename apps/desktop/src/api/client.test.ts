@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, OpenSecondApiClient, fileForSend } from "./client.ts";
+import { ApiError, OpenSecondApiClient, apiErrorCode, fileForSend } from "./client.ts";
 import { FailoverController } from "./failover.ts";
 
 function urlString(input: RequestInfo | URL): string {
@@ -771,7 +771,7 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     await client.deleteGoalLink(1, { targetKind: "space", targetId: "2" });
     await client.snoozeGoalNudge(1, { until: "2026-12-27" });
     await client.listComputePolicies();
-    await client.previewCompute({ spaceId: 2, actor: { kind: "task_worker", profile: "coding" } });
+    await client.previewCompute({ spaceId: 2, actor: { kind: "task_worker", profile: "coding", taskId: 77 } });
     await client.getSpaceCompute(2);
     await client.putSpaceCompute(2, { grants: [{ device: "server", instanceId: "acc1" }] });
     await client.getAgentBrain("main");
@@ -827,5 +827,83 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       },
     });
     expect(events).toEqual([{ goalId: 7, change: "links" }]);
+  });
+
+  it("extracts ApiError.code and calls Wave 3 guest, facts, memory, perceive, and wake endpoints", async () => {
+    const calls: string[] = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        calls.push(`${init?.method ?? "GET"} ${u.pathname}${u.search}`);
+        if (u.pathname === "/api/compute/policies/busy" && init?.method === "DELETE") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: "Policy in use", code: "policy_in_use" }), {
+              status: 409,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }));
+      },
+    });
+
+    await expect(client.deleteComputePolicy("busy")).rejects.toSatisfy(
+      (err: unknown) => err instanceof ApiError && err.status === 409 && apiErrorCode(err) === "policy_in_use",
+    );
+    await client.inviteRoomGuest(20, { agent: "northwind-liaison", mode: "mention" });
+    await client.getFacts({ spaceId: 2 });
+    await client.listAgents({ space: 2, principalKind: "external_principal", includeGuests: true, includeDisabled: true });
+    await client.getMemoryProfile({ project: "core", spaceId: 2, persistSnapshot: false });
+    await client.searchMemoryRecall({ query: "raft", spaceId: 2, limit: 5 });
+    await client.mutateMemoryCue({ action: "upsert", title: "Note", content: "Body", spaceId: 2, shared: false });
+    await client.getMemoryObservations({ kind: "turn_observed", limit: 10 });
+    await client.getMemoryGrounding({ factId: "prefs/editor", status: "grounded", limit: 20 });
+    await client.getMemoryRevisions({ outcome: "superseded", limit: 20 });
+    await client.resolveMemoryConflict({ conflictId: "cf-1", winningClaimId: "cl-1" });
+    await client.getMemoryGraph({ spaceId: 2, conceptId: "systems/raft", maxHops: 2 });
+    await client.upsertMemoryGraphLink({ fromConceptId: "a", toConceptId: "b", kind: "requires", spaceId: 2 });
+    await client.getMemoryRetention({ spaceId: 2, belowThreshold: true, health: "due", limit: 20 });
+    await client.reviewMemoryRetention("fact:prefs/editor", { outcome: "good", spaceId: 2 });
+    await client.probePerceivePlugin();
+    await client.reloadPerceiveCalibration({ resetOnlinePlatt: true });
+    await client.getPerceiveDecisions({ roomId: 1, limit: 10 });
+    await client.analyzePerceive({ roomId: 1, text: "hello" });
+    await client.submitPerceiveFeedback({ roomId: 1, decisionId: "dec:1", wasCorrect: true });
+    await client.getPerceiveGrammar();
+    await client.getWakeSummary({ days: 7 });
+    await client.getWakeReceipts({ days: 7, limit: 50 });
+    await client.getWakeFit({ days: 7 });
+    await client.applyWakeFit({ days: 7, minSamples: 20 });
+    await client.updateWakeConfig({ mode: "active", baseCost: 1.5 });
+
+    expect(calls).toEqual([
+      "DELETE /api/compute/policies/busy",
+      "POST /api/rooms/20/guests",
+      "GET /api/facts?spaceId=2",
+      "GET /api/agents?space=2&principalKind=external_principal&includeGuests=true&includeDisabled=true",
+      "GET /api/plugins/memory/profile?project=core&spaceId=2&persistSnapshot=false",
+      "POST /api/plugins/memory/search",
+      "POST /api/plugins/memory/cues",
+      "GET /api/plugins/memory/observations?kind=turn_observed&limit=10",
+      "GET /api/plugins/memory/grounding?factId=prefs%2Feditor&status=grounded&limit=20",
+      "GET /api/plugins/memory/revisions?outcome=superseded&limit=20",
+      "POST /api/plugins/memory/conflicts/resolve",
+      "GET /api/plugins/memory/graph?spaceId=2&conceptId=systems%2Fraft&maxHops=2",
+      "POST /api/plugins/memory/graph/links",
+      "GET /api/plugins/memory/retention?spaceId=2&belowThreshold=true&health=due&limit=20",
+      "POST /api/plugins/memory/retention/fact%3Aprefs%2Feditor/review",
+      "GET /api/plugins/perceive/probe",
+      "POST /api/plugins/perceive/calibration/reload",
+      "GET /api/plugins/perceive/decisions?roomId=1&limit=10",
+      "POST /api/plugins/perceive/analyze",
+      "POST /api/plugins/perceive/feedback",
+      "GET /api/plugins/perceive/grammar",
+      "GET /api/plugins/wake/summary?days=7",
+      "GET /api/plugins/wake/receipts?days=7&limit=50",
+      "GET /api/plugins/wake/fit?days=7",
+      "POST /api/plugins/wake/fit/apply",
+      "POST /api/plugins/wake/config",
+    ]);
   });
 });

@@ -74,6 +74,15 @@ export interface RosterAgent {
   mode?: AgentMode;
   /** `per_channel` when left out. */
   lanePolicy?: LanePolicy;
+  /** `member` (default) or `thread_guest` (for bounded Threads and Tasks only). */
+  role?: ScopeRole;
+}
+
+/** `POST /api/rooms/{id}/guests`: invite an Agent into a bounded Thread or Task as an isolated `thread_guest`. */
+export interface NewThreadGuest {
+  agent: string;
+  /** `mention` when left out. */
+  mode?: AgentMode;
 }
 
 /** `POST /api/channels`. */

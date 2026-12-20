@@ -394,7 +394,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     }
     const ctrl = new AbortController();
     client
-      .previewCompute({ spaceId: taskSpaceId, actor: { kind: "task_worker", profile: "coding" } }, ctrl.signal)
+      .previewCompute({ spaceId: taskSpaceId, actor: { kind: "task_worker", profile: "coding", taskId: currentTaskId } }, ctrl.signal)
       .then((res) => {
         if (!ctrl.signal.aborted && res?.selected && res?.directive) setComputePreview(res);
       })

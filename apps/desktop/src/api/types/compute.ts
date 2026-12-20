@@ -15,7 +15,7 @@ export type DowngradeReasonDto =
   "not_decomposable" | "low_quota_headroom" | "concurrency_saturated" | "native_swarm_unsupported" | (string & {});
 
 /** Team Lead or stateless Task Worker requesting execution. */
-export type ActorKindDto = { kind: "team_lead"; agentId: string } | { kind: "task_worker"; profile: WorkerProfileDto };
+export type ActorKindDto = { kind: "team_lead"; agentId: string } | { kind: "task_worker"; profile: WorkerProfileDto; taskId: number };
 
 /** Concrete routable runtime target (`device` + `instanceId` + `model`). */
 export interface ComputeTargetDto {
@@ -105,12 +105,31 @@ export interface AgentBrainWrite {
 
 /** Selected swarm execution topology. */
 export type SwarmModeDto =
-  | { mode: "single_worker"; downgradeReason?: DowngradeReasonDto | null }
-  | { mode: "native_swarm"; maxParallelAgents: number; tokenBudget: number }
+  | { mode: "single"; downgradeReason?: DowngradeReasonDto | null; tokenBudget?: number | null }
+  | { mode: "native_swarm"; maxParallel: number; tokenBudget: number; allowSubagentModelDowngrade: boolean }
   | { mode: "macro_dag"; maxParallelLanes: number; perLaneTokenBudget: number; allowCrossProviderLanes?: boolean };
 
 /** Swarm budget attached to a compute directive. */
 export type SwarmBudgetDto = SwarmModeDto & { requiresOwnerApproval: boolean };
+
+/** Snapshot of an active git worktree captured by a runner prior to handoff. */
+export interface GitWorktreeSnapshotDto {
+  worktreePath: string;
+  branch: string;
+  baseSha: string;
+  headSha: string;
+  stagedFiles?: string[];
+  unstagedDiffStat?: string;
+  untrackedFiles?: string[];
+}
+
+/** Structured quota or rate-limit failure reported by a runner or driver. */
+export interface QuotaHitDto {
+  kind: string;
+  retryAfterMs?: number | null;
+  resetAtMs?: number | null;
+  message?: string;
+}
 
 /** Decomposition demand for swarm topology preview. */
 export interface SwarmDemandDto {

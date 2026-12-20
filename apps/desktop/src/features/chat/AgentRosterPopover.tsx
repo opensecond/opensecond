@@ -5,6 +5,7 @@ import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
 import {
   AGENT_MODE_LABEL,
   channelVisibility,
+  eligibleRosterAgents,
   isBoundedScope,
   roomRoster,
   rosterName,
@@ -41,24 +42,30 @@ function StackedFace({ agent, working }: { agent: { id: string; name: string }; 
 }
 
 const toRoster = (entries: readonly ScopeAgent[]): RosterAgent[] =>
-  entries.map((e) => ({ agent: e.agent, mode: e.mode, lanePolicy: e.lanePolicy === "per_agent" ? "per_agent" : "per_channel" }));
+  entries.map((e) => ({
+    agent: e.agent,
+    mode: e.mode,
+    lanePolicy: e.lanePolicy === "per_agent" ? "per_agent" : "per_channel",
+    ...(e.role === "thread_guest" ? { role: "thread_guest" as const } : {}),
+  }));
 
 /**
  * The Channel header's Agents: an avatar stack that opens the roster. Each Agent with its mode (Active, Listen, Mention
- * only), its lane, Remove; `+ Add agent`; and in a Thread or Task, `Invite someone outside…`.
+ * only), its lane, Remove; `+ Add agent`; and in a Thread or Task, `Invite agent as guest` and `Invite someone outside…`.
  */
 export function AgentRosterPopover({ roomId }: { roomId: number }) {
   const state = useWorkspace((s) => s.state);
   const room = state?.rooms?.find((r) => r.id === roomId);
   const actions = useScopeActions();
   const [inviting, setInviting] = useState(false);
+  const [guestMode, setGuestMode] = useState<AgentMode>("mention");
   const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
   const agents = useMemo(() => spaceAgents(state, mainRoom), [state, mainRoom]);
   const roster = roomRoster(room);
   const bounded = room ? isBoundedScope(room) : false;
   const isPrivate = room ? channelVisibility(room) === "private" : true;
   const guests = room?.externalConnections ?? [];
-  const missing = agents.filter((a) => !roster.some((r) => r.agent === a.id));
+  const eligibility = useMemo(() => eligibleRosterAgents(agents, room, roster), [agents, room, roster]);
   const faces: SpaceAgent[] = roster.map((r) => ({ id: r.agent, name: rosterName(r, agents), room: 0, enabled: true }));
   const working = useChannelLiveAgents(roomId);
   // Agents at work first in the stack, so whoever works is never hidden behind the count.
@@ -73,6 +80,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
   const setMode = (agent: string, mode: AgentMode) => save(toRoster(roster).map((r) => (r.agent === agent ? { ...r, mode } : r)));
   const remove = (agent: string) => save(toRoster(roster).filter((r) => r.agent !== agent));
   const add = (agent: string) => save([...toRoster(roster), { agent, mode: "active" }]);
+  const inviteAgentGuest = (agent: string) => fireAndForget(actions.inviteGuest(roomId, { agent, mode: guestMode }));
 
   return (
     <>
@@ -121,6 +129,9 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                 const shared = entry.lanePolicy === "per_agent";
                 const isWorking = working.has(entry.agent);
                 const live = working.get(entry.agent) ?? null;
+                const isExternal =
+                  entry.principalKind === "external_principal" ||
+                  agents.find((a) => a.id === entry.agent)?.principalKind === "external_principal";
                 return (
                   <li
                     key={entry.agent}
@@ -141,6 +152,7 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                           </span>
                         )}
                       </span>
+                      {isExternal && <span className="text-caption text-[var(--eh-text-muted)]">External</span>}
                       {entry.role === "thread_guest" && <span className="text-caption text-[var(--eh-text-muted)]">Guest</span>}
                       <Tooltip content={`Remove ${name}`}>
                         <button
@@ -193,14 +205,14 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                 align="start"
                 aria-label="Add agent"
                 items={
-                  missing.length > 0
-                    ? missing.map((a) => ({
+                  eligibility.members.length > 0
+                    ? eligibility.members.map((a) => ({
                         id: a.id,
-                        label: a.name,
+                        label: a.principalKind === "external_principal" ? `${a.name} (External)` : a.name,
                         icon: <Icon name="bot" className="h-3.5 w-3.5" />,
                         onSelect: () => add(a.id),
                       }))
-                    : [{ kind: "label" as const, id: "none", label: "Every Agent is here" }]
+                    : [{ kind: "label" as const, id: "none", label: "Every Space agent is here" }]
                 }
                 trigger={({ toggle, ...aria }) => (
                   <button
@@ -215,6 +227,42 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                   </button>
                 )}
               />
+              {!bounded && eligibility.blocked.length > 0 && (
+                <div data-testid="roster-isolation-note" className="px-2 py-1 text-micro text-[var(--eh-text-faint)]">
+                  {eligibility.blocked.length} agent{eligibility.blocked.length === 1 ? "" : "s"} isolated from this channel (invite inside
+                  a Thread or Task).
+                </div>
+              )}
+              {bounded && eligibility.guests.length > 0 && (
+                <div className="flex flex-col gap-1 border-t border-[var(--eh-border-subtle)] pt-1">
+                  <div className="flex items-center justify-between px-2">
+                    <span className="text-micro text-[var(--eh-text-faint)]">Guest mode</span>
+                    <SegmentedControl aria-label="Guest agent mode" size="sm" value={guestMode} onChange={setGuestMode} options={MODES} />
+                  </div>
+                  <DropdownMenu
+                    align="start"
+                    aria-label="Invite agent as guest"
+                    items={eligibility.guests.map((a) => ({
+                      id: a.id,
+                      label: `${a.name}${a.principalKind === "external_principal" ? " (External)" : " (Other Space)"}`,
+                      icon: <Icon name="user-plus" className="h-3.5 w-3.5" />,
+                      onSelect: () => inviteAgentGuest(a.id),
+                    }))}
+                    trigger={({ toggle, ...aria }) => (
+                      <button
+                        type="button"
+                        data-testid="roster-invite-agent-guest"
+                        onClick={toggle}
+                        {...aria}
+                        className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                      >
+                        <Icon name="user-plus" className="h-3.5 w-3.5" />
+                        Invite agent as guest…
+                      </button>
+                    )}
+                  />
+                </div>
+              )}
               {bounded && (
                 <button
                   type="button"

@@ -1,5 +1,6 @@
 import type {
   AgentMode,
+  AgentPrincipalKind,
   AgentRow,
   ChannelVisibility,
   ExternalConnection,
@@ -87,6 +88,8 @@ export interface SpaceAgent {
   /** Its direct Channel (Main for the person's assistant). */
   room: number;
   enabled: boolean;
+  homeSpace?: number;
+  principalKind?: AgentPrincipalKind;
 }
 
 /** What the apps call the person's assistant: the name the person gave it, else "Your assistant". */
@@ -100,8 +103,58 @@ export function assistantName(state: Pick<OpenSecondState, "emberName"> | null |
 export function spaceAgents(state: Pick<OpenSecondState, "agents" | "emberName"> | null | undefined, mainRoom = 1): SpaceAgent[] {
   const others = (state?.agents ?? [])
     .filter((a: AgentRow) => a.id !== MAIN_AGENT_ID)
-    .map((a) => ({ id: a.id, name: a.name, room: a.room, enabled: a.enabled }));
-  return [{ id: MAIN_AGENT_ID, name: assistantName(state), room: mainRoom, enabled: true }, ...others];
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      room: a.room,
+      enabled: a.enabled,
+      homeSpace: a.homeSpace ?? 1,
+      principalKind: a.principalKind ?? "internal_specialist",
+    }));
+  return [
+    { id: MAIN_AGENT_ID, name: assistantName(state), room: mainRoom, enabled: true, homeSpace: 1, principalKind: "internal_specialist" },
+    ...others,
+  ];
+}
+
+export interface RosterEligibility {
+  members: SpaceAgent[];
+  guests: SpaceAgent[];
+  blocked: Array<{ agent: SpaceAgent; reason: string }>;
+}
+
+/** Classifies non-roster Agents by Space ownership, principal kind, and ongoing vs bounded Scope isolation. */
+export function eligibleRosterAgents(
+  agents: readonly SpaceAgent[],
+  room: Pick<RoomRow, "space" | "kind" | "task"> | undefined,
+  roster: readonly ScopeAgent[],
+): RosterEligibility {
+  const roomSpace = room?.space ?? 1;
+  const bounded = room ? isBoundedScope(room) : false;
+  const members: SpaceAgent[] = [];
+  const guests: SpaceAgent[] = [];
+  const blocked: Array<{ agent: SpaceAgent; reason: string }> = [];
+
+  for (const agent of agents) {
+    if (roster.some((r) => r.agent === agent.id)) continue;
+    const homeSpace = agent.homeSpace ?? 1;
+    const isExternal = agent.principalKind === "external_principal";
+    const sameSpace = homeSpace === roomSpace;
+    if (sameSpace && !(roomSpace === 1 && isExternal)) {
+      members.push(agent);
+    } else if (bounded) {
+      guests.push(agent);
+    } else {
+      blocked.push({
+        agent,
+        reason:
+          isExternal && roomSpace === 1
+            ? "External principal barred from Personal Space"
+            : "Belongs to another Space — invite as guest in a Thread or Task",
+      });
+    }
+  }
+  return { members, guests, blocked };
 }
 
 /**

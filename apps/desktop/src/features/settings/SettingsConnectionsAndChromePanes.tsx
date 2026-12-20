@@ -35,6 +35,7 @@ import {
 } from "@/features/phase4PreviewData.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 const LazyExternalPluginsPanel = lazy(() => import("@/plugins/external/ExternalPluginsPanel.tsx"));
+const LazyWakeSettingsPanel = lazy(() => import("@/plugins/wake/WakeSettingsPanel.tsx"));
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -1409,6 +1410,15 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
         )}
 
       <PluginSlot slot="settings.panel" context={{ pane: "connections" }} />
+
+      {(category === "all" || category === "builtin") &&
+        (!hasQuery || "wake active shadow gate voc".includes(searchQuery.trim().toLowerCase())) && (
+          <PluginErrorBoundary pluginId="wake" pluginName="Wake" slotId="wake-settings">
+            <Suspense fallback={null}>
+              <LazyWakeSettingsPanel />
+            </Suspense>
+          </PluginErrorBoundary>
+        )}
 
       <WhatsAppSetupModal
         open={waModalOpen}

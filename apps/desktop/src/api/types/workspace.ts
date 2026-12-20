@@ -1,6 +1,6 @@
 import type { Author } from "../wire.ts";
 import type { BusySendMode, QueueEdit, QueueTarget } from "./chat.ts";
-import type { AgentBrainView } from "./compute.ts";
+import type { AgentBrainView, AgentBrainWrite } from "./compute.ts";
 import type { Day, Instant } from "./common.ts";
 import type { EngineInfo } from "./providers.ts";
 import type { AssistantAccount, UsageRow } from "./runtime.ts";
@@ -633,6 +633,9 @@ export interface NewAgentRequest {
   persona?: string | null;
   principal: string;
   room?: number;
+  homeSpace?: number | null;
+  principalKind?: AgentPrincipalKind | null;
+  brain?: AgentBrainWrite | null;
   project?: number | null;
   spendCapCents?: number | null;
   enabled?: boolean;
@@ -772,6 +775,17 @@ export interface Fact {
   from?: string;
   pending?: boolean;
   profile?: "pin" | "hide";
+  confidence?: string | null;
+  valid?: string | null;
+  supersededBy?: string | null;
+  authority?: string | null;
+  groundingStatus?: string | null;
+  groundingReceiptId?: string | null;
+  spaceId?: number | null;
+  shared?: boolean;
+  scopeId?: string | null;
+  retentionHealth?: string | null;
+  belowThreshold?: boolean | null;
 }
 
 export interface Lesson {
