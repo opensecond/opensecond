@@ -1,5 +1,5 @@
 // Home: the question in the hero is a real one. Answer it, and the assistant answers back.
-import { hop, setState } from "./cast.js?v=a02849cd63";
+import { hop, setState } from "./cast.js?v=f7db0e667e";
 
 const talk = document.querySelector("[data-talk]");
 if (talk) {

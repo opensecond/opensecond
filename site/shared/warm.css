@@ -15,18 +15,18 @@
 
 /* Evening */
 :root,html[data-theme="dark"]{
-  --paper:#0d0d0f;--wash:#131316;--ink:#f3f3f5;--muted:#a1a1aa;--faint:#7e7e88;
-  --line:rgba(255,255,255,.09);--line-2:rgba(255,255,255,.15);--line-3:rgba(255,255,255,.28);
-  --sun:#ffb84d;--sun-hover:#ffc56b;--sun-ink:#121214;--ok:#7fd3a3;
+  --paper:#151413;--wash:#1b1918;--ink:#f5f2ec;--muted:#b2aba1;--faint:#8f8880;
+  --line:rgba(255,248,238,.10);--line-2:rgba(255,248,238,.16);--line-3:rgba(255,248,238,.30);
+  --sun:#ffb84d;--sun-hover:#ffc56b;--sun-ink:#161412;--ok:#7fd3a3;
   --lift:0 1px 2px rgba(0,0,0,.3),0 24px 48px -20px rgba(0,0,0,.7);
   /* hand-written inner pages (site.css) */
-  --sheet:#131316;--paper-2:#1c1c20;--card:#151518;--card-2:#1c1c20;--surface:#151518;--surface-2:#1c1c20;--surface-3:#242429;
-  --ink-2:#dcdce0;--paper-line:var(--line);--accent:var(--ink);--accent-fill:var(--ink);
-  --accent-muted:rgba(255,184,77,.28);--accent-soft:rgba(255,255,255,.06);
+  --sheet:#1b1918;--paper-2:#252321;--card:#1d1b1a;--card-2:#252321;--surface:#1d1b1a;--surface-2:#252321;--surface-3:#2d2a27;
+  --ink-2:#e2ddd5;--paper-line:var(--line);--accent:var(--ink);--accent-fill:var(--ink);
+  --accent-muted:rgba(255,184,77,.28);--accent-soft:rgba(255,248,238,.06);
   --cta-bg:var(--sun);--cta-solid:var(--sun);--cta-fg:var(--sun-ink);
-  --scroll-thumb:rgba(255,255,255,.18);--scroll-thumb-hover:rgba(255,255,255,.32);
+  --scroll-thumb:rgba(255,248,238,.18);--scroll-thumb-hover:rgba(255,248,238,.32);
   /* marketing pages (web.css) */
-  --color-paper:var(--paper);--color-card:#151518;--color-card-2:#1c1c20;--color-ink:var(--ink);--color-ink-muted:var(--muted);--color-ink-faint:var(--faint);
+  --color-paper:var(--paper);--color-card:#1d1b1a;--color-card-2:#252321;--color-ink:var(--ink);--color-ink-muted:var(--muted);--color-ink-faint:var(--faint);
   --color-line:var(--line);--color-line-2:var(--line-2);--color-line-3:var(--line-3);--color-selected:var(--ink);--color-ok:var(--ok);
   --color-cta-bg:var(--ink);--color-cta-fg:var(--paper);
   /* the place */
