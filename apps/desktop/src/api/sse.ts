@@ -1,4 +1,6 @@
 import type {
+  ConnectionEvent,
+  ConnectionEventKind,
   LiveDelta,
   LiveMessageEvent,
   LivePlanEvent,
@@ -8,6 +10,7 @@ import type {
   LiveSubagentEvent,
   LiveThink,
   LiveTurnEnd,
+  OnboardingChangedEvent,
   PluginLiveEvent,
   RoomContextEvent,
   RoomContextUsage,
@@ -16,7 +19,7 @@ import type {
   TaskIdle,
   TaskLiveEvent,
 } from "./types.ts";
-import { SSE_EVENTS } from "./wire.ts";
+import { CONNECTION_SSE_EVENTS, SSE_EVENTS } from "./wire.ts";
 
 export interface SseMessage {
   event: string;
@@ -234,4 +237,36 @@ export function decodePluginLiveEvent(data: string): PluginLiveEvent | undefined
     payload: p.payload,
     emittedAt,
   };
+}
+
+/** Decodes an `onboarding_changed` SSE frame payload from `/api/live`. */
+export function decodeOnboardingChangedEvent(data: string): OnboardingChangedEvent | undefined {
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<OnboardingChangedEvent>;
+  if (
+    typeof p.stage !== "string" ||
+    typeof p.doneCount !== "number" ||
+    typeof p.totalCount !== "number" ||
+    typeof p.requiredDoneCount !== "number" ||
+    typeof p.requiredTotalCount !== "number" ||
+    typeof p.dismissed !== "boolean" ||
+    typeof p.completed !== "boolean" ||
+    typeof p.emittedAt !== "string"
+  ) {
+    return undefined;
+  }
+  return p as OnboardingChangedEvent;
+}
+
+const CONNECTION_EVENT_KINDS = new Set<string>(Object.values(CONNECTION_SSE_EVENTS));
+
+/** Decodes a named event from `GET /api/connections/events`. */
+export function decodeConnectionEvent(event: string, data: string): { kind: ConnectionEventKind; event: ConnectionEvent } | undefined {
+  if (!CONNECTION_EVENT_KINDS.has(event)) return undefined;
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<ConnectionEvent>;
+  if (typeof p.id !== "string") return undefined;
+  return { kind: event as ConnectionEventKind, event: p as ConnectionEvent };
 }

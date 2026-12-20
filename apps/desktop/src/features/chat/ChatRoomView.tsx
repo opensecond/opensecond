@@ -4,7 +4,7 @@ import { useToast, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearFirstChat } from "@/features/onboarding/firstChat.ts";
+import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
 import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { TaskSplitPane } from "@/features/workStrip/TaskSplitPane.tsx";
 import { useFocusAvailable } from "@/features/workStrip/workStripItems.ts";
@@ -41,6 +41,9 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
+  const onboardingVersion = useWorkspace((s) => s.onboardingVersion);
+  const client = useWorkspace((s) => s.getClient());
+  const onboardingSeededRef = useRef<number | null>(null);
   const messages = useWorkspace((s) => s.roomMessages[roomId] ?? EMPTY_MESSAGES);
   const pinned = useWorkspace((s) => s.pinnedByRoom[roomId] ?? EMPTY_PINNED);
   const queued = useWorkspace((s) => s.queuedByRoom[roomId] ?? EMPTY_QUEUED);
@@ -108,6 +111,43 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   useEffect(() => {
     if (!isEmptyRoom && roomId === 1) clearFirstChat();
   }, [isEmptyRoom, roomId]);
+
+  // Live onboarding: fetch checklist state and idempotently seed `# Main` when empty.
+  useEffect(() => {
+    if (connectionMode !== "live" || !client || typeof client.getOnboarding !== "function" || roomId !== 1) return undefined;
+    let active = true;
+    client
+      .getOnboarding()
+      .then((res) => {
+        if (!active || !res || !Array.isArray(res.steps)) return;
+        store.getState().setOnboardingState(res);
+        if (
+          isEmptyRoom &&
+          onboardingSeededRef.current !== roomId &&
+          !res.dismissed &&
+          !res.firstChatSeededAt &&
+          (isFirstChat() || res.stage === "new")
+        ) {
+          onboardingSeededRef.current = roomId;
+          client
+            .seedOnboarding()
+            .then((seedRes) => {
+              if (!active || !seedRes) return;
+              if (seedRes.seeded && seedRes.message) {
+                store.getState().appendRoomMessages(roomId, [seedRes.message]);
+              }
+              if (seedRes.state && Array.isArray(seedRes.state.steps)) {
+                store.getState().setOnboardingState(seedRes.state);
+              }
+            })
+            .catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client, connectionMode, isEmptyRoom, onboardingVersion, roomId, store]);
 
   // Suggestions, templates and card escapes only ever prefill the composer; sending stays with the user.
   const prefillComposer = useCallback(

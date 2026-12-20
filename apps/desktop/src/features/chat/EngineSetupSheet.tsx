@@ -9,7 +9,12 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 const POLL_MS = 1200;
 const PREVIEW_STEP_MS = 4000;
 const MAX_POLL_FAILURES = 5;
-const ENGINE_NAME: Record<SetupEngine, string> = { acp: "Gemini", claude: "Claude" };
+const ENGINE_NAME: Record<SetupEngine, string> = {
+  acp: "Gemini",
+  claude: "Claude",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
 
 const STEP_LOOK: Record<EngineSetupStep["state"], [IconName, string]> = {
   done: ["check-circle", "text-[var(--eh-success)]"],
@@ -27,7 +32,7 @@ function errText(err: unknown): string {
 function previewJob(device: string, engine: SetupEngine, startedMs: number): EngineSetupJob {
   const titles = [
     `Checking ${device}`,
-    `Installing ${engine === "acp" ? "Gemini CLI" : "Claude Code"}`,
+    `Installing ${engine === "claude" ? "Claude Code" : engine === "codex" ? "Codex CLI" : engine === "antigravity" ? "Antigravity CLI" : "Gemini CLI"}`,
     "Configuring device",
     "Verifying",
     "Ready",

@@ -574,4 +574,162 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "PUT http://127.0.0.1:18990/api/providers/preferences",
     ]);
   });
+
+  it("calls Spaces, Connections, Catalog, Suggestions, Requests, Inbound MCP, Chrome discovery, Engine Setup, and Onboarding routes", async () => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "tok-wave1",
+      fetchImpl: (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method, url, body });
+        if (url.endsWith("/api/connections/mcp") && method === "POST") {
+          const isOauth = (body as { name?: string } | undefined)?.name === "linear";
+          if (isOauth) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  flowId: "fl-1",
+                  connectionId: "mcp:linear",
+                  authorizeUrl: "https://mcp.linear.app/auth",
+                  state: "pending",
+                  startedAt: "2026-12-20T10:00:00Z",
+                  expiresAt: "2026-12-20T10:10:00Z",
+                }),
+                { status: 202, headers: { "Content-Type": "application/json" } },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: "mcp:acme",
+                kind: "mcp",
+                connector: "mcp",
+                label: "Acme",
+                spaces: [1],
+                state: "connected",
+                auth: "connected",
+                groups: [],
+                actionsThisWeek: 0,
+              }),
+              { status: 201, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        if (method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }),
+        );
+      },
+    });
+
+    await client.listSpaces();
+    await client.listConnections({ space: 2, kind: "app" });
+    await client.getConnection("gmail:work");
+    await client.patchConnection("gmail:work", { paused: true, groups: { read: "allow" } });
+    await client.deleteConnection("gmail:work");
+    await client.getConnectionActivity("gmail:work", { before: 42 });
+    await client.getConnectionDependencies("gmail:work");
+    await client.reauthConnection("gmail:work");
+    await client.startOAuthConnection({ connector: "gmail", label: "Work", spaces: [2], send: true });
+    await client.getConnectionFlow("fl-1");
+    await client.probeMcpServer({ url: "https://mcp.acme.dev/mcp" });
+    const ready = await client.addMcpConnection({ url: "https://mcp.acme.dev/mcp", name: "acme", apiKey: "secret-k" });
+    const oauth = await client.addMcpConnection({ url: "https://mcp.linear.app/mcp", name: "linear" });
+    await client.connectImap({ preset: "fastmail", username: "me@example.com", appPassword: "pw", spaces: [1] });
+    await client.getConnectionsCatalog({ category: "mail_calendar", q: "inbox", space: 2 });
+    await client.getConnectionsSuggestions({ space: 2 });
+    await client.listConnectorRequests();
+    await client.createConnectorRequest({ name: "Todoist", url: "https://todoist.com" });
+    await client.deleteConnectorRequest(7);
+    await client.listInboundClients();
+    await client.createInboundClient({ name: "Desk AI", spaces: [1], scopes: ["mcp:read"] });
+    await client.revokeInboundClient(3);
+    await client.listDiscoveredChromeProfiles();
+    await client.startEngineSetup("laptop", { engine: "codex", spaces: [2] });
+    await client.getOnboarding();
+    await client.seedOnboarding();
+    await client.openOnboardingStep("connect_apps");
+    await client.applyOnboardingStepAction("memory", "ack");
+    await client.dismissOnboarding();
+
+    expect(ready).toMatchObject({ kind: "ready", connection: { id: "mcp:acme" } });
+    expect(oauth).toMatchObject({ kind: "sign_in", flow: { flowId: "fl-1", connectionId: "mcp:linear" } });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://127.0.0.1:18990/api/spaces",
+      "GET http://127.0.0.1:18990/api/connections?space=2&kind=app",
+      "GET http://127.0.0.1:18990/api/connections/gmail%3Awork",
+      "PATCH http://127.0.0.1:18990/api/connections/gmail%3Awork",
+      "DELETE http://127.0.0.1:18990/api/connections/gmail%3Awork",
+      "GET http://127.0.0.1:18990/api/connections/gmail%3Awork/activity?before=42",
+      "GET http://127.0.0.1:18990/api/connections/gmail%3Awork/dependencies",
+      "POST http://127.0.0.1:18990/api/connections/gmail%3Awork/reauth",
+      "POST http://127.0.0.1:18990/api/connections/oauth/start",
+      "GET http://127.0.0.1:18990/api/connections/flows/fl-1",
+      "POST http://127.0.0.1:18990/api/connections/mcp/probe",
+      "POST http://127.0.0.1:18990/api/connections/mcp",
+      "POST http://127.0.0.1:18990/api/connections/mcp",
+      "POST http://127.0.0.1:18990/api/connections/imap",
+      "GET http://127.0.0.1:18990/api/connections/catalog?category=mail_calendar&q=inbox&space=2",
+      "GET http://127.0.0.1:18990/api/connections/suggestions?space=2",
+      "GET http://127.0.0.1:18990/api/connections/requests",
+      "POST http://127.0.0.1:18990/api/connections/requests",
+      "DELETE http://127.0.0.1:18990/api/connections/requests/7",
+      "GET http://127.0.0.1:18990/api/connections/inbound",
+      "POST http://127.0.0.1:18990/api/connections/inbound",
+      "DELETE http://127.0.0.1:18990/api/connections/inbound/3",
+      "GET http://127.0.0.1:18990/api/chrome/discovered",
+      "POST http://127.0.0.1:18990/api/runners/laptop/setup-engine",
+      "GET http://127.0.0.1:18990/api/onboarding",
+      "POST http://127.0.0.1:18990/api/onboarding/seed",
+      "POST http://127.0.0.1:18990/api/onboarding/steps/connect_apps/open",
+      "POST http://127.0.0.1:18990/api/onboarding/steps/memory",
+      "POST http://127.0.0.1:18990/api/onboarding/dismiss",
+    ]);
+    expect(calls[23]?.body).toEqual({ engine: "codex", spaces: [2] });
+  });
+
+  it("delivers onboarding_changed SSE frames to onOnboardingChanged", async () => {
+    const controller = new AbortController();
+    const events: unknown[] = [];
+    const encoder = new TextEncoder();
+    const payload = JSON.stringify({
+      stage: "new",
+      doneCount: 2,
+      totalCount: 9,
+      requiredDoneCount: 2,
+      requiredTotalCount: 7,
+      nextStepId: "first_task",
+      dismissed: false,
+      completed: false,
+      changedSteps: ["connect_apps"],
+      emittedAt: "2026-12-20T12:00:00Z",
+    });
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(encoder.encode(`event: onboarding_changed\ndata: ${payload}\n\n`));
+        ctrl.close();
+      },
+    });
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: () => Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } })),
+    });
+    await client.followRoomLive({
+      room: 1,
+      signal: controller.signal,
+      retryMs: 5,
+      onOnboardingChanged: (evt) => {
+        events.push(evt);
+        controller.abort();
+      },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ doneCount: 2, nextStepId: "first_task", changedSteps: ["connect_apps"] });
+  });
 });

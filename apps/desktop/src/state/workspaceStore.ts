@@ -10,6 +10,8 @@ import type {
   OpenSecondState,
   Live,
   MessageTrace,
+  OnboardingChangedEvent,
+  OnboardingStateResponse,
   PinnedMessage,
   PluginDescriptor,
   PluginLiveEvent,
@@ -262,6 +264,9 @@ export interface WorkspaceState {
   plugins: PluginDescriptor[];
   pluginsLoaded: boolean;
   pluginEvents: PluginLiveEvent[];
+  onboardingState: OnboardingStateResponse | null;
+  onboardingVersion: number;
+  lastOnboardingEvent: OnboardingChangedEvent | null;
   deepLinkSeq: number;
 
   // Setup & actions
@@ -361,6 +366,9 @@ export interface WorkspaceState {
   applyTaskLiveEvent: (event: TaskLiveEvent) => void;
   refreshPlugins: () => Promise<void>;
   applyPluginEvent: (event: PluginLiveEvent) => void;
+  setOnboardingState: (state: OnboardingStateResponse | null) => void;
+  applyOnboardingChanged: (event: OnboardingChangedEvent) => void;
+  appendRoomMessages: (roomId: number, messages: readonly ChatMsg[]) => void;
 
   syncThemeToServer: (change: ThemeChange) => Promise<ThemePage | null>;
   dispose: () => void;
@@ -830,6 +838,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
               .catch(() => undefined);
           }
         },
+        onOnboardingChanged: (evt) => {
+          store.getState().applyOnboardingChanged(evt);
+        },
         onPluginEvent: (evt) => {
           store.getState().applyPluginEvent(evt);
         },
@@ -926,6 +937,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       plugins: options.demoMode === "focus" ? [PREVIEW_FOCUS_PLUGIN] : [],
       pluginsLoaded: false,
       pluginEvents: [],
+      onboardingState: null,
+      onboardingVersion: 0,
+      lastOnboardingEvent: null,
       deepLinkSeq: 0,
 
       getClient: () => client,
@@ -1116,6 +1130,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
           plugins: [],
           pluginsLoaded: false,
           pluginEvents: [],
+          onboardingState: null,
+          onboardingVersion: 0,
+          lastOnboardingEvent: null,
           reportPane:
             demoMode === "report"
               ? {
@@ -2169,6 +2186,39 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
           const next = [...s.pluginEvents, event];
           return {
             pluginEvents: next.length > MAX_PLUGIN_EVENTS ? next.slice(next.length - MAX_PLUGIN_EVENTS) : next,
+          };
+        });
+      },
+
+      setOnboardingState: (onboardingState) => set({ onboardingState }),
+
+      applyOnboardingChanged: (event) => {
+        set((s) => ({
+          onboardingVersion: s.onboardingVersion + 1,
+          lastOnboardingEvent: event,
+          onboardingState: s.onboardingState
+            ? {
+                ...s.onboardingState,
+                stage: event.stage,
+                doneCount: event.doneCount,
+                totalCount: event.totalCount,
+                requiredDoneCount: event.requiredDoneCount,
+                requiredTotalCount: event.requiredTotalCount,
+                nextStepId: event.nextStepId ?? null,
+                dismissed: event.dismissed,
+                completed: event.completed,
+              }
+            : null,
+        }));
+      },
+
+      appendRoomMessages: (roomId, messages) => {
+        if (messages.length === 0) return;
+        set((s) => {
+          const merged = mergeMessagesById(s.roomMessages[roomId] ?? [], messages);
+          return {
+            roomMessages: { ...s.roomMessages, [roomId]: merged },
+            state: s.state && s.state.room === roomId ? { ...s.state, chat: mergeMessagesById(s.state.chat, messages) } : s.state,
           };
         });
       },

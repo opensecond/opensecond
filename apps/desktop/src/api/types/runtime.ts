@@ -35,8 +35,26 @@ export interface TargetHut {
   acp?: boolean;
 }
 
-/** Engines a device can be set up with: `acp` shows as Gemini, `claude` as Claude. */
-export type SetupEngine = "acp" | "claude";
+/** Engines a device can be set up with: `acp` is the legacy alias for `antigravity`. */
+export type SetupEngine = "acp" | "claude" | "codex" | "antigravity";
+
+export type EngineSetupErrorCode =
+  | "cli_not_found"
+  | "install_failed"
+  | "login_failed"
+  | "login_timeout"
+  | "login_cancelled"
+  | "device_auth_unavailable"
+  | "not_signed_in"
+  | "unknown_space"
+  | "runner_unreachable"
+  | (string & {});
+
+export interface EngineSetupRequest {
+  engine: SetupEngine;
+  spaceId?: number;
+  spaces?: number[];
+}
 
 export interface UnavailableModel {
   model: string;
@@ -70,7 +88,10 @@ export interface EngineSetupJob {
   state: EngineSetupState;
   steps: EngineSetupStep[];
   signInUrl?: string | null;
+  signInCode?: string | null;
   message?: string | null;
+  errorCode?: EngineSetupErrorCode | null;
+  spaces?: number[];
   startedAt: string;
   finishedAt?: string | null;
 }

@@ -183,3 +183,600 @@ describe("links", () => {
     expect(parseDeepLink("opensecond://connections/gmail")?.route).toEqual({ kind: "settings", pane: "connections", pluginId: "gmail" });
   });
 });
+
+describe("Connections · live server", () => {
+  const jsonRes = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  async function renderLivePage() {
+    const calls: Array<{ method: string; path: string; search: string; body?: unknown }> = [];
+    let flowPolls = 0;
+    let reauthPolls = 0;
+    const spaces = [
+      { id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-12-01T00:00:00Z" },
+      { id: 2, name: "Work", kind: "shared", personal: false, createdAt: "2026-12-02T00:00:00Z" },
+    ];
+    let connections = [
+      {
+        id: "gmail:work",
+        kind: "app",
+        connector: "gmail",
+        label: "Work Gmail",
+        account: "alex@example.com",
+        spaces: [2],
+        allSpaces: false,
+        state: "needs_you",
+        auth: "expired",
+        health: { status: "down", lastError: "Sign-in expired", consecutiveFailures: 2 },
+        groups: [
+          { id: "read", label: "Read emails", policy: "allow", defaultPolicy: "allow", fixedCore: false },
+          { id: "send", label: "Send emails", policy: "ask", defaultPolicy: "ask", fixedCore: true },
+        ],
+        actionsThisWeek: 18,
+        legacy: false,
+        dependents: { tasks: 1, steps: 1, routines: 1 },
+        alert: {
+          kind: "connection_auth",
+          connection: "gmail:work",
+          task: 9,
+          title: "Sign in to Work Gmail again",
+          snoozed: false,
+          action: "reauth",
+          reauth: "/api/connections/gmail:work/reauth",
+        },
+        impact: {
+          tasks: [{ id: 9, key: "T-9", title: "Send weekly update", status: "waiting" }],
+          steps: [{ task: 9, step: 2, title: "Check inbox replies", state: "blocked", blocked: true }],
+          routines: [{ id: "morning_brief", label: "Morning brief", capability: "read_mail", line: "Skips mail check until signed in" }],
+        },
+      },
+      {
+        id: "chrome:1",
+        kind: "device",
+        connector: "chrome",
+        label: "Chrome · Work",
+        account: "alex@example.com",
+        spaces: [2],
+        allSpaces: false,
+        state: "connected",
+        auth: "connected",
+        groups: [],
+        actionsThisWeek: 4,
+        legacy: false,
+      },
+    ];
+    let requests = [{ id: 1, name: "Strava", status: "requested", createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];
+    let inboundClients = [
+      { id: 10, name: "Desk AI", clientId: "inb_desk", spaces: [1], scopes: ["mcp:read"], createdAt: "2026-12-19T00:00:00Z", active: true },
+    ];
+    const catalogEntries = [
+      {
+        id: "gmail",
+        title: "Gmail",
+        description: "Read and draft email",
+        kind: "app",
+        category: "mail_calendar",
+        source: "library",
+        authModes: ["oauth"],
+        capabilities: ["read", "act"],
+        actionGroups: [{ id: "read", label: "Read mail", defaultPolicy: "allow", fixedCore: false }],
+        tags: ["mail"],
+        starterPrompts: ["Summarize unread mail"],
+        connected: false,
+        connectionIds: [],
+      },
+      {
+        id: "imap",
+        title: "IMAP Mail",
+        description: "Connect any mailbox with an app password",
+        kind: "app",
+        category: "mail_calendar",
+        source: "library",
+        authModes: ["api_key"],
+        capabilities: ["read"],
+        actionGroups: [{ id: "read", label: "Read mail", defaultPolicy: "allow", fixedCore: false }],
+        tags: ["imap"],
+        starterPrompts: [],
+        connected: false,
+        connectionIds: [],
+      },
+      {
+        id: "codex",
+        title: "Codex",
+        description: "OpenAI Codex CLI",
+        kind: "ai",
+        category: "ai_models",
+        source: "builtin",
+        authModes: ["local_handoff"],
+        capabilities: ["act"],
+        actionGroups: [],
+        tags: ["ai"],
+        starterPrompts: [],
+        connected: false,
+        connectionIds: [],
+      },
+      {
+        id: "slack",
+        title: "Slack",
+        description: "Channels and threads",
+        kind: "app",
+        category: "messaging",
+        source: "library",
+        authModes: ["oauth"],
+        capabilities: ["read", "act"],
+        actionGroups: [{ id: "read", label: "Read messages", defaultPolicy: "allow", fixedCore: false }],
+        tags: ["chat"],
+        starterPrompts: [],
+        connected: false,
+        connectionIds: [],
+      },
+    ];
+
+    const fetchImpl = vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ method, path: url.pathname, search: url.search, body });
+
+      if (url.pathname === "/api/state") {
+        return Promise.resolve(
+          jsonRes({
+            room: 1,
+            rooms: [{ id: 1, name: "Main", active: true, unread: 0, needs: 0, busy: false }],
+            on: true,
+            busy: false,
+            chat: [],
+            earlier: false,
+          }),
+        );
+      }
+      if (url.pathname === "/api/spaces") return Promise.resolve(jsonRes({ spaces }));
+      if (url.pathname === "/api/connections/events") return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.pathname === "/api/connections" && method === "GET") {
+        const spaceFilter = url.searchParams.get("space");
+        const list = spaceFilter ? connections.filter((c) => c.allSpaces || c.spaces.includes(Number(spaceFilter))) : connections;
+        return Promise.resolve(
+          jsonRes({
+            connections: list,
+            kpis: { connected: 1, needsYou: 1, actionsThisWeek: 22, sentWithoutOk: 0, sentUnderStandingOk: 1 },
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/catalog") {
+        return Promise.resolve(
+          jsonRes({
+            space: Number(url.searchParams.get("space") ?? 1),
+            categories: [
+              { id: "mail_calendar", label: "Mail and calendar", count: 2 },
+              { id: "messaging", label: "Messaging", count: 1 },
+              { id: "ai_models", label: "AI models", count: 1 },
+            ],
+            entries: catalogEntries,
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/suggestions") {
+        return Promise.resolve(
+          jsonRes({
+            space: 1,
+            recommendedConnectors: [{ entry: catalogEntries[3], reason: "3 refused messaging lookups this week", score: 90 }],
+            starterPrompts: [{ prompt: "Summarize unread mail", connector: "gmail", connectionId: "gmail:work" }],
+          }),
+        );
+      }
+      if (url.pathname === "/api/chrome/discovered") {
+        return Promise.resolve(
+          jsonRes({
+            profiles: [
+              {
+                browser: "chrome",
+                browserLabel: "Chrome",
+                profileDir: "Profile 2",
+                name: "Side Project",
+                gaiaEmail: "side@example.com",
+                paired: false,
+              },
+            ],
+          }),
+        );
+      }
+      if (url.pathname === "/api/chrome" && method === "POST") {
+        return Promise.resolve(
+          jsonRes({
+            ok: true,
+            profiles: [],
+            pairing: {
+              code: "CHRM-1",
+              link: "https://example.test/pair",
+              label: "Side Project",
+              name: "side",
+              until: "2026-12-20T15:00:00Z",
+              paired: false,
+            },
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/requests" && method === "GET") return Promise.resolve(jsonRes({ requests }));
+      if (url.pathname === "/api/connections/requests" && method === "POST") {
+        const b = body as { name: string };
+        const row = { id: 2, name: b.name, status: "requested", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z" };
+        requests = [row, ...requests];
+        return Promise.resolve(jsonRes(row, 201));
+      }
+      if (url.pathname.startsWith("/api/connections/requests/") && method === "DELETE") {
+        const id = Number(url.pathname.split("/").pop());
+        requests = requests.filter((r) => r.id !== id);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.pathname === "/api/connections/inbound" && method === "GET") {
+        return Promise.resolve(jsonRes({ clients: inboundClients, resource: "https://box.example.test/mcp/external" }));
+      }
+      if (url.pathname === "/api/connections/inbound" && method === "POST") {
+        const b = body as { name: string; spaces: number[]; scopes?: string[] };
+        const created = {
+          id: 11,
+          name: b.name,
+          clientId: "inb_new",
+          spaces: b.spaces,
+          scopes: b.scopes ?? ["mcp:read"],
+          createdAt: "2026-12-20T10:00:00Z",
+          active: true,
+        };
+        inboundClients = [...inboundClients, created];
+        return Promise.resolve(
+          jsonRes({ client: created, token: "os_live_secret_once", resource: "https://box.example.test/mcp/external" }, 201),
+        );
+      }
+      if (url.pathname.startsWith("/api/connections/inbound/") && method === "DELETE") {
+        const id = Number(url.pathname.split("/").pop());
+        inboundClients = inboundClients.map((c) => (c.id === id ? { ...c, active: false } : c));
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork" && method === "GET") {
+        return Promise.resolve(jsonRes(connections[0]));
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork" && method === "PATCH") {
+        const patch = body as { paused?: boolean; spaces?: number[]; groups?: Record<string, string>; snoozedUntil?: string };
+        const base = connections[0]!;
+        const updated = {
+          ...base,
+          ...(patch.paused !== undefined ? { state: patch.paused ? "paused" : "connected" } : {}),
+          ...(patch.spaces ? { spaces: patch.spaces } : {}),
+          ...(patch.snoozedUntil !== undefined ? { snoozedUntil: patch.snoozedUntil || null } : {}),
+          ...(patch.groups
+            ? {
+                groups: (base.groups ?? []).map((g) => (patch.groups?.[g.id] ? { ...g, policy: patch.groups[g.id]! } : g)),
+              }
+            : {}),
+        } as (typeof connections)[number];
+        connections = [updated, ...connections.slice(1)];
+        return Promise.resolve(jsonRes(updated));
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork" && method === "DELETE") {
+        connections = connections.filter((c) => c.id !== "gmail:work");
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork/activity") {
+        return Promise.resolve(
+          jsonRes({
+            rows: [
+              {
+                id: 1,
+                at: "2026-12-20T09:00:00Z",
+                group: "read",
+                tool: "list_messages",
+                space: "Work",
+                decision: "allowed",
+                agent: "Main",
+                inboundClient: "inb_desk",
+                standingOk: true,
+              },
+            ],
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork/dependencies") {
+        return Promise.resolve(
+          jsonRes({
+            links: [
+              {
+                subjectKind: "routine",
+                subjectId: "morning_brief",
+                connection: "gmail:work",
+                capability: "read_mail",
+                origin: "declared",
+                createdAt: "2026-12-01T00:00:00Z",
+              },
+            ],
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/gmail%3Awork/reauth" && method === "POST") {
+        return Promise.resolve(
+          jsonRes({
+            flowId: "reauth-1",
+            connectionId: "gmail:work",
+            authorizeUrl: "https://accounts.example.test/reauth",
+            state: "pending",
+            startedAt: "2026-12-20T10:00:00Z",
+            expiresAt: "2026-12-20T10:10:00Z",
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/flows/reauth-1") {
+        reauthPolls += 1;
+        return Promise.resolve(
+          jsonRes({
+            flowId: "reauth-1",
+            connectionId: "gmail:work",
+            authorizeUrl: "https://accounts.example.test/reauth",
+            state: reauthPolls >= 2 ? "completed" : "pending",
+            startedAt: "2026-12-20T10:00:00Z",
+            expiresAt: "2026-12-20T10:10:00Z",
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/oauth/start" && method === "POST") {
+        return Promise.resolve(
+          jsonRes(
+            {
+              flowId: "oauth-1",
+              connectionId: "slack:main",
+              authorizeUrl: "https://slack.example.test/oauth",
+              state: "pending",
+              startedAt: "2026-12-20T10:00:00Z",
+              expiresAt: "2026-12-20T10:10:00Z",
+            },
+            202,
+          ),
+        );
+      }
+      if (url.pathname === "/api/connections/flows/oauth-1") {
+        flowPolls += 1;
+        return Promise.resolve(
+          jsonRes({
+            flowId: "oauth-1",
+            connectionId: "slack:main",
+            authorizeUrl: "https://slack.example.test/oauth",
+            state: flowPolls >= 1 ? "completed" : "pending",
+            startedAt: "2026-12-20T10:00:00Z",
+            expiresAt: "2026-12-20T10:10:00Z",
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/imap" && method === "POST") {
+        return Promise.resolve(
+          jsonRes(
+            {
+              id: "imap:main",
+              kind: "app",
+              connector: "imap",
+              label: "IMAP Mail",
+              spaces: [1],
+              state: "connected",
+              auth: "connected",
+              groups: [],
+              actionsThisWeek: 0,
+              discovery: { summary: "Found 4 mailboxes", items: [] },
+            },
+            201,
+          ),
+        );
+      }
+      if (url.pathname === "/api/connections/mcp/probe" && method === "POST") {
+        return Promise.resolve(
+          jsonRes({
+            transport: "http",
+            serverInfo: { name: "acme", title: "Acme MCP" },
+            auth: "api_key",
+            tools: [{ name: "list_items", group: "read" }],
+            groups: [{ id: "read", tools: 1, defaultPolicy: "allow" }],
+            install: false,
+          }),
+        );
+      }
+      if (url.pathname === "/api/connections/mcp" && method === "POST") {
+        const b = body as { url?: string };
+        if (b.url?.includes("oauth")) {
+          return Promise.resolve(
+            jsonRes(
+              {
+                flowId: "oauth-1",
+                connectionId: "mcp:oauth",
+                authorizeUrl: "https://oauth.example.test",
+                state: "pending",
+                startedAt: "2026-12-20T10:00:00Z",
+                expiresAt: "2026-12-20T10:10:00Z",
+              },
+              202,
+            ),
+          );
+        }
+        return Promise.resolve(
+          jsonRes(
+            {
+              id: "mcp:acme",
+              kind: "mcp",
+              connector: "mcp",
+              label: "Acme MCP",
+              spaces: [1],
+              state: "connected",
+              auth: "connected",
+              groups: [],
+              actionsThisWeek: 0,
+            },
+            201,
+          ),
+        );
+      }
+      if (url.pathname === "/api/runners") {
+        return Promise.resolve(jsonRes({ runners: [{ name: "mac", place: "Work Mac", connected: true }] }));
+      }
+      if (url.pathname === "/api/runners/mac/setup-engine" && method === "POST") {
+        return Promise.resolve(
+          jsonRes({
+            jobId: "j-1",
+            machine: "mac",
+            deviceLabel: "Work Mac",
+            engine: "codex",
+            state: "sign_in",
+            steps: [{ id: "login", title: "Sign in", state: "doing" }],
+            signInCode: "CODE-7788",
+            signInUrl: "https://auth.openai.com/device",
+            startedAt: "2026-12-20T10:00:00Z",
+          }),
+        );
+      }
+      if (url.pathname === "/api/runners/mac/setup-engine/j-1") {
+        return Promise.resolve(
+          jsonRes({
+            jobId: "j-1",
+            machine: "mac",
+            deviceLabel: "Work Mac",
+            engine: "codex",
+            state: "ready",
+            steps: [{ id: "login", title: "Done", state: "done" }],
+            startedAt: "2026-12-20T10:00:00Z",
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes({}));
+    });
+
+    const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store.getState().connect({ primaryUrl: "http://127.0.0.1:18990", accessToken: "tok" });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ConnectionsPage />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    return { store, calls };
+  }
+
+  it("renders real KPIs, Space filters, Chrome discovery, ledger-ranked suggestions, and detail controls", async () => {
+    const { store, calls } = await renderLivePage();
+    await waitFor(() => expect(screen.getByTestId("connections-stat-actions")).toHaveTextContent("22actions this week"));
+    expect(screen.getByTestId("connections-stat-unapproved")).toHaveTextContent("0sent without your OK");
+    expect(screen.getByTestId("connections-space-filter")).toBeInTheDocument();
+    expect(screen.getByTestId("connections-needs-banner")).toHaveTextContent("Work Gmail");
+    expect(screen.getByTestId("discovered-chrome-profile-chrome-Profile 2")).toHaveTextContent("Side Project");
+    expect(screen.getByText("3 refused messaging lookups this week")).toBeInTheDocument();
+    expect(screen.getByTestId("connections-starter-prompts")).toHaveTextContent("Summarize unread mail");
+
+    // Pair discovered Chrome profile
+    fireEvent.click(within(screen.getByTestId("discovered-chrome-profile-chrome-Profile 2")).getByRole("button", { name: "Pair" }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/chrome" && c.method === "POST")).toBe(true));
+
+    // Open live ConnectionDetail
+    fireEvent.click(screen.getByTestId("connection-tile-gmail:work"));
+    expect(await screen.findByTestId("connection-detail-impact")).toHaveTextContent("Check inbox replies");
+    expect(await screen.findByTestId("ledger-inbound-1")).toHaveTextContent("via inb_desk");
+
+    // Fixed-core group omits "Allow"
+    const sendRow = screen.getByTestId("permission-group-send");
+    fireEvent.click(within(sendRow).getByRole("combobox"));
+    expect(screen.queryByRole("option", { name: "Allow" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Never" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "PATCH" && (c.body as { groups?: { send?: string } })?.groups?.send === "never")).toBe(true),
+    );
+
+    // Space toggle, Pause/Resume, Snooze, and Reauth (multi-poll pending -> completed)
+    fireEvent.click(screen.getByTestId("connection-space-1"));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "PATCH" && Array.isArray((c.body as { spaces?: number[] })?.spaces))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByTestId("connection-detail-snooze"));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "PATCH" && Boolean((c.body as { snoozedUntil?: string })?.snoozedUntil))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByTestId("connection-detail-signin"));
+    await waitFor(() => expect(calls.filter((c) => c.path === "/api/connections/flows/reauth-1").length).toBeGreaterThanOrEqual(2), {
+      timeout: 5000,
+    });
+
+    fireEvent.click(screen.getByTestId("connection-detail-pause-toggle"));
+    await waitFor(() => expect(screen.getByTestId("connection-detail-resume")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("connection-detail-resume"));
+    await waitFor(() => expect(screen.queryByTestId("connection-detail-resume")).toBeNull());
+
+    fireEvent.click(screen.getByTestId("connection-detail-disconnect"));
+    fireEvent.click(screen.getByTestId("connection-detail-disconnect-confirm"));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/connections/gmail%3Awork")).toBe(true));
+    store.getState().dispose();
+  }, 15000);
+
+  it("handles Browse requests, Inbound /mcp/external grants, OAuth, IMAP, Codex, and outbound MCP probe/add", async () => {
+    const { store, calls } = await renderLivePage();
+    fireEvent.click(await screen.findByTestId("connections-tab-browse"));
+
+    // Requested by you create + withdraw
+    fireEvent.click(await screen.findByTestId("connections-cat-requested"));
+    expect(await screen.findByTestId("connector-request-row-1")).toHaveTextContent("Strava");
+    fireEvent.change(screen.getByTestId("connector-request-name"), { target: { value: "Linear" } });
+    fireEvent.click(screen.getByTestId("connector-request-submit"));
+    await waitFor(() => expect(screen.getByTestId("connector-request-row-2")).toHaveTextContent("Linear"));
+    fireEvent.click(screen.getByTestId("connector-request-withdraw-2"));
+    await waitFor(() => expect(screen.queryByTestId("connector-request-row-2")).toBeNull());
+
+    // AI category -> Inbound /mcp/external dialog (no placeholder toast)
+    fireEvent.click(screen.getByTestId("connections-cat-ai_models"));
+    fireEvent.click(screen.getByTestId("connections-use-elsewhere-btn"));
+    expect(await screen.findByTestId("inbound-mcp-resource")).toHaveTextContent("https://box.example.test/mcp/external");
+    fireEvent.change(screen.getByTestId("inbound-mcp-name"), { target: { value: "Cursor" } });
+    fireEvent.click(screen.getByTestId("inbound-mcp-create"));
+    expect(await screen.findByTestId("inbound-access-token")).toHaveTextContent("os_live_secret_once");
+    fireEvent.click(screen.getByTestId("inbound-mcp-revoke-10"));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/connections/inbound/10")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    // Live Codex sign-in inside ConnectFlowDialog
+    fireEvent.click(within(screen.getByTestId("connection-ai-codex")).getByRole("button", { name: "Connect" }));
+    fireEvent.click(await screen.findByTestId("engine-signin-start"));
+    expect(await screen.findByTestId("engine-signin-code")).toHaveTextContent("CODE-7788");
+    await waitFor(() => expect(screen.getByTestId("engine-signin-ready")).toBeInTheDocument(), { timeout: 3000 });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Live OAuth flow (Slack)
+    fireEvent.click(screen.getByTestId("connections-cat-messaging"));
+    fireEvent.click(screen.getByTestId("connection-row-slack"));
+    fireEvent.click(await screen.findByTestId("connect-continue"));
+    expect(await screen.findByTestId("connect-step-connected", undefined, { timeout: 3500 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    // Live IMAP connect
+    fireEvent.click(screen.getByTestId("connections-cat-mail_calendar"));
+    fireEvent.click(screen.getByTestId("connection-row-imap"));
+    fireEvent.change(await screen.findByTestId("imap-username"), { target: { value: "me@example.com" } });
+    fireEvent.change(screen.getByTestId("imap-password"), { target: { value: "app-pw" } });
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    expect(await screen.findByText("Found 4 mailboxes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    // Live outbound MCP probe + add (201 ready with API key) & stdio confirmInstall guard
+    fireEvent.click(screen.getByTestId("connections-add-mcp"));
+    fireEvent.change(screen.getByTestId("add-mcp-address"), { target: { value: "https://mcp.acme.dev/mcp" } });
+    fireEvent.click(screen.getByTestId("add-mcp-probe"));
+    expect(await screen.findByText("Acme MCP")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("add-mcp-api-key"), { target: { value: "vault-k" } });
+    fireEvent.click(screen.getByTestId("add-mcp-submit"));
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === "/api/connections/mcp" && (c.body as { apiKey?: string })?.apiKey === "vault-k")).toBe(true),
+    );
+
+    // Stdio confirmInstall guard
+    fireEvent.click(screen.getByTestId("connections-add-mcp"));
+    fireEvent.change(screen.getByTestId("add-mcp-address"), { target: { value: "npx -y @acme/mcp-notes" } });
+    fireEvent.click(screen.getByTestId("add-mcp-signin-none"));
+    expect(screen.getByTestId("add-mcp-submit")).toBeDisabled();
+    fireEvent.click(within(screen.getByTestId("add-mcp-confirm-install")).getByRole("checkbox"));
+    expect(screen.getByTestId("add-mcp-submit")).not.toBeDisabled();
+    store.getState().dispose();
+  }, 15000);
+});
