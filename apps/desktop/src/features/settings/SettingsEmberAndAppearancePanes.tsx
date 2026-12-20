@@ -273,10 +273,11 @@ function AppearanceRow({ title, detail, children }: { title: string; detail?: st
   );
 }
 
-function AppearanceSection({ label, children }: { label: string; children: ReactNode }) {
+function AppearanceSection({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
   return (
     <section className="flex flex-col">
       <div className="mb-2 text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-text-faint)]">{label}</div>
+      {detail && <p className="-mt-1 mb-3 text-caption text-[var(--eh-text-muted)]">{detail}</p>}
       {children}
     </section>
   );
@@ -307,7 +308,7 @@ export function SettingsAppearancePane({ onSyncServerTheme }: { onSyncServerThem
 
   return (
     <div className="flex flex-col gap-7" data-testid="settings-pane-appearance">
-      <AppearanceSection label="Theme">
+      <AppearanceSection label="Look" detail="Morning is bright and airy. Evening is a warm charcoal that’s easy on the eyes.">
         <div className="grid grid-cols-3 gap-3" data-testid="theme-picker">
           {THEME_OPTIONS.map((option) => (
             <ThemeTile

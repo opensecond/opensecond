@@ -83,7 +83,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(screen.getByText("Open Spotlight command palette")).toBeInTheDocument();
   });
 
-  it("holds what left the sidebar: Devices, Connections, Agents & Approvals, About You & Memory, and Activity & Scheduled", async () => {
+  it("holds what left the sidebar: Devices, Connections, Teammates & approvals, Memory, and Activity & scheduled", async () => {
     const { store } = renderInApp(
       <SettingsPage
         isMac={false}
@@ -97,7 +97,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     for (const pane of ["devices", "connections", "agents", "aboutYou", "activity"]) {
       expect(screen.getByTestId(`settings-nav-${pane}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId("settings-nav-activity")).toHaveTextContent("Activity & Scheduled");
+    expect(screen.getByTestId("settings-nav-activity")).toHaveTextContent("Activity & scheduled");
 
     fireEvent.click(screen.getByTestId("settings-nav-activity"));
     expect(store.getState().route).toEqual({ kind: "settings", pane: "activity" });
@@ -111,7 +111,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(store.getState().route).toEqual({ kind: "approvals" });
   });
 
-  it("opens the Weekly Report and Goals from Settings › Ember & Chat", () => {
+  it("opens the Weekly Report and Goals from Settings › Assistant & chat", () => {
     const { store } = renderInApp(
       <SettingsPage
         isMac={false}
@@ -775,7 +775,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
       />,
     );
 
-    expect(screen.getByTestId("settings-nav-connections")).toHaveTextContent("Connections");
+    expect(screen.getByTestId("settings-nav-connections")).toHaveTextContent("Apps & connections");
     expect(screen.getByTestId("settings-pane-connections")).toBeInTheDocument();
     expect(screen.queryByTestId("connections-accounts-card")).not.toBeInTheDocument();
 

@@ -73,10 +73,10 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
 
   it("finds the panes that left the sidebar in Spotlight and opens each straight in Settings", () => {
     const cases: Array<[string, string]> = [
-      ["Activity & Scheduled", "activity"],
+      ["Activity & scheduled", "activity"],
       ["Devices pairing", "devices"],
-      ["Agents & Approvals", "agents"],
-      ["About You & Memory", "aboutYou"],
+      ["Teammates & approvals", "agents"],
+      ["Memory about you", "aboutYou"],
       ["Connections", "connections"],
     ];
     for (const [query, pane] of cases) {
