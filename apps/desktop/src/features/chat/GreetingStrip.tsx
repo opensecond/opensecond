@@ -5,10 +5,10 @@ import { useShellCounts } from "@/features/shell/useShellCounts.ts";
 import { greetingFor, waitingThings } from "@/features/shell/waiting.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
-/** How often the greeting looks at the clock, so a chat left open from morning into evening says so. */
+/** How often the greeting looks at the clock, so a page left open from morning into evening says so. */
 const CLOCK_TICK_MS = 5 * 60_000;
 
-function useNow(): Date {
+export function useNow(): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), CLOCK_TICK_MS);

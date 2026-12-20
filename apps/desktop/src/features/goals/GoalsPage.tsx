@@ -17,6 +17,7 @@ import {
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { MomentumSparkline, ProgressRing } from "./ProgressRing.tsx";
+import { WorkGreeting } from "./WorkGreeting.tsx";
 
 function goalAccentVar(rank: number): string {
   const idx = ((Math.max(1, rank) - 1) % 7) + 1;
@@ -269,21 +270,22 @@ export function GoalsPage() {
 
   return (
     <div data-testid="goals-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
-      <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5">
+      <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
+        <WorkGreeting />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Goals</h1>
-            <p className="text-caption text-[var(--eh-text-muted)]">
-              Ranked weekly targets, progress rings, live status lines, and aligned projects.
+            <h1 className="text-screen-title font-bold tracking-[-0.03em] text-[var(--eh-text)]">Goals</h1>
+            <p className="mt-1 text-list text-[var(--eh-text-muted)]">
+              3 to 5 things that matter most, in order. OpenSecond checks your week against them.
             </p>
           </div>
-          <Button size="sm" variant="primary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={openCreate}>
-            New Goal
+          <Button size="sm" variant="secondary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={openCreate}>
+            New goal
           </Button>
         </div>
 
         {/* Ultimate Concern Banner */}
-        <Card className="border-[var(--eh-text)]/30 bg-[var(--eh-selected-bg)]">
+        <Card className="border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
           <CardBody className="flex flex-wrap items-center justify-between gap-3 py-3.5">
             <div className="flex min-w-0 items-start gap-3">
               <Icon name="compass" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--eh-text)]" />
@@ -388,17 +390,26 @@ export function GoalsPage() {
                     <button
                       type="button"
                       onClick={() => store.getState().navigate({ kind: "goal", goalId: goal.id })}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-4 text-left"
                     >
-                      <ProgressRing
-                        value={done}
-                        max={total || 1}
-                        size={46}
-                        strokeWidth={5.5}
-                        color={color}
-                        health={goal.momentum.health}
-                        label={`${goal.title}: ${done} of ${total}`}
-                      />
+                      <span className="relative grid shrink-0 place-items-center">
+                        <ProgressRing
+                          value={done}
+                          max={total || 1}
+                          size={64}
+                          strokeWidth={6}
+                          color={color}
+                          health={goal.momentum.health}
+                          label={`${goal.title}: ${done} of ${total}`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute text-caption font-semibold tabular-nums text-[var(--eh-text)]"
+                          data-testid={`goal-percent-${goal.id}`}
+                        >
+                          {total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0}%
+                        </span>
+                      </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <Badge tone="neutral" variant="outline">
