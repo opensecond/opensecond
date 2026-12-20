@@ -186,7 +186,7 @@ describe("Workspace header: no duplicate model pill", () => {
   it("leaves the room's model and machine picker to the composer alone", () => {
     const store = createWorkspaceStore({ demoMode: "preview" });
     renderWithProviders(<WorkspaceHeader isMac={false} />, store);
-    expect(screen.getByTestId("room-notifications-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("room-actions-trigger")).toBeInTheDocument();
     expect(screen.queryByTestId("room-header-model-chip")).not.toBeInTheDocument();
     expect(screen.queryByTestId("room-runtime-capsule")).not.toBeInTheDocument();
   });
