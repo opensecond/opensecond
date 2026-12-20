@@ -156,6 +156,7 @@ interface LiveConnectionsState {
 
 /** Live backend hook calling `/api/spaces`, `/api/connections/*`, and `/api/chrome/discovered` with SSE updates. */
 function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuery: string): LiveConnectionsState {
+  const store = useWorkspaceStoreApi();
   const client = useWorkspace((s) => s.getClient());
   const [spaces, setSpaces] = useState<SpaceView[]>([]);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
@@ -182,6 +183,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     ]);
     if (spacesRes.status === "fulfilled" && Array.isArray(spacesRes.value?.spaces)) {
       setSpaces(spacesRes.value.spaces);
+      store.getState().setSpaces(spacesRes.value.spaces);
     }
     if (connsRes.status === "fulfilled" && Array.isArray(connsRes.value?.connections)) {
       setConnections(connsRes.value.connections);
@@ -203,7 +205,7 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
       setInbound(inboundRes.value);
     }
     setLoaded(true);
-  }, [client, enabled, searchQuery, spaceId]);
+  }, [client, enabled, searchQuery, spaceId, store]);
 
   // Initial load & Space change refresh.
   useEffect(() => {
@@ -400,10 +402,18 @@ export function ConnectionsPage() {
   const { pushToast } = useToast();
   const client = useWorkspace((s) => s.getClient());
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const isLive = Boolean(!isPreview && client);
 
   const [tab, setTab] = useState<Tab>("yours");
-  const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
+  const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(() => (activeSpaceId > 1 ? activeSpaceId : null));
+  const prevActiveSpaceRef = useRef(activeSpaceId);
+  useEffect(() => {
+    if (prevActiveSpaceRef.current !== activeSpaceId) {
+      prevActiveSpaceRef.current = activeSpaceId;
+      setSelectedSpaceId(activeSpaceId > 1 ? activeSpaceId : null);
+    }
+  }, [activeSpaceId]);
   const [connecting, setConnecting] = useState<DirectoryEntry | null>(null);
   const [connectingCatalog, setConnectingCatalog] = useState<CatalogEntry | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);

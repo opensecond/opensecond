@@ -17,7 +17,7 @@ import type { Account, AssistantAccount, ClaudeAccount, EmberName, TargetBadge, 
 import type { RoomNotificationPrefs } from "./roomNotifications.ts";
 import type { ExternalConnection } from "./scopes.ts";
 import type { AgentNow, Execution, ExternalThread, RunnerSession } from "./sessions.ts";
-import type { AreaTree, Goal, Issue, NeedsCount, Project, Report, TaskView, Todo } from "./tasks.ts";
+import type { AreaTree, Goal, Issue, NeedsCount, Project, Report, TaskView, Todo, TodaySpace } from "./tasks.ts";
 import type {
   AgentRow,
   BackgroundJob,
@@ -59,6 +59,7 @@ export interface OpenSecondState {
   projects?: Project[] | null;
   areas?: AreaTree[] | null;
   today?: number[] | null;
+  todaySpaces?: TodaySpace[] | null;
   report?: Report | null;
   working?: WorkRow[] | null;
   voice?: boolean | null;

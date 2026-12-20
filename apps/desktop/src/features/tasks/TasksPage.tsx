@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Issue, Project, TaskStatus } from "@/api/types.ts";
-import { Button, EmptyState, Icon, Select, cn, useToast } from "@/design-system/index.ts";
+import type { ConnectionView, Issue, Project, TaskStatus } from "@/api/types.ts";
+import { Badge, Button, EmptyState, Icon, Select, cn, useToast } from "@/design-system/index.ts";
 import { PREVIEW_ISSUES, fireAndForget, goalDotVar, todayIsoDay, usePhase3Client } from "@/features/phase3Data.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { connectionOutageLabel } from "./connectionBlocking.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
 import { PersonalTaskRow } from "./PersonalTaskRow.tsx";
 import {
@@ -120,13 +122,43 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   const emberName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Ember");
   const storeIssues = useWorkspace((s) => s.state?.issues ?? EMPTY_ISSUES);
   const storeProjects = useWorkspace((s) => s.state?.projects ?? EMPTY_PROJECTS);
+  const storeRooms = useWorkspace((s) => s.state?.rooms ?? []);
+  const spaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
+  const connectionsCache = useWorkspace((s) => s.connectionsCache);
   const taskLiveById = useWorkspace((s) => s.taskLiveById);
   const creating = useWorkspace((s) => s.taskLauncher?.mode === "create");
   const isPreview = connectionMode === "preview";
 
   const [view, setView] = useState<PersonalView>(() => viewFromId(initialViewId) ?? "today");
+  const [spaceFilter, setSpaceFilter] = useState<number | "all">(() => (activeSpaceId > 1 ? activeSpaceId : "all"));
+  const [channelFilter, setChannelFilter] = useState<number | "all">("all");
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [resumingConnId, setResumingConnId] = useState<string | null>(null);
+  const prevActiveSpaceRef = useRef(activeSpaceId);
+
+  useEffect(() => {
+    if (prevActiveSpaceRef.current !== activeSpaceId) {
+      prevActiveSpaceRef.current = activeSpaceId;
+      setSpaceFilter(activeSpaceId > 1 ? activeSpaceId : "all");
+      setChannelFilter("all");
+    }
+  }, [activeSpaceId]);
+
+  const scopeChannels = useMemo(
+    () => storeRooms.filter((r) => !r.task && r.status !== "archived" && (spaceFilter === "all" || (r.space ?? 1) === spaceFilter)),
+    [spaceFilter, storeRooms],
+  );
+  const spaceNameById = useMemo(() => new Map(spaces.map((s) => [s.id, s.name])), [spaces]);
+  const channelNameById = useMemo(() => new Map(storeRooms.map((r) => [r.id, r.name])), [storeRooms]);
+  const outageConnections = useMemo(
+    () =>
+      connectionsCache.filter(
+        (c) => (c.state === "paused" || c.state === "needs_you") && ((c.dependents?.tasks ?? 0) > 0 || (c.dependents?.steps ?? 0) > 0),
+      ),
+    [connectionsCache],
+  );
   const [remoteOpen, setRemoteOpen] = useState<Issue[] | null>(null);
   const [remoteDone, setRemoteDone] = useState<Issue[] | null>(null);
   const [overrides, setOverrides] = useState<Record<number, Partial<Issue>>>({});
@@ -156,25 +188,37 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
     if (!client) return undefined;
     const ctrl = new AbortController();
     client
-      .listTasks({ owner: "owner", status: OPEN_TASK_STATUSES, limit: TASKS_PAGE_LIMIT })
+      .listTasks({
+        owner: "owner",
+        status: OPEN_TASK_STATUSES,
+        limit: TASKS_PAGE_LIMIT,
+        ...(spaceFilter !== "all" ? { spaceId: spaceFilter } : {}),
+        ...(channelFilter !== "all" ? { channelId: channelFilter } : {}),
+      })
       .then((tasks) => {
         if (!ctrl.signal.aborted) setRemoteOpen(tasks);
       })
       .catch(() => undefined);
     return () => ctrl.abort();
-  }, [client]);
+  }, [channelFilter, client, spaceFilter]);
 
   useEffect(() => {
     if (!client || view !== "done") return undefined;
     const ctrl = new AbortController();
     client
-      .listTasks({ owner: "owner", closed: true, limit: TASKS_PAGE_LIMIT })
+      .listTasks({
+        owner: "owner",
+        closed: true,
+        limit: TASKS_PAGE_LIMIT,
+        ...(spaceFilter !== "all" ? { spaceId: spaceFilter } : {}),
+        ...(channelFilter !== "all" ? { channelId: channelFilter } : {}),
+      })
       .then((tasks) => {
         if (!ctrl.signal.aborted) setRemoteDone(tasks);
       })
       .catch(() => undefined);
     return () => ctrl.abort();
-  }, [client, view]);
+  }, [channelFilter, client, spaceFilter, view]);
 
   const allTasks = useMemo(() => {
     const storeById = new Map(storeIssues.map((i) => [i.id, i]));
@@ -196,10 +240,13 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
       const ov = overrides[raw.id];
       const task = ov ? { ...withLive, ...ov } : withLive;
       // Only the person's own work: anything handed to the assistant leaves this list.
-      if (isPersonalTask(task)) out.push(task);
+      if (!isPersonalTask(task)) continue;
+      if (spaceFilter !== "all" && (task.spaceId ?? 1) !== spaceFilter) continue;
+      if (channelFilter !== "all" && task.channelId !== channelFilter) continue;
+      out.push(task);
     }
     return out;
-  }, [created, isPreview, overrides, remoteDone, remoteOpen, storeIssues, taskLiveById]);
+  }, [channelFilter, created, isPreview, overrides, remoteDone, remoteOpen, spaceFilter, storeIssues, taskLiveById]);
 
   const buckets = useMemo(() => bucketPersonalTasks(allTasks, today), [allTasks, today]);
 
@@ -208,8 +255,13 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
     const source = isPreview && storeIssues.length === 0 ? PREVIEW_ISSUES : storeIssues;
     return source
       .map((i) => applyTaskLiveOverlay(i, taskLiveById[i.id]))
-      .filter((i) => !isPersonalTask(i) && !i.parent && i.status === "working");
-  }, [isPreview, storeIssues, taskLiveById]);
+      .filter((i) => {
+        if (isPersonalTask(i) || i.parent || i.status !== "working") return false;
+        if (spaceFilter !== "all" && (i.spaceId ?? 1) !== spaceFilter) return false;
+        if (channelFilter !== "all" && i.channelId !== channelFilter) return false;
+        return true;
+      });
+  }, [channelFilter, isPreview, spaceFilter, storeIssues, taskLiveById]);
 
   // Bigger work: active projects with a deadline, with how many of their tasks are done.
   const bigger = useMemo(() => {
@@ -295,9 +347,37 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
     }
   };
 
+  const handleResumeConnection = async (conn: ConnectionView) => {
+    if (!client) {
+      store.getState().navigate({ kind: "connections" });
+      return;
+    }
+    setResumingConnId(conn.id);
+    try {
+      if (conn.state === "paused") {
+        await client.patchConnection(conn.id, { paused: false });
+        await store.getState().refreshConnections();
+        pushToast({ tone: "success", title: `Resumed ${conn.label}`, description: "Paused steps will carry on automatically." });
+      } else {
+        const flow = await client.reauthConnection(conn.id);
+        await getDesktopBridge()
+          .shell.openExternal(flow.authorizeUrl)
+          .catch(() => undefined);
+        pushToast({ tone: "info", title: `Sign in to ${conn.label}`, description: "Paused steps resume automatically once signed in." });
+      }
+    } catch (err: unknown) {
+      failed("Could not resume connection", err);
+      store.getState().navigate({ kind: "connections" });
+    } finally {
+      setResumingConnId(null);
+    }
+  };
+
   const handleAdd = async (draft: QuickAddDraft): Promise<boolean> => {
     const deadline = dayForChoice(draft.date, today);
     const project = draft.projectId != null ? storeProjects.find((p) => p.id === draft.projectId) : undefined;
+    const effectiveSpaceId = spaceFilter !== "all" ? spaceFilter : activeSpaceId > 1 ? activeSpaceId : undefined;
+    const effectiveChannelId = draft.channelId ?? (channelFilter !== "all" ? channelFilter : undefined);
     try {
       let made: Issue | undefined;
       if (client) {
@@ -305,6 +385,8 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
           taskCreate: draft.title,
           owner: "owner",
           ...(project ? { project: project.id } : {}),
+          ...(effectiveSpaceId ? { spaceId: effectiveSpaceId } : {}),
+          ...(effectiveChannelId ? { channelId: effectiveChannelId } : {}),
           ...(draft.effort ? { size: draft.effort } : {}),
           ...(deadline ? { deadline } : {}),
         });
@@ -323,6 +405,8 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
           today: draft.date === "today",
           pid: project?.id ?? null,
           project: project?.name ?? null,
+          spaceId: effectiveSpaceId ?? 1,
+          channelId: effectiveChannelId ?? null,
           size: draft.effort,
           deadline,
           updated: new Date().toISOString(),
@@ -341,6 +425,8 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
       key={task.id}
       task={task}
       project={projectOf(task, storeProjects)}
+      channelName={task.channelId ? (channelNameById.get(task.channelId) ?? null) : null}
+      spaceName={spaceFilter === "all" && task.spaceId && task.spaceId > 1 ? (spaceNameById.get(task.spaceId) ?? null) : null}
       today={today}
       emberName={emberName}
       hideProject={hideProject}
@@ -452,21 +538,90 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
           </div>
         </header>
         <div className="flex w-full max-w-[880px] flex-col gap-5 px-8 pt-1 pb-16">
-          <div role="radiogroup" aria-label="Task view" className="-mt-1 flex gap-1.5">
-            {VIEWS.map((v) => (
-              <ViewTab
-                key={v}
-                on={view === v}
-                label={VIEW_LABELS[v]}
-                count={v === "done" ? buckets.done.length : bucketCount(buckets, v)}
-                onSelect={() => setView(v)}
-              />
-            ))}
+          <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
+            <div role="radiogroup" aria-label="Task view" className="flex gap-1.5">
+              {VIEWS.map((v) => (
+                <ViewTab
+                  key={v}
+                  on={view === v}
+                  label={VIEW_LABELS[v]}
+                  count={v === "done" ? buckets.done.length : bucketCount(buckets, v)}
+                  onSelect={() => setView(v)}
+                />
+              ))}
+            </div>
+            {(spaces.length > 1 || scopeChannels.length > 0) && (
+              <div className="flex items-center gap-2">
+                {spaces.length > 1 && (
+                  <div className="w-36" data-testid="tasks-space-filter">
+                    <Select
+                      aria-label="Space"
+                      value={spaceFilter === "all" ? "all" : String(spaceFilter)}
+                      onChange={(v) => {
+                        setSpaceFilter(v === "all" ? "all" : Number.parseInt(v, 10));
+                        setChannelFilter("all");
+                      }}
+                      options={[{ value: "all", label: "All spaces" }, ...spaces.map((s) => ({ value: String(s.id), label: s.name }))]}
+                    />
+                  </div>
+                )}
+                {scopeChannels.length > 0 && (
+                  <div className="w-40" data-testid="tasks-channel-filter">
+                    <Select
+                      aria-label="Channel"
+                      value={channelFilter === "all" ? "all" : String(channelFilter)}
+                      onChange={(v) => setChannelFilter(v === "all" ? "all" : Number.parseInt(v, 10))}
+                      options={[
+                        { value: "all", label: "All channels" },
+                        ...scopeChannels.map((r) => ({ value: String(r.id), label: r.name })),
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {outageConnections.length > 0 && (
+            <div
+              data-testid="tasks-outage-banner"
+              className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-4 py-3"
+            >
+              {outageConnections.map((conn) => {
+                const tasksCount = conn.dependents?.tasks ?? 0;
+                const stepsCount = conn.dependents?.steps ?? 0;
+                return (
+                  <div key={conn.id} className="flex flex-wrap items-center justify-between gap-2 text-caption">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Icon name="plug-zap" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
+                      <Badge tone={conn.state === "needs_you" ? "warn" : "neutral"}>{connectionOutageLabel(conn)}</Badge>
+                      <span className="truncate font-medium text-[var(--eh-text)]">{conn.label}</span>
+                      <span className="text-[var(--eh-text-muted)]">
+                        {tasksCount > 0 ? `${tasksCount} ${tasksCount === 1 ? "task" : "tasks"}` : null}
+                        {tasksCount > 0 && stepsCount > 0 ? " · " : null}
+                        {stepsCount > 0 ? `${stepsCount} ${stepsCount === 1 ? "step" : "steps"} paused` : null}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid={`tasks-resume-connection-${conn.id}`}
+                      loading={resumingConnId === conn.id}
+                      onClick={() => fireAndForget(handleResumeConnection(conn))}
+                    >
+                      {conn.state === "paused" ? "Resume" : "Sign in to resume"}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {view !== "done" && adding && (
             <QuickAddBar
               projects={storeProjects}
+              channels={scopeChannels}
+              defaultChannelId={channelFilter !== "all" ? channelFilter : null}
               defaultDate={view === "today" ? "today" : view === "upcoming" ? "tomorrow" : "none"}
               onAdd={handleAdd}
               inputRef={quickAddRef}

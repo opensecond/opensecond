@@ -101,6 +101,50 @@ describe("ApprovalDetailPanel & ApprovalsPage", () => {
     expect(screen.getByText("Select an approval to inspect")).toBeInTheDocument();
     expect(screen.queryByText(/checksums/i)).not.toBeInTheDocument();
   });
+
+  it("renders unified capability-gate metadata, fixed-core notice, and matched connection spaces", () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    store.setState({
+      spaces: [
+        { id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-12-01T00:00:00Z" },
+        { id: 2, name: "Engineering", kind: "shared", personal: false, createdAt: "2026-12-02T00:00:00Z" },
+      ],
+      connectionsCache: [
+        {
+          id: "github:work",
+          kind: "app",
+          connector: "github",
+          label: "Work GitHub",
+          spaces: [2],
+          state: "connected",
+          auth: "ok",
+          groups: [{ id: "write", label: "Write", policy: "ask", defaultPolicy: "ask", fixedCore: false }],
+          actionsThisWeek: 5,
+        },
+      ],
+    });
+    renderWithProviders(
+      <ApprovalDetailPanel
+        approval={{
+          ...PREVIEW_APPROVALS[0]!,
+          kind: "payment",
+          target: "github:work",
+          amountCents: 2500,
+          amountCurrency: "USD",
+        }}
+        connections={store.getState().connectionsCache}
+        spaces={store.getState().spaces}
+        onDecide={vi.fn()}
+        onWithdraw={vi.fn()}
+      />,
+      store,
+    );
+    const gate = screen.getByTestId("approval-capability-gate");
+    expect(gate).toHaveTextContent("Fixed-core gate");
+    expect(gate).toHaveTextContent("Work GitHub");
+    expect(gate).toHaveTextContent("Engineering");
+    expect(gate).toHaveTextContent("standing allow is blocked");
+  });
 });
 
 describe("Phase 3 token compliance", () => {

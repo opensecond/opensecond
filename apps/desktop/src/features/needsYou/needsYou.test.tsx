@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Approval, Decision, Issue, Project, WorkRow } from "@/api/types.ts";
+import type { Approval, ConnectionView, Decision, Issue, Project, WorkRow } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { PREVIEW_APPROVALS, PREVIEW_DECISIONS_BY_TASK, PREVIEW_ISSUES, PREVIEW_NEEDS_WORK, isoDayOffset } from "@/features/phase3Data.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -614,5 +614,102 @@ describe("HoldToConfirmButton, DecisionCard & NeedsYouPage interactions", () => 
     expect(screen.queryByTestId("project-pill-all")).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Project-blocked decision queue" })).not.toBeInTheDocument();
     expect(screen.getByText("Nothing waiting on you")).toBeInTheDocument();
+  });
+
+  it("surfaces AuthExpired connection alerts with one-click Sign in & resume and Snooze 24h", async () => {
+    const onOpenExternal = vi.fn();
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    const expiredConn: ConnectionView = {
+      id: "slack:team",
+      kind: "app",
+      connector: "slack",
+      label: "Team Slack",
+      spaces: [1],
+      state: "needs_you",
+      auth: "expired",
+      groups: [],
+      actionsThisWeek: 10,
+      dependents: { tasks: 1, steps: 2, routines: 0 },
+      alert: {
+        kind: "connection_auth",
+        connection: "slack:team",
+        task: 777,
+        title: "Sign in to Team Slack again",
+        snoozed: false,
+        action: "reauth",
+        reauth: "/api/connections/slack:team/reauth",
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method: init?.method ?? "GET", url: u.pathname, body });
+        if (u.pathname === "/api/state") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ room: 1, on: true, busy: false, unread: false, pending: 0, chat: [], earlier: false }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (u.pathname === "/api/approvals") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ approvals: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+          );
+        }
+        if (u.pathname === "/api/connections") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ connections: [expiredConn], kpis: {} }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (u.pathname === "/api/connections/slack%3Ateam/reauth") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                flowId: "flow-1",
+                connectionId: "slack:team",
+                authorizeUrl: "https://example.test/oauth/slack",
+                state: "pending",
+                startedAt: "2026-12-20T12:00:00Z",
+                expiresAt: "2026-12-20T12:15:00Z",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify(expiredConn), { status: 200, headers: { "content-type": "application/json" } }));
+      }),
+    );
+
+    const store = createWorkspaceStore({ demoMode: null });
+    const baseState = store.getState().state!;
+    await store.getState().connect({ primaryUrl: "http://127.0.0.1:8787" });
+    store.setState({
+      connectionMode: "live",
+      connectionsCache: [expiredConn],
+      state: { ...baseState, projects: [], issues: [], working: [], approvals: [] },
+    });
+
+    renderWithProviders(<NeedsYouPage onOpenExternal={onOpenExternal} />, store);
+    expect(await screen.findByTestId("connection-auth-card-slack:team")).toHaveTextContent("2 steps paused");
+
+    fireEvent.click(screen.getByTestId("reconnect-connection-slack:team"));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.url === "/api/connections/slack%3Ateam/reauth")).toBe(true);
+      expect(onOpenExternal).toHaveBeenCalledWith("https://example.test/oauth/slack");
+    });
+
+    fireEvent.click(screen.getByTestId("snooze-connection-slack:team"));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "PATCH" && c.url === "/api/connections/slack%3Ateam")).toBe(true);
+    });
+    store.getState().dispose();
+    vi.unstubAllGlobals();
   });
 });

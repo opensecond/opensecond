@@ -1,4 +1,4 @@
-import type { Approval, Decision, Issue, NeedKind, Project, WorkRow } from "@/api/types.ts";
+import type { Approval, ConnectionAlert, ConnectionView, Decision, Issue, NeedKind, Project, WorkRow } from "@/api/types.ts";
 import { formatCurrency, todayIsoDay } from "@/features/phase3Data.ts";
 import { dayDiffFromToday } from "./needsGrouping.ts";
 
@@ -32,6 +32,8 @@ export interface NeedsItem {
   issue?: Issue;
   decision?: Decision;
   approval?: Approval;
+  connectionAlert?: ConnectionAlert | null;
+  connectionView?: ConnectionView | null;
 }
 
 export interface ProjectGroupBucket {
@@ -281,6 +283,7 @@ export function buildNeedsItems(params: {
   issues: readonly Issue[];
   approvals: readonly Approval[];
   projects: readonly Project[];
+  connections?: readonly ConnectionView[];
   deferredIds?: ReadonlySet<string>;
   resolvedIds?: ReadonlySet<string>;
   previewDecisions?: Readonly<Record<number, Decision>>;
@@ -289,6 +292,12 @@ export function buildNeedsItems(params: {
   const today = params.today ?? todayIsoDay();
   const projectById = new Map(params.projects.map((p) => [p.id, p]));
   const issueById = new Map(params.issues.map((iss) => [iss.id, iss]));
+  const alertByTaskId = new Map<number, { alert: ConnectionAlert; connection: ConnectionView }>();
+  for (const conn of params.connections ?? []) {
+    if (conn.alert?.kind === "connection_auth") {
+      alertByTaskId.set(conn.alert.task, { alert: conn.alert, connection: conn });
+    }
+  }
   const deferredIds = params.deferredIds ?? new Set<string>();
   const resolvedIds = params.resolvedIds ?? new Set<string>();
 
@@ -332,6 +341,13 @@ export function buildNeedsItems(params: {
       today,
     );
 
+    const authMatch = taskId !== null && taskId > 0 ? alertByTaskId.get(taskId) : undefined;
+    const deps = authMatch?.connection.dependents;
+    const depSummary =
+      deps && (deps.tasks > 0 || deps.steps > 0)
+        ? `${deps.steps > 0 ? `${deps.steps} ${deps.steps === 1 ? "step" : "steps"}` : `${deps.tasks} ${deps.tasks === 1 ? "task" : "tasks"}`} paused until you sign in again.`
+        : null;
+
     items.push({
       id,
       source: "task",
@@ -339,23 +355,72 @@ export function buildNeedsItems(params: {
       approvalId: null,
       key: iss?.key ?? (taskId ? `#${taskId}` : row.id),
       title: row.title,
-      whyNow: decision.context ?? decision.question ?? row.action ?? row.ask ?? row.title,
+      whyNow: depSummary ?? decision.context ?? decision.question ?? row.action ?? row.ask ?? row.title,
       projectId: proj?.id ?? pid,
       projectKey: (proj?.id ?? pid) !== null ? String(proj?.id ?? pid) : "none",
       projectName: proj?.name ?? iss?.project ?? "Other",
       projectPriority: proj?.priority ?? iss?.priority ?? 999,
       goalId: proj?.goal ?? iss?.goal ?? null,
-      gate,
+      gate: authMatch ? "handoff" : gate,
       tier: tierInfo.tier,
       tier3Reason: tierInfo.reason,
-      horizon,
+      horizon: authMatch ? (authMatch.alert.snoozed || deferredIds.has(id) ? "later" : "blocking") : horizon,
       decideBy,
       hardBy,
       askedAt: row.asked ?? decision.asked ?? row.at ?? iss?.updated ?? null,
-      pickHint: buildPickHint(gate, decision, undefined),
+      pickHint: authMatch ? "Sign in & resume" : buildPickHint(gate, decision, undefined),
       row,
       issue: iss,
       decision,
+      connectionAlert: authMatch?.alert ?? null,
+      connectionView: authMatch?.connection ?? null,
+    });
+  }
+
+  for (const conn of params.connections ?? []) {
+    const alert = conn.alert;
+    if (!alert || alert.kind !== "connection_auth") continue;
+    if (alert.snoozed) continue;
+    if (alert.task > 0 && taskIdsCovered.has(alert.task)) continue;
+    const id = `conn-auth-${conn.id}`;
+    if (resolvedIds.has(id)) continue;
+    if (alert.task > 0) taskIdsCovered.add(alert.task);
+
+    const deps = conn.dependents;
+    const depText =
+      deps && (deps.tasks > 0 || deps.steps > 0)
+        ? `${deps.steps > 0 ? `${deps.steps} ${deps.steps === 1 ? "step" : "steps"}` : `${deps.tasks} ${deps.tasks === 1 ? "task" : "tasks"}`} paused — exact resume once signed in.`
+        : `Reconnect ${conn.label} so dependent work can continue.`;
+
+    items.push({
+      id,
+      source: "task",
+      taskId: alert.task > 0 ? alert.task : null,
+      approvalId: null,
+      key: alert.task > 0 ? `#${alert.task}` : conn.connector,
+      title: alert.title,
+      whyNow: depText,
+      projectId: null,
+      projectKey: "connections",
+      projectName: "Connections",
+      projectPriority: 0,
+      goalId: null,
+      gate: "handoff",
+      tier: 2,
+      tier3Reason: null,
+      horizon: deferredIds.has(id) ? "later" : "blocking",
+      decideBy: null,
+      hardBy: false,
+      askedAt: conn.health?.lastOkAt ?? null,
+      pickHint: "Sign in & resume",
+      decision: {
+        question: alert.title,
+        options: ["Sign in & resume"],
+        kind: "do",
+        context: depText,
+      },
+      connectionAlert: alert,
+      connectionView: conn,
     });
   }
 

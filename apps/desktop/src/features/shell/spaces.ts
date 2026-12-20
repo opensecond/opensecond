@@ -1,8 +1,25 @@
 import { useMemo } from "react";
+import type { SpaceView } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { agentTaskRoomId, navRoomOf, useLiveAgentWork, useLiveWorkInput } from "./liveAgentWork.ts";
 import { listSidebarRooms, roomAgent, type AgentRoom } from "./sidebarRooms.ts";
+
+/** Workspace Spaces (`/api/spaces`) and the active Space id (1 = Personal). */
+export function useWorkspaceSpaces(): {
+  allSpaces: readonly SpaceView[];
+  sharedSpaces: SpaceView[];
+  activeSpace: SpaceView | null;
+  activeSpaceId: number;
+} {
+  const allSpaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
+  return useMemo(() => {
+    const sharedSpaces = allSpaces.filter((s) => !s.personal && s.kind !== "agent");
+    const activeSpace = allSpaces.find((s) => s.id === activeSpaceId) ?? null;
+    return { allSpaces, sharedSpaces, activeSpace, activeSpaceId };
+  }, [activeSpaceId, allSpaces]);
+}
 
 /** The window's top strip: the macOS window buttons on the left, the room's work tabs above the card. */
 export const TOP_STRIP_PX = 36;

@@ -358,6 +358,7 @@ export interface PlanStep {
   started?: Instant | null;
   finished?: Instant | null;
   updated: Instant;
+  blockedReason?: string | null;
 }
 
 export interface CurrentStep {
@@ -433,6 +434,8 @@ export interface Issue {
   plan?: PlanSummary | null;
   section?: TaskState | null;
   threadRoom?: number | null;
+  spaceId?: number | null;
+  channelId?: number | null;
 }
 
 export interface TaskPage extends Issue {
@@ -449,6 +452,35 @@ export interface TasksQuery {
   area?: number;
   status?: TaskStatus[];
   owner?: Author;
+  spaceId?: number;
+  channelId?: number;
+}
+
+export interface NewTaskRequest {
+  title?: string | null;
+  body?: string | null;
+  from?: string | null;
+  spaceId?: number | null;
+  channelId?: number | null;
+  parentId?: number | null;
+}
+
+export interface NewTaskReply {
+  ok: boolean;
+  id: number;
+  key: string;
+}
+
+export interface TaskPatch {
+  title?: string | null;
+  spaceId?: number | null;
+  channelId?: number | null;
+}
+
+export interface TodaySpace {
+  spaceId: number;
+  name: string;
+  tasks: number[];
 }
 
 export interface TasksPage {
@@ -475,6 +507,9 @@ export interface Goal {
   rank: number;
   status?: string | null;
   short?: string | null;
+  at?: Instant | null;
+  deadline?: Day | null;
+  nudgeSnoozedUntil?: string | null;
   week: Record<Author, number>;
 }
 

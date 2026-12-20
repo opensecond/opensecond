@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
-import type { Plan, PlanStep, PlanSummary } from "@/api/types.ts";
+import type { ConnectionView, Plan, PlanStep, PlanSummary } from "@/api/types.ts";
 import { cn, Icon } from "@/design-system/index.ts";
 import { formatElapsedSince, formatRelativeTime } from "@/features/phase3Data.ts";
+import { parseConnectionBlocker } from "./connectionBlocking.ts";
 import { computePlanBreakdown } from "./taskHierarchy.ts";
 
 export interface TaskPlanChecklistProps {
   plan?: Plan | null;
   summary?: PlanSummary | null;
+  connections?: readonly ConnectionView[];
   isRunning: boolean;
   /** The task waits on its owner: the live step reads as held for them, not spinning. */
   waiting?: boolean;
@@ -101,17 +103,21 @@ function CompactRow({
 function ActiveBand({
   step,
   substeps,
+  connections,
   isRunning,
   waiting,
   onOpenExternal,
 }: {
   step: PlanStep;
   substeps: readonly PlanStep[];
+  connections: readonly ConnectionView[];
   isRunning: boolean;
   waiting: boolean;
   onOpenExternal: (url: string) => void;
 }) {
   const isBlocked = step.state === "blocked";
+  const blockerId = isBlocked ? parseConnectionBlocker(step.blockedReason) : null;
+  const blockerLabel = blockerId ? (connections.find((c) => c.id === blockerId)?.label ?? blockerId) : null;
   const live = isRunning && !waiting;
   return (
     <li data-testid={`plan-step-${step.id}`} data-state={step.state} data-active-band="true" className="flex gap-3 py-[7px] leading-4">
@@ -130,6 +136,15 @@ function ActiveBand({
             {step.link && <OutputLink url={step.link} onOpenExternal={onOpenExternal} />}
           </span>
         </div>
+        {blockerLabel && (
+          <div
+            data-testid={`plan-step-blocker-${step.id}`}
+            className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text)]"
+          >
+            <Icon name="plug-zap" className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>Paused on {blockerLabel}</span>
+          </div>
+        )}
         {step.note && (
           <p
             className={cn(
@@ -163,6 +178,14 @@ function ActiveBand({
                 >
                   {sub.title}
                 </span>
+                {sub.state === "blocked" && parseConnectionBlocker(sub.blockedReason) && (
+                  <span className="mt-0.5 inline-flex items-center gap-1 text-micro font-medium text-[var(--eh-text-muted)]">
+                    <Icon name="plug-zap" className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                    Paused on{" "}
+                    {connections.find((c) => c.id === parseConnectionBlocker(sub.blockedReason))?.label ??
+                      parseConnectionBlocker(sub.blockedReason)}
+                  </span>
+                )}
                 {sub.note && (doing || blocked) && (
                   <span
                     className={cn(
@@ -201,6 +224,7 @@ const isFocus = (item: { step: PlanStep; substeps: readonly PlanStep[] }) =>
 export function TaskPlanChecklist({
   plan,
   summary,
+  connections = [],
   isRunning,
   waiting = false,
   defaultOpen = true,
@@ -279,6 +303,7 @@ export function TaskPlanChecklist({
                 key={item.step.id}
                 step={item.step}
                 substeps={item.substeps}
+                connections={connections}
                 isRunning={isRunning}
                 waiting={waiting}
                 onOpenExternal={onOpenExternal}

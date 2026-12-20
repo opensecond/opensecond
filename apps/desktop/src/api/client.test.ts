@@ -732,4 +732,100 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ doneCount: 2, nextStepId: "first_task", changedSteps: ["connect_apps"] });
   });
+
+  it("wires Wave 2 spaces, scoped channels/agents, tasks, goals compass, and compute endpoints", async () => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method: init?.method ?? "GET", url: `${u.pathname}${u.search}`, body });
+        const reply =
+          u.pathname === "/api/tasks" && (!init?.method || init.method === "GET")
+            ? { tasks: [] }
+            : u.pathname === "/api/agents"
+              ? { agents: [] }
+              : u.pathname === "/api/goals/compass"
+                ? { goals: [], nudges: [], weekStart: "2026-12-14T00:00:00Z" }
+                : u.pathname.endsWith("/links")
+                  ? { goalId: 1, links: [] }
+                  : u.pathname === "/api/compute/policies"
+                    ? { policies: [] }
+                    : {};
+        return Promise.resolve(new Response(JSON.stringify(reply), { status: 200, headers: { "Content-Type": "application/json" } }));
+      },
+    });
+
+    await client.createChannel({ name: "ops", spaceId: 2, visibility: "private", agents: [{ agent: "main", mode: "active" }] });
+    await client.setRoomRoster(12, { agents: [{ agent: "main", mode: "listen" }] });
+    await client.listAgents({ space: 2, includeGuests: false });
+    await client.listTasks({ owner: "owner", spaceId: 2, channelId: 12 });
+    await client.createTask({ title: "Wire Wave 2", spaceId: 2, channelId: 12 });
+    await client.patchTask(77, { title: "Updated", spaceId: 2, channelId: 12 });
+    await client.getGoalsCompass();
+    await client.patchGoal(1, { title: "Ship Desktop", deadline: "2026-12-31" });
+    await client.getGoalLinks(1);
+    await client.addGoalLink(1, { targetKind: "space", targetId: "2" });
+    await client.putGoalLinks(1, [{ targetKind: "channel", targetId: "12" }]);
+    await client.deleteGoalLink(1, { targetKind: "space", targetId: "2" });
+    await client.snoozeGoalNudge(1, { until: "2026-12-27" });
+    await client.listComputePolicies();
+    await client.previewCompute({ spaceId: 2, actor: { kind: "task_worker", profile: "coding" } });
+    await client.getSpaceCompute(2);
+    await client.putSpaceCompute(2, { grants: [{ device: "server", instanceId: "acc1" }] });
+    await client.getAgentBrain("main");
+    await client.putAgentBrain("main", { policyId: "default" });
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/channels",
+      "PUT /api/rooms/12/roster",
+      "GET /api/agents?space=2&includeGuests=false",
+      "GET /api/tasks?q=&owner=owner&spaceId=2&channelId=12",
+      "POST /api/tasks",
+      "PATCH /api/tasks/77",
+      "GET /api/goals/compass",
+      "PATCH /api/goals/1",
+      "GET /api/goals/1/links",
+      "POST /api/goals/1/links",
+      "PUT /api/goals/1/links",
+      "DELETE /api/goals/1/links?targetKind=space&targetId=2",
+      "POST /api/goals/1/nudge/snooze",
+      "GET /api/compute/policies",
+      "POST /api/compute/preview",
+      "GET /api/spaces/2/compute",
+      "PUT /api/spaces/2/compute",
+      "GET /api/agents/main/brain",
+      "PUT /api/agents/main/brain",
+    ]);
+    expect(calls[0]?.body).toMatchObject({ name: "ops", spaceId: 2 });
+    expect(calls[4]?.body).toMatchObject({ title: "Wire Wave 2", spaceId: 2, channelId: 12 });
+    expect(calls[5]?.body).toMatchObject({ spaceId: 2, channelId: 12 });
+  });
+
+  it("delivers goals SSE frames to onGoals", async () => {
+    const controller = new AbortController();
+    const events: unknown[] = [];
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(encoder.encode(`event: goals\ndata: ${JSON.stringify({ goalId: 7, change: "links" })}\n\n`));
+        ctrl.close();
+      },
+    });
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: () => Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } })),
+    });
+    await client.followRoomLive({
+      room: 1,
+      signal: controller.signal,
+      retryMs: 5,
+      onGoals: (evt) => {
+        events.push(evt);
+        controller.abort();
+      },
+    });
+    expect(events).toEqual([{ goalId: 7, change: "links" }]);
+  });
 });

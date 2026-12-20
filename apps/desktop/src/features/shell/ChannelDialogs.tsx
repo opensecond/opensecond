@@ -10,12 +10,28 @@ import { useScopeActions } from "./useScopeActions.ts";
 const MODE_OPTIONS = (["active", "listen", "mention"] as const).map((m) => ({ value: m, label: AGENT_MODE_LABEL[m] }));
 
 /** `+` on Channels: a name, `#` public or `🔒` private (private in the Personal Space), and the Agents to add with a mode each. */
-export function CreateChannelDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function CreateChannelDialog({
+  open,
+  onOpenChange,
+  spaceId: propSpaceId,
+  spaceName,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  spaceId?: number;
+  spaceName?: string;
+}) {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
+  const storeSpaceId = useWorkspace((s) => s.activeSpaceId);
+  const targetSpaceId = propSpaceId ?? storeSpaceId;
   const actions = useScopeActions();
   const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
-  const agents = useMemo(() => spaceAgents(state, mainRoom), [state, mainRoom]);
+  const agents = useMemo(() => {
+    const all = spaceAgents(state, mainRoom);
+    const homeById = new Map((state?.agents ?? []).map((a) => [a.id, a.homeSpace ?? 1]));
+    return all.filter((a) => a.id === MAIN_AGENT_ID || (homeById.get(a.id) ?? 1) === targetSpaceId);
+  }, [state, mainRoom, targetSpaceId]);
 
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<ChannelVisibility>("private");
@@ -41,7 +57,12 @@ export function CreateChannelDialog({ open, onOpenChange }: { open: boolean; onO
     if (!canMake) return;
     setSaving(true);
     const roster: RosterAgent[] = Object.entries(picked).map(([agent, mode]) => ({ agent, mode }));
-    const view = await actions.createChannel({ name: clean, visibility, agents: roster });
+    const view = await actions.createChannel({
+      name: clean,
+      visibility,
+      agents: roster,
+      ...(targetSpaceId > 1 ? { spaceId: targetSpaceId } : {}),
+    });
     setSaving(false);
     if (view) {
       onOpenChange(false);
@@ -55,7 +76,11 @@ export function CreateChannelDialog({ open, onOpenChange }: { open: boolean; onO
       onOpenChange={onOpenChange}
       size="sm"
       title="Create a channel"
-      description="Channels are where a topic lives: you and the Agents you add."
+      description={
+        targetSpaceId > 1 && spaceName
+          ? `In ${spaceName}. Channels are where a topic lives: you and the Agents you add.`
+          : "Channels are where a topic lives: you and the Agents you add."
+      }
       data-testid="create-channel-dialog"
       footer={
         <>

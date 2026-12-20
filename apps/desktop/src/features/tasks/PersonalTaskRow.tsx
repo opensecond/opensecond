@@ -7,6 +7,8 @@ type MenuEntry = DropdownMenuProps["items"][number];
 export interface PersonalTaskRowProps {
   task: Issue;
   project: Project | null;
+  channelName?: string | null;
+  spaceName?: string | null;
   today: string;
   emberName: string;
   /** Hides the project when the list is already grouped by it. */
@@ -57,6 +59,8 @@ function CompletionBox({ done, label, onToggle }: { done: boolean; label: string
 export function PersonalTaskRow({
   task,
   project,
+  channelName,
+  spaceName,
   today,
   emberName,
   hideProject = false,
@@ -107,8 +111,21 @@ export function PersonalTaskRow({
         >
           {task.title}
         </span>
-        {((projectName && !hideProject) || effort) && (
+        {((projectName && !hideProject) || channelName || spaceName || effort) && (
           <span className="mt-0.5 flex items-center gap-1 truncate text-caption text-[var(--eh-text-faint)]">
+            {spaceName && (
+              <span data-testid={`personal-task-space-${task.id}`} className="truncate">
+                {spaceName}
+              </span>
+            )}
+            {spaceName && (channelName || (projectName && !hideProject) || effort) && <span aria-hidden="true">·</span>}
+            {channelName && (
+              <span data-testid={`personal-task-channel-${task.id}`} className="inline-flex items-center gap-0.5 truncate">
+                <Icon name="hash" className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                {channelName}
+              </span>
+            )}
+            {channelName && ((projectName && !hideProject) || effort) && <span aria-hidden="true">·</span>}
             {projectName && !hideProject && <span data-testid={`personal-task-project-${task.id}`}>{projectName}</span>}
             {projectName && !hideProject && effort && <span aria-hidden="true">·</span>}
             {effort && <span data-testid={`personal-task-effort-${task.id}`}>{EFFORT_LABEL[effort]}</span>}

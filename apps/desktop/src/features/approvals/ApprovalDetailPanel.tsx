@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
-import type { ActionKind, Approval, ApprovalDecision } from "@/api/types.ts";
+import type { ActionKind, Approval, ApprovalDecision, ConnectionView, SpaceView } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, Input, cn, Icon } from "@/design-system/index.ts";
 import { copyToClipboard, fireAndForget, formatBytes, formatCurrency, formatRelativeTime, shortSha } from "@/features/phase3Data.ts";
+import { capabilityGateLabel, isFixedCoreAction, matchActionGroup, matchConnectionForApproval } from "./capabilityGate.ts";
 
 export interface ApprovalDetailPanelProps {
   approval: Approval;
+  connections?: readonly ConnectionView[];
+  spaces?: readonly SpaceView[];
   notice?: { text: string; failed: boolean } | null;
   submitting?: boolean;
   onDecide: (decision: ApprovalDecision, reason?: string) => Promise<void> | void;
   onWithdraw: (reason?: string) => Promise<void> | void;
   onOpenTask?: (taskId: number) => void;
+  onOpenConnection?: (connectionId: string) => void;
   enableKeyboardShortcuts?: boolean;
 }
 
@@ -53,13 +57,24 @@ export function approvalStateTone(state: string): "success" | "danger" | "warn" 
 /** Verbatim approval inspection surface showing exact payload text, attached SHA-256 digests, amount, and bound Approve/Reject/Withdraw controls. */
 export function ApprovalDetailPanel({
   approval,
+  connections = [],
+  spaces = [],
   notice,
   submitting = false,
   onDecide,
   onWithdraw,
   onOpenTask,
+  onOpenConnection,
   enableKeyboardShortcuts = true,
 }: ApprovalDetailPanelProps) {
+  const fixedCore = isFixedCoreAction(approval.kind);
+  const matchedConn = matchConnectionForApproval(approval, connections);
+  const matchedGroup = matchedConn ? matchActionGroup(approval, matchedConn) : null;
+  const matchedSpaceNames = matchedConn
+    ? matchedConn.allSpaces
+      ? ["All spaces"]
+      : matchedConn.spaces.map((id) => spaces.find((s) => s.id === id)?.name ?? `Space ${id}`)
+    : [];
   const [reason, setReason] = useState("");
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
@@ -141,6 +156,7 @@ export function ApprovalDetailPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone={actionKindTone(approval.kind)}>{approval.kind}</Badge>
+              <Badge tone={fixedCore ? "danger" : "neutral"}>{capabilityGateLabel(approval.kind)}</Badge>
               <Badge tone={approvalStateTone(approval.state)} dot={isPending}>
                 {approval.state}
               </Badge>
@@ -205,6 +221,39 @@ export function ApprovalDetailPanel({
               </dd>
             </div>
           </dl>
+
+          <div
+            data-testid="approval-capability-gate"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3.5 py-2.5 text-caption"
+          >
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Icon
+                  name={fixedCore ? "shield-alert" : "shield-check"}
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]"
+                  aria-hidden="true"
+                />
+                <span className="font-medium text-[var(--eh-text)]">{capabilityGateLabel(approval.kind)}</span>
+                {matchedConn && <Badge tone="neutral">{matchedConn.label}</Badge>}
+                {matchedGroup && <Badge tone="neutral">{matchedGroup.policy}</Badge>}
+                {matchedSpaceNames.map((name) => (
+                  <Badge key={name} tone="neutral">
+                    {name}
+                  </Badge>
+                ))}
+              </div>
+              {fixedCore && (
+                <p className="text-[var(--eh-text-muted)]">
+                  Fixed-core action — always requires explicit confirmation; standing allow is blocked.
+                </p>
+              )}
+            </div>
+            {matchedConn && onOpenConnection && (
+              <Button size="sm" variant="ghost" onClick={() => onOpenConnection(matchedConn.id)}>
+                Inspect connection
+              </Button>
+            )}
+          </div>
         </CardBody>
       </Card>
 

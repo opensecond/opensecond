@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  decodeGoalsEvent,
   decodePluginLiveEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
@@ -206,5 +207,15 @@ describe("queue event", () => {
     });
     expect(decodeRoomStreamEvent("queue", JSON.stringify({ queued: [] }))).toEqual({ kind: "queue", payload: { queued: [] } });
     expect(decodeRoomStreamEvent("queue", JSON.stringify({ nope: 1 }))).toBeUndefined();
+  });
+});
+
+describe("goals event", () => {
+  it("decodes valid goals SSE frames and rejects malformed payloads", () => {
+    expect(decodeGoalsEvent(JSON.stringify({ goalId: 3, change: "snoozed" }))).toEqual({ goalId: 3, change: "snoozed" });
+    expect(decodeGoalsEvent(JSON.stringify({ change: "set" }))).toEqual({ change: "set" });
+    expect(decodeGoalsEvent("{bad")).toBeUndefined();
+    expect(decodeGoalsEvent(JSON.stringify({ goalId: "3", change: "set" }))).toBeUndefined();
+    expect(decodeGoalsEvent(JSON.stringify({ goalId: 3 }))).toBeUndefined();
   });
 });

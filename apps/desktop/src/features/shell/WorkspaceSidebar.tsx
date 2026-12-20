@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { PHASE_ROUTE_META, routeKey, type DesktopRoute } from "@/app/routes.ts";
 import { DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -20,9 +20,11 @@ import {
   Count,
 } from "./sidebarParts.tsx";
 import { listSidebarRooms } from "./sidebarRooms.ts";
-import { useEmberBusy } from "./spaces.ts";
+import { useEmberBusy, useWorkspaceSpaces } from "./spaces.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { useShellCounts } from "./useShellCounts.ts";
+
+const LazyCreateSpaceDialog = lazy(() => import("./CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
 
 const SB_ICON = "h-4 w-4";
 
@@ -48,9 +50,15 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   const showAllSidebarSections = useWorkspace((s) => s.showAllSidebarSections);
   const developerMode = useWorkspace((s) => s.developerMode);
   const { openTaskCount, needsCount } = useShellCounts();
+  const { sharedSpaces, activeSpace, activeSpaceId } = useWorkspaceSpaces();
+  const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
 
   const rooms = useMemo(() => state?.rooms ?? [], [state?.rooms]);
   const { mainRoom, regularRooms } = useMemo(() => listSidebarRooms(rooms, state?.agents), [rooms, state?.agents]);
+  const scopedChannels = useMemo(
+    () => (sharedSpaces.length > 0 || activeSpaceId > 1 ? regularRooms.filter((r) => (r.space ?? 1) === activeSpaceId) : regularRooms),
+    [activeSpaceId, regularRooms, sharedSpaces.length],
+  );
 
   const projects = state?.projects ?? [];
   const activeRouteKey = routeKey(route);
@@ -102,6 +110,12 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               onSelect: () => store.getState().setQuickNoteOpen(true),
             },
             {
+              id: "new-space",
+              label: "New space…",
+              icon: <Icon name="folder-plus" className="h-3.5 w-3.5" />,
+              onSelect: () => setCreateSpaceOpen(true),
+            },
+            {
               id: "switch-device",
               label: "Switch Device…",
               icon: <Icon name="laptop" className="h-3.5 w-3.5" />,
@@ -123,7 +137,9 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               className="flex h-[30px] min-w-0 items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-2 text-left transition-colors duration-150 hover:bg-[var(--eh-surface-raised)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]"
               {...aria}
             >
-              <span className="truncate text-body-lg font-semibold tracking-[-0.01em] text-[var(--eh-text)]">Personal</span>
+              <span className="truncate text-body-lg font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+                {activeSpaceId > 1 && activeSpace ? activeSpace.name : "Personal"}
+              </span>
               <Icon name="chevron-down" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
             </button>
           )}
@@ -197,8 +213,10 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
         )}
 
         <ChannelsSections
-          channels={regularRooms}
+          channels={scopedChannels}
           mainRoom={mainRoom}
+          spaceId={activeSpaceId}
+          spaceName={activeSpaceId > 1 ? activeSpace?.name : undefined}
           isOpen={inRoom}
           assistantBusy={emberBusy}
           assistantDoing={mainRoom?.doing}
@@ -260,6 +278,11 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
           </>
         }
       />
+      {createSpaceOpen && (
+        <Suspense fallback={null}>
+          <LazyCreateSpaceDialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} />
+        </Suspense>
+      )}
     </SidebarBox>
   );
 }

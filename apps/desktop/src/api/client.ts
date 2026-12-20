@@ -1,6 +1,7 @@
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import {
   decodeConnectionEvent,
+  decodeGoalsEvent,
   decodeOnboardingChangedEvent,
   decodePluginLiveEvent,
   decodeRoomContextEvent,
@@ -16,12 +17,15 @@ import type {
   ScopeView,
   AcpRegistryPage,
   Agent,
+  AgentBrainView,
+  AgentBrainWrite,
   AgentChange,
   AgentPage,
   AgentPermissions,
   AgentPermissionsRequest,
   AgentProvider,
   AgentsPage,
+  AgentsQuery,
   AnchorThread,
   Approval,
   ApprovalDecision,
@@ -61,6 +65,11 @@ import type {
   ChromeAction,
   ChromeReply,
   ClaudeCliStatus,
+  ComputePoliciesPage,
+  ComputePolicyView,
+  ComputePolicyWrite,
+  ComputePreviewRequest,
+  ComputePreviewResponse,
   DarkConfigUpdateRequest,
   DarkConfigView,
   DarkEvent,
@@ -113,10 +122,13 @@ import type {
   OnboardingStateResponse,
   OnboardingStepAction,
   OnboardingStepId,
+  SpaceComputeView,
+  SpaceComputeWrite,
   SpacePatch,
   SpacesPage,
   SpaceView,
   SpaceWrite,
+  SnoozeNudge,
   SuggestionsPage,
   SuggestionsQuery,
   FocusConfigUpdate,
@@ -128,6 +140,12 @@ import type {
   FolderListing,
   FolderRoots,
   ForgetPreview,
+  Goal,
+  GoalCompass,
+  GoalLinkWrite,
+  GoalLinks,
+  GoalPatch,
+  GoalsEvent,
   HealthConfigUpdateRequest,
   HealthConfigView,
   HealthPluginSummaryResponse,
@@ -153,6 +171,8 @@ import type {
   NewAgentRequest,
   NewSessionRequest,
   NewSessionResult,
+  NewTaskReply,
+  NewTaskRequest,
   NodeCard,
   NodeCardResponse,
   NodeLinksResponse,
@@ -218,6 +238,7 @@ import type {
   TaskMessageRequest,
   TaskMessageResult,
   TaskPage,
+  TaskPatch,
   TasksPage,
   TasksQuery,
   ThreadSteerReply,
@@ -273,6 +294,7 @@ export interface FollowRoomLiveOptions {
   onRoomContext?: (event: RoomContextEvent) => void;
   onRoomNotifications?: (event: RoomNotificationsEvent) => void;
   onTaskLive?: (event: TaskLiveEvent) => void;
+  onGoals?: (event: GoalsEvent) => void;
   onOnboardingChanged?: (event: OnboardingChangedEvent) => void;
   onPluginEvent?: (event: PluginLiveEvent) => void;
 }
@@ -776,6 +798,11 @@ export class OpenSecondApiClient {
             if (evt) options.onTaskLive?.(evt);
             continue;
           }
+          if (msg.event === SSE_EVENTS.GOALS) {
+            const evt = decodeGoalsEvent(msg.data);
+            if (evt) options.onGoals?.(evt);
+            continue;
+          }
           if (msg.event === SSE_EVENTS.ONBOARDING_CHANGED) {
             const evt = decodeOnboardingChangedEvent(msg.data);
             if (evt) options.onOnboardingChanged?.(evt);
@@ -920,6 +947,11 @@ export class OpenSecondApiClient {
   /** Replaces a Scope's whole roster of Agents and their modes (and, with `visibility`, makes it `#` or `🔒`). */
   setRoomAgents(room: number, change: RosterChange): Promise<ScopeView> {
     return this.put<ScopeView>(`/api/rooms/${room}/agents`, change);
+  }
+
+  /** Replaces a Scope's roster with strict Space and principal isolation (`PUT /api/rooms/{id}/roster`). */
+  setRoomRoster(room: number, change: RosterChange): Promise<ScopeView> {
+    return this.put<ScopeView>(`/api/rooms/${room}/roster`, change);
   }
 
   /** Stars (or unstars) a Scope for the person. */
@@ -1091,8 +1123,18 @@ export class OpenSecondApiClient {
       area: query.area,
       status: query.status?.join(","),
       owner: query.owner,
+      spaceId: query.spaceId,
+      channelId: query.channelId,
     });
     return page.tasks;
+  }
+
+  createTask(request: NewTaskRequest): Promise<NewTaskReply> {
+    return this.post<NewTaskReply>("/api/tasks", request);
+  }
+
+  patchTask(id: number, patch: TaskPatch): Promise<Issue> {
+    return this.patch<Issue>(`${TASK_PATH}${id}`, patch);
   }
 
   getTask(id: number, signal?: AbortSignal): Promise<TaskPage> {
@@ -1101,6 +1143,41 @@ export class OpenSecondApiClient {
 
   renameTask(id: number, title: string): Promise<Issue> {
     return this.patch<Issue>(`${TASK_PATH}${id}`, { title });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Goals Compass (`/api/goals`)
+  // ---------------------------------------------------------------------------
+
+  getGoalsCompass(signal?: AbortSignal): Promise<GoalCompass> {
+    return this.get<GoalCompass>("/api/goals/compass", undefined, signal ? { signal } : undefined);
+  }
+
+  patchGoal(id: number, patch: GoalPatch): Promise<Goal> {
+    return this.patch<Goal>(`/api/goals/${encodeURIComponent(String(id))}`, patch);
+  }
+
+  getGoalLinks(id: number, signal?: AbortSignal): Promise<GoalLinks> {
+    return this.get<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, undefined, signal ? { signal } : undefined);
+  }
+
+  putGoalLinks(id: number, links: GoalLinkWrite[]): Promise<GoalLinks> {
+    return this.put<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, { links });
+  }
+
+  addGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
+    return this.post<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, link);
+  }
+
+  deleteGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
+    return this.del<GoalLinks>(`/api/goals/${encodeURIComponent(String(id))}/links`, {
+      targetKind: link.targetKind,
+      targetId: link.targetId,
+    });
+  }
+
+  snoozeGoalNudge(id: number, body?: SnoozeNudge): Promise<Goal> {
+    return this.post<Goal>(`/api/goals/${encodeURIComponent(String(id))}/nudge/snooze`, body ?? {});
   }
 
   messageTask(id: number, request: TaskMessageRequest): Promise<TaskMessageResult> {
@@ -1421,8 +1498,18 @@ export class OpenSecondApiClient {
     return (await res.json()) as BrowserInfo;
   }
 
-  async listAgents(signal?: AbortSignal): Promise<Agent[]> {
-    const page = await this.get<AgentsPage>("/api/agents", undefined, { signal });
+  async listAgents(queryOrSignal?: AgentsQuery | AbortSignal, maybeSignal?: AbortSignal): Promise<Agent[]> {
+    const signal = queryOrSignal && "aborted" in queryOrSignal ? queryOrSignal : maybeSignal;
+    const query = queryOrSignal && !("aborted" in queryOrSignal) ? queryOrSignal : undefined;
+    const params = query
+      ? {
+          space: query.space,
+          principalKind: query.principalKind,
+          includeGuests: query.includeGuests,
+          includeDisabled: query.includeDisabled,
+        }
+      : undefined;
+    const page = await this.get<AgentsPage>("/api/agents", params, signal ? { signal } : undefined);
     return page.agents;
   }
 
@@ -1512,6 +1599,50 @@ export class OpenSecondApiClient {
 
   deleteSpace(id: number): Promise<void> {
     return this.del<void>(`/api/spaces/${encodeURIComponent(String(id))}`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Compute Routing (`/api/compute`, `/api/spaces/{id}/compute`, `/api/agents/{id}/brain`)
+  // ---------------------------------------------------------------------------
+
+  listComputePolicies(signal?: AbortSignal): Promise<ComputePoliciesPage> {
+    return this.get<ComputePoliciesPage>("/api/compute/policies", undefined, signal ? { signal } : undefined);
+  }
+
+  createComputePolicy(policy: ComputePolicyWrite): Promise<ComputePolicyView> {
+    return this.post<ComputePolicyView>("/api/compute/policies", policy);
+  }
+
+  upsertComputePolicy(id: string, policy: ComputePolicyWrite): Promise<ComputePolicyView> {
+    return this.put<ComputePolicyView>(`/api/compute/policies/${encodeURIComponent(id)}`, policy);
+  }
+
+  deleteComputePolicy(id: string): Promise<void> {
+    return this.del<void>(`/api/compute/policies/${encodeURIComponent(id)}`);
+  }
+
+  previewCompute(request: ComputePreviewRequest, signal?: AbortSignal): Promise<ComputePreviewResponse> {
+    return this.post<ComputePreviewResponse>("/api/compute/preview", request, signal ? { signal } : undefined);
+  }
+
+  getSpaceCompute(spaceId: number, signal?: AbortSignal): Promise<SpaceComputeView> {
+    return this.get<SpaceComputeView>(
+      `/api/spaces/${encodeURIComponent(String(spaceId))}/compute`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  putSpaceCompute(spaceId: number, body: SpaceComputeWrite): Promise<SpaceComputeView> {
+    return this.put<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, body);
+  }
+
+  getAgentBrain(agentId: string, signal?: AbortSignal): Promise<AgentBrainView> {
+    return this.get<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, undefined, signal ? { signal } : undefined);
+  }
+
+  putAgentBrain(agentId: string, body: AgentBrainWrite): Promise<AgentBrainView> {
+    return this.put<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, body);
   }
 
   // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import type {
   BusySendMode,
   ChatFile,
   ChatMsg,
+  ConnectionView,
   OpenSecondState,
   Live,
   MessageTrace,
@@ -25,6 +26,9 @@ import type {
   RoomNotificationsEvent,
   RoomTargetChange,
   RoomTargetPage,
+  SpacePatch,
+  SpaceView,
+  SpaceWrite,
   TalkRequest,
   TaskLiveEvent,
 } from "@/api/types.ts";
@@ -267,6 +271,12 @@ export interface WorkspaceState {
   onboardingState: OnboardingStateResponse | null;
   onboardingVersion: number;
   lastOnboardingEvent: OnboardingChangedEvent | null;
+  spaces: SpaceView[];
+  spacesLoaded: boolean;
+  activeSpaceId: number;
+  goalsVersion: number;
+  connectionsCache: ConnectionView[];
+  connectionsVersion: number;
   deepLinkSeq: number;
 
   // Setup & actions
@@ -368,6 +378,14 @@ export interface WorkspaceState {
   applyPluginEvent: (event: PluginLiveEvent) => void;
   setOnboardingState: (state: OnboardingStateResponse | null) => void;
   applyOnboardingChanged: (event: OnboardingChangedEvent) => void;
+  setSpaces: (spaces: SpaceView[]) => void;
+  setActiveSpaceId: (spaceId: number) => void;
+  refreshSpaces: () => Promise<SpaceView[]>;
+  createSpace: (request: SpaceWrite) => Promise<SpaceView>;
+  updateSpace: (id: number, patch: SpacePatch) => Promise<SpaceView>;
+  deleteSpace: (id: number) => Promise<void>;
+  refreshConnections: () => Promise<ConnectionView[]>;
+  bumpGoalsVersion: () => void;
   appendRoomMessages: (roomId: number, messages: readonly ChatMsg[]) => void;
 
   syncThemeToServer: (change: ThemeChange) => Promise<ThemePage | null>;
@@ -525,6 +543,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
   let client: OpenSecondApiClient | null = null;
   let failoverCtrl: FailoverController | null = null;
   let sseAbort: AbortController | null = null;
+  let connSseAbort: AbortController | null = null;
   let reportAbort: AbortController | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let previewHistoryPage = 0;
@@ -599,13 +618,60 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       .catch(() => dispatch(null));
   };
 
-  const stopStreams = () => {
+  const stopRoomStream = () => {
     sseAbort?.abort();
     sseAbort = null;
     if (pollTimer !== null) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+  };
+
+  const stopStreams = () => {
+    stopRoomStream();
+    connSseAbort?.abort();
+    connSseAbort = null;
+  };
+
+  const startConnectionsStream = (store: StoreApi<WorkspaceState>, activeClient: OpenSecondApiClient) => {
+    connSseAbort?.abort();
+    const controller = new AbortController();
+    connSseAbort = controller;
+    activeClient
+      .followConnectionEvents({
+        signal: controller.signal,
+        onEvent: (kind, evt) => {
+          if (kind === "connection.removed") {
+            store.setState((s) => ({
+              connectionsCache: s.connectionsCache.filter((c) => c.id !== evt.id),
+              connectionsVersion: s.connectionsVersion + 1,
+            }));
+            return;
+          }
+          if (evt.connection) {
+            const incoming = evt.connection;
+            store.setState((s) => {
+              const exists = s.connectionsCache.some((c) => c.id === incoming.id);
+              const next = exists
+                ? s.connectionsCache.map((c) => (c.id === incoming.id ? incoming : c))
+                : [...s.connectionsCache, incoming];
+              return { connectionsCache: next, connectionsVersion: s.connectionsVersion + 1 };
+            });
+          } else {
+            store
+              .getState()
+              .refreshConnections()
+              .catch(() => undefined);
+          }
+          if (kind === "connection.auth_expired" || kind === "connection.recovered" || kind === "connection.changed") {
+            store
+              .getState()
+              .refreshRoomState()
+              .catch(() => undefined);
+          }
+        },
+      })
+      .catch(() => undefined);
   };
 
   const initialRoomId = options.initialRoute?.kind === "room" ? options.initialRoute.roomId : 1;
@@ -707,7 +773,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
   };
 
   const startRoomStream = (store: StoreApi<WorkspaceState>, activeClient: OpenSecondApiClient, room: number) => {
-    stopStreams();
+    stopRoomStream();
     const controller = new AbortController();
     sseAbort = controller;
 
@@ -841,6 +907,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         onOnboardingChanged: (evt) => {
           store.getState().applyOnboardingChanged(evt);
         },
+        onGoals: () => {
+          store.getState().bumpGoalsVersion();
+        },
         onPluginEvent: (evt) => {
           store.getState().applyPluginEvent(evt);
         },
@@ -940,6 +1009,12 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       onboardingState: null,
       onboardingVersion: 0,
       lastOnboardingEvent: null,
+      spaces: [],
+      spacesLoaded: false,
+      activeSpaceId: 1,
+      goalsVersion: 0,
+      connectionsCache: [],
+      connectionsVersion: 0,
       deepLinkSeq: 0,
 
       getClient: () => client,
@@ -1034,10 +1109,14 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       selectRoom: (roomId) => {
         const prev = get();
         const switching = prev.activeRoom !== roomId || prev.route.kind !== "room";
+        const targetRoom = prev.state?.rooms?.find((r) => r.id === roomId);
+        const roomSpace = targetRoom?.space;
+        const syncSpace = roomSpace != null && prev.spaces.some((s) => s.id === roomSpace && s.kind !== "agent") ? roomSpace : undefined;
         set({
           activeRoom: roomId,
           route: { kind: "room", roomId },
           liveTurn: liveStore.getState().byRoom[roomId] ?? null,
+          ...(syncSpace !== undefined ? { activeSpaceId: syncSpace } : {}),
         });
 
         if (prev.connectionMode === "preview") {
@@ -1312,6 +1391,13 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         if (keeper?.isSignedOut() || myConnectGen !== connectGeneration) return;
         ctrl.start();
         startRoomStream(store, client, room);
+        startConnectionsStream(store, client);
+        get()
+          .refreshSpaces()
+          .catch(() => undefined);
+        get()
+          .refreshConnections()
+          .catch(() => undefined);
         get()
           .loadRuntimeDetails(room)
           .catch(() => undefined);
@@ -2191,6 +2277,116 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       },
 
       setOnboardingState: (onboardingState) => set({ onboardingState }),
+
+      setSpaces: (spaces) =>
+        set((s) => ({
+          spaces,
+          spacesLoaded: true,
+          activeSpaceId: s.activeSpaceId === 1 || spaces.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId : 1,
+        })),
+
+      setActiveSpaceId: (activeSpaceId) => set({ activeSpaceId }),
+
+      refreshSpaces: async () => {
+        if (!client || get().connectionMode === "preview") return get().spaces;
+        try {
+          const page = await client.listSpaces();
+          if (!Array.isArray(page?.spaces)) return get().spaces;
+          get().setSpaces(page.spaces);
+          return page.spaces;
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+            set({ spacesLoaded: true });
+          }
+          return get().spaces;
+        }
+      },
+
+      createSpace: async (request) => {
+        let created: SpaceView;
+        if (!client || get().connectionMode === "preview") {
+          const existing = get().spaces;
+          const id = Math.max(1, ...existing.map((s) => s.id)) + 1;
+          created = {
+            id,
+            name: request.name,
+            kind: "shared",
+            personal: false,
+            slug: request.slug ?? null,
+            description: request.description ?? null,
+            accent: request.accent ?? null,
+            defaultModel: request.defaultModel ?? null,
+            home: null,
+            createdAt: new Date().toISOString(),
+          };
+        } else {
+          created = await client.createSpace(request);
+        }
+        set((s) => {
+          const base = s.spaces.some((sp) => sp.personal)
+            ? s.spaces
+            : [
+                {
+                  id: 1,
+                  name: "Personal",
+                  kind: "personal",
+                  personal: true,
+                  createdAt: new Date().toISOString(),
+                },
+                ...s.spaces,
+              ];
+          return {
+            spaces: [...base.filter((sp) => sp.id !== created.id), created],
+            spacesLoaded: true,
+            activeSpaceId: created.id,
+          };
+        });
+        return created;
+      },
+
+      updateSpace: async (id, patch) => {
+        let updated: SpaceView;
+        if (!client || get().connectionMode === "preview") {
+          const cur = get().spaces.find((s) => s.id === id);
+          if (!cur) throw new Error("Space not found");
+          updated = {
+            ...cur,
+            ...(patch.name != null ? { name: patch.name } : {}),
+            ...(patch.slug !== undefined ? { slug: patch.slug || null } : {}),
+            ...(patch.description !== undefined ? { description: patch.description || null } : {}),
+            ...(patch.accent !== undefined ? { accent: patch.accent || null } : {}),
+            ...(patch.defaultModel !== undefined ? { defaultModel: patch.defaultModel || null } : {}),
+          };
+        } else {
+          updated = await client.patchSpace(id, patch);
+        }
+        set((s) => ({ spaces: s.spaces.map((sp) => (sp.id === id ? updated : sp)) }));
+        return updated;
+      },
+
+      deleteSpace: async (id) => {
+        if (client && get().connectionMode !== "preview") {
+          await client.deleteSpace(id);
+        }
+        set((s) => ({
+          spaces: s.spaces.filter((sp) => sp.id !== id),
+          activeSpaceId: s.activeSpaceId === id ? 1 : s.activeSpaceId,
+        }));
+      },
+
+      refreshConnections: async () => {
+        if (!client || get().connectionMode === "preview") return get().connectionsCache;
+        try {
+          const page = await client.listConnections();
+          if (!Array.isArray(page?.connections)) return get().connectionsCache;
+          set((s) => ({ connectionsCache: page.connections, connectionsVersion: s.connectionsVersion + 1 }));
+          return page.connections;
+        } catch {
+          return get().connectionsCache;
+        }
+      },
+
+      bumpGoalsVersion: () => set((s) => ({ goalsVersion: s.goalsVersion + 1 })),
 
       applyOnboardingChanged: (event) => {
         set((s) => ({
