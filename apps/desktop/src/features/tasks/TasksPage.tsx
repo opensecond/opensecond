@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Issue, Project, TaskStatus } from "@/api/types.ts";
-import { EmptyState, Icon, SegmentedControl, Select, useToast } from "@/design-system/index.ts";
+import { Button, EmptyState, Icon, Select, cn, useToast } from "@/design-system/index.ts";
 import { PREVIEW_ISSUES, fireAndForget, goalDotVar, todayIsoDay, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -9,6 +9,8 @@ import {
   bucketCount,
   bucketPersonalTasks,
   dayForChoice,
+  deadlineLabel,
+  isClosedTask,
   isPersonalTask,
   projectOf,
   upcomingDayLabel,
@@ -63,9 +65,51 @@ export interface TasksPageProps {
   initialOwner?: "owner" | "assistant";
 }
 
+/** One view tab: quiet text, the current one on a lifted pill. */
+function ViewTab({ on, label, count, onSelect }: { on: boolean; label: string; count: number; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      onClick={onSelect}
+      className={cn(
+        "inline-flex h-[30px] items-center gap-1.5 rounded-full border px-3 text-list whitespace-nowrap transition-colors",
+        on
+          ? "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] font-medium text-[var(--eh-text)]"
+          : "border-transparent text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]",
+      )}
+    >
+      {label}
+      {count > 0 && <i className="text-micro text-[var(--eh-text-faint)] not-italic tabular-nums">{count}</i>}
+    </button>
+  );
+}
+
+/** Fold row: a chevron, then whatever it hides (a bigger piece of work, or what finished today). */
+function Fold({ open, onToggle, children, testId }: { open: boolean; onToggle: () => void; children: ReactNode; testId: string }) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex w-full items-center gap-3.5 px-4 py-3 text-left text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-surface-raised)]"
+    >
+      <Icon
+        name="chevron-right"
+        className={cn("h-[18px] w-[18px] shrink-0 text-[var(--eh-text-faint)] transition-transform", open && "rotate-90")}
+      />
+      {children}
+    </button>
+  );
+}
+
+const GROUP = "mt-8 mb-1.5 px-4 text-list font-medium text-[var(--eh-text-faint)] first:mt-3";
+
 /**
- * Tasks: only the person's own work (Things-style Today / Upcoming / Anytime / Done), with one quick-add line and a
- * one-way hand-off to the assistant. The assistant's work lives in its Rooms and the live pill, never here.
+ * Tasks & calendar: Today shows what the assistant is running, what is due, bigger work as folds and what finished.
+ * Upcoming, Anytime and Done list the person's own tasks. New task opens the quick-add line.
  */
 export function TasksPage({ initialViewId }: TasksPageProps) {
   const store = useWorkspaceStoreApi();
@@ -82,11 +126,14 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
 
   const [view, setView] = useState<PersonalView>(() => viewFromId(initialViewId) ?? "today");
   const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [filterOpen, setFilterOpen] = useState(false);
   const [remoteOpen, setRemoteOpen] = useState<Issue[] | null>(null);
   const [remoteDone, setRemoteDone] = useState<Issue[] | null>(null);
   const [overrides, setOverrides] = useState<Record<number, Partial<Issue>>>({});
   const [created, setCreated] = useState<Issue[]>([]);
   const [handoffTask, setHandoffTask] = useState<Issue | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [openFold, setOpenFold] = useState<string | null>(null);
   const quickAddRef = useRef<HTMLInputElement | null>(null);
   const today = todayIsoDay();
 
@@ -94,6 +141,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   useEffect(() => {
     if (!creating) return;
     setView((v) => (v === "done" ? "today" : v));
+    setAdding(true);
     requestAnimationFrame(() => quickAddRef.current?.focus());
     store.getState().openTaskLauncher(null);
   }, [creating, store]);
@@ -154,6 +202,27 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   }, [created, isPreview, overrides, remoteDone, remoteOpen, storeIssues, taskLiveById]);
 
   const buckets = useMemo(() => bucketPersonalTasks(allTasks, today), [allTasks, today]);
+
+  // What the assistant is running right now: shown on Today so you can see it without opening a room.
+  const running = useMemo(() => {
+    const source = isPreview && storeIssues.length === 0 ? PREVIEW_ISSUES : storeIssues;
+    return source
+      .map((i) => applyTaskLiveOverlay(i, taskLiveById[i.id]))
+      .filter((i) => !isPersonalTask(i) && !i.parent && i.status === "working");
+  }, [isPreview, storeIssues, taskLiveById]);
+
+  // Bigger work: active projects with a deadline, with how many of their tasks are done.
+  const bigger = useMemo(() => {
+    const everyone = [...allTasks, ...running];
+    return storeProjects
+      .filter((p) => p.status === "active" && p.deadline)
+      .map((p) => {
+        const tasks = everyone.filter((t) => t.pid === p.id && !t.parent);
+        return { project: p, tasks, done: tasks.filter(isClosedTask).length };
+      })
+      .filter((b) => b.tasks.length > 0);
+  }, [allTasks, running, storeProjects]);
+  const finishedToday = buckets.done.filter((t) => t.doneAt?.slice(0, 10) === today);
 
   const patch = (id: number, change: Partial<Issue>) => setOverrides((prev) => ({ ...prev, [id]: { ...prev[id], ...change } }));
   const unpatch = (id: number) =>
@@ -286,11 +355,11 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
 
   const group = (key: string, heading: ReactNode, tasks: readonly Issue[], hideProject = false) => (
     <section key={key} data-testid={`personal-group-${key}`} className="flex flex-col gap-1">
-      <h2 className="flex items-center gap-2 border-b border-[var(--eh-border-subtle)] px-3 pb-1.5 text-caption font-semibold text-[var(--eh-text-secondary)]">
+      <h2 className="flex items-center gap-2 px-4 pb-1.5 text-list font-medium text-[var(--eh-text-faint)]">
         {heading}
-        <span className="font-normal tabular-nums text-[var(--eh-text-faint)]">{tasks.length}</span>
+        <span className="tabular-nums">{tasks.length}</span>
       </h2>
-      <div className="flex flex-col">{tasks.map((t) => renderRow(t, hideProject))}</div>
+      <div className="-mx-4 flex flex-col px-4">{tasks.map((t) => renderRow(t, hideProject))}</div>
     </section>
   );
 
@@ -319,38 +388,83 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
 
   const empty = bucketCount(buckets, view) === 0 || (view === "anytime" && anytimeProjects.length === 0);
   const emptyCopy = EMPTY_COPY[view];
-  const dateLine = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const summary = [running.length > 0 && `${running.length} running now`, `${buckets.today.length} due today`].filter(Boolean).join(", ");
+  const openAdd = () => {
+    setView((v) => (v === "done" ? "today" : v));
+    setAdding(true);
+    requestAnimationFrame(() => quickAddRef.current?.focus());
+  };
+  const runningMeta = (t: Issue) => {
+    const plan = t.plan;
+    const step = plan?.current ? `step ${plan.done + 1} of ${plan.total}, ${plan.current.title.toLowerCase()}` : null;
+    return [t.project, step].filter(Boolean).join(" · ");
+  };
 
   return (
-    <div data-testid="tasks-page" data-view={view} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="tasks-page" data-view={view} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-8 pt-8 pb-16">
-          <header className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-col gap-0.5">
-              <h1 className="text-page-title font-semibold tracking-[-0.02em] text-[var(--eh-text)]">Tasks</h1>
-              <p className="text-caption text-[var(--eh-text-tertiary)]">{dateLine}</p>
+        <header className="flex flex-wrap items-end justify-between gap-6 px-8 pt-7 pb-6">
+          <div>
+            <h1 className="text-screen-title font-semibold tracking-[-0.025em] text-[var(--eh-text)]">Tasks &amp; calendar</h1>
+            <p className="mt-1 text-list text-[var(--eh-text-faint)]">{summary}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div
+              role="radiogroup"
+              aria-label="Tasks or calendar"
+              className="flex h-10 items-center rounded-full border border-[var(--eh-border)] p-1"
+            >
+              {(["list", "calendar"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={v === "list"}
+                  onClick={() => v === "calendar" && store.getState().navigate({ kind: "calendar" })}
+                  className={cn(
+                    "h-[30px] rounded-full px-3.5 text-list transition-colors",
+                    v === "list"
+                      ? "bg-[var(--eh-surface-raised)] font-semibold text-[var(--eh-text)]"
+                      : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+                  )}
+                >
+                  {v === "list" ? "List" : "Calendar"}
+                </button>
+              ))}
             </div>
-            <SegmentedControl
-              size="sm"
-              aria-label="Task view"
-              value={view}
-              onChange={setView}
-              options={VIEWS.map((v) => {
-                const count = v === "done" ? 0 : bucketCount(buckets, v);
-                return {
-                  value: v,
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      {VIEW_LABELS[v]}
-                      {count > 0 && <span className="tabular-nums opacity-60">{count}</span>}
-                    </span>
-                  ),
-                };
-              })}
-            />
-          </header>
+            <button
+              type="button"
+              aria-label="Filter by project"
+              aria-pressed={filterOpen}
+              data-testid="tasks-filter"
+              onClick={() => {
+                if (!filterOpen) setView("anytime");
+                else setProjectFilter("all");
+                setFilterOpen(!filterOpen);
+              }}
+              className="grid h-[38px] w-[38px] place-items-center rounded-full border border-[var(--eh-border)] text-[var(--eh-text)] transition-colors hover:text-[var(--eh-text)]"
+            >
+              <Icon name="sliders" className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <Button variant="primary" size="lg" data-testid="tasks-new" onClick={openAdd}>
+              New task
+            </Button>
+          </div>
+        </header>
+        <div className="flex w-full max-w-[880px] flex-col gap-5 px-8 pt-1 pb-16">
+          <div role="radiogroup" aria-label="Task view" className="-mt-1 flex gap-1.5">
+            {VIEWS.map((v) => (
+              <ViewTab
+                key={v}
+                on={view === v}
+                label={VIEW_LABELS[v]}
+                count={v === "done" ? buckets.done.length : bucketCount(buckets, v)}
+                onSelect={() => setView(v)}
+              />
+            ))}
+          </div>
 
-          {view !== "done" && (
+          {view !== "done" && adding && (
             <QuickAddBar
               projects={storeProjects}
               defaultDate={view === "today" ? "today" : view === "upcoming" ? "tomorrow" : "none"}
@@ -359,25 +473,122 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
             />
           )}
 
-          {view === "anytime" && anytimeFilterOptions.length > 2 && (
+          {view === "anytime" && filterOpen && (
             <div className="flex justify-end">
               <div className="w-48">
-                <Select aria-label="Filter by project" value={projectFilter} onChange={setProjectFilter} options={anytimeFilterOptions} />
+                <Select aria-label="Project" value={projectFilter} onChange={setProjectFilter} options={anytimeFilterOptions} />
               </div>
             </div>
           )}
 
-          {empty ? (
+          {view === "today" ? (
+            <div data-testid="personal-list-today" className="-mx-4 flex flex-col">
+              {running.length > 0 && (
+                <>
+                  <h2 className={GROUP}>Running</h2>
+                  <div>
+                    {running.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        data-testid={`running-task-${t.id}`}
+                        onClick={() => store.getState().navigate({ kind: "task", taskId: t.id })}
+                        className="flex w-full items-center gap-3.5 px-4 py-3 text-left transition-colors hover:bg-[var(--eh-surface-raised)]"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-[18px] w-[18px] shrink-0 rounded-[6px] border-[1.5px] border-dashed border-[var(--eh-border-heavy)]"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-body leading-[1.35] text-[var(--eh-text)]">{t.title}</span>
+                          <span className="mt-0.5 block truncate text-caption text-[var(--eh-text-faint)]">{runningMeta(t)}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
+                          <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--eh-text)]" />
+                          Assistant working
+                        </span>
+                        <span className="min-w-16 shrink-0 text-right text-caption text-[var(--eh-text-faint)]">
+                          {t.deadline ? deadlineLabel(t.deadline, today) : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {buckets.today.length > 0 && (
+                <>
+                  <h2 className={GROUP}>Due today</h2>
+                  <div>{buckets.today.map((t) => renderRow(t))}</div>
+                </>
+              )}
+              {bigger.length > 0 && (
+                <>
+                  <h2 className={GROUP}>Bigger work</h2>
+                  {bigger.map(({ project, tasks, done }) => {
+                    const key = `p-${project.id}`;
+                    return (
+                      <div key={key}>
+                        <Fold
+                          testId={`tasks-bigger-${project.id}`}
+                          open={openFold === key}
+                          onToggle={() => setOpenFold(openFold === key ? null : key)}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body leading-[1.35]">{project.name}</span>
+                            <span className="mt-0.5 block truncate text-caption text-[var(--eh-text-faint)]">
+                              {project.open} open · {project.doneWeek} done this week
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-2.5 text-caption text-[var(--eh-text-muted)] tabular-nums">
+                            <span className="h-1 w-[72px] overflow-hidden rounded-full bg-[var(--eh-border)]">
+                              <i
+                                className="block h-full bg-[var(--eh-text)]"
+                                style={{ width: `${Math.round((done / tasks.length) * 100)}%` }}
+                              />
+                            </span>
+                            {done} of {tasks.length}
+                          </span>
+                          <span className="min-w-16 text-right text-caption text-[var(--eh-text-faint)]">
+                            {project.deadline ? deadlineLabel(project.deadline, today) : ""}
+                          </span>
+                        </Fold>
+                        {openFold === key && (
+                          <div className="pl-8">{tasks.filter((t) => isPersonalTask(t)).map((t) => renderRow(t, true))}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+              {finishedToday.length > 0 && (
+                <div className="mt-6">
+                  <Fold
+                    testId="tasks-finished-today"
+                    open={openFold === "done"}
+                    onToggle={() => setOpenFold(openFold === "done" ? null : "done")}
+                  >
+                    <span className="text-list font-medium text-[var(--eh-text-faint)]">{finishedToday.length} finished today</span>
+                  </Fold>
+                  {openFold === "done" && <div>{finishedToday.map((t) => renderRow(t))}</div>}
+                </div>
+              )}
+              {running.length + buckets.today.length + bigger.length + finishedToday.length === 0 && (
+                <div data-testid="tasks-empty-today">
+                  <EmptyState
+                    icon={<Icon name={emptyCopy.icon} className="h-5 w-5" />}
+                    title={emptyCopy.title}
+                    description={emptyCopy.description}
+                  />
+                </div>
+              )}
+            </div>
+          ) : empty ? (
             <div data-testid={`tasks-empty-${view}`}>
               <EmptyState
                 icon={<Icon name={emptyCopy.icon} className="h-5 w-5" />}
                 title={emptyCopy.title}
                 description={emptyCopy.description}
               />
-            </div>
-          ) : view === "today" ? (
-            <div data-testid="personal-list-today" className="flex flex-col">
-              {buckets.today.map((t) => renderRow(t))}
             </div>
           ) : view === "upcoming" ? (
             <div className="flex flex-col gap-5">{buckets.upcoming.map((g) => group(g.day, upcomingDayLabel(g.day, today), g.tasks))}</div>
@@ -396,7 +607,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
               )}
             </div>
           ) : (
-            <div data-testid="personal-list-done" className="flex flex-col">
+            <div data-testid="personal-list-done" className="-mx-4 flex flex-col">
               {buckets.done.map((t) => renderRow(t))}
             </div>
           )}

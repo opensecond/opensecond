@@ -21,7 +21,7 @@ import { SandboxedHtmlFrame } from "./SandboxedHtmlFrame.tsx";
 
 const SYNTAX_CLASSES: Record<SyntaxTokenKind, string> = {
   plain: "text-[var(--eh-text)]",
-  keyword: "font-semibold text-[var(--eh-accent)]",
+  keyword: "font-semibold text-[var(--eh-text)]",
   string: "text-[var(--eh-success-text)]",
   comment: "italic text-[var(--eh-text-faint)]",
   number: "text-[var(--eh-warn-text)]",
@@ -325,7 +325,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
             className={cn(
               "rounded px-1.5 py-0.5 transition-colors",
               sample.name === file.name
-                ? "bg-[var(--eh-accent-soft)] font-semibold text-[var(--eh-accent)]"
+                ? "bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
                 : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)]",
             )}
           >
@@ -398,7 +398,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
             title={file.name}
             src={pdfSrc}
             style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined, transformOrigin: "top center" }}
-            className="h-full w-full flex-1 border-0 bg-[var(--eh-surface)]"
+            className="h-full w-full flex-1 border-0 bg-[var(--eh-bg)]"
           />
         </div>
       );
@@ -414,7 +414,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
       }
       const styled = injectColorSchemeStyle(resolvedHtml, scheme);
       return (
-        <div data-testid="viewer-html-stage" className="flex flex-1 overflow-hidden bg-[var(--eh-surface)]">
+        <div data-testid="viewer-html-stage" className="flex flex-1 overflow-hidden bg-[var(--eh-bg)]">
           <SandboxedHtmlFrame title={file.name} html={styled} className="h-full w-full border-0" />
         </div>
       );
@@ -430,7 +430,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
 
     if (kind === "markdown" && truncatedText && !rawMarkdown) {
       return (
-        <div data-testid="viewer-markdown-stage" className="flex-1 overflow-y-auto bg-[var(--eh-surface)] p-6">
+        <div data-testid="viewer-markdown-stage" className="flex-1 overflow-y-auto bg-[var(--eh-bg)] p-6">
           <div style={{ fontSize: `${Math.round(14 * zoom)}px` }} className="mx-auto max-w-[740px]">
             <Markdown source={truncatedText.text} />
             {truncatedText.truncated && (
@@ -446,7 +446,7 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
     if ((kind === "code" || kind === "markdown") && truncatedText) {
       const lines = truncatedText.text.split("\n");
       return (
-        <div data-testid="viewer-code-stage" className="flex-1 overflow-auto bg-[var(--eh-code-bg)] p-4 font-mono">
+        <div data-testid="viewer-code-stage" className="flex-1 overflow-auto bg-[var(--eh-inset-bg)] p-4 font-mono">
           <div style={{ fontSize: `${Math.round(12.5 * zoom)}px` }} className="min-w-max leading-[1.6]">
             {lines.map((line, idx) => (
               <div key={idx} className="flex gap-4 px-2 hover:bg-[var(--eh-hover)]">
@@ -492,14 +492,14 @@ export function FileViewerHost({ children }: { children: ReactNode }) {
       className={cn(
         "flex flex-col overflow-hidden text-[var(--eh-text)]",
         fileViewer.mode === "modal"
-          ? "h-[85vh] w-[min(92vw,1120px)] rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface)] shadow-[var(--eh-shadow-lg)]"
-          : "h-full w-full border-l border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)]",
+          ? "h-[85vh] w-[min(92vw,1120px)] rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-bg)] shadow-[var(--eh-shadow-lg)]"
+          : "h-full w-full border-l border-[var(--eh-border)] bg-[var(--eh-bg)]",
       )}
     >
       {/* Header Toolbar */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-accent)]" />
+          <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" />
           <span className="truncate text-list font-semibold">{file.name}</span>
           <Badge tone="neutral">{kind}</Badge>
           {isProgram && <Badge tone="warn">Program guard</Badge>}

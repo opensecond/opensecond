@@ -15,7 +15,7 @@ export interface SurfaceProps extends HTMLAttributes<HTMLDivElement> {
 
 const ELEVATION_CLASSES: Record<SurfaceElevation, string> = {
   canvas: "bg-[var(--eh-bg)]",
-  base: "bg-[var(--eh-surface)]",
+  base: "bg-[var(--eh-bg)]",
   raised: "bg-[var(--eh-surface-raised)] shadow-[inset_0_1px_0_var(--eh-inner-highlight)]",
   popover: "bg-[var(--eh-surface-popover)] shadow-[var(--eh-shadow-md)]",
 };
@@ -42,7 +42,7 @@ export function Surface({ elevation = "base", bordered = true, radius = "md", pa
       className={cn(
         "text-[var(--eh-text)]",
         ELEVATION_CLASSES[elevation],
-        bordered && "border border-[var(--eh-border)]",
+        bordered && "border border-[var(--eh-border-subtle)]",
         RADIUS_CLASSES[radius],
         PADDING_CLASSES[padding],
         className,

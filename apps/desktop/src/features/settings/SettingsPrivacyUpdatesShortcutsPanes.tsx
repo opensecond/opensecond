@@ -580,7 +580,7 @@ export function AgentPermissionsCard() {
       <CardBody className="flex flex-col gap-3.5 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--eh-text)]">
-            <Icon name="shield-check" className="h-4 w-4 text-[var(--eh-accent)]" />
+            <Icon name="shield-check" className="h-4 w-4 text-[var(--eh-text)]" />
             <span>Agent Permissions</span>
             <Badge tone={permissions.overrideMode ? "warn" : "accent"}>
               {permissions.overrideMode ? `Server override: ${permissions.overrideMode}` : permissionModeLabel(permissions.mode)}
@@ -741,7 +741,7 @@ export function SettingsPrivacyPane() {
         <CardBody className="flex flex-col gap-3.5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-              <Icon name="lock" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="lock" className="h-4 w-4 text-[var(--eh-text)]" />
               <span>App Lock &amp; Touch ID</span>
               <Badge tone={lockSnapshot?.biometricAvailable ? "success" : "neutral"}>
                 {lockSnapshot?.biometricAvailable
@@ -799,7 +799,7 @@ export function SettingsPrivacyPane() {
         <CardBody className="flex flex-col gap-3.5 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-              <Icon name="bell" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="bell" className="h-4 w-4 text-[var(--eh-text)]" />
               <span>Desktop Notifications &amp; Quiet Hours</span>
             </div>
             <Button
@@ -905,7 +905,7 @@ export function SettingsSharingPane() {
       <Card>
         <CardBody className="flex flex-col gap-3 py-4">
           <div className="flex items-center gap-2">
-            <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-accent)]" />
+            <Icon name="sparkles" className="h-4 w-4 text-[var(--eh-text)]" />
             <span className="text-body font-semibold text-[var(--eh-text)]">Shared Channels across devices (Early Preview)</span>
             <Badge tone="accent">Invite-only</Badge>
           </div>
@@ -1041,7 +1041,7 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
         <CardBody className="flex flex-col gap-3 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
-              <Icon name="keyboard" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="keyboard" className="h-4 w-4 text-[var(--eh-text)]" />
               <span>Keyboard Shortcuts ({filteredShortcuts.length})</span>
             </div>
             <div className="w-[230px]">

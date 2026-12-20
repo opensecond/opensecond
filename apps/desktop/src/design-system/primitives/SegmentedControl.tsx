@@ -59,7 +59,7 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center rounded-full border border-[var(--eh-border-default)] bg-[var(--eh-inset-bg)] p-0.5 shadow-[var(--eh-shadow-inset)]",
+        "inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-inset-bg)] p-0.5 shadow-[var(--eh-shadow-inset)]",
         fullWidth && "w-full",
         className,
       )}

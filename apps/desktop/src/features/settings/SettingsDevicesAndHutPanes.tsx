@@ -204,7 +204,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
               </div>
             </div>
             {!singleLocalDevice && (
-              <span className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-2.5 py-1 font-mono text-caption text-[var(--eh-text-muted)]">
+              <span className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-1 font-mono text-caption text-[var(--eh-text-muted)]">
                 {role.endpointDisplay}
               </span>
             )}
@@ -214,7 +214,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
 
           <div
             data-testid="pair-runner-guidance"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3.5 py-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3.5 py-3"
           >
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
@@ -336,7 +336,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
                   <div key={dev.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1">
                     <div className="flex min-w-0 items-center gap-2.5">
                       {isMobile ? (
-                        <Icon name="smartphone" className="h-4 w-4 shrink-0 text-[var(--eh-accent)]" />
+                        <Icon name="smartphone" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" />
                       ) : (
                         <Icon name="laptop" className="h-4 w-4 shrink-0 text-[var(--eh-info)]" />
                       )}
@@ -415,7 +415,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
         <CardBody className="flex flex-col gap-3.5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Icon name="terminal" className="h-4 w-4 text-[var(--eh-accent)]" />
+              <Icon name="terminal" className="h-4 w-4 text-[var(--eh-text)]" />
               <div>
                 <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
                   <span>Local Background Service</span>
@@ -512,7 +512,7 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
             </div>
             <pre
               data-testid="hut-logs-viewer"
-              className="max-h-[180px] overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-code-bg)] p-3 font-mono text-caption leading-relaxed text-[var(--eh-text)]"
+              className="max-h-[180px] overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] p-3 font-mono text-caption leading-relaxed text-[var(--eh-text)]"
             >
               {logs || "No log output captured yet."}
             </pre>

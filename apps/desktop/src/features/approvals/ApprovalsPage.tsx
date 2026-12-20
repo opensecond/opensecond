@@ -178,9 +178,9 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
   };
 
   return (
-    <div data-testid="approvals-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="approvals-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
       {/* Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-6 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-6 py-3">
         <div className="flex items-center gap-2.5">
           <h1 className="text-chat font-bold tracking-[-0.02em] text-[var(--eh-text)]">Approvals</h1>
           <Badge tone={counts.pending > 0 ? "danger" : "neutral"} dot={counts.pending > 0}>
@@ -219,7 +219,7 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
         minOtherPx={420}
         paneLabel="Resize approvals list"
         className="min-h-0 flex-1"
-        paneClassName="border-r border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)]"
+        paneClassName="border-r border-[var(--eh-border)] bg-[var(--eh-bg)]"
         pane={
           <div className="flex h-full flex-col overflow-hidden">
             <div className="flex flex-col gap-2 border-b border-[var(--eh-border-subtle)] p-3">
@@ -267,9 +267,7 @@ export function ApprovalsPage({ agentId }: { agentId?: string }) {
                               className={cn(
                                 "relative flex flex-col gap-1.5 rounded-[10px] border p-3 text-left transition-colors",
                                 "focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]",
-                                selected
-                                  ? "eh-selected"
-                                  : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] hover:bg-[var(--eh-hover)]",
+                                selected ? "eh-selected" : "border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] hover:bg-[var(--eh-hover)]",
                               )}
                             >
                               <div className="flex items-center justify-between gap-2">

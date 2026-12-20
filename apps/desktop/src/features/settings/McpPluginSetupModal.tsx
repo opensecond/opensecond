@@ -293,7 +293,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
           <div className="flex flex-col gap-2">
             <div className="text-caption font-semibold text-[var(--eh-text)]">Required environment &amp; secrets checklist</div>
             {entry.id === "custom-mcp" ? (
-              <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
+              <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
                 {cleanCustomEnv ? (
                   <span>
                     Save <code className="font-mono text-[var(--eh-text)]">{cleanCustomEnv}</code> privately on your Central Hut (via a
@@ -306,7 +306,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
                 )}
               </div>
             ) : entry.envChecklist.length === 0 ? (
-              <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
+              <div className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]">
                 No API keys or secret tokens required — configure the allowed path below and add it to Central Hut.
               </div>
             ) : (
@@ -314,7 +314,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
                 {entry.envChecklist.map((req) => (
                   <div
                     key={req.name}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -347,7 +347,7 @@ export function McpPluginSetupModal({ entry, onClose, switches, onToggleMcp, onR
                 Copy JSON
               </Button>
             </div>
-            <pre className="max-h-[180px] overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3 font-mono text-caption text-[var(--eh-text)] select-all">
+            <pre className="max-h-[180px] overflow-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-3 font-mono text-caption text-[var(--eh-text)] select-all">
               <code>{snippetJson}</code>
             </pre>
           </div>

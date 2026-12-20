@@ -40,7 +40,7 @@ function RailButton({ label, shortcut, selected = false, dot, testId, onClick, c
           "relative flex h-[36px] w-[36px] items-center justify-center rounded-[var(--eh-radius-row)] transition-colors duration-100",
           "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]",
           selected
-            ? "bg-[var(--eh-focal-soft)] text-[var(--eh-focal)]"
+            ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
             : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]",
         )}
       >
@@ -50,7 +50,7 @@ function RailButton({ label, shortcut, selected = false, dot, testId, onClick, c
             aria-hidden="true"
             className={cn(
               "absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full",
-              dot === "warning" ? "bg-[var(--eh-status-warning)]" : "bg-[var(--eh-focal)]",
+              dot === "warning" ? "bg-[var(--eh-warn)]" : "bg-[var(--eh-text)]",
             )}
           />
         )}

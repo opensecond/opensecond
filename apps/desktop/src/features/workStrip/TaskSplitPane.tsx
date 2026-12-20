@@ -57,7 +57,7 @@ export function TaskSplitPane({ roomId, taskId, isMac, onOpenExternal, children 
         paneLabel="Resize the docked task"
         className="min-w-0 flex-1"
         pane={
-          <div data-testid="task-split-pane" className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--eh-surface)]">
+          <div data-testid="task-split-pane" className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--eh-bg)]">
             <Suspense
               fallback={
                 <div className="flex flex-col gap-3 p-6">

@@ -173,11 +173,11 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
             onDragOver={handleDragOver}
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
-            className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-surface)]"
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
           >
             {dragOver && (
-              <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-[16px] border-2 border-dashed border-[var(--eh-accent)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text)]">
-                <Icon name="upload" className="h-6 w-6 text-[var(--eh-accent)]" />
+              <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-[16px] border-2 border-dashed border-[var(--eh-text)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text)]">
+                <Icon name="upload" className="h-6 w-6 text-[var(--eh-text)]" />
                 <span className="text-body font-semibold">Drop files to attach to {roomName}</span>
               </div>
             )}

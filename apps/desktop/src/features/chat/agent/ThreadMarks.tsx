@@ -68,8 +68,8 @@ export function WorkedRecap({
       aria-controls={panelId}
       onClick={() => setOpen((v) => !v)}
       className={cn(
-        "inline-flex items-center self-start rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:text-[var(--eh-text-primary)]",
-        lead ? "gap-1 text-caption text-[var(--eh-text-tertiary)]" : "gap-1.5 text-chat text-[var(--eh-text-secondary)]",
+        "inline-flex items-center self-start rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:text-[var(--eh-text)]",
+        lead ? "gap-1 text-caption text-[var(--eh-text-faint)]" : "gap-1.5 text-chat text-[var(--eh-text-muted)]",
       )}
     >
       <span>{label}</span>
@@ -84,7 +84,7 @@ export function WorkedRecap({
       {lead ? (
         <div className="flex min-w-0 items-center gap-2">
           {lead}
-          <span aria-hidden="true" className="text-micro text-[var(--eh-text-tertiary)]">
+          <span aria-hidden="true" className="text-micro text-[var(--eh-text-faint)]">
             ·
           </span>
           {toggle}
@@ -96,7 +96,7 @@ export function WorkedRecap({
         <div
           id={panelId}
           data-testid="worked-recap-steps"
-          className="mt-[8px] mb-[4px] ml-[7px] flex flex-col gap-[8px] border-l border-[var(--eh-border-default)] py-0.5 pl-[18px] text-body text-[var(--eh-text-tertiary)]"
+          className="mt-[8px] mb-[4px] ml-[7px] flex flex-col gap-[8px] border-l border-[var(--eh-border)] py-0.5 pl-[18px] text-body text-[var(--eh-text-faint)]"
         >
           {children}
         </div>
@@ -109,7 +109,7 @@ export function WorkedRecap({
 export function RecapLine({ icon, children }: { icon: IconName; children: ReactNode }) {
   return (
     <div className="flex items-center gap-2">
-      <Icon name={icon} className="h-[14px] w-[14px] text-[var(--eh-text-tertiary)]" />
+      <Icon name={icon} className="h-[14px] w-[14px] text-[var(--eh-text-faint)]" />
       <span className="min-w-0 truncate">{children}</span>
     </div>
   );
@@ -127,18 +127,18 @@ export interface HelperChipProps {
 export function HelperChip({ name, hue, glyph, status, className }: HelperChipProps) {
   return (
     <span data-testid="helper-chip" className={cn("eh-chip-in inline-flex items-center gap-2", className)}>
-      <span className="inline-flex h-[28px] max-w-[192px] items-center gap-[6px] rounded-full border border-[var(--eh-border-light)] bg-[var(--eh-surface-l3)] pr-[8px] pl-[6px] text-body whitespace-nowrap text-[var(--eh-text-secondary)]">
+      <span className="inline-flex h-[28px] max-w-[192px] items-center gap-[6px] rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bubble-mine)] pr-[8px] pl-[6px] text-body whitespace-nowrap text-[var(--eh-text-muted)]">
         <span
           aria-hidden="true"
           data-hue={hue}
           style={{ backgroundColor: `var(--eh-agent-hue-${hue})` }}
-          className="inline-grid h-[16px] w-[16px] shrink-0 place-items-center rounded-full text-[var(--eh-brand-fg)]"
+          className="inline-grid h-[16px] w-[16px] shrink-0 place-items-center rounded-full text-[var(--eh-cta-fg)]"
         >
           <Icon name={glyph} weight="fill" className="h-[10px] w-[10px]" />
         </span>
         <span className="truncate">{name}</span>
       </span>
-      <span className="text-body text-[var(--eh-text-tertiary)]">{status}</span>
+      <span className="text-body text-[var(--eh-text-faint)]">{status}</span>
     </span>
   );
 }

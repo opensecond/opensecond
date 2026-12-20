@@ -58,7 +58,7 @@ export function ProjectClosureCard({
       {decisions.length > 0 && (
         <div
           data-testid="closure-decisions-list"
-          className="flex w-full flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] text-left"
+          className="flex w-full flex-col overflow-hidden rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] text-left"
         >
           {decisions.map((decision) => (
             <div
@@ -71,7 +71,7 @@ export function ProjectClosureCard({
                 <span className="truncate font-medium text-[var(--eh-text)]">{decision.title}</span>
               </div>
               <span
-                className="max-w-[42%] shrink-0 truncate text-right text-caption font-medium text-[var(--eh-accent)]"
+                className="max-w-[42%] shrink-0 truncate text-right text-caption font-medium text-[var(--eh-text)]"
                 title={decision.outcomeLabel}
               >
                 {decision.outcomeLabel}

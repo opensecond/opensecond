@@ -165,36 +165,21 @@ describe("Work strip", () => {
     expect(screen.getByTestId("work-strip")).toHaveAttribute("data-state", "idle");
   });
 
-  it("keeps the room's task open as the active tab, and melts the active tab into the card", async () => {
+  it("keeps the room's task open as the active tab, shown as the filled tab", async () => {
     const store = roomThree();
     await screen.findByTestId("work-strip-tab-chat");
     fireEvent.click(within(screen.getByTestId("work-strip-tab-task-301")).getByRole("tab"));
     expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
     const tab = screen.getByTestId("work-strip-tab-task-301");
     expect(tab).toHaveAttribute("data-active", "true");
-    expect(tab.style.background).toBe("var(--eh-surface)");
-    expect(tab.style.marginBottom).toBe("-1px");
+    expect(tab.style.background).toBe("var(--eh-surface-raised)");
     expect(screen.getByTestId("work-strip-tab-chat")).toHaveAttribute("aria-selected", "false");
-  });
-
-  it("sits Chat or the Chat ◫ Task tab flush on the card's left edge while active, but not on the Mac's folded sidebar", async () => {
-    const store = roomThree();
-    await screen.findByTestId("work-strip-tab-chat");
-    const strip = () => screen.getByTestId("work-strip");
-    expect(strip()).toHaveAttribute("data-flush-left", "true");
-    act(() => openSplit(3, 301));
-    expect(strip()).toHaveAttribute("data-flush-left", "true");
-    expect(screen.getByTestId("work-strip-pair").style.marginLeft).toBe("0px");
-    act(() => closeSplit(3, (open) => store.getState().setSidebarOpen(open)));
-    fireEvent.click(within(screen.getByTestId("work-strip-tab-task-301")).getByRole("tab"));
-    expect(strip()).not.toHaveAttribute("data-flush-left");
   });
 
   it("keeps the strip clear of the Mac's window buttons with the sidebar folded", async () => {
     const store = roomThree(<WorkStrip isMac />);
     await screen.findByTestId("work-strip-tab-chat");
     act(() => store.getState().setSidebarOpen(false));
-    expect(screen.getByTestId("work-strip")).not.toHaveAttribute("data-flush-left");
     expect(screen.getByTestId("work-strip").style.paddingLeft).toBe("66px");
   });
 

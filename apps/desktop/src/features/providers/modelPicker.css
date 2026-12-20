@@ -53,7 +53,7 @@
   bottom: 9px;
   width: 2px;
   border-radius: 2px;
-  background: var(--eh-focal);
+  background: var(--eh-text);
 }
 
 .mp-tab:hover,
@@ -100,7 +100,7 @@
   height: 10px;
   padding: 0 2px;
   border-radius: 5px;
-  box-shadow: 0 0 0 1.5px var(--eh-popover-bg);
+  box-shadow: 0 0 0 1.5px var(--eh-surface-popover);
   font-size: 6.5px;
   line-height: 1;
 }
@@ -135,7 +135,7 @@
 }
 
 .mp-search:focus-within {
-  border-bottom-color: var(--eh-focal);
+  border-bottom-color: var(--eh-text);
 }
 
 .mp-search input {
@@ -258,7 +258,7 @@
   min-width: 0;
   height: 30px;
   padding: 0 4px 0 8px;
-  color: var(--eh-text-secondary);
+  color: var(--eh-text-muted);
   text-align: left;
   outline: none;
 }
@@ -350,7 +350,7 @@
   height: 30px;
   padding: 0 8px;
   border-radius: var(--eh-radius-row);
-  color: var(--eh-text-secondary);
+  color: var(--eh-text-muted);
   text-align: left;
   white-space: nowrap;
 }
@@ -412,7 +412,7 @@
   padding: 4px;
   border: 1px solid var(--eh-border-subtle);
   border-radius: var(--eh-radius-md);
-  background: var(--eh-popover-bg);
+  background: var(--eh-surface-popover);
   box-shadow: var(--eh-shadow-md);
 }
 

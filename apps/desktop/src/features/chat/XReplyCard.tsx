@@ -236,7 +236,7 @@ export function XReplyCard({ artifact, compact = false, onOpenExternal, onMarkPo
 
       {/* Top winning replies in the thread (expanded mode) */}
       {!compact && post.room && post.room.top_replies.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2.5">
+        <div className="flex flex-col gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5">
           <div className="text-caption font-semibold text-[var(--eh-text-muted)]">
             {post.room.winners_pattern ? `Winning there: ${post.room.winners_pattern}` : "Winning there"}
           </div>

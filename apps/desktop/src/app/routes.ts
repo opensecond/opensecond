@@ -43,6 +43,7 @@ export type DesktopRoute =
   | { kind: "scheduled" }
   | { kind: "nodeDetails"; roomId: number }
   | { kind: "settings"; pane?: SettingsPane; pluginId?: string; agentId?: string }
+  | { kind: "connections" }
   | { kind: "calendar" }
   | { kind: "diary" }
   | { kind: "note" }
@@ -148,6 +149,12 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   },
   nodeDetails: { kind: "nodeDetails", label: "Node Details", phase: 4, summary: "Distilled room card and sideways node links." },
   settings: { kind: "settings", label: "Settings", phase: 4, summary: "Appearance, devices, agents, accounts, connections, and updates." },
+  connections: {
+    kind: "connections",
+    label: "Connections",
+    phase: 4,
+    summary: "Everything your assistant can reach, and what it may do there.",
+  },
   calendar: { kind: "calendar", label: "Calendar", phase: 4, summary: "Day, week, and month view of calendar events and task deadlines." },
   diary: { kind: "diary", label: "Diary", phase: 4, summary: "Daily notes and assistant journal entries." },
   note: { kind: "note", label: "Quick Note", phase: 4, summary: "Fast distraction-free note capture saved directly to the diary." },
@@ -348,10 +355,9 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
     case "connections":
     case "plugins":
     case "plugin": {
+      // One app's setup still lives in Settings › Connections; the directory is its own page.
       const pluginId = normalizeDeepLinkPluginId(segments[0]);
-      return pluginId
-        ? { route: { kind: "settings", pane: "connections", pluginId } }
-        : { route: { kind: "settings", pane: "connections" } };
+      return pluginId ? { route: { kind: "settings", pane: "connections", pluginId } } : { route: { kind: "connections" } };
     }
     case "scheduled":
       return { route: { kind: "scheduled" } };

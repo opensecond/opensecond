@@ -104,7 +104,7 @@ export function FocusCommandPalette({ context, events }: PluginSlotComponentProp
           onClick={cmd.run}
           className="flex w-full items-center gap-3 rounded-[var(--eh-radius-md)] px-2.5 py-2 text-left text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
         >
-          <Icon name="layers" className="h-4 w-4 shrink-0 text-[var(--eh-accent)]" />
+          <Icon name="layers" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" />
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-list font-medium text-[var(--eh-text)]">{cmd.label}</span>
             <span className="truncate text-caption text-[var(--eh-text-faint)]">{cmd.subtitle}</span>

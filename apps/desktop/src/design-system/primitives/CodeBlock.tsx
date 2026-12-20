@@ -31,8 +31,8 @@ export function CodeBlock({ code, language, className }: CodeBlockProps) {
   };
 
   return (
-    <div className={cn("my-2.5 overflow-hidden rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-code-bg)]", className)}>
-      <div className="flex h-8 items-center justify-between border-b border-[var(--eh-border-subtle)] bg-[var(--eh-code-header)] px-3">
+    <div className={cn("my-2.5 overflow-hidden rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)]", className)}>
+      <div className="flex h-8 items-center justify-between border-b border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3">
         <span className="font-mono text-micro font-medium lowercase tracking-[0.02em] text-[var(--eh-text-faint)]">
           {language?.trim() || "text"}
         </span>

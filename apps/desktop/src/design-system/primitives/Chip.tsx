@@ -31,8 +31,8 @@ export function Chip({
       className={cn(
         "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors",
         selected
-          ? "border-[var(--eh-selected-border)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
-          : "border-[var(--eh-border-default)] bg-transparent text-[var(--eh-text-muted)]",
+          ? "border-[var(--eh-border-heavy)] bg-[var(--eh-selected-bg)] font-semibold text-[var(--eh-text)]"
+          : "border-[var(--eh-border)] bg-transparent text-[var(--eh-text-muted)]",
         interactive && !selected && "hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]",
         disabled && "opacity-45",
         className,

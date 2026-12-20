@@ -9,7 +9,7 @@ afterEach(() => {
 describe("ActivityLoader primitive", () => {
   it("renders kinetic starburst glyph and shimmering status text with tabular elapsed clock", () => {
     render(
-      <ThemeProvider initialAppearance="dark" initialPreset="linear" initialReducedMotion={false}>
+      <ThemeProvider initialAppearance="dark" initialReducedMotion={false}>
         <ActivityLoader label="Reading files…" elapsed="14s" />
       </ThemeProvider>,
     );
@@ -41,7 +41,7 @@ describe("ActivityLoader primitive", () => {
 
   it("supports sm size variant and omits elapsed slot when absent", () => {
     render(
-      <ThemeProvider initialAppearance="light" initialPreset="linear">
+      <ThemeProvider initialAppearance="light">
         <ActivityLoader size="sm" label="Thinking…" elapsed={null} />
       </ThemeProvider>,
     );
@@ -54,7 +54,7 @@ describe("ActivityLoader primitive", () => {
     expect(loader.querySelector('[data-slot="elapsed"]')).toBeNull();
   });
 
-  it("renders static ember glyph and muted text without shimmer when reducedMotion is enabled", () => {
+  it("renders a static glyph and muted text without shimmer when reducedMotion is enabled", () => {
     const { rerender } = render(
       <ThemeProvider initialAppearance="dark" initialReducedMotion={true}>
         <ActivityLoader label="Running checks…" elapsed="1m 05s" />
@@ -85,22 +85,16 @@ describe("ActivityLoader primitive", () => {
     expect(label).not.toHaveClass("eh-activity-shimmer");
   });
 
-  it("resolves scheme-aware palettes across ember tints and custom accent overrides", () => {
-    const emberDark = resolveActivityPalette("ember", "dark");
-    const emberLight = resolveActivityPalette("ember", "light");
-    const blueDark = resolveActivityPalette("blue", "dark");
-    const accentPalette = resolveActivityPalette("ember", "dark", "accent", "#38BDF8");
-
-    expect(emberDark.core).not.toBe(emberLight.core);
-    expect(blueDark.core).toBe("#60A5FA");
-    expect(accentPalette.core).toBe("#38BDF8");
+  it("draws the glyph in the ink, or in a colour it is given", () => {
+    expect(resolveActivityPalette().core).toBe("var(--eh-text)");
+    expect(resolveActivityPalette("#38BDF8").core).toBe("#38BDF8");
 
     render(
       <ThemeProvider initialAppearance="dark">
-        <ActivityLoader tint="blue" label="Syncing…" />
+        <ActivityLoader label="Syncing…" />
       </ThemeProvider>,
     );
     const paths = screen.getByTestId("activity-loader").querySelectorAll("path");
-    expect(Array.from(paths).some((p) => p.getAttribute("fill") === blueDark.facet)).toBe(true);
+    expect(Array.from(paths).some((p) => p.getAttribute("fill") === "var(--eh-text)")).toBe(true);
   });
 });

@@ -25,7 +25,7 @@ function SpaceButton({ label, active, alert = false, dimmed = false, testId, onC
       {active && (
         <span
           aria-hidden="true"
-          className="absolute left-0 rounded-full bg-[var(--eh-focal)]"
+          className="absolute left-0 rounded-full bg-[var(--eh-text)]"
           style={{ top: 7, height: 18, width: 3, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
         />
       )}
@@ -40,7 +40,7 @@ function SpaceButton({ label, active, alert = false, dimmed = false, testId, onC
             "relative flex h-8 w-8 items-center justify-center rounded-[10px] border text-list font-semibold transition-colors duration-100",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]",
             active
-              ? "border-[var(--eh-border-default)] bg-[var(--eh-surface)] text-[var(--eh-text)]"
+              ? "border-[var(--eh-border)] bg-[var(--eh-bg)] text-[var(--eh-text)]"
               : "border-transparent bg-[var(--eh-control-fill)] text-[var(--eh-text-muted)] hover:bg-[var(--eh-control-fill-hover)] hover:text-[var(--eh-text)]",
             dimmed && "opacity-65",
           )}
@@ -50,8 +50,8 @@ function SpaceButton({ label, active, alert = false, dimmed = false, testId, onC
             <span
               aria-hidden="true"
               data-testid={`${testId}-alert`}
-              className="absolute rounded-full bg-[var(--eh-status-warning)]"
-              style={{ top: -2, right: -2, width: 8, height: 8, boxShadow: "0 0 0 2px var(--eh-desktop-sidebar)" }}
+              className="absolute rounded-full bg-[var(--eh-text)]"
+              style={{ top: -2, right: -2, width: 8, height: 8, boxShadow: "0 0 0 2px var(--eh-sidebar-bg)" }}
             />
           )}
         </button>
@@ -95,7 +95,7 @@ export function SpacesRail({ spaces, spaceOf, active, hidden }: SpacesRailProps)
     >
       <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX }} aria-hidden="true" />
       <div
-        className={cn("flex min-h-0 flex-1 flex-col items-center gap-2 pb-2", sidebarOpen && "border-r border-[var(--eh-border-light)]")}
+        className={cn("flex min-h-0 flex-1 flex-col items-center gap-2 pb-2", sidebarOpen && "border-r border-[var(--eh-border-subtle)]")}
       >
         <div className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto pt-2" style={{ scrollbarWidth: "none" }}>
           <SpaceButton label="Personal" testId="space-personal" active={!active} onClick={active ? toPersonal : openSidebar}>

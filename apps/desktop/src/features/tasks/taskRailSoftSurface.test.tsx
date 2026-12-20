@@ -32,21 +32,17 @@ const openTask = (taskId: number, store?: ReturnType<typeof createWorkspaceStore
   renderWithProviders(<TaskDetailPage taskId={taskId} isMac={false} onOpenExternal={() => undefined} />, store);
 
 describe("Task rail: tactile soft-surface stack", () => {
-  it("leads a running Ultra Parallel task with one borderless soft hero: % ring, live step, meta, a 2px Parallel bar and flat agents", () => {
+  it("leads a running Ultra Parallel task with the status card: step, progress, time left, Pause, then a 2px Parallel bar and flat agents", () => {
     const { store } = openTask(204);
     const surface = screen.getByTestId("task-rail-surface");
     expect(surface).toHaveAttribute("data-state", "running");
-    expect(surface.className).toContain("bg-[var(--eh-soft-1)]");
-    expect(hasBorder(surface)).toBe(false);
 
     const hero = within(surface).getByTestId("task-live-activity");
-    const ring = hero.querySelector("[data-ring-state='running']")!;
-    expect(ring).toHaveAccessibleName("4 of 6 steps");
-    expect(ring).toHaveTextContent("67%");
-    expect(hero).toHaveTextContent("is working");
-    expect(hero.querySelector("[data-ember-state='working']")).not.toBeNull();
+    expect(within(hero).getByRole("progressbar", { name: "4 of 6 steps" })).toHaveAttribute("aria-valuenow", "67");
+    expect(hero).toHaveTextContent("Working · step 5 of 6");
     expect(hero).toHaveTextContent("Connect Done / Not now / Archive keyboard shortcuts");
-    expect(hero).toHaveTextContent(/Step 5 of 6 · .+ · ETA /);
+    expect(hero).toHaveTextContent(/About .+ left\./);
+    expect(within(hero).getByTestId("task-primary-action")).toHaveTextContent("Pause");
 
     const parallel = within(surface).getByTestId("task-ultra-run");
     const bar = within(parallel).getByRole("progressbar", { name: "Parallel run budget" });
@@ -66,7 +62,7 @@ describe("Task rail: tactile soft-surface stack", () => {
     expect(store.getState().route).toEqual({ kind: "session", sessionId: "r-demo01", transcript: true });
   });
 
-  it("lays the Plan unboxed on the rail: one header, one-line settled steps, and only the live step in one soft band", () => {
+  it("lays the Plan unboxed on the rail: one header, one-line settled steps, and the live step marked live", () => {
     openTask(204);
     const plan = screen.getByTestId("task-plan-checklist");
     // One Plan header, no outer fold, no bordered card, no segmented bar.
@@ -74,15 +70,14 @@ describe("Task rail: tactile soft-surface stack", () => {
     expect(screen.getAllByText(/^Plan$/)).toHaveLength(1);
     expect(hasBorder(plan)).toBe(false);
     expect(within(plan).queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(within(plan).getByTestId("task-plan-toggle")).toHaveTextContent(/Plan\s*4 of 6\s*1 active · 1 skipped/);
+    expect(within(plan).getByTestId("task-plan-toggle")).toHaveTextContent(/^Plan\s*4 of 6$/);
 
-    // Exactly one soft band: the active step with its substeps inside, no boxes within it.
+    // Exactly one live step, its substeps under it, no boxes within it.
     const bands = plan.querySelectorAll("[data-active-band='true']");
     expect(bands).toHaveLength(1);
     const band = bands[0] as HTMLElement;
     expect(band).toHaveAttribute("data-testid", "plan-step-4");
-    expect(band.className).toContain("bg-[var(--eh-soft-1)]");
-    expect(hasBorder(band)).toBe(false);
+    expect(band.querySelector("[data-mark='live']")).not.toBeNull();
     expect(within(band).getByTestId("plan-step-41")).toBeInTheDocument();
     expect(hasBorder(within(band).getByTestId("plan-step-42"))).toBe(false);
     // Elapsed time inline and muted, no clock pill; the real note as plain text, no fake keycaps.
@@ -107,13 +102,14 @@ describe("Task rail: tactile soft-surface stack", () => {
   it("keeps Brief, Activity & logs and Details flat on hairlines, with no soft box around them", () => {
     openTask(204);
     const folds = screen.getByTestId("task-folds");
-    expect(folds.className).toContain("border-t");
     expect(folds.className).not.toContain("soft");
     expect(folds.className).not.toMatch(/rounded/);
-    for (const id of ["task-brief-fold", "task-trace", "task-details-fold"]) {
+    // Brief and Details start folded; Activity & logs is open while the task runs.
+    for (const id of ["task-brief-fold", "task-details-fold"]) {
       expect(within(folds).getByTestId(id)).toHaveAttribute("data-open", "false");
     }
-    expect(screen.getByTestId("task-brief-fold").className).toContain("border-b");
+    expect(within(folds).getByTestId("task-trace")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("task-brief-fold").className).toContain("border-t");
   });
 
   it("houses a Needs You decision in the same soft top surface, with tactile choice tiles and a confirm", () => {
@@ -146,7 +142,7 @@ describe("One composer: the room's 2-zone card in Task and Session views", () =>
     openTask(204);
     const shell = screen.getByTestId("composer-shell");
     expect(shell.className).toContain("eh-composer-plane");
-    expect(within(shell).getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Steer this task...");
+    expect(within(shell).getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Add something while it works…");
     expect(within(shell).getByRole("button", { name: "Attach files" })).toBeInTheDocument();
     expect(within(shell).getByRole("button", { name: "Dictate" })).toBeInTheDocument();
     // The thread room's model picker and context live in the composer's toolbar.

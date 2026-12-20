@@ -27,7 +27,7 @@ export function PinnedMessagesBar({ pinned, variant = "pill", onJumpToMessage, o
         {pinned.map((entry) => (
           <div
             key={entry.id}
-            className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-2.5"
+            className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5"
           >
             <div className="flex items-center justify-between text-micro text-[var(--eh-text-faint)]">
               <span>{entry.mine ? "You" : "Ember"}</span>
@@ -82,7 +82,7 @@ export function PinnedMessagesBar({ pinned, variant = "pill", onJumpToMessage, o
               className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]/80 px-2 text-caption font-medium text-[var(--eh-text-muted)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
               {...aria}
             >
-              <Icon name="pin" weight="fill" className="h-3 w-3 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+              <Icon name="pin" weight="fill" className="h-3 w-3 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
               <span className="tabular-nums">{pinned.length} pinned</span>
             </button>
           )}
@@ -108,7 +108,7 @@ export function PinnedMessagesBar({ pinned, variant = "pill", onJumpToMessage, o
             className="flex min-w-0 flex-1 items-center gap-2 rounded-[var(--eh-radius-sm)] px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--eh-hover)]"
             {...aria}
           >
-            <Icon name="pin" weight="fill" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+            <Icon name="pin" weight="fill" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
             <span className="text-caption font-semibold text-[var(--eh-text)]">Pinned</span>
             <span className="truncate text-caption text-[var(--eh-text-muted)]">{latest.text}</span>
             <Badge tone="accent" variant="soft">

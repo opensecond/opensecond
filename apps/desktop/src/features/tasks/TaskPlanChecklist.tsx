@@ -17,23 +17,29 @@ export interface TaskPlanChecklistProps {
 
 const MUTED_TIME = "shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]";
 
+const RING = "h-4 w-4 shrink-0 rounded-full border-[1.5px]";
+
+/** Plan marks from the canvas: a bare check when done, a dashed ink ring for the live step, an empty ring for the rest. */
 function StepMark({ state, isRunning, waiting }: { state: string; isRunning: boolean; waiting: boolean }) {
   switch (state) {
     case "done":
-      return <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+      return <Icon name="check" data-mark="done" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />;
     case "doing":
-      if (waiting) return <Icon name="circle-dot" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-status-warning)]" aria-hidden="true" />;
-      return isRunning ? (
-        <Icon name="loader" className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--eh-text)]" aria-hidden="true" />
-      ) : (
-        <Icon name="pause-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
+      if (waiting)
+        return <span aria-hidden="true" data-mark="waiting" className={cn(RING, "border-[var(--eh-text)] bg-[var(--eh-text)]")} />;
+      return (
+        <span
+          aria-hidden="true"
+          data-mark={isRunning ? "live" : "paused"}
+          className={cn(RING, "border-[var(--eh-text)]", isRunning ? "border-dashed" : "")}
+        />
       );
     case "blocked":
-      return <Icon name="alert-octagon" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-danger)]" aria-hidden="true" />;
+      return <Icon name="alert-octagon" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />;
     case "skipped":
       return <Icon name="minus" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
     default:
-      return <Icon name="circle" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+      return <span aria-hidden="true" className={cn(RING, "border-[var(--eh-border-heavy)]")} />;
   }
 }
 
@@ -42,10 +48,9 @@ function OutputLink({ url, onOpenExternal }: { url: string; onOpenExternal: (url
     <button
       type="button"
       onClick={() => onOpenExternal(url)}
-      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--eh-radius-sm)] px-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+      className="shrink-0 text-caption whitespace-nowrap text-[var(--eh-text)] underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] hover:decoration-[var(--eh-text)]"
     >
-      Output
-      <Icon name="arrow-up-right" className="h-3 w-3" aria-hidden="true" />
+      Output ↗
     </button>
   );
 }
@@ -65,27 +70,19 @@ function CompactRow({
   onOpenExternal: (url: string) => void;
 }) {
   const isSkipped = step.state === "skipped";
-  const isDone = step.state === "done";
   const subsDone = substeps.filter((s) => s.state === "done").length;
   return (
     <li
       data-testid={`plan-step-${step.id}`}
       data-state={step.state}
       title={step.note ? `${step.title}\n${step.note}` : step.title}
-      className="flex items-center gap-2.5 rounded-[var(--eh-radius-row)] px-1 py-1 transition-colors hover:bg-[var(--eh-hover)]"
+      className="flex items-center gap-3 py-[7px] leading-4"
     >
       <span className="flex w-4 shrink-0 justify-center">
         <StepMark state={step.state} isRunning={isRunning} waiting={waiting} />
       </span>
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-list">
-        <span
-          className={cn(
-            "truncate",
-            isDone ? "text-[var(--eh-text-muted)]" : isSkipped ? "text-[var(--eh-text-faint)]" : "text-[var(--eh-text)]",
-          )}
-        >
-          {step.title}
-        </span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-list leading-4">
+        <span className={cn("truncate", isSkipped ? "text-[var(--eh-text-faint)]" : "text-[var(--eh-text-muted)]")}>{step.title}</span>
         {isSkipped && <span className="shrink-0 text-caption text-[var(--eh-text-faint)]">Skipped</span>}
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
@@ -117,22 +114,14 @@ function ActiveBand({
   const isBlocked = step.state === "blocked";
   const live = isRunning && !waiting;
   return (
-    <li
-      data-testid={`plan-step-${step.id}`}
-      data-state={step.state}
-      data-active-band="true"
-      className="my-1 flex gap-2.5 rounded-[12px] bg-[var(--eh-soft-1)] px-3 pt-2.5 pb-3"
-    >
-      <span className="mt-0.5 flex w-4 shrink-0 justify-center">
+    <li data-testid={`plan-step-${step.id}`} data-state={step.state} data-active-band="true" className="flex gap-3 py-[7px] leading-4">
+      <span className="flex w-4 shrink-0 justify-center pt-px">
         <StepMark state={step.state} isRunning={isRunning} waiting={waiting} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-start gap-2.5">
           <span
-            className={cn(
-              "min-w-0 flex-1 text-list font-semibold leading-snug",
-              isBlocked ? "text-[var(--eh-danger-text)]" : "text-[var(--eh-text)]",
-            )}
+            className={cn("min-w-0 flex-1 truncate text-list leading-4", isBlocked ? "text-[var(--eh-text)]" : "text-[var(--eh-text)]")}
           >
             {step.title}
           </span>
@@ -256,42 +245,26 @@ export function TaskPlanChecklist({
     );
   }
 
-  const stats = [
-    isRunning && !waiting && breakdown.doing > 0 ? `${breakdown.doing} active` : null,
-    waiting && breakdown.doing > 0 ? `${breakdown.doing} waiting` : null,
-    breakdown.blocked > 0 ? `${breakdown.blocked} blocked` : null,
-    breakdown.skipped > 0 ? `${breakdown.skipped} skipped` : null,
-  ].filter((b): b is string => Boolean(b));
-
   const foldButton =
     "self-start rounded-[var(--eh-radius-sm)] px-1 py-0.5 text-caption text-[var(--eh-text-faint)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]";
 
   return (
-    <section data-testid="task-plan-checklist" data-open={open} className="flex flex-col gap-1.5">
+    <section data-testid="task-plan-checklist" data-open={open} className="flex flex-col gap-0.5">
       <button
         type="button"
         data-testid="task-plan-toggle"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="group/fold flex w-full min-w-0 items-baseline gap-2 rounded-[var(--eh-radius-sm)] px-1 text-left"
+        className="flex w-full min-w-0 items-baseline gap-2 pb-1 text-left"
       >
-        <span className="text-list font-semibold tracking-[-0.01em] text-[var(--eh-text)]">Plan</span>
-        <span className="text-caption tabular-nums text-[var(--eh-text-faint)]">
+        <span className="text-list font-semibold text-[var(--eh-text)]">Plan</span>
+        <span className="text-list tabular-nums text-[var(--eh-text-faint)]">
           {doneCount} of {totalCount}
         </span>
-        <span className="min-w-0 flex-1 truncate text-right text-caption text-[var(--eh-text-faint)]">{stats.join(" · ")}</span>
-        <Icon
-          name="chevron-right"
-          aria-hidden="true"
-          className={cn(
-            "h-3 w-3 shrink-0 self-center text-[var(--eh-text-faint)] transition-transform group-hover/fold:text-[var(--eh-text)]",
-            open && "rotate-90",
-          )}
-        />
       </button>
 
       {open && breakdown.topLevel.length > 0 && (
-        <ol className="flex flex-col gap-px">
+        <ol className="flex flex-col">
           {earlierHidden.length > 0 && (
             <li>
               <button type="button" className={foldButton} onClick={() => setShowEarlier(true)}>

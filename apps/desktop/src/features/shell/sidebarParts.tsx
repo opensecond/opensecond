@@ -47,7 +47,7 @@ export function SidebarGroup({ id, title, count, defaultOpen = true, action, chi
             writeGroupOpen(id, !open);
             setOpen(!open);
           }}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-[var(--eh-radius-sm)] text-left text-caption font-medium text-[var(--eh-text-tertiary)] transition-colors hover:text-[var(--eh-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-[var(--eh-radius-sm)] text-left text-caption font-medium text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
         >
           <span className="truncate">{title}</span>
           {count !== undefined && count > 0 && <span className="tabular-nums opacity-70">{count}</span>}
@@ -80,14 +80,12 @@ export function Count({ value, waiting = false, testId }: { value: number; waiti
   if (value <= 0) return null;
   return (
     <span className="inline-flex items-center gap-1.5">
-      {waiting && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />}
+      {waiting && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />}
       <span
         data-testid={testId}
         className={cn(
           "text-caption tabular-nums",
-          waiting
-            ? "rounded-full bg-[var(--eh-focal-soft)] px-1.5 font-semibold text-[var(--eh-focal-text)]"
-            : "text-[var(--eh-text-tertiary)]",
+          waiting ? "rounded-full bg-[var(--eh-selected-bg)] px-1.5 font-semibold text-[var(--eh-text)]" : "text-[var(--eh-text-faint)]",
         )}
       >
         {value}
@@ -102,7 +100,7 @@ export const NAV_ICON = "h-3.5 w-3.5 text-[var(--eh-text-muted)]";
 export function FocalRow({ className, ...rest }: ListRowProps) {
   return (
     <ListRow
-      className={cn("mt-1.5 border border-[var(--eh-border-default)]", !rest.selected && "bg-[var(--eh-control-fill)]", className)}
+      className={cn("mt-1.5 border border-[var(--eh-border)]", !rest.selected && "bg-[var(--eh-control-fill)]", className)}
       {...rest}
     />
   );
@@ -138,15 +136,18 @@ export function SidebarBox({ children }: { children: ReactNode }) {
 }
 
 /** The Space's name row: lines up with the card's 46px header (and its top hairline), with the fold button on the right. */
-export function SidebarHeader({ isMac, children }: { isMac: boolean; children: ReactNode }) {
+export function SidebarHeader({ isMac, children, extra }: { isMac: boolean; children: ReactNode; extra?: ReactNode }) {
   const store = useWorkspaceStoreApi();
   return (
     <div
-      className="eh-drag-region flex shrink-0 select-none items-center justify-between gap-1 border-b border-[var(--eh-border-light)] px-2"
-      style={{ height: 47 }}
+      className={cn(
+        "eh-drag-region flex shrink-0 select-none items-center justify-between gap-1.5",
+        extra ? "px-2.5 pb-2.5" : "border-b border-[var(--eh-border-subtle)] px-2",
+      )}
+      style={{ height: extra ? 40 : 47 }}
     >
       <div className="eh-no-drag flex min-w-0 flex-1 items-center">{children}</div>
-      <div className="eh-no-drag shrink-0">
+      <div className="eh-no-drag flex shrink-0 items-center gap-1.5">
         <IconButton
           size="sm"
           variant="ghost"
@@ -156,13 +157,14 @@ export function SidebarHeader({ isMac, children }: { isMac: boolean; children: R
           onClick={() => store.getState().toggleSidebar()}
           icon={<Icon name="panel-left" className="h-4 w-4" />}
         />
+        {extra}
       </div>
     </div>
   );
 }
 
 /** The quiet footer: a status line only when the connection is degraded, then Settings and a health dot. */
-export function SidebarFooter({ children }: { children?: ReactNode }) {
+export function SidebarFooter({ children, bottom }: { children?: ReactNode; bottom?: ReactNode }) {
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -183,7 +185,7 @@ export function SidebarFooter({ children }: { children?: ReactNode }) {
   const degradedTone = connectionMode === "offline" || connectionMode === "signed_out" ? ("danger" as const) : ("warn" as const);
 
   return (
-    <div className="shrink-0 border-t border-[var(--eh-border-light)] px-2 pt-1.5 pb-2">
+    <div className={cn("shrink-0 border-t border-[var(--eh-border-subtle)] pt-1.5 pb-2", bottom ? "mx-2.5 pt-2" : "px-2")}>
       {isDegraded && (
         <div className="mb-1 flex flex-col gap-1.5 rounded-[var(--eh-radius-row)] bg-[var(--eh-control-fill)] px-2.5 py-2">
           <div className="flex items-center justify-between gap-2">
@@ -195,7 +197,7 @@ export function SidebarFooter({ children }: { children?: ReactNode }) {
             <button
               type="button"
               onClick={() => navigate({ kind: "connect" })}
-              className="text-caption font-medium text-[var(--eh-text-secondary)] hover:text-[var(--eh-text)] hover:underline"
+              className="text-caption font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)] hover:underline"
             >
               {connectionMode === "signed_out" ? "Pair again" : "Switch device"}
             </button>
@@ -221,17 +223,137 @@ export function SidebarFooter({ children }: { children?: ReactNode }) {
         </div>
       )}
       {children}
-      <div className="flex items-center gap-1">
-        <NavRow
-          data-testid="sidebar-nav-settings"
-          title={PHASE_ROUTE_META.settings.label}
-          selected={route.kind === "settings"}
-          leading={<Icon name="settings" className={NAV_ICON} />}
-          onClick={() => navigate({ kind: "settings" })}
-          className="flex-1"
-        />
-        {!isDegraded && <SystemHealthPopover />}
-      </div>
+      {bottom ?? (
+        <div className="flex items-center gap-1">
+          <NavRow
+            data-testid="sidebar-nav-settings"
+            title={PHASE_ROUTE_META.settings.label}
+            selected={route.kind === "settings"}
+            leading={<Icon name="settings" className={NAV_ICON} />}
+            onClick={() => navigate({ kind: "settings" })}
+            className="flex-1"
+          />
+          {!isDegraded && <SystemHealthPopover />}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** The canvas App Sidebar's 29px row: a 16px icon, the label in list type, and a trailing count, chip or dot. */
+export function SbRow({
+  label,
+  leading,
+  trailing,
+  selected = false,
+  onClick,
+  className,
+  ...rest
+}: {
+  label: ReactNode;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  selected?: boolean;
+  onClick?: () => void;
+  className?: string;
+  "data-testid"?: string;
+  "data-unread"?: string;
+  "data-working"?: string;
+  "data-visibility"?: string;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={selected ? "page" : undefined}
+      onClick={onClick}
+      className={cn(
+        "flex h-[29px] w-full shrink-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] px-2.5 text-left text-list transition-colors duration-100",
+        "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]",
+        selected
+          ? "bg-[var(--eh-surface-raised)] font-medium text-[var(--eh-text)]"
+          : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]",
+        className,
+      )}
+      {...rest}
+    >
+      {leading && <span className="flex w-4 shrink-0 items-center justify-center">{leading}</span>}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {trailing && <span className="ml-auto flex shrink-0 items-center gap-1.5">{trailing}</span>}
+    </button>
+  );
+}
+
+/** A quiet trailing number (Tasks 12, Connections 9). */
+export function SbCount({ value, testId }: { value: number; testId?: string }) {
+  if (value <= 0) return null;
+  return (
+    <span data-testid={testId} className="text-caption font-normal text-[var(--eh-text-faint)] tabular-nums">
+      {value}
+    </span>
+  );
+}
+
+/** The filled count that waits on you (Needs you 3). */
+export function SbBadge({ value, testId }: { value: number; testId?: string }) {
+  if (value <= 0) return null;
+  return (
+    <span
+      data-testid={testId}
+      className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--eh-text)] px-[5px] text-micro font-semibold text-[var(--eh-bg)] tabular-nums"
+    >
+      {value}
+    </span>
+  );
+}
+
+/** An uppercase section label (EXTERNAL, AGENTS, CHANNELS): it folds its rows, with its + and ⋯ buttons on the right. */
+export function SbSection({
+  id,
+  title,
+  open,
+  onToggle,
+  actions,
+  testId,
+}: {
+  id: string;
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  actions?: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <div data-testid={testId} className="mt-3.5 mb-[5px] flex shrink-0 items-center pr-1.5 pl-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`section-${id}`}
+        onClick={onToggle}
+        className="min-w-0 flex-1 truncate text-left text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase hover:text-[var(--eh-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+      >
+        {title}
+      </button>
+      {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
+    </div>
+  );
+}
+
+/** A 20px icon button beside a section label. */
+export const SB_HEAD_BUTTON =
+  "grid h-5 w-5 place-items-center rounded-[5px] text-[var(--eh-text-faint)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
+
+/** An 18px square initial (or emblem) for an agent or a person. */
+export function SbAvatar({ children, round = false, me = false }: { children: ReactNode; round?: boolean; me?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden text-micro font-semibold",
+        round ? "rounded-full" : "rounded-[5px]",
+        me ? "bg-[var(--eh-text)] text-[var(--eh-bg)]" : "bg-[var(--eh-surface-raised)] text-[var(--eh-text)]",
+      )}
+    >
+      {children}
+    </span>
   );
 }

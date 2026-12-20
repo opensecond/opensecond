@@ -84,7 +84,7 @@ export function OutputFiles(props: {
   return (
     <section data-testid="task-output-files" className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2 text-caption">
-        <span className="font-semibold text-[var(--eh-text-secondary)]">Files</span>
+        <span className="font-semibold text-[var(--eh-text-muted)]">Files</span>
         <span className="ml-auto text-[var(--eh-text-faint)]">
           {total} {total === 1 ? "file" : "files"}
           {logCount > 0 ? ` · ${logCount} ${logCount === 1 ? "log" : "logs"} in Activity` : ""}

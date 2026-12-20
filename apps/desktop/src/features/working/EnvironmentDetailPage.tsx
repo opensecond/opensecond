@@ -94,15 +94,15 @@ export function EnvironmentDetailPage({ environmentId }: EnvironmentDetailPagePr
   };
 
   return (
-    <div data-testid="environment-detail-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="environment-detail-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-bg)]">
       {/* Left List */}
-      <div className="flex w-[260px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)] p-3">
+      <div className="flex w-[260px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--eh-border)] bg-[var(--eh-bg)] p-3">
         <div className="flex flex-col gap-1.5 px-1">
           <button
             type="button"
             data-testid="diagnostics-back-connections"
             onClick={() => store.getState().navigate({ kind: "settings", pane: "connections" })}
-            className="inline-flex w-fit items-center gap-1 text-caption font-medium text-[var(--eh-accent)] hover:underline"
+            className="inline-flex w-fit items-center gap-1 text-caption font-medium text-[var(--eh-text)] hover:underline"
           >
             <Icon name="arrow-left" className="h-3 w-3" />
             <span>Connections</span>
@@ -154,7 +154,7 @@ export function EnvironmentDetailPage({ environmentId }: EnvironmentDetailPagePr
       <div className="flex-1 overflow-y-auto px-6 py-5">
         {!selected ? (
           <EmptyState
-            icon={<Icon name="plug-zap" className="h-5 w-5 text-[var(--eh-accent)]" />}
+            icon={<Icon name="plug-zap" className="h-5 w-5 text-[var(--eh-text)]" />}
             title="Select a connection"
             description="Inspect connected apps, data sources, and runtime diagnostics."
           />

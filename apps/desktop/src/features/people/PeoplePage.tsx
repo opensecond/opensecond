@@ -197,9 +197,9 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
   };
 
   return (
-    <div data-testid="people-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-surface)]">
+    <div data-testid="people-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-bg)]">
       {/* Directory Column */}
-      <div className="flex w-[280px] shrink-0 flex-col border-r border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)]">
+      <div className="flex w-[280px] shrink-0 flex-col border-r border-[var(--eh-border)] bg-[var(--eh-bg)]">
         <div className="flex flex-col gap-2.5 border-b border-[var(--eh-border-subtle)] p-3.5">
           <div className="flex items-center justify-between">
             <h1 className="text-body font-bold tracking-[-0.02em] text-[var(--eh-text)]">People</h1>
@@ -228,7 +228,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
                 title={person.title}
                 subtitle={person.now ?? person.text}
                 leading={
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--eh-accent-soft)] text-micro font-semibold text-[var(--eh-accent)]">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--eh-selected-bg)] text-micro font-semibold text-[var(--eh-text)]">
                     {initials(person.title)}
                   </div>
                 }
@@ -244,7 +244,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
       <div className="flex-1 overflow-y-auto px-6 py-5">
         {!selected ? (
           <EmptyState
-            icon={<Icon name="users" className="h-5 w-5 text-[var(--eh-accent)]" />}
+            icon={<Icon name="users" className="h-5 w-5 text-[var(--eh-text)]" />}
             title="Select a person"
             description="Choose someone from the directory to view their 'Now' card, linked chats, and remembered facts."
           />
@@ -252,7 +252,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
           <div className="mx-auto flex w-full max-w-column flex-col gap-5">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--eh-border-subtle)] pb-4">
               <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--eh-accent-soft)] text-chat font-semibold text-[var(--eh-accent)]">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--eh-selected-bg)] text-chat font-semibold text-[var(--eh-text)]">
                   {initials(selected.title)}
                 </div>
                 <div>

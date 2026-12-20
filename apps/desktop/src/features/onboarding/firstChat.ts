@@ -33,4 +33,22 @@ export function firstChatBrain(): string | null {
 export function clearFirstChat(): void {
   storage()?.removeItem(KEY);
   storage()?.removeItem(BRAIN_KEY);
+  storage()?.removeItem(STEPS_KEY);
+}
+
+const STEPS_KEY = "opensecond.firstChat.steps";
+
+/** First steps the person has opened from the First Chat checklist. */
+export function firstStepsDone(): string[] {
+  try {
+    const raw: unknown = JSON.parse(storage()?.getItem(STEPS_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markFirstStep(id: string): void {
+  const done = new Set(firstStepsDone()).add(id);
+  storage()?.setItem(STEPS_KEY, JSON.stringify([...done]));
 }

@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DarkMessage, DarkRoom } from "@/api/types.ts";
 import {
   ActivityLoader,
-  MONOCHROME_PRESET,
-  QUIET_PRESET_IDS,
   tokensToCssVars,
   useTheme,
   Button,
@@ -55,14 +53,12 @@ export function DarkRoomPage() {
     [],
   );
 
-  // Always dark: a dark theme already is, so the room keeps it (Dark, Pure Black or Liquid Glass);
-  // over Light it scopes Dark (or the accent preset's own dark) with the person's shape and type.
+  // Always dark: over Light it scopes the dark palette with the person's layout options.
   const theme = useTheme();
   const darkVars = useMemo(() => {
     if (theme.scheme === "dark") return undefined;
-    const preset = QUIET_PRESET_IDS.includes(theme.choice.preset) ? MONOCHROME_PRESET : theme.choice.preset;
-    const { density, radius, font, contrast, chatStyle } = theme;
-    return tokensToCssVars(theme.page.tokens.dark, "dark", { density, radius, font, contrast, chatStyle, preset });
+    const { density, radius, contrast, chatStyle } = theme;
+    return tokensToCssVars("dark", { density, radius, contrast, chatStyle });
   }, [theme]);
 
   const loadDarkRoom = useCallback(async () => {
@@ -191,7 +187,7 @@ export function DarkRoomPage() {
       {/* Header */}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--eh-border-subtle)] px-5">
         <div className="flex items-center gap-2">
-          <Icon name="lock" className="h-4 w-4 text-[var(--eh-accent)]" />
+          <Icon name="lock" className="h-4 w-4 text-[var(--eh-text)]" />
           <span className="text-body font-semibold">Dark</span>
           <span className="text-caption text-[var(--eh-text-muted)]">
             · Off the record{room.model?.trim() ? ` · ${room.model.trim()}` : ""}
@@ -226,7 +222,7 @@ export function DarkRoomPage() {
           {room.chat.length === 0 && writing === null ? (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]">
-                <Icon name="lock" className="h-5 w-5 text-[var(--eh-accent)]" />
+                <Icon name="lock" className="h-5 w-5 text-[var(--eh-text)]" />
               </div>
               <h2 className="text-section-title font-semibold text-[var(--eh-text)]">Off the record</h2>
               <p className="max-w-[460px] text-list leading-relaxed text-[var(--eh-text-muted)]">
@@ -240,7 +236,7 @@ export function DarkRoomPage() {
               return (
                 <div key={msg.id} className={cn("group flex flex-col gap-1", mine ? "items-end" : "items-start")}>
                   {mine ? (
-                    <div className="max-w-[70%] rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-[16px] py-[10px] text-chat whitespace-pre-wrap break-words text-[var(--eh-on-bubble-mine)]">
+                    <div className="max-w-[70%] rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-[16px] py-[10px] text-chat whitespace-pre-wrap break-words text-[var(--eh-text)]">
                       {msg.text}
                     </div>
                   ) : (
@@ -275,7 +271,7 @@ export function DarkRoomPage() {
           {writing !== null && (
             <div className="text-body leading-relaxed text-[var(--eh-text)]">
               {thinking || !writing ? (
-                <ActivityLoader size="md" scheme="dark" label="Thinking…" data-testid="dark-room-activity-loader" />
+                <ActivityLoader size="md" label="Thinking…" data-testid="dark-room-activity-loader" />
               ) : (
                 <Markdown source={writing} />
               )}
@@ -293,7 +289,7 @@ export function DarkRoomPage() {
 
       {/* Composer */}
       <div className="shrink-0 px-5 pb-5 pt-2">
-        <div className="mx-auto flex w-full max-w-column items-end gap-2 rounded-[var(--eh-radius-composer)] border border-[var(--eh-border)] bg-[var(--eh-surface)] py-2 pr-2 pl-3">
+        <div className="mx-auto flex w-full max-w-column items-end gap-2 rounded-[var(--eh-radius-composer)] border border-[var(--eh-border)] bg-[var(--eh-bg)] py-2 pr-2 pl-3">
           <Textarea
             rows={1}
             maxRows={8}

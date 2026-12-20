@@ -308,7 +308,7 @@ function ProviderDetail({
       style={{ backgroundColor: hex || undefined }}
       className={cn(
         "h-5 w-5 rounded-full border border-[var(--eh-border)] bg-[var(--eh-control-fill)]",
-        accent === hex && "outline-2 outline-offset-2 outline-[var(--eh-accent)]",
+        accent === hex && "outline-2 outline-offset-2 outline-[var(--eh-text)]",
       )}
     />
   );

@@ -232,6 +232,14 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.onSetCloseToTray?.(Boolean(enabled));
   });
 
+  ipcMain.handle(IPC_CHANNELS.WINDOW_SET_TITLE_BAR_HEIGHT, (_event, height: unknown) => {
+    const win = deps.getWindow();
+    if (process.platform !== "darwin" || !win || typeof height !== "number" || !Number.isFinite(height)) return;
+    // The 36px strip keeps its 13px offset (level with its tabs); a taller bar centres the 16px buttons.
+    const bar = Math.min(Math.max(height, 24), 120);
+    win.setWindowButtonPosition({ x: 14, y: bar > 36 ? Math.round(bar / 2 - 8) : 13 });
+  });
+
   ipcMain.handle(IPC_CHANNELS.WINDOW_SYNC_THEME, (_event, scheme: unknown, backgroundHex: unknown) => {
     if ((scheme !== "light" && scheme !== "dark") || typeof backgroundHex !== "string") {
       throw new Error("Invalid theme synchronization arguments");

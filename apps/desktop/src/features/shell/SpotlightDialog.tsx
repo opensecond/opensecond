@@ -85,7 +85,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: "New Task",
         subtitle: "Add a task to your own list",
-        icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />,
+        icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => {
           close();
           store.getState().openTaskLauncher({ mode: "create" });
@@ -96,7 +96,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: "Run on Device",
         subtitle: "Start agent work on one of your devices, in a room, folder or worktree",
-        icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />,
+        icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => {
           close();
           store.getState().openTaskLauncher({ mode: "run" });
@@ -181,7 +181,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
               section: "Commands" as const,
               label: "Open Design System Gallery",
               subtitle: "Inspect semantic tokens and interactive components",
-              icon: <Icon name="palette" className="h-3.5 w-3.5 text-[var(--eh-accent)]" />,
+              icon: <Icon name="palette" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
               run: () => {
                 store.getState().navigate({ kind: "gallery" });
                 close();
@@ -481,7 +481,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
                           className={cn(
                             "flex min-h-8 w-full items-center gap-3 rounded-[var(--eh-radius-field)] px-2.5 py-1.5 text-left transition-colors",
                             active
-                              ? "bg-[var(--eh-brand-accent-bg)] text-[var(--eh-text)]"
+                              ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
                               : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
                           )}
                         >

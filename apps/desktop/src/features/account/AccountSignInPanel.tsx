@@ -55,7 +55,7 @@ const PROVIDER_LABELS: Record<AccountSignInProvider, string> = {
   email: "Email",
 };
 
-function AppleMark() {
+export function AppleMark() {
   return (
     <svg viewBox="0 0 16 14" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
@@ -66,7 +66,7 @@ function AppleMark() {
   );
 }
 
-function GoogleMark() {
+export function GoogleMark() {
   return (
     <svg viewBox="0 0 18 18" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
@@ -89,7 +89,7 @@ function GoogleMark() {
   );
 }
 
-function GitHubMark() {
+export function GitHubMark() {
   return (
     <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
       <path
@@ -296,7 +296,7 @@ export function AccountSignInPanel({
       {!stacked && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Icon name="cloud" className="h-4 w-4 text-[var(--eh-accent)]" aria-hidden="true" />
+            <Icon name="cloud" className="h-4 w-4 text-[var(--eh-text)]" aria-hidden="true" />
             <div>
               <div className="text-list font-semibold text-[var(--eh-text)]">
                 {isOnboarding ? "Sign in or create an OpenSecond account" : "Your OpenSecond account"}
@@ -381,7 +381,7 @@ export function AccountSignInPanel({
               <div className="flex flex-wrap items-center gap-2.5">
                 <code
                   data-testid="cloud-account-user-code"
-                  className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface)] px-3 py-1.5 font-mono text-section-title font-semibold tracking-wider text-[var(--eh-text)]"
+                  className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-3 py-1.5 font-mono text-section-title font-semibold tracking-wider text-[var(--eh-text)]"
                 >
                   {auth.signIn.userCode}
                 </code>

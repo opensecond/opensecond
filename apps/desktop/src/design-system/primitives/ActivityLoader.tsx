@@ -1,13 +1,15 @@
 import { useId } from "react";
 import { useTheme } from "../theme/ThemeProvider.tsx";
-import { EMBER_ACTIVITY_PALETTES, type ActivityPalette } from "../theme/builtIn.ts";
-import type { ColorScheme } from "../theme/cssTokens.ts";
-import type { EmberTintId } from "../theme/types.ts";
 import { cn } from "../utils/cn.ts";
 
 export type ActivityLoaderSize = "sm" | "md";
-export type ActivityLoaderTone = "ember" | "accent";
-export type { ActivityPalette };
+
+export interface ActivityPalette {
+  core: string;
+  highlight: string;
+  facet: string;
+  halo: string;
+}
 
 const SIZE_PX: Record<ActivityLoaderSize, number> = {
   sm: 14,
@@ -17,53 +19,25 @@ const SIZE_PX: Record<ActivityLoaderSize, number> = {
 const PRIMARY_STAR_PATH = "M 12 1.8 Q 13.9 10.1 22.2 12 Q 13.9 13.9 12 22.2 Q 10.1 13.9 1.8 12 Q 10.1 10.1 12 1.8 Z";
 const FACET_STAR_PATH = "M 12 3.4 Q 13.35 10.65 20.6 12 Q 13.35 13.35 12 20.6 Q 10.65 13.35 3.4 12 Q 10.65 10.65 12 3.4 Z";
 
-/** Resolves scheme-aware kinetic ember or accent colors for the activity glyph. */
-export function resolveActivityPalette(
-  tint: EmberTintId | (string & {}) | undefined,
-  scheme: ColorScheme,
-  tone: ActivityLoaderTone = "ember",
-  color?: string,
-): ActivityPalette {
-  if (color || tone === "accent") {
-    const base = color ?? "var(--eh-accent)";
-    return {
-      core: base,
-      highlight: `color-mix(in srgb, ${base} 48%, white)`,
-      facet: base,
-      halo: "var(--eh-accent-soft)",
-    };
-  }
-  const key = tint?.trim().toLowerCase() ?? "ember";
-  const entry = EMBER_ACTIVITY_PALETTES[key] ?? EMBER_ACTIVITY_PALETTES.ember!;
-  return scheme === "light" ? entry.light : entry.dark;
+/** The glyph's colours: the ink (or a given colour), never a hue of its own. */
+export function resolveActivityPalette(color?: string): ActivityPalette {
+  const base = color ?? "var(--eh-text)";
+  return { core: base, highlight: `color-mix(in srgb, ${base} 48%, var(--eh-bg))`, facet: base, halo: "var(--eh-selected-bg)" };
 }
 
 export interface ActivityGlyphProps {
   size?: ActivityLoaderSize | number;
-  tone?: ActivityLoaderTone;
-  tint?: EmberTintId;
-  scheme?: ColorScheme;
   color?: string;
   reducedMotion?: boolean;
   className?: string;
 }
 
-/** Kinetic multi-facet ember starburst glyph animated on compositor transforms and opacity. */
-export function ActivityGlyph({
-  size = "md",
-  tone = "ember",
-  tint,
-  scheme: schemeProp,
-  color,
-  reducedMotion: reducedProp,
-  className,
-}: ActivityGlyphProps) {
+/** Kinetic multi-facet starburst glyph animated on compositor transforms and opacity. */
+export function ActivityGlyph({ size = "md", color, reducedMotion: reducedProp, className }: ActivityGlyphProps) {
   const uid = useId().replace(/:/g, "");
   const theme = useTheme();
-  const activeTint = tint ?? theme.choice.emberTint ?? "ember";
-  const activeScheme = schemeProp ?? theme.scheme;
   const reducedMotion = reducedProp ?? theme.reducedMotion;
-  const palette = resolveActivityPalette(activeTint, activeScheme, tone, color);
+  const palette = resolveActivityPalette(color);
   const px = typeof size === "number" ? size : SIZE_PX[size];
 
   const haloId = `${uid}-halo`;
@@ -130,9 +104,6 @@ export interface ActivityLoaderProps {
   label?: string;
   elapsed?: string | null;
   size?: ActivityLoaderSize;
-  tone?: ActivityLoaderTone;
-  tint?: EmberTintId;
-  scheme?: ColorScheme;
   color?: string;
   reducedMotion?: boolean;
   ariaLabel?: string;
@@ -145,9 +116,6 @@ export function ActivityLoader({
   label,
   elapsed,
   size = "md",
-  tone = "ember",
-  tint,
-  scheme: schemeProp,
   color,
   reducedMotion: reducedProp,
   ariaLabel,
@@ -168,7 +136,7 @@ export function ActivityLoader({
       data-reduced-motion={reducedMotion ? "true" : "false"}
       className={cn("inline-flex min-w-0 items-center", size === "sm" ? "gap-1.5" : "gap-2", className)}
     >
-      <ActivityGlyph size={size} tone={tone} tint={tint} scheme={schemeProp} color={color} reducedMotion={reducedMotion} />
+      <ActivityGlyph size={size} color={color} reducedMotion={reducedMotion} />
       {label ? (
         <span
           data-slot="label"

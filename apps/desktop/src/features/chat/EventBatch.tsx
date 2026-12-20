@@ -24,7 +24,7 @@ export function EventBatch({ text, noticer, ids, isHighlighted = false }: EventB
       data-message-id={ids?.[0]}
       className={cn(
         "my-1 flex flex-col items-center gap-2 rounded-[12px] px-4 transition-all duration-200",
-        isHighlighted && "bg-[var(--eh-accent-soft)] py-1.5 ring-2 ring-[var(--eh-accent)]",
+        isHighlighted && "bg-[var(--eh-selected-bg)] py-1.5 ring-2 ring-[var(--eh-text)]",
       )}
     >
       <button

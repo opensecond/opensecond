@@ -30,8 +30,9 @@ const SURFACE_BOX_CLS = "flex flex-col gap-2 rounded-[10px] border border-[var(-
 const CONSEQUENCE_CLS =
   "flex items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]";
 const ACTIONS_ROW_CLS = "flex flex-wrap items-center justify-between gap-2 pt-0.5";
-const CHOICE_SELECTED_CLS = "border-[var(--eh-focal)] bg-[var(--eh-focal-soft)]";
-const CHOICE_IDLE_CLS = "border-[var(--eh-border)] bg-[var(--eh-inset-bg)] hover:border-[var(--eh-outline)] hover:bg-[var(--eh-hover)]/45";
+const CHOICE_SELECTED_CLS = "border-[var(--eh-text)] bg-[var(--eh-selected-bg)]";
+const CHOICE_IDLE_CLS =
+  "border-[var(--eh-border)] bg-[var(--eh-inset-bg)] hover:border-[var(--eh-border-heavy)] hover:bg-[var(--eh-hover)]/45";
 // Flat (a task rail): tactile, borderless tonal tiles; the picked one lifts a step and takes a hairline ring and a check.
 const TILE_IDLE_CLS = "bg-[var(--eh-hover)] hover:bg-[var(--eh-soft-2)]";
 const TILE_SELECTED_CLS = "bg-[var(--eh-soft-2)] shadow-[inset_0_0_0_1px_var(--eh-border-heavy)]";
@@ -446,7 +447,7 @@ export function DecisionCard({
                 disabled={submitting}
               />
             ) : (
-              <div className="self-end w-full rounded-[10px] rounded-br-[3px] border border-[var(--eh-accent)]/25 bg-[var(--eh-accent-soft)]/45 px-3 py-2.5 text-caption leading-relaxed whitespace-pre-wrap text-[var(--eh-text)]">
+              <div className="self-end w-full rounded-[10px] rounded-br-[3px] border border-[var(--eh-text)]/25 bg-[var(--eh-selected-bg)]/45 px-3 py-2.5 text-caption leading-relaxed whitespace-pre-wrap text-[var(--eh-text)]">
                 <div className="mb-1 text-micro font-semibold text-[var(--eh-text-faint)]">
                   {approval ? `${approval.agentName ?? approval.agent} → ${approval.target}` : `Drafted by ${agentName}`}
                 </div>
@@ -552,7 +553,7 @@ export function DecisionCard({
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className={cn(SUB_HEAD_CLS, "inline-flex items-center gap-1.5 text-[var(--eh-text-muted)]")}>
                         {isSelected && !flat && (
-                          <Icon name="check-circle" className="h-3.5 w-3.5 text-[var(--eh-focal)]" aria-hidden="true" />
+                          <Icon name="check-circle" className="h-3.5 w-3.5 text-[var(--eh-text)]" aria-hidden="true" />
                         )}
                         <span>{choice.label}</span>
                       </span>
@@ -684,7 +685,7 @@ export function DecisionCard({
                       )}
                     >
                       {!flat && isSelected && (
-                        <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 self-center text-[var(--eh-accent)]" aria-hidden="true" />
+                        <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 self-center text-[var(--eh-text)]" aria-hidden="true" />
                       )}
                       <span>{option}</span>
                       {flat && isRecommended && (
@@ -841,8 +842,8 @@ export function DecisionCard({
         )}
 
         {tweakSent && (
-          <div className="flex items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-accent)]/35 bg-[var(--eh-accent-soft)]/50 px-3 py-2 text-caption text-[var(--eh-text)]">
-            <Icon name="sparkles" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+          <div className="flex items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-text)]/35 bg-[var(--eh-selected-bg)]/50 px-3 py-2 text-caption text-[var(--eh-text)]">
+            <Icon name="sparkles" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
             <span>
               Sent revision note to {agentName}: “{tweakSent}”
             </span>
@@ -916,8 +917,8 @@ export function DecisionCard({
     return (
       <section data-testid={cardTestId ?? `decision-card-${taskId}`} data-flat="true" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-1.5 text-caption">
-          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-status-warning)]" />
-          <span className="font-semibold text-[var(--eh-status-warning-text)]">{isTier3 ? "Needs you · high stakes" : "Needs you"}</span>
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+          <span className="font-semibold text-[var(--eh-text)]">{isTier3 ? "Needs you · high stakes" : "Needs you"}</span>
           {dayLabel && (
             <span className={cn(dueTone === "neutral" ? "text-[var(--eh-text-faint)]" : "font-medium text-[var(--eh-danger-text)]")}>
               · {hardBy ? `${dayLabel}, hard` : dayLabel}
@@ -1003,7 +1004,7 @@ export function DecisionCard({
                 onClick={onOpenTask}
                 className={cn(
                   TITLE_CLS,
-                  "group/title flex items-center gap-1 text-left transition-colors hover:text-[var(--eh-accent)] focus-visible:outline-none focus-visible:underline",
+                  "group/title flex items-center gap-1 text-left transition-colors hover:text-[var(--eh-text)] focus-visible:outline-none focus-visible:underline",
                 )}
               >
                 <span className="line-clamp-2">{title}</span>
@@ -1087,7 +1088,7 @@ export function DecisionCard({
                   {approval.files.map((f, idx) => (
                     <div key={`${f.sha256}-${idx}`} className="flex items-center justify-between gap-2 text-caption">
                       <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--eh-text)]">
-                        <Icon name="file-text" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" aria-hidden="true" />
+                        <Icon name="file-text" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />
                         <span className="truncate">{f.name}</span>
                         <Badge tone="neutral">{formatBytes(f.size)}</Badge>
                       </span>

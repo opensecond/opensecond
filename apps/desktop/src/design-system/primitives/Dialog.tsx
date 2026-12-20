@@ -1,7 +1,7 @@
 import { Icon } from "./Icon.tsx";
 import { useEffect, useId, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
-import { OVERLAY_SURFACE } from "./fieldLook.ts";
+import { DIALOG_SURFACE } from "./fieldLook.ts";
 import { renderPortal } from "./useFloatingPosition.ts";
 
 export interface DialogProps {
@@ -96,7 +96,7 @@ export function Dialog({
 
   return renderPortal(
     <div style={style} className="eh-no-drag fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-scrim)]" />
+      <div aria-hidden="true" onClick={() => onOpenChange(false)} className="fixed inset-0 bg-[var(--eh-overlay)]" />
       <div
         ref={panelRef}
         role="dialog"
@@ -107,7 +107,7 @@ export function Dialog({
         tabIndex={-1}
         className={cn(
           "relative z-10 flex w-full flex-col overflow-hidden focus:outline-none",
-          OVERLAY_SURFACE,
+          DIALOG_SURFACE,
           SIZE_CLASSES[size],
           className,
         )}

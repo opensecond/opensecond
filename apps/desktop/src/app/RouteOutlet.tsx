@@ -19,9 +19,7 @@ const LazyLabPage = lazy(() => import("@/features/lab/LabPage.tsx").then((m) => 
 
 function RouteLoadingFallback() {
   return (
-    <div className="flex flex-1 items-center justify-center bg-[var(--eh-surface)] p-8 text-list text-[var(--eh-text-muted)]">
-      Loading view…
-    </div>
+    <div className="flex flex-1 items-center justify-center bg-[var(--eh-bg)] p-8 text-list text-[var(--eh-text-muted)]">Loading view…</div>
   );
 }
 

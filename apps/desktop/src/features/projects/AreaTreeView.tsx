@@ -16,7 +16,7 @@ export interface AreaTreeViewProps {
 
 export function AreaStageIcon({ state, scheduled = false }: { state: AreaState; scheduled?: boolean }) {
   if (state === "done") return <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-success)]" />;
-  if (state === "needs_you") return <Icon name="hand" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-accent)]" />;
+  if (state === "needs_you") return <Icon name="hand" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" />;
   if (scheduled) return <Icon name="clock" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-info)]" />;
   if (state === "working") return <Icon name="circle-dot" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-info)]" />;
   return <Icon name="circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" />;
@@ -103,7 +103,7 @@ function TreeItemRow({
           <div className={cn("text-list", node.state === "done" ? "text-[var(--eh-text-faint)] line-through" : "text-[var(--eh-text)]")}>
             {node.title}
           </div>
-          {node.action && <div className="mt-0.5 text-caption font-medium text-[var(--eh-accent)]">{node.action}</div>}
+          {node.action && <div className="mt-0.5 text-caption font-medium text-[var(--eh-text)]">{node.action}</div>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {node.findings && node.findings.open > 0 && (
@@ -162,7 +162,7 @@ export function AreaTreeView({ area, stageFilter, ownerFilter, scheduledIds, onO
   return (
     <div
       data-testid={`area-lane-${area.id}`}
-      className="flex flex-col gap-1.5 rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface)] p-3"
+      className="flex flex-col gap-1.5 rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-3"
     >
       <div className="flex items-center justify-between gap-2 px-1">
         <div className="flex min-w-0 items-center gap-2">

@@ -25,12 +25,12 @@ function renderWithStore(node: React.ReactNode) {
 }
 
 describe("Slack-style Channels sidebar", () => {
-  it("shows Starred, External connections, Channels with # and lock and bold unread, then the Agents", () => {
+  it("shows Starred, External, the Agents, then Channels with # and lock and bold unread, then the Agents", () => {
     renderWithStore(<WorkspaceSidebar isMac={false} />);
     const starred = screen.getByTestId("sidebar-starred-section");
     expect(within(starred).getByText("Desktop Shell")).toBeInTheDocument();
     expect(within(screen.getByTestId("sidebar-external-section")).getByText("Lina Haddad")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-add-external")).toHaveTextContent("Add external people");
+    expect(screen.getByTestId("sidebar-add-external")).toHaveAccessibleName("Add external people");
 
     const channels = screen.getByTestId("sidebar-channels-section");
     const names = within(channels)
@@ -48,9 +48,10 @@ describe("Slack-style Channels sidebar", () => {
     expect(within(agents).getByText("Researcher")).toBeInTheDocument();
   });
 
-  it("filters Channels as you type and Esc clears it; folds the section", () => {
+  it("filters Channels as you type and Esc clears it; folds the section", async () => {
     renderWithStore(<WorkspaceSidebar isMac={false} />);
-    fireEvent.click(screen.getByTestId("sidebar-channel-filter"));
+    fireEvent.click(screen.getByTestId("sidebar-channel-menu"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Filter channels/ }));
     const field = screen.getByLabelText("Filter channels by name");
     fireEvent.change(field, { target: { value: "launch" } });
     expect(within(screen.getByTestId("sidebar-channels-section")).queryByTestId("sidebar-room-3")).not.toBeInTheDocument();

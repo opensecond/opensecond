@@ -76,7 +76,17 @@ export const NOTIFICATION_PREVIEW_OPTIONS: ReadonlyArray<{
 
 export const PRESET_BADGE_GLYPHS = ["🔥", "💬", "⚡", "🚀", "🛠️", "📌", "🔔", "🧠", "🎨", "🛡️", "📦", "✨"] as const;
 
-export const PRESET_BADGE_COLORS = ["#E0501E", "#D97706", "#059669", "#2563EB", "#7C3AED", "#DB2777", "#0891B2", "#475569"] as const;
+export const PRESET_BADGE_COLORS = [
+  "#8F8F8F",
+  "#E0501E",
+  "#D97706",
+  "#059669",
+  "#2563EB",
+  "#7C3AED",
+  "#DB2777",
+  "#0891B2",
+  "#475569",
+] as const;
 
 const ALLOWED_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp", ".ico"]);
 
@@ -154,7 +164,7 @@ export function validateBadgeGlyph(raw: string): FieldValidationResult<string> {
 export function validateBadgeColor(raw: string): FieldValidationResult<string> {
   const trimmed = raw.trim();
   if (!/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
-    return { ok: false, error: "Use a hex colour like #E0501E." };
+    return { ok: false, error: "Use a hex colour like #8F8F8F." };
   }
   return { ok: true, value: trimmed.toUpperCase() };
 }

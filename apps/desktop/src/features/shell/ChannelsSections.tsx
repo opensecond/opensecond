@@ -1,20 +1,9 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { RoomRow } from "@/api/types.ts";
-import {
-  ContextMenu,
-  DropdownMenu,
-  Icon,
-  Input,
-  LivingEmberMark,
-  Tooltip,
-  cn,
-  type IconName,
-  type MenuEntry,
-} from "@/design-system/index.ts";
+import { ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tooltip, type MenuEntry } from "@/design-system/index.ts";
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
-import { AgentEmblem } from "@/features/chat/agent/AgentEmblem.tsx";
 import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddExternalPeopleDialog, CreateChannelDialog } from "./ChannelDialogs.tsx";
@@ -28,15 +17,13 @@ import {
   starredRooms,
   type ChannelShow,
   type ChannelSort,
-  type SpaceAgent,
 } from "./channels.ts";
-import { Count, NavRow, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
+import { SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
 import { isPaused } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 
 const ROW_ICON = "h-4 w-4 shrink-0";
-const HEAD_BUTTON =
-  "inline-flex h-6 w-6 items-center justify-center rounded-[var(--eh-radius-sm)] text-[var(--eh-text-tertiary)] transition-colors hover:bg-[var(--eh-control-fill)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
+const HEAD_BUTTON = SB_HEAD_BUTTON;
 
 function readPref<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
   try {
@@ -53,57 +40,6 @@ function writePref(key: string, value: string) {
   } catch {
     // Restricted storage: the choice lasts this session.
   }
-}
-
-/** A section heading: `▾` folds it (kept per Space), and on hover the row lifts and shows its icon buttons on the right. */
-function SectionHeading({
-  id,
-  title,
-  icon,
-  open,
-  onToggle,
-  actions,
-  testId,
-}: {
-  id: string;
-  title: string;
-  icon?: IconName;
-  open: boolean;
-  onToggle: () => void;
-  actions?: ReactNode;
-  testId?: string;
-}) {
-  return (
-    <div
-      data-testid={testId}
-      className="group/head flex h-[30px] items-center gap-1 rounded-[var(--eh-radius-row)] pr-1 pl-2.5 transition-colors hover:bg-[var(--eh-nav-hover)] focus-within:bg-[var(--eh-nav-hover)]"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={`section-${id}`}
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[var(--eh-radius-sm)] text-left text-list text-[var(--eh-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
-      >
-        {icon ? (
-          <Icon name={icon} className={cn(ROW_ICON, "text-[var(--eh-text-muted)]")} aria-hidden="true" />
-        ) : (
-          <Icon
-            name="chevron-down"
-
-            className={cn("h-3 w-4 shrink-0 text-[var(--eh-text-muted)] transition-transform duration-150", !open && "-rotate-90")}
-            aria-hidden="true"
-          />
-        )}
-        <span className="truncate font-medium">{title}</span>
-      </button>
-      {actions && (
-        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/head:opacity-100 group-focus-within/head:opacity-100">
-          {actions}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function useFold(id: string, fallback = true): [boolean, () => void] {
@@ -134,34 +70,39 @@ function ScopeRow({
   const prefs = useWorkspace((s) => s.roomNotificationsByRoom[room.id] ?? room.notifications ?? null);
   const muted = effectiveNotificationMode(prefs) === "muted";
   const unread = room.unread > 0 && !muted;
-  const icon: IconName = isBoundedScope(room) ? (room.task != null ? "check-square" : "message") : channelIcon(room);
+  const bounded = isBoundedScope(room);
+  const priv = !bounded && channelIcon(room) === "lock";
   return (
     <ContextMenu aria-label={`${room.name} actions`} items={menu}>
-      <NavRow
+      <SbRow
         data-testid={testId}
         data-unread={unread ? "true" : undefined}
-        data-visibility={isBoundedScope(room) ? "thread" : channelIcon(room) === "hash" ? "public" : "private"}
-        title={
-          <span className={cn(unread ? "font-semibold text-[var(--eh-text)]" : selected ? undefined : "text-[var(--eh-text-muted)]")}>
-            {room.name}
-          </span>
-        }
-        subtitle={isPaused(room) ? "Paused" : undefined}
+        data-visibility={bounded ? "thread" : priv ? "private" : "public"}
+        label={room.name}
+        title={isPaused(room) ? `${room.name} (paused)` : undefined}
         selected={selected}
         leading={
-          <Icon
-            name={icon}
-            aria-label={icon === "hash" ? "Public channel" : icon === "lock" ? "Private channel" : undefined}
-            className={cn(ROW_ICON, unread || selected ? "text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]")}
-          />
+          bounded ? (
+            <Icon name={room.task != null ? "check-square" : "message"} className={ROW_ICON} aria-hidden="true" />
+          ) : priv ? (
+            <Icon name="lock" className={ROW_ICON} aria-label="Private channel" />
+          ) : (
+            <span aria-label="Public channel" className="text-[var(--eh-text-faint)]">
+              #
+            </span>
+          )
         }
         trailing={
-          room.busy || muted || room.needs > 0 ? (
-            <span className="flex items-center gap-1.5">
+          room.busy || muted || room.needs > 0 || unread ? (
+            <>
               {room.busy && <LivingEmberMark size={12} state="working" />}
               {muted && <Icon name="bell-off" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-label="Muted" />}
-              <Count value={room.needs} waiting />
-            </span>
+              {room.needs > 0 ? (
+                <span className="text-caption text-[var(--eh-text-faint)] tabular-nums">{room.needs}</span>
+              ) : unread ? (
+                <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+              ) : null}
+            </>
           ) : undefined
         }
         onClick={onOpen}
@@ -170,26 +111,15 @@ function ScopeRow({
   );
 }
 
-/** An Agent's emblem with a presence dot: a breathing ring and a full dot while it takes a turn anywhere, a faint dot when idle, a hollow one when off. */
-function AgentAvatar({ agent, busy }: { agent: SpaceAgent; busy: boolean }) {
+/** The assistant's mark: the OpenSecond emblem, ink on a light square. */
+function AssistantMark() {
   return (
-    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
-      <AgentEmblem id={agent.id} name={agent.name} size={16} active={busy} />
-      {agent.id !== "main" && (
-        <span
-          aria-hidden="true"
-          data-slot="presence"
-          className={cn(
-            "absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-[var(--eh-sidebar-bg,var(--eh-bg))]",
-            !agent.enabled
-              ? "border border-[var(--eh-text-faint)] bg-transparent"
-              : busy
-                ? "bg-[var(--eh-text)]"
-                : "bg-[var(--eh-text-faint)]",
-          )}
-        />
-      )}
-    </span>
+    <SbAvatar me>
+      <svg viewBox="-54 -54 108 108" width="11" height="11" fill="currentColor" aria-hidden="true">
+        <circle cx="-14" r="35" />
+        <path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" />
+      </svg>
+    </SbAvatar>
   );
 }
 
@@ -269,13 +199,9 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
-      {/* Starred: one muted row while nothing is starred. */}
-      <section data-testid="sidebar-starred-section" className="flex flex-col gap-px">
-        <div className="flex h-[30px] items-center gap-1.5 px-2.5 text-list text-[var(--eh-text-muted)]">
-          <Icon name="star" className={cn(ROW_ICON, "text-[var(--eh-text-muted)]")} aria-hidden="true" />
-          <span className={cn("font-medium", starred.length > 0 && "text-[var(--eh-text-secondary)]")}>Starred</span>
-        </div>
+    <div className="flex flex-col">
+      <section data-testid="sidebar-starred-section" className="flex flex-col">
+        <SbRow label="Starred" leading={<Icon name="star" className={ROW_ICON} aria-hidden="true" />} />
         {starred.map((room) => (
           <ScopeRow
             key={`star-${room.id}`}
@@ -288,47 +214,131 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
         ))}
       </section>
 
-      {/* External connections: the people from outside the Space and where they are. */}
-      <section data-testid="sidebar-external-section" className="flex flex-col gap-px">
-        <SectionHeading
+      {/* External: the people from outside the Space, and where they are. */}
+      <section data-testid="sidebar-external-section" className="flex flex-col">
+        <SbSection
           id="external"
-          title="External connections"
-          icon="building"
+          title="External"
           open={externalOpen}
           onToggle={toggleExternal}
           testId="sidebar-external-heading"
+          actions={
+            <Tooltip content="Add external people">
+              <button
+                type="button"
+                aria-label="Add external people"
+                data-testid="sidebar-add-external"
+                className={HEAD_BUTTON}
+                onClick={() => setAddingPeople(true)}
+              >
+                <Icon name="plus" className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          }
         />
         {externalOpen && (
-          <div id="section-external" className="flex flex-col gap-px">
+          <div id="section-external" className="flex flex-col">
             {people.map((person) => {
               const where = roomsById.get(person.room);
+              const name = person.name?.trim() || person.address;
               return (
-                <NavRow
+                <SbRow
                   key={`ext-${person.id}`}
                   data-testid={`sidebar-external-${person.id}`}
-                  className="pl-6"
-                  title={<span className="text-[var(--eh-text-secondary)]">{person.name?.trim() || person.address}</span>}
-                  subtitle={where ? `${person.role === "thread_guest" ? "Guest in" : "In"} ${where.name}` : undefined}
-                  leading={<Icon name="user" className={cn("h-3.5 w-3.5", "text-[var(--eh-text-muted)]")} />}
-                  selected={false}
+                  label={name}
+                  title={where ? `${person.role === "thread_guest" ? "Guest in" : "In"} ${where.name}` : undefined}
+                  leading={<SbAvatar round>{name.slice(0, 1).toUpperCase()}</SbAvatar>}
+                  trailing={where ? <span className="text-caption text-[var(--eh-text-faint)]">{where.name}</span> : undefined}
                   onClick={() => where && open(where.id)}
                 />
               );
             })}
-            <NavRow
-              data-testid="sidebar-add-external"
-              className="pl-6"
-              title={<span className="text-[var(--eh-text-muted)]">Add external people</span>}
-              leading={<Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />}
-              onClick={() => setAddingPeople(true)}
-            />
           </div>
         )}
       </section>
 
-      {/* Channels: `▾`, then `+`, filter and `⋮` on hover. */}
-      <section data-testid="sidebar-channels-section" className="flex flex-col gap-px">
-        <SectionHeading
+      {/* Agents: the person's assistant (its direct Channel is Main), then every configured Agent. */}
+      <section data-testid="sidebar-agents-section" className="flex flex-col">
+        <SbSection
+          id="agents"
+          title="Agents"
+          open={agentsOpen}
+          onToggle={toggleAgents}
+          testId="sidebar-agents-heading"
+          actions={
+            <>
+              <Tooltip content="Add an Agent">
+                <button
+                  type="button"
+                  aria-label="Add an Agent"
+                  className={HEAD_BUTTON}
+                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
+                >
+                  <Icon name="plus" className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip content="Manage Agents">
+                <button
+                  type="button"
+                  aria-label="Manage Agents"
+                  className={HEAD_BUTTON}
+                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
+                >
+                  <Icon name="more-horizontal" className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            </>
+          }
+        />
+        {agentsOpen && (
+          <div id="section-agents" className="flex flex-col">
+            {agents.map((agent) => {
+              const isMainAgent = agent.id === "main";
+              const room = roomsById.get(agent.room);
+              // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
+              const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
+              const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
+              // A turn it takes in a Channel other than its own direct one (on its own lane, or as a Channel's own Agent).
+              const elsewhere = (workingAgents.get(agent.id) ?? []).filter((id) => id !== agent.room);
+              const busy = homeBusy || elsewhere.length > 0;
+              const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
+              const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
+              const doing = homeBusy
+                ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
+                : elsewhereName
+                  ? `Working in #${elsewhereName}`
+                  : undefined;
+              return (
+                <SbRow
+                  key={agent.id}
+                  data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
+                  data-working={busy ? "true" : undefined}
+                  label={agent.name}
+                  title={doing}
+                  leading={isMainAgent ? <AssistantMark /> : <SbAvatar>{agent.name.slice(0, 1).toUpperCase()}</SbAvatar>}
+                  trailing={
+                    isMainAgent ? (
+                      <span className="text-micro text-[var(--eh-text-faint)]">yours</span>
+                    ) : busy ? (
+                      <span className="text-caption text-[var(--eh-text-faint)]">working</span>
+                    ) : unread ? (
+                      <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+                    ) : agent.enabled ? undefined : (
+                      <span className="text-caption text-[var(--eh-text-faint)]">off</span>
+                    )
+                  }
+                  selected={direct && isOpen(agent.room)}
+                  onClick={() => open(agent.room)}
+                />
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Channels: + and ⋯ (sort, show, filter, browse). */}
+      <section data-testid="sidebar-channels-section" className="flex flex-col">
+        <SbSection
           id="channels"
           title="Channels"
           open={channelsOpen}
@@ -347,29 +357,24 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
                   <Icon name="plus" className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
-              <Tooltip content="Filter channels">
-                <button
-                  type="button"
-                  aria-label="Filter channels"
-                  aria-pressed={filtering}
-                  data-testid="sidebar-channel-filter"
-                  className={cn(HEAD_BUTTON, filtering && "text-[var(--eh-text)]")}
-                  onClick={() => {
-                    if (filtering) closeFilter();
-                    else {
-                      setFiltering(true);
-                      if (!channelsOpen) toggleChannels();
-                      requestAnimationFrame(() => filterRef.current?.focus());
-                    }
-                  }}
-                >
-                  <Icon name="list-search" className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
               <DropdownMenu
                 align="end"
                 aria-label="Channel options"
                 items={[
+                  {
+                    id: "filter",
+                    label: filtering ? "Stop filtering" : "Filter channels",
+                    icon: <Icon name="list-search" className="h-3.5 w-3.5" />,
+                    onSelect: () => {
+                      if (filtering) closeFilter();
+                      else {
+                        setFiltering(true);
+                        if (!channelsOpen) toggleChannels();
+                        requestAnimationFrame(() => filterRef.current?.focus());
+                      }
+                    },
+                  },
+                  { kind: "separator", id: "sep-0" },
                   { kind: "label", id: "sort-label", label: "Sort" },
                   {
                     id: "sort-az",
@@ -404,12 +409,6 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
                     icon: <Icon name="search" className="h-3.5 w-3.5" />,
                     onSelect: () => store.getState().setSpotlightOpen(true),
                   },
-                  {
-                    id: "manage-agents",
-                    label: "Manage Agents",
-                    icon: <Icon name="bot" className="h-3.5 w-3.5" />,
-                    onSelect: () => store.getState().navigate({ kind: "settings", pane: "agents" }),
-                  },
                 ]}
                 trigger={({ toggle, ...aria }) => (
                   <button
@@ -420,7 +419,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
                     onClick={toggle}
                     {...aria}
                   >
-                    <Icon name="more-vertical" className="h-3.5 w-3.5" />
+                    <Icon name="more-horizontal" className="h-3.5 w-3.5" />
                   </button>
                 )}
               />
@@ -428,7 +427,7 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
           }
         />
         {channelsOpen && (
-          <div id="section-channels" className="flex flex-col gap-px">
+          <div id="section-channels" className="flex flex-col">
             {filtering && (
               <div className="mb-1 px-0.5">
                 <Input
@@ -466,83 +465,13 @@ export function ChannelsSections({ channels, mainRoom, isOpen, assistantBusy, as
               </p>
             )}
             {filtering && (
-              <NavRow
+              <SbRow
                 data-testid="sidebar-browse-channels"
-                title={<span className="text-[var(--eh-text-muted)]">Browse channels</span>}
-                leading={<Icon name="search" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />}
+                label="Browse channels"
+                leading={<Icon name="search" className={ROW_ICON} />}
                 onClick={() => store.getState().setSpotlightOpen(true)}
               />
             )}
-          </div>
-        )}
-      </section>
-
-      {/* Agents: the person's assistant (its direct Channel is Main), then every configured Agent. */}
-      <section data-testid="sidebar-agents-section" className="flex flex-col gap-px">
-        <SectionHeading
-          id="agents"
-          title="Agents"
-          open={agentsOpen}
-          onToggle={toggleAgents}
-          testId="sidebar-agents-heading"
-          actions={
-            <>
-              <Tooltip content="Add an Agent">
-                <button
-                  type="button"
-                  aria-label="Add an Agent"
-                  className={HEAD_BUTTON}
-                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
-                >
-                  <Icon name="plus" className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-              <Tooltip content="Manage Agents">
-                <button
-                  type="button"
-                  aria-label="Manage Agents"
-                  className={HEAD_BUTTON}
-                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
-                >
-                  <Icon name="more-vertical" className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-            </>
-          }
-        />
-        {agentsOpen && (
-          <div id="section-agents" className="flex flex-col gap-px">
-            {agents.map((agent) => {
-              const isMainAgent = agent.id === "main";
-              const room = roomsById.get(agent.room);
-              // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
-              const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
-              const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
-              // A turn it takes in a Channel other than its own direct one (on its own lane, or as a Channel's own Agent).
-              const elsewhere = (workingAgents.get(agent.id) ?? []).filter((id) => id !== agent.room);
-              const busy = homeBusy || elsewhere.length > 0;
-              const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
-              const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
-              const subtitle = homeBusy
-                ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
-                : elsewhereName
-                  ? `Working in #${elsewhereName}`
-                  : busy
-                    ? "Working…"
-                    : undefined;
-              return (
-                <NavRow
-                  key={agent.id}
-                  data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
-                  data-working={busy ? "true" : undefined}
-                  title={<span className={cn(unread ? "font-semibold text-[var(--eh-text)]" : undefined)}>{agent.name}</span>}
-                  subtitle={subtitle}
-                  leading={<AgentAvatar agent={agent} busy={busy} />}
-                  selected={direct && isOpen(agent.room)}
-                  onClick={() => open(agent.room)}
-                />
-              );
-            })}
           </div>
         )}
       </section>

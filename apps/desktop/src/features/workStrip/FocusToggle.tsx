@@ -29,8 +29,8 @@ export function FocusToggle({ roomId }: { roomId: number }) {
       className={cn(
         "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors",
         open
-          ? "border-[var(--eh-accent)]/40 bg-[var(--eh-accent-soft)] text-[var(--eh-accent-text)]"
-          : "border-[var(--eh-border-subtle)] bg-[var(--eh-surface)]/90 text-[var(--eh-text-muted)] hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
+          ? "border-[var(--eh-text)]/40 bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
+          : "border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]/90 text-[var(--eh-text-muted)] hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
       )}
     >
       <Icon name="layers" className="h-3.5 w-3.5 shrink-0" />

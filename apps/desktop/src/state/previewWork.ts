@@ -1,3 +1,4 @@
+import type { TaskArtifact } from "@/api/types.ts";
 import type { Issue, PlanStep, TaskPage } from "@/api/types.ts";
 
 /** A local ISO day some days from a base day (local calendar, like the Tasks page's "today"). */
@@ -175,3 +176,38 @@ export function previewAgentThreads(base = new Date(), idle = false): TaskPage[]
     },
   ];
 }
+
+/** A sample screen for preview result rounds: a dark mock window with a sidebar, a panel and the step's name. */
+function previewScreen(label: string, variant: number): string {
+  const bars = Array.from(
+    { length: 4 + (variant % 3) },
+    (_, i) => `<rect x="300" y="${150 + i * 34}" width="${420 - ((i * 47 + variant * 31) % 180)}" height="14" rx="7" fill="#2a2a2a"/>`,
+  ).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600"><rect width="960" height="600" fill="#141414"/><rect width="220" height="600" fill="#0e0e0e"/>${[0, 1, 2, 3, 4, 5].map((i) => `<rect x="24" y="${60 + i * 30}" width="${120 + ((i * 23) % 50)}" height="10" rx="5" fill="#262626"/>`).join("")}<rect x="270" y="${70 + (variant % 2) * 20}" width="620" height="${330 + (variant % 3) * 30}" rx="14" fill="#1c1c1c" stroke="#2e2e2e"/><text x="300" y="120" fill="#e6e6e6" font-family="Inter, sans-serif" font-size="22" font-weight="600">${label}</text>${bars}<rect x="320" y="520" width="520" height="44" rx="14" fill="#1f1f1f" stroke="#2e2e2e"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const PREVIEW_ROUNDS: { round: number; label: string; screens: string[]; hoursAgo: number }[] = [
+  { round: 1, label: "First try", screens: ["Search"], hoursAgo: 72 },
+  { round: 2, label: "Recall answer", screens: ["Search", "Recall answer"], hoursAgo: 48 },
+  { round: 3, label: "Scopes and chips", screens: ["Search", "Scopes", "Chips"], hoursAgo: 26 },
+  { round: 4, label: "Sentence search", screens: ["Search", "Sentence"], hoursAgo: 24 },
+  { round: 5, label: "Plain box", screens: ["Search", "Typed", "People preview", "Recall answer"], hoursAgo: 1 },
+];
+
+export const PREVIEW_ROUND_ARTIFACTS: TaskArtifact[] = PREVIEW_ROUNDS.flatMap(({ round, label, screens, hoursAgo }) =>
+  screens.map((screen, position) => {
+    const url = previewScreen(screen, round * 7 + position);
+    return {
+      id: 9000 + round * 10 + position,
+      kind: "image",
+      name: `${String(position + 1).padStart(2, "0")}-${screen.toLowerCase().replace(/\s+/g, "-")}.png`,
+      url,
+      thumb: url,
+      at: new Date(Date.now() - hoursAgo * 3_600_000 + position * 1000).toISOString(),
+      round,
+      roundLabel: label,
+      position,
+    } satisfies TaskArtifact;
+  }),
+);

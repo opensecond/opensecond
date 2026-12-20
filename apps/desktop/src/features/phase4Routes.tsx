@@ -5,6 +5,7 @@ import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
 const BrowserPage = lazy(() => import("./browser/BrowserPage.tsx").then((m) => ({ default: m.BrowserPage })));
 const CalendarPage = lazy(() => import("./calendar/CalendarPage.tsx").then((m) => ({ default: m.CalendarPage })));
+const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
 const DiaryPage = lazy(() => import("./diary/DiaryPage.tsx").then((m) => ({ default: m.DiaryPage })));
 const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
 const GoalsPage = lazy(() => import("./goals/GoalsPage.tsx").then((m) => ({ default: m.GoalsPage })));
@@ -71,6 +72,8 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
           onSyncServerTheme={ctx.onSyncServerTheme}
         />
       );
+    case "connections":
+      return <ConnectionsPage />;
     case "calendar":
       return <CalendarPage />;
     case "diary":

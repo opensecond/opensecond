@@ -41,14 +41,14 @@ export function Switch({
           "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-150",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
           "disabled:cursor-not-allowed",
-          checked ? "bg-[var(--eh-brand)]" : "bg-[var(--eh-control-off)]",
+          checked ? "bg-[var(--eh-cta)]" : "bg-[var(--eh-control-off)]",
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
             "pointer-events-none block h-4 w-4 rounded-full transition-transform duration-150",
-            checked ? "translate-x-[16px] bg-[var(--eh-brand-fg)]" : "translate-x-[1px] bg-[var(--eh-switch-thumb)]",
+            checked ? "translate-x-[16px] bg-[var(--eh-cta-fg)]" : "translate-x-[1px] bg-[var(--eh-switch-thumb)]",
           )}
         />
       </button>

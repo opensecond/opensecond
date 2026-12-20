@@ -280,9 +280,9 @@ describe("Room-scoped agent work", () => {
 });
 
 describe("Task Thread back link", () => {
-  it("goes back to Tasks for a personal task, which can be handed off", () => {
+  it("goes back to Tasks from a personal task, its project as the crumb, and it can be handed off", () => {
     const store = renderWith(<TaskDetailPage taskId={311} isMac={false} onOpenExternal={() => undefined} />);
-    expect(screen.getByTestId("task-back-home")).toHaveTextContent("Tasks");
+    expect(screen.getByTestId("task-back-home")).toHaveTextContent("Design System");
     expect(screen.getByTestId("task-handoff")).toHaveTextContent("Hand off to Your assistant");
     expect(screen.queryByTestId("task-run-on-device")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("task-back-home"));

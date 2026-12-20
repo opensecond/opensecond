@@ -38,10 +38,10 @@ import {
   Textarea,
   Tooltip,
   contrastRatio,
+  PALETTES,
   useTheme,
   useToast,
   type Appearance,
-  type EmberTintId,
   type MenuEntry,
   Icon,
 } from "@/design-system/index.ts";
@@ -74,7 +74,8 @@ Read the specification in [OpenSecond Docs](https://opensecond.ai).`;
 
 /** Interactive Design System Gallery showcasing every token, primitive, state, and keyboard affordance. */
 export function DesignSystemGallery() {
-  const { choice, tokens, scheme, presets, tints, reducedMotion, setPreset, setAppearance, setEmberTint, setReducedMotion } = useTheme();
+  const { choice, scheme, reducedMotion, setAppearance, setReducedMotion } = useTheme();
+  const p = PALETTES[scheme];
   const { pushToast } = useToast();
 
   const [switchNotifications, setSwitchNotifications] = useState(true);
@@ -124,20 +125,15 @@ export function DesignSystemGallery() {
   ];
 
   const swatchTokens: Array<{ name: string; value: string; contrastAgainst?: string }> = [
-    { name: "background", value: tokens.background },
-    { name: "surface", value: tokens.surface, contrastAgainst: tokens.background },
-    { name: "surfaceRaised", value: tokens.surfaceRaised, contrastAgainst: tokens.surface },
-    { name: "border", value: tokens.border },
-    { name: "text", value: tokens.text, contrastAgainst: tokens.surface },
-    { name: "muted", value: tokens.muted, contrastAgainst: tokens.surface },
-    { name: "faint", value: tokens.faint, contrastAgainst: tokens.surface },
-    { name: "accent", value: tokens.accent, contrastAgainst: tokens.surface },
-    { name: "accentSoft", value: tokens.accentSoft },
-    { name: "onAccent", value: tokens.onAccent, contrastAgainst: tokens.accent },
-    { name: "success", value: tokens.success, contrastAgainst: tokens.surface },
-    { name: "warn", value: tokens.warn, contrastAgainst: tokens.surface },
-    { name: "danger", value: tokens.danger, contrastAgainst: tokens.surface },
-    { name: "info", value: tokens.info, contrastAgainst: tokens.surface },
+    { name: "ground", value: p.bgPrimary },
+    { name: "sidebar", value: p.desktopSidebar },
+    { name: "card", value: p.desktopRaised, contrastAgainst: p.bgPrimary },
+    { name: "raised", value: p.popoverBg },
+    { name: "ink", value: p.textPrimary, contrastAgainst: p.bgPrimary },
+    { name: "ink muted", value: p.textSecondary, contrastAgainst: p.bgPrimary },
+    { name: "ink faint", value: p.textTertiary, contrastAgainst: p.bgPrimary },
+    { name: "cta", value: p.cta, contrastAgainst: p.bgPrimary },
+    { name: "on cta", value: p.ctaFg, contrastAgainst: p.cta },
   ];
 
   return (
@@ -151,7 +147,7 @@ export function DesignSystemGallery() {
               <div className="flex items-center gap-2">
                 <h1 className="text-body font-semibold tracking-[-0.015em]">OpenSecond Design System</h1>
                 <Badge tone="accent" dot>
-                  {scheme === "dark" ? "Dark" : "Light"} · {choice.preset}
+                  {scheme === "dark" ? "Dark" : "Light"}
                 </Badge>
               </div>
               <p className="text-caption text-[var(--eh-text-muted)]">
@@ -161,13 +157,6 @@ export function DesignSystemGallery() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <SegmentedControl<string>
-              aria-label="Theme preset"
-              size="sm"
-              value={choice.preset}
-              onChange={setPreset}
-              options={presets.map((p) => ({ value: p.id, label: p.name }))}
-            />
             <SegmentedControl<Appearance>
               aria-label="Appearance mode"
               size="sm"
@@ -178,13 +167,6 @@ export function DesignSystemGallery() {
                 { value: "dark", label: "Dark" },
                 { value: "system", label: "System" },
               ]}
-            />
-            <SegmentedControl<EmberTintId>
-              aria-label="Ember tint"
-              size="sm"
-              value={choice.emberTint ?? "ember"}
-              onChange={setEmberTint}
-              options={tints.map((t) => ({ value: t.id, label: t.name }))}
             />
             <Button
               size="sm"
@@ -204,30 +186,16 @@ export function DesignSystemGallery() {
           <Card className="lg:col-span-2">
             <CardHeader>
               <div>
-                <CardTitle>LivingEmberMark & Tint States</CardTitle>
+                <CardTitle>The OpenSecond mark</CardTitle>
                 <CardDescription>Compositor-only breathing animation across idle, working, and off-duty states.</CardDescription>
               </div>
               <Badge tone="info">SVG + CSS</Badge>
             </CardHeader>
             <CardBody className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {(["ember", "amber", "coral", "blue"] as const).map((tintKey) => (
-                  <Surface
-                    key={tintKey}
-                    elevation="raised"
-                    padding="sm"
-                    className="flex flex-col items-center justify-center gap-2.5 text-center"
-                  >
-                    <div className="flex items-center gap-3 pt-1">
-                      <LivingEmberMark size={40} tint={tintKey} state="working" alt={`${tintKey} working`} />
-                      <LivingEmberMark size={28} tint={tintKey} state="offDuty" alt={`${tintKey} off duty`} />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-caption font-semibold capitalize">{tintKey}</span>
-                      <span className="text-micro text-[var(--eh-text-faint)]">Working / Off duty</span>
-                    </div>
-                  </Surface>
-                ))}
+              <div className="flex items-center gap-4">
+                <LivingEmberMark size={40} state="idle" alt="Idle" />
+                <LivingEmberMark size={40} state="working" alt="Working" />
+                <LivingEmberMark size={28} state="offDuty" alt="Off duty" />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--eh-border-subtle)] pt-3">
                 <ActivityLoader size="md" label="Thinking through layout tokens…" elapsed="12s" />
@@ -250,7 +218,7 @@ export function DesignSystemGallery() {
               <div className="text-list leading-relaxed text-[var(--eh-text)]">Body prose tuned for sustained reading.</div>
               <div className="text-caption text-[var(--eh-text-muted)]">Secondary metadata · 12.5px muted</div>
               <div className="flex items-center justify-between border-t border-[var(--eh-border-subtle)] pt-2 text-caption">
-                <code className="font-mono text-[var(--eh-accent)]">GET /api/live?v=3</code>
+                <code className="font-mono text-[var(--eh-text)]">GET /api/live?v=3</code>
                 <span className="tabular-nums font-medium text-[var(--eh-text-faint)]">01:42 · 99.4%</span>
               </div>
             </CardBody>
@@ -547,7 +515,7 @@ export function DesignSystemGallery() {
                 >
                   <ListRow
                     title="Needs you"
-                    leading={<Icon name="inbox" className="h-4 w-4 text-[var(--eh-accent)]" />}
+                    leading={<Icon name="inbox" className="h-4 w-4 text-[var(--eh-text)]" />}
                     trailing={
                       <Badge tone="accent" variant="solid">
                         3
@@ -631,7 +599,7 @@ export function DesignSystemGallery() {
                   onClick={() =>
                     pushToast({
                       title: "Theme synced with local hut",
-                      description: `Active preset: ${choice.preset} (${scheme})`,
+                      description: `Appearance: ${choice.appearance} (${scheme})`,
                       tone: "success",
                       action: { label: "Inspect", onClick: () => setDrawerOpen(true) },
                     })
@@ -700,8 +668,8 @@ export function DesignSystemGallery() {
                 defaultPx={220}
                 minOtherPx={260}
                 paneLabel="Resize gallery preview pane"
-                paneClassName="border-r border-[var(--eh-border-default)] bg-[var(--eh-pane-rail)] p-3"
-                contentClassName="bg-[var(--eh-surface)]"
+                paneClassName="border-r border-[var(--eh-border)] bg-[var(--eh-bg)] p-3"
+                contentClassName="bg-[var(--eh-bg)]"
                 pane={
                   <div className="flex flex-col gap-1">
                     <span className="px-2 pb-1 text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-text-faint)]">
@@ -780,7 +748,7 @@ export function DesignSystemGallery() {
                 key={weight}
                 className="flex items-center gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-2.5"
               >
-                <Icon name="sparkles" weight={weight} className="h-5 w-5 text-[var(--eh-accent)]" />
+                <Icon name="sparkles" weight={weight} className="h-5 w-5 text-[var(--eh-text)]" />
                 <div className="flex flex-col">
                   <span className="text-caption font-semibold capitalize text-[var(--eh-text)]">{weight}</span>
                   <span className="text-micro text-[var(--eh-text-faint)]">
