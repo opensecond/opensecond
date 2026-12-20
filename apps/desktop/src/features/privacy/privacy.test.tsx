@@ -82,9 +82,7 @@ describe("LocalOnlyCard", () => {
     expect(imessage).toHaveAttribute("aria-checked", "false");
 
     fireEvent.click(imessage);
-    await waitFor(() =>
-      expect(setIntakePrivacy).toHaveBeenCalledWith(expect.objectContaining({ localOnlySources: ["imessage", "whatsapp"] })),
-    );
+    await waitFor(() => expect(setIntakePrivacy).toHaveBeenCalledWith({ localOnlySources: ["imessage", "whatsapp"] }));
     await waitFor(() => expect(imessage).toHaveAttribute("aria-checked", "true"));
   });
 

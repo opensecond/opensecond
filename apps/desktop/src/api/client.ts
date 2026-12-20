@@ -120,6 +120,7 @@ import type {
   InboundClientsPage,
   InboundMemoryConfig,
   IntakePrivacyConfig,
+  IntakePrivacyUpdate,
   McpAddRequest,
   McpAddResult,
   McpProbe,
@@ -712,9 +713,9 @@ export class OpenSecondApiClient {
     return this.get<IntakePrivacyConfig>("/api/privacy/intake", undefined, signal ? { signal } : undefined);
   }
 
-  /** Saves the whole local-only list and answers with what the server kept. */
-  setIntakePrivacy(config: IntakePrivacyConfig): Promise<IntakePrivacyConfig> {
-    return this.put<IntakePrivacyConfig>("/api/privacy/intake", config);
+  /** Replaces the fields given (the rest stay as saved) and answers with the whole list. */
+  setIntakePrivacy(update: IntakePrivacyUpdate): Promise<IntakePrivacyConfig> {
+    return this.put<IntakePrivacyConfig>("/api/privacy/intake", update);
   }
 
   /** How the built-in services (Focus, Memory, Guided Setup) run. */

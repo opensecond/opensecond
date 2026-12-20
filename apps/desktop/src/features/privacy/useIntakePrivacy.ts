@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { ApiError, type OpenSecondApiClient } from "@/api/client.ts";
-import type { IntakePrivacyConfig } from "@/api/types.ts";
+import type { IntakePrivacyConfig, IntakePrivacyUpdate } from "@/api/types.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import {
   DEFAULT_INTAKE_PRIVACY,
@@ -71,8 +71,9 @@ class IntakePrivacyStore {
   }
 
   /** Optimistic: shows the change at once, saves it, and puts it back if the save fails. */
-  async update(next: IntakePrivacyConfig): Promise<boolean> {
+  async update(patch: IntakePrivacyUpdate): Promise<boolean> {
     const before = this.snap.config;
+    const next = { ...before, ...patch };
     if (this.snap.status === "preview") {
       this.set({ config: next });
       return true;
@@ -83,7 +84,7 @@ class IntakePrivacyStore {
     }
     this.set({ config: next, saving: true, error: null });
     try {
-      const saved = await this.client.setIntakePrivacy(next);
+      const saved = await this.client.setIntakePrivacy(patch);
       this.set({ config: normalizeIntakePrivacy(saved ?? next), saving: false, status: "ready" });
       return true;
     } catch (err) {
@@ -123,8 +124,8 @@ export interface IntakePrivacyApi extends Snapshot {
   isLocalOnly: (keys: string | readonly string[]) => boolean;
   setSourceLocalOnly: (key: string, localOnly: boolean) => Promise<boolean>;
   setRoomLocalOnly: (roomId: number, localOnly: boolean) => Promise<boolean>;
-  /** Saves a whole config (onboarding's one write). */
-  save: (config: IntakePrivacyConfig) => Promise<boolean>;
+  /** Saves the fields given; the rest stay as saved. */
+  save: (patch: IntakePrivacyUpdate) => Promise<boolean>;
   reload: () => Promise<void>;
   /** The toggles can save. */
   canSave: boolean;
@@ -143,14 +144,16 @@ export function useIntakePrivacy(): IntakePrivacyApi {
 
   const isLocalOnly = useCallback((keys: string | readonly string[]) => isSourceLocalOnly(snap.config, keys), [snap.config]);
   const setSourceLocalOnly = useCallback(
-    (key: string, localOnly: boolean) => store.update(withSourceLocalOnly(store.get().config, key, localOnly)),
+    (key: string, localOnly: boolean) =>
+      store.update({ localOnlySources: withSourceLocalOnly(store.get().config, key, localOnly).localOnlySources }),
     [store],
   );
   const setRoomLocalOnly = useCallback(
-    (roomId: number, localOnly: boolean) => store.update(withRoomLocalOnly(store.get().config, roomId, localOnly)),
+    (roomId: number, localOnly: boolean) =>
+      store.update({ localOnlyRooms: withRoomLocalOnly(store.get().config, roomId, localOnly).localOnlyRooms }),
     [store],
   );
-  const save = useCallback((config: IntakePrivacyConfig) => store.update(config), [store]);
+  const save = useCallback((patch: IntakePrivacyUpdate) => store.update(patch), [store]);
   const reload = useCallback(() => store.load(), [store]);
 
   return {

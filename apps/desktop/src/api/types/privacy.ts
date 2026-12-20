@@ -14,3 +14,6 @@ export interface IntakePrivacyConfig {
   /** Source key to room ID routing overrides. */
   sourceRoomOverrides: Record<string, number>;
 }
+
+/** `PUT /api/privacy/intake`: each field given replaces that list or map; a field left out keeps what is saved. */
+export type IntakePrivacyUpdate = Partial<IntakePrivacyConfig>;
