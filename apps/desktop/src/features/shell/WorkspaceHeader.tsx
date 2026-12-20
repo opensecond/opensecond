@@ -13,6 +13,7 @@ import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode, formatMuteRemaining, isDefaultRoomNotificationPrefs } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { toggleRoomSidebar, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { channelIcon, isBoundedScope, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
@@ -24,18 +25,27 @@ const EMPTY_PINNED: readonly PinnedMessage[] = [];
 export interface WorkspaceHeaderProps {
   isMac: boolean;
   platform?: PlatformInfo;
+  hideWindowControls?: boolean;
   onMinimize?: () => void;
   onToggleMaximize?: () => void;
   onClose?: () => void;
 }
 
 /** 46px drag header with a light bottom divider on the inset panel: back, room/page title, quiet inline pins, search trigger, the room's model chip, and appearance popover. */
-export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize, onClose }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({
+  isMac,
+  platform,
+  hideWindowControls = false,
+  onMinimize,
+  onToggleMaximize,
+  onClose,
+}: WorkspaceHeaderProps) {
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   const canGoBack = useWorkspace((s) => s.history.length > 0);
   const state = useWorkspace((s) => s.state);
   const activeRoom = useWorkspace((s) => s.activeRoom);
+  const roomSidebarOpen = useRoomSidebar((s) => s.open);
   const pinned = useWorkspace((s) => s.pinnedByRoom[activeRoom] ?? EMPTY_PINNED);
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -284,7 +294,20 @@ export function WorkspaceHeader({ isMac, platform, onMinimize, onToggleMaximize,
 
         <ThemePopover />
 
-        {isLinuxElectron && (
+        {isRoom && (
+          <IconButton
+            size="sm"
+            variant={roomSidebarOpen ? "secondary" : "ghost"}
+            data-testid="room-right-sidebar-toggle"
+            aria-label={roomSidebarOpen ? "Hide threads and context sidebar" : "Show threads and context sidebar"}
+            aria-expanded={roomSidebarOpen}
+            tooltip={roomSidebarOpen ? "Hide threads & context" : "Threads & context"}
+            icon={<Icon name="panel-left" className="h-3.5 w-3.5 rotate-180" />}
+            onClick={toggleRoomSidebar}
+          />
+        )}
+
+        {isLinuxElectron && !hideWindowControls && (
           <div className="ml-1 flex items-center gap-0.5 pl-1.5">
             <IconButton
               size="sm"

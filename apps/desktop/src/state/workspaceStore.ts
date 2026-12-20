@@ -78,6 +78,7 @@ import {
   PREVIEW_ROOM_TARGET,
   buildPreviewState,
 } from "./previewFixtures.ts";
+import { initRoomSidebarForDemo, isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
 
 /** `signed_out`: the hut refused this device's refresh token; nothing is polled until it is paired again. */
@@ -675,6 +676,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
   };
 
   const initialRoomId = options.initialRoute?.kind === "room" ? options.initialRoute.roomId : 1;
+  if (isRightSidebarDemo(options.demoMode)) {
+    initRoomSidebarForDemo(options.demoMode, initialRoomId);
+  }
   const initialPreview = buildPreviewState(initialRoomId, options.demoMode ?? null);
 
   const applyServerState = (store: StoreApi<WorkspaceState>, rawState: OpenSecondState) => {
@@ -1170,6 +1174,9 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         client = null;
         previewHistoryPage = 0;
         revokeAllAttachments(get().attachments);
+        if (isRightSidebarDemo(demoMode)) {
+          initRoomSidebarForDemo(demoMode, 1);
+        }
         const preview = buildPreviewState(1, demoMode);
         if (demoMode === "live" || demoMode === "queue") {
           liveStore.getState().set(1, PREVIEW_LIVE_TURN);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { ChatMsg, Live, PinnedMessage, QueuedMessage } from "@/api/types.ts";
 import { useToast, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -22,6 +22,9 @@ import { liveAgentOf } from "./agent/liveAgents.ts";
 import { QueuedMessagesTray } from "./QueuedMessagesTray.tsx";
 import { ReportSplitPane } from "./ReportSplitPane.tsx";
 import { TraceDrawer } from "./TraceDrawer.tsx";
+import { openRoomSidebarThread, useRoomSidebar, useRoomSidebarHosted } from "./sidebar/roomSidebarStore.ts";
+
+const LazyRoomRightSidebarSplit = lazy(() => import("./sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })));
 
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
@@ -63,8 +66,10 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const focusOpen = useWorkStripState((s) => s.focusOpen);
   const focusPeek = useWorkStripState((s) => s.focusPeek);
   const stripOpen = useWorkStripState((s) => s.openRoom === roomId);
+  const sidebarHosted = useRoomSidebarHosted();
+  const roomSidebarOpen = useRoomSidebar((s) => s.open);
   const { split } = useRoomStrip(roomId);
-  const focusShown = split != null ? focusPeek : focusOpen;
+  const focusShown = (split != null ? focusPeek : focusOpen) && !roomSidebarOpen;
 
   const closeFocus = useCallback(() => {
     if (split != null) setFocusPeek(false);
@@ -205,7 +210,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
       chat
     );
 
-  return (
+  const body = (
     <ReportSplitPane onOpenExternal={onOpenExternal}>
       {dockTask(
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -312,6 +317,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   }}
                   onNavigate={(target) => store.getState().navigate(target)}
                   onOpenExternal={onOpenExternal}
+                  onOpenThread={(t) => openRoomSidebarThread(roomId, t.task > 0 ? `task:${t.task}` : `room:${t.room}`)}
                   onConnectHut={() => store.getState().navigate({ kind: "connect" })}
                   connectionMode={connectionMode}
                   isMac={isMac}
@@ -358,4 +364,16 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
       )}
     </ReportSplitPane>
   );
+
+  if (!sidebarHosted && roomSidebarOpen) {
+    return (
+      <Suspense fallback={body}>
+        <LazyRoomRightSidebarSplit roomId={roomId} isMac={isMac} onOpenExternal={onOpenExternal}>
+          {body}
+        </LazyRoomRightSidebarSplit>
+      </Suspense>
+    );
+  }
+
+  return body;
 }

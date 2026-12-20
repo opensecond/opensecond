@@ -3,6 +3,7 @@ import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
 import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwarding.ts";
+import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
 import { AgentSpaceSidebar } from "@/features/shell/AgentSpaceSidebar.tsx";
@@ -25,6 +26,9 @@ import { SettingsOverlay } from "./SettingsOverlay.tsx";
 
 // Only Personal on its own folds to an icon rail: it loads on first use, so the entry bundle stays in budget.
 const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").then((m) => ({ default: m.WorkspaceRail })));
+const LazyRoomRightSidebarSplit = lazy(() =>
+  import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
+);
 
 /**
  * Shell geometry. Beside the 46px Spaces rail the sidebar is 204px and folds away; with Personal alone there is no rail,
@@ -86,11 +90,33 @@ export function WorkspaceShell({
   const state = useWorkspace((s) => s.state);
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const sidebarWidth = useWorkspace((s) => s.sidebarWidth);
+  const roomSidebarOpen = useRoomSidebar((s) => s.open);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   useLiteTokenForwarding();
 
   const settingsOpen = route.kind === "settings";
   const panelRoute = settingsOpen ? pageUnderSettings(history, activeRoom) : route;
+  const showRightSidebar = panelRoute.kind === "room" && roomSidebarOpen && !settingsOpen;
+  const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
+  const linuxWindowControls = isLinuxElectron ? (
+    <div className="ml-1 flex items-center gap-0.5 pl-1.5">
+      <IconButton
+        size="sm"
+        variant="ghost"
+        aria-label="Minimize window"
+        onClick={onMinimize}
+        icon={<Icon name="minus" className="h-3.5 w-3.5" />}
+      />
+      <IconButton
+        size="sm"
+        variant="ghost"
+        aria-label={platform?.isMaximized ? "Restore window" : "Maximize window"}
+        onClick={onToggleMaximize}
+        icon={<Icon name="square" className="h-3 w-3" />}
+      />
+      <IconButton size="sm" variant="ghost" aria-label="Close window" onClick={onClose} icon={<Icon name="x" className="h-3.5 w-3.5" />} />
+    </div>
+  ) : undefined;
   const { spaces, spaceOf } = useSpaces();
   const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   const space = spaceOf(panelRoute);
@@ -176,19 +202,45 @@ export function WorkspaceShell({
           inert={settingsOpen || undefined}
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
         >
-          <WorkspaceHeader
-            isMac={isMac}
-            platform={platform}
-            onMinimize={onMinimize}
-            onToggleMaximize={onToggleMaximize}
-            onClose={onClose}
-          />
-          <UpdateBanner onOpenUpdatesPane={() => store.getState().navigate({ kind: "settings", pane: "updates" })} />
-          <FileViewerHost>
-            <RouteErrorBoundary key={routeKey(panelRoute)} routeLabel={routeTitle(panelRoute, state)} onBackToMain={handleBackToMain}>
-              <RouteOutlet route={panelRoute} {...outletProps} />
-            </RouteErrorBoundary>
-          </FileViewerHost>
+          {(() => {
+            const centerColumn = (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <WorkspaceHeader
+                  isMac={isMac}
+                  platform={platform}
+                  hideWindowControls={showRightSidebar}
+                  onMinimize={onMinimize}
+                  onToggleMaximize={onToggleMaximize}
+                  onClose={onClose}
+                />
+                <UpdateBanner onOpenUpdatesPane={() => store.getState().navigate({ kind: "settings", pane: "updates" })} />
+                <FileViewerHost>
+                  <RouteErrorBoundary key={routeKey(panelRoute)} routeLabel={routeTitle(panelRoute, state)} onBackToMain={handleBackToMain}>
+                    <RouteOutlet route={panelRoute} {...outletProps} />
+                  </RouteErrorBoundary>
+                </FileViewerHost>
+              </div>
+            );
+            if (panelRoute.kind !== "room") return centerColumn;
+            return (
+              <RoomSidebarHostContext.Provider value={true}>
+                {showRightSidebar ? (
+                  <Suspense fallback={centerColumn}>
+                    <LazyRoomRightSidebarSplit
+                      roomId={panelRoute.roomId}
+                      isMac={isMac}
+                      onOpenExternal={onOpenExternal}
+                      linuxControls={linuxWindowControls}
+                    >
+                      {centerColumn}
+                    </LazyRoomRightSidebarSplit>
+                  </Suspense>
+                ) : (
+                  centerColumn
+                )}
+              </RoomSidebarHostContext.Provider>
+            );
+          })()}
         </main>
       </div>
 

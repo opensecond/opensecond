@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useState } from "react";
-import type { ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
+import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
 import { Badge, ContextMenu, IconButton, LivingEmberMark, Markdown, cn, useToast, type MenuEntry, Icon } from "@/design-system/index.ts";
 import type { ReplyTarget } from "@/state/workspaceStore.ts";
@@ -37,6 +37,8 @@ export interface MessageBubbleProps {
   onExplainSimply?: (prompt: string) => void;
   onNavigate: (route: DesktopRoute) => void;
   onOpenExternal: (url: string) => void;
+  /** Opens an inline thread anchor inside the channel's right sidebar. */
+  onOpenThread?: (thread: AnchorThread) => void;
   /** How long the agent worked on this reply (for the "Worked for" recap), when known. */
   workedMs?: number | null;
   /** The room it is in: its proposals are started and set aside there. */
@@ -64,6 +66,7 @@ export function MessageBubble({
   onExplainSimply,
   onNavigate,
   onOpenExternal,
+  onOpenThread,
   workedMs,
   roomId,
   onQuickReply,
@@ -276,36 +279,113 @@ export function MessageBubble({
   );
 
   const sharedThreads = message.threads && message.threads.length > 0 && (
-    <div className="flex flex-wrap gap-1.5 pt-0.5">
-      {message.threads.map((t) => (
-        <button
-          key={`${t.task}-${t.room}`}
-          type="button"
-          data-testid={`anchor-thread-${t.task}`}
-          onClick={() => onNavigate({ kind: "task", taskId: t.task })}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/70 px-2.5 py-1 text-caption text-[var(--eh-text)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)]"
-        >
-          <Icon
-            name={t.status === "working" ? "loader" : "git-branch"}
-            className={cn("h-3.5 w-3.5 shrink-0", t.status === "working" ? "animate-spin text-[var(--eh-info)]" : "text-[var(--eh-text)]")}
-            aria-hidden="true"
-          />
-          <span className="font-mono text-micro font-semibold text-[var(--eh-text-muted)]">{t.key}</span>
-          <span className="max-w-[200px] truncate font-medium">{t.title}</span>
-          <Badge tone={t.status === "working" ? "info" : t.status === "waiting" ? "accent" : t.status === "done" ? "success" : "neutral"}>
-            {t.status}
-          </Badge>
-          {typeof t.planTotal === "number" && t.planTotal > 0 && (
-            <span className="font-mono text-micro tabular-nums text-[var(--eh-text-faint)]">
-              {t.planDone ?? 0}/{t.planTotal}
+    <div className="flex flex-col items-start gap-1.5 pt-0.5">
+      {message.threads.map((t) => {
+        const hasPlan = typeof t.planTotal === "number" && t.planTotal > 0;
+        const stepLabel = hasPlan ? `${t.planDone ?? 0} of ${t.planTotal} steps` : null;
+        const replyLabel = t.replies > 0 ? `${t.replies} ${t.replies === 1 ? "reply" : "replies"}` : null;
+        const testIdKey = t.task > 0 ? t.task : t.room;
+        return (
+          <button
+            key={`${t.task}-${t.room}`}
+            type="button"
+            data-testid={`anchor-thread-${testIdKey}`}
+            onClick={() => {
+              if (onOpenThread) {
+                onOpenThread(t);
+                return;
+              }
+              if (t.task > 0) onNavigate({ kind: "task", taskId: t.task });
+              else onNavigate({ kind: "room", roomId: t.room });
+            }}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--eh-radius-row)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-2.5 py-1 text-caption text-[var(--eh-text-muted)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+          >
+            <span aria-hidden="true" className="shrink-0 text-[var(--eh-text-faint)]">
+              ↳
             </span>
-          )}
-          <span className="text-micro text-[var(--eh-text-muted)]">
-            {t.replies} {t.replies === 1 ? "reply" : "replies"}
-          </span>
-          {(t.unread ?? 0) > 0 && <Badge tone="accent">{t.unread}</Badge>}
-        </button>
-      ))}
+            <span className="max-w-[200px] truncate font-medium text-[var(--eh-text)]">{t.title}</span>
+            {t.status === "working" ? (
+              <>
+                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                  ·
+                </span>
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-success)]" />
+                <span>Working</span>
+                {stepLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span className="tabular-nums">{stepLabel}</span>
+                  </>
+                )}
+                {!stepLabel && replyLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span>{replyLabel}</span>
+                  </>
+                )}
+              </>
+            ) : t.status === "waiting" ? (
+              <>
+                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                  ·
+                </span>
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-warn)]" />
+                <span className="text-[var(--eh-warn-text)]">Waiting on you</span>
+                {stepLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span className="tabular-nums">{stepLabel}</span>
+                  </>
+                )}
+              </>
+            ) : t.status === "done" ? (
+              <>
+                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                  ·
+                </span>
+                <span>Resolved</span>
+                {replyLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span>{replyLabel}</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                {replyLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span>{replyLabel}</span>
+                  </>
+                )}
+                {t.live && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+                      ·
+                    </span>
+                    <span className="truncate">{t.live}</span>
+                  </>
+                )}
+              </>
+            )}
+            <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
+              ·
+            </span>
+            <span className="shrink-0 whitespace-nowrap text-[var(--eh-text-muted)]">Open thread →</span>
+          </button>
+        );
+      })}
     </div>
   );
 
