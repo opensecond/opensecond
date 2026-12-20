@@ -36,7 +36,7 @@ describe("Slack-style Channels sidebar", () => {
     const names = within(channels)
       .getAllByRole("button")
       .map((b) => b.getAttribute("data-testid"))
-      .filter((id): id is string => Boolean(id?.startsWith("sidebar-room-")));
+      .filter((id): id is string => Boolean(id?.startsWith("sidebar-room-") && !id.endsWith("-review")));
     expect(names).toEqual(["sidebar-room-3", "sidebar-room-2", "sidebar-room-7", "sidebar-room-4", "sidebar-room-6"]);
     expect(screen.getByTestId("sidebar-room-2")).toHaveAttribute("data-visibility", "public");
     expect(screen.getByTestId("sidebar-room-4")).toHaveAttribute("data-visibility", "private");

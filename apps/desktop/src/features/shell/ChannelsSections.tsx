@@ -21,6 +21,8 @@ import {
 import { AssistantMark, SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
 import { isPaused } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
+import { useShellCounts } from "./useShellCounts.ts";
+import { useApprovalsByAgent } from "./waiting.ts";
 
 const ROW_ICON = "h-4 w-4 shrink-0";
 const HEAD_BUTTON = SB_HEAD_BUTTON;
@@ -59,12 +61,14 @@ function ScopeRow({
   selected,
   testId,
   onOpen,
+  onReviewWaiting,
   menu,
 }: {
   room: RoomRow;
   selected: boolean;
   testId: string;
   onOpen: () => void;
+  onReviewWaiting: () => void;
   menu: readonly MenuEntry[];
 }) {
   const prefs = useWorkspace((s) => s.roomNotificationsByRoom[room.id] ?? room.notifications ?? null);
@@ -93,18 +97,16 @@ function ScopeRow({
           )
         }
         trailing={
-          room.busy || muted || room.needs > 0 || unread ? (
+          room.busy || muted || (unread && room.needs <= 0) ? (
             <>
               {room.busy && <LivingEmberMark size={12} state="working" />}
               {muted && <Icon name="bell-off" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-label="Muted" />}
-              {room.needs > 0 ? (
-                <span className="text-caption text-[var(--eh-text-faint)] tabular-nums">{room.needs}</span>
-              ) : unread ? (
-                <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
-              ) : null}
+              {unread && room.needs <= 0 && <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />}
             </>
           ) : undefined
         }
+        waiting={room.needs}
+        onReviewWaiting={onReviewWaiting}
         onClick={onOpen}
       />
     </ContextMenu>
@@ -178,6 +180,9 @@ export function ChannelsSections({
   const roomsById = useMemo(() => new Map((state?.rooms ?? []).map((r) => [r.id, r])), [state?.rooms]);
 
   const open = (roomId: number) => store.getState().selectRoom(roomId);
+  const reviewWaiting = () => store.getState().navigate({ kind: "needs" });
+  const { needsCount } = useShellCounts();
+  const approvalsByAgent = useApprovalsByAgent();
   const menuFor = (room: RoomRow): MenuEntry[] => {
     const isStarredNow = starred.some((r) => r.id === room.id);
     return [
@@ -212,6 +217,7 @@ export function ChannelsSections({
             testId={`sidebar-starred-${room.id}`}
             selected={isOpen(room.id)}
             onOpen={() => open(room.id)}
+            onReviewWaiting={reviewWaiting}
             menu={menuFor(room)}
           />
         ))}
@@ -306,6 +312,8 @@ export function ChannelsSections({
               const busy = homeBusy || elsewhere.length > 0;
               const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
               const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
+              // The Lead's row carries everything that waits for your yes; another Agent's, what it asked and its own Channel.
+              const waiting = isMainAgent ? needsCount : (approvalsByAgent.get(agent.id) ?? 0) + (direct ? (room?.needs ?? 0) : 0);
               const doing = homeBusy
                 ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
                 : elsewhereName
@@ -331,6 +339,8 @@ export function ChannelsSections({
                     )
                   }
                   selected={direct && isOpen(agent.room)}
+                  waiting={waiting}
+                  onReviewWaiting={reviewWaiting}
                   onClick={() => open(agent.room)}
                 />
               );
@@ -459,6 +469,7 @@ export function ChannelsSections({
                 testId={`sidebar-room-${room.id}`}
                 selected={isOpen(room.id)}
                 onOpen={() => open(room.id)}
+                onReviewWaiting={reviewWaiting}
                 menu={menuFor(room)}
               />
             ))}

@@ -117,8 +117,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       {
         id: "cmd-theme",
         section: "Commands",
-        label: scheme === "dark" ? "Switch to light theme" : "Switch to dark theme",
-        subtitle: "Toggle light or dark appearance",
+        label: scheme === "dark" ? "Switch to Morning" : "Switch to Evening",
+        subtitle: "Morning is light, Evening is dark",
         icon:
           scheme === "dark" ? (
             <Icon name="sun" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />

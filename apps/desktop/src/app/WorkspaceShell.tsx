@@ -25,6 +25,10 @@ import { routeKey, routeTitle } from "./routes.ts";
 import { SettingsOverlay } from "./SettingsOverlay.tsx";
 
 // Only Personal on its own folds to an icon rail: it loads on first use, so the entry bundle stays in budget.
+// The Import teammate window loads the first time it opens (from a website link or the workspace menu).
+const LazyImportTeammateDialog = lazy(() =>
+  import("@/features/connections/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
+);
 const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").then((m) => ({ default: m.WorkspaceRail })));
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
@@ -87,6 +91,7 @@ export function WorkspaceShell({
   const route = useWorkspace((s) => s.route);
   const history = useWorkspace((s) => s.history);
   const activeRoom = useWorkspace((s) => s.activeRoom);
+  const teammateImportOpen = useWorkspace((s) => s.teammateImport !== null);
   const state = useWorkspace((s) => s.state);
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const sidebarWidth = useWorkspace((s) => s.sidebarWidth);
@@ -269,6 +274,11 @@ export function WorkspaceShell({
 
       <SpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
       <QuickNoteModal />
+      {teammateImportOpen && (
+        <Suspense fallback={null}>
+          <LazyImportTeammateDialog />
+        </Suspense>
+      )}
       <TaskLauncherHost />
     </div>
   );

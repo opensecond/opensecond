@@ -44,6 +44,7 @@ import {
   type Appearance,
   type MenuEntry,
   Icon,
+  APPEARANCE_LABELS,
 } from "@/design-system/index.ts";
 
 const SAMPLE_MARKDOWN = `### Turn summary & API verification
@@ -147,7 +148,7 @@ export function DesignSystemGallery() {
               <div className="flex items-center gap-2">
                 <h1 className="text-body font-semibold tracking-[-0.015em]">OpenSecond Design System</h1>
                 <Badge tone="accent" dot>
-                  {scheme === "dark" ? "Dark" : "Light"}
+                  {scheme === "dark" ? APPEARANCE_LABELS.dark : APPEARANCE_LABELS.light}
                 </Badge>
               </div>
               <p className="text-caption text-[var(--eh-text-muted)]">
@@ -163,9 +164,9 @@ export function DesignSystemGallery() {
               value={choice.appearance}
               onChange={setAppearance}
               options={[
-                { value: "light", label: "Light" },
-                { value: "dark", label: "Dark" },
-                { value: "system", label: "System" },
+                { value: "light", label: APPEARANCE_LABELS.light },
+                { value: "dark", label: APPEARANCE_LABELS.dark },
+                { value: "system", label: APPEARANCE_LABELS.system },
               ]}
             />
             <Button

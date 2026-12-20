@@ -317,6 +317,8 @@ import type {
   WhatsAppRequest,
   WhatsAppState,
   WhatsAppSwitched,
+  TeammateImportRequest,
+  TeammateImportResult,
 } from "./types.ts";
 import { isProvisionEventClosing } from "./types/provisioning.ts";
 import { isTerminalMigrationPhase } from "./types/workspaceTransfer.ts";
@@ -1480,6 +1482,11 @@ export class OpenSecondApiClient {
   async withdrawApproval(id: number, reason?: string): Promise<Approval> {
     const reply = await this.post<ApprovalReply>(`/api/approvals/${id}/withdraw`, reason ? { reason } : {});
     return reply.approval;
+  }
+
+  /** Adds a ready-made teammate by its name (`product-friend`); servers without teammates answer 404 or 405. */
+  importTeammate(slug: string): Promise<TeammateImportResult> {
+    return this.post<TeammateImportResult>("/api/teammates/import", { slug } satisfies TeammateImportRequest, { timeoutMs: 30_000 });
   }
 
   // ---------------------------------------------------------------------------

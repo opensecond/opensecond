@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { builtInTheme } from "./builtIn.ts";
+import { builtInTheme, readSavedAppearance, saveAppearance } from "./builtIn.ts";
 import { tokensToCssVars, type ColorScheme } from "./cssTokens.ts";
 import { PALETTES } from "./palette.ts";
 import type { Appearance, ChatStyle, ContrastMode, Density, Radius, ThemeChoice, ThemePage } from "./types.ts";
@@ -47,8 +47,9 @@ export interface ThemeProviderProps {
 }
 
 /**
- * One palette, light or dark, from the design canvas. The server's saved choice supplies only the appearance and the
- * layout options; any preset, accent or tint it still carries is ignored.
+ * Morning or Evening, or following the sun (the system appearance). The server's saved choice supplies the appearance
+ * and the layout options; any preset, accent or tint it still carries is ignored. The last appearance picked is also
+ * kept on this device, so the app opens in it before the server answers.
  */
 export function ThemeProvider({
   initialPage = builtInTheme,
@@ -58,7 +59,7 @@ export function ThemeProvider({
   children,
 }: ThemeProviderProps) {
   const [choice, setChoice] = useState<ThemeChoice>(() =>
-    normalizeChoice({ ...initialPage.choice, appearance: initialAppearance ?? initialPage.choice.appearance }),
+    normalizeChoice({ ...initialPage.choice, appearance: initialAppearance ?? readSavedAppearance() ?? initialPage.choice.appearance }),
   );
   const [systemDark, setSystemDark] = useState<boolean>(() => readMediaMatches("(prefers-color-scheme: dark)"));
   const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() => readMediaMatches("(prefers-reduced-motion: reduce)"));
@@ -102,13 +103,23 @@ export function ThemeProvider({
   }, [scheme, density, radius, contrast, chatStyle, reducedMotion, onSyncChrome]);
 
   const update = useCallback((patch: Partial<ThemeChoice>) => setChoice((prev) => normalizeChoice({ ...prev, ...patch })), []);
-  const setAppearance = useCallback((appearance: Appearance) => update({ appearance }), [update]);
+  const setAppearance = useCallback(
+    (appearance: Appearance) => {
+      saveAppearance(appearance);
+      update({ appearance });
+    },
+    [update],
+  );
   const setDensity = useCallback((next: Density) => update({ density: next }), [update]);
   const setRadius = useCallback((next: Radius) => update({ radius: next }), [update]);
   const setContrast = useCallback((next: ContrastMode) => update({ contrast: next }), [update]);
   const setChatStyle = useCallback((next: ChatStyle) => update({ chatStyle: next }), [update]);
   const applyServerThemePage = useCallback((serverPage: ThemePage) => {
-    if (serverPage?.choice) setChoice(normalizeChoice(serverPage.choice));
+    if (!serverPage?.choice) return;
+    // A choice the server has kept (`at`) is the latest word; the built-in default never overrides the device's pick.
+    const saved = serverPage.choice.at ? null : readSavedAppearance();
+    if (serverPage.choice.at) saveAppearance(serverPage.choice.appearance);
+    setChoice(normalizeChoice(saved ? { ...serverPage.choice, appearance: saved } : serverPage.choice));
   }, []);
 
   const value = useMemo<ThemeContextValue>(

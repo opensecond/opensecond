@@ -1,5 +1,5 @@
 import { Suspense, lazy, useMemo, useState } from "react";
-import { PHASE_ROUTE_META, routeKey, type DesktopRoute } from "@/app/routes.ts";
+import { PHASE_ROUTE_META, type DesktopRoute } from "@/app/routes.ts";
 import { DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
 import { useIsFirstChat } from "@/features/onboarding/firstChat.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -12,7 +12,6 @@ import {
   NAV_ICON,
   NavRow,
   SB_HEAD_BUTTON,
-  SbBadge,
   SbCount,
   SbRow,
   SidebarBox,
@@ -35,9 +34,10 @@ export interface WorkspaceSidebarProps {
 }
 
 /**
- * Personal's sidebar: its menu, what waits on you (Needs you), the Slack-style sections (Starred, External, Agents,
- * Channels, ADR 0045), and a footer stack with Search, Apps, and the user row. During first run (`stage="new"`), it shows
- * only Needs you, the assistant, Main, Search, Apps 1, and the user row. External agents never show here; each has its
+ * Personal's sidebar: its menu, the Slack-style sections (Starred, External, Agents, Channels, ADR 0045), and a footer
+ * stack with Search, Apps, and the user row. There is no Needs you entry: whatever waits for your yes shows as a warm dot
+ * and a short line on the row it belongs to (the dot opens it), and as the greeting strip at the top of the Lead's chat.
+ * During first run (`stage="new"`), it shows only the assistant, Main, Search, Apps 1, and the user row. External agents never show here; each has its
  * own Space on the rail. Tasks, Notes, Review, Memory, Agents & Approvals, Devices, and Activity stay reachable via
  * Search and routes.
  */
@@ -80,7 +80,6 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
   const firstRunAssistantLabel = state?.emberName?.custom && state.emberName.name?.trim() ? state.emberName.name.trim() : "OpenSecond";
 
   const projects = state?.projects ?? [];
-  const activeRouteKey = routeKey(route);
 
   const emberBusy = useEmberBusy();
 
@@ -129,6 +128,12 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               onSelect: () => store.getState().setQuickNoteOpen(true),
             },
             {
+              id: "import-teammate",
+              label: "Import a teammate…",
+              icon: <Icon name="user-plus" className="h-3.5 w-3.5" />,
+              onSelect: () => store.getState().openTeammateImport(),
+            },
+            {
               id: "new-space",
               label: "New space…",
               icon: <Icon name="folder-plus" className="h-3.5 w-3.5" />,
@@ -169,17 +174,12 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
         {isFirstRun ? (
           <>
             <SbRow
-              data-testid="sidebar-nav-needs"
-              label="Needs you"
-              selected={activeRouteKey === "needs"}
-              leading={<Icon name="inbox" className={SB_ICON} />}
-              onClick={() => navigateTo({ kind: "needs" })}
-            />
-            <SbRow
               data-testid="sidebar-nav-home"
               label={firstRunAssistantLabel}
               selected={mainChannelRoom ? inRoom(mainRoomId) : false}
               leading={<AssistantMark />}
+              waiting={needsCount}
+              onReviewWaiting={() => navigateTo({ kind: "needs" })}
               onClick={() => store.getState().selectRoom(mainRoomId)}
             />
             <SbRow
@@ -196,14 +196,6 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
           </>
         ) : (
           <>
-            <SbRow
-              data-testid="sidebar-nav-needs"
-              label="Needs you"
-              selected={activeRouteKey === "needs"}
-              leading={<Icon name="inbox" className={SB_ICON} />}
-              trailing={<SbBadge value={needsCount} testId="sidebar-needs-badge" />}
-              onClick={() => navigateTo({ kind: "needs" })}
-            />
             {developerMode && (
               <SbRow
                 data-testid="sidebar-nav-lab"

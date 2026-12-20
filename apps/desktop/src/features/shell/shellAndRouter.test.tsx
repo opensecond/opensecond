@@ -140,11 +140,13 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
       </ThemeProvider>,
     );
 
-    // Needs You and Tasks lead; an assistant the person never named is "Your assistant"
+    // An assistant the person never named is "Your assistant"; there is no Needs you entry, and what waits for your yes
+    // is a warm dot on the assistant's row that opens it.
     expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Your assistant");
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("sidebar-nav-needs"));
+    fireEvent.click(screen.getByTestId("sidebar-nav-home-review"));
     expect(store.getState().route).toEqual({ kind: "needs" });
     expect(screen.getByTestId("needs-you-page")).toBeInTheDocument();
 
@@ -564,9 +566,9 @@ describe("WorkspaceSidebar external agent separation", () => {
 
     const sidebar = await screen.findByTestId("workspace-sidebar");
     await waitFor(() => expect(sidebar).toHaveAttribute("data-sidebar-stage", "new"));
-    expect(screen.getByTestId("sidebar-nav-needs")).toHaveTextContent(/^Needs you$/);
+    expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-needs-badge")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond$/);
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond/);
     expect(screen.getByTestId("sidebar-nav-main-channel")).toHaveTextContent(/^#Main$/);
     expect(screen.getByTestId("sidebar-nav-search")).toHaveTextContent("Search");
     expect(screen.getByTestId("sidebar-nav-connections")).toHaveTextContent("Apps2");

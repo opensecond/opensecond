@@ -216,6 +216,74 @@
   }
 }
 
+/*
+ * The cast (TeammateAvatar): it breathes and blinks; at work its eyes scan, waiting it leans in. Movement is transform
+ * only, and the reduced-motion rules below (and data-still) hold every face still.
+ */
+.eh-teammate .eh-tm-body {
+  transform-origin: 0 35px;
+  animation: eh-tm-breathe 3.6s ease-in-out infinite;
+}
+.eh-teammate .eh-tm-lid {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: eh-tm-blink 4.6s infinite;
+}
+.eh-teammate[data-state="working"] .eh-tm-gaze {
+  animation: eh-tm-scan 2.6s steps(1) infinite;
+}
+.eh-teammate[data-state="waiting"] .eh-tm-body {
+  animation: eh-tm-lean 3.2s ease-in-out infinite;
+}
+.eh-teammate[data-still="true"] * {
+  animation: none !important;
+}
+.eh-teammate[data-still="true"][data-state="waiting"] .eh-tm-body {
+  transform: rotate(5deg);
+}
+
+@keyframes eh-tm-breathe {
+  50% {
+    transform: scale(0.991, 1.018);
+  }
+}
+
+@keyframes eh-tm-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96.5% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes eh-tm-scan {
+  0% {
+    transform: translate(-5px, 6px);
+  }
+  28% {
+    transform: translate(4px, 7px);
+  }
+  52% {
+    transform: translate(0, 5px);
+  }
+  76% {
+    transform: translate(6px, 6px);
+  }
+}
+
+@keyframes eh-tm-lean {
+  0%,
+  100% {
+    transform: rotate(5deg);
+  }
+  50% {
+    transform: rotate(7deg) scale(0.992, 1.016);
+  }
+}
+
 @keyframes eh-skeleton-pulse {
   0%,
   100% {
@@ -433,6 +501,10 @@
 :root[data-reduced-motion="true"] *::after {
   transition-duration: 0.01ms !important;
   animation: none !important;
+}
+
+:root[data-reduced-motion="true"] .eh-teammate[data-state="waiting"] .eh-tm-body {
+  transform: rotate(5deg);
 }
 
 :root[data-reduced-motion="true"] .eh-activity-shimmer {

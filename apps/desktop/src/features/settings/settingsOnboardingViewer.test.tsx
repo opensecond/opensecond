@@ -270,12 +270,12 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
 
     fireEvent.click(screen.getByTestId("theme-option-dark"));
     expect(document.documentElement.getAttribute("data-scheme")).toBe("dark");
-    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#121212");
+    expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#121110");
     expect(screen.getByTestId("theme-option-dark")).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByTestId("theme-option-light"));
     expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#FFFFFF");
-    expect(document.documentElement.style.getPropertyValue("--eh-cta")).toBe("#0D0D0D");
+    expect(document.documentElement.style.getPropertyValue("--eh-cta")).toBe("#1C1917");
 
     fireEvent.click(screen.getByRole("radio", { name: "Compact" }));
     expect(document.documentElement.getAttribute("data-density")).toBe("compact");

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PinnedMessage } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
-import { Badge, DropdownMenu, IconButton, cn, Icon, useTheme, type MenuEntry } from "@/design-system/index.ts";
+import { Badge, DropdownMenu, IconButton, cn, Icon, type MenuEntry } from "@/design-system/index.ts";
 import { PinnedMessagesBar } from "@/features/chat/PinnedMessagesBar.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
@@ -16,6 +16,7 @@ import { toggleRoomSidebar, useRoomSidebar } from "@/features/chat/sidebar/roomS
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { channelIcon, isBoundedScope, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
+import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { useScopeActions } from "./useScopeActions.ts";
 
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
@@ -29,7 +30,10 @@ export interface WorkspaceHeaderProps {
   onClose?: () => void;
 }
 
-/** 46px drag header with a light bottom divider: back, channel icon, title, roster, quiet status indicators, actions menu, and right-sidebar toggle. */
+/**
+ * 46px drag header with a light bottom divider: back, channel icon, title, roster, quiet status indicators, then the
+ * Morning / Evening switch, the actions menu, and the right-sidebar toggle.
+ */
 export function WorkspaceHeader({
   isMac,
   platform,
@@ -48,7 +52,6 @@ export function WorkspaceHeader({
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
-  const { scheme, setAppearance } = useTheme();
   const [notifModalOpen, setNotifModalOpen] = useState(false);
 
   const isRoom = route.kind === "room";
@@ -110,17 +113,6 @@ export function WorkspaceHeader({
       label: "Node card & links",
       icon: <Icon name="info" className="h-3.5 w-3.5" />,
       onSelect: () => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom }),
-    },
-    { kind: "separator", id: "sep-appearance" },
-    {
-      id: "appearance",
-      label: scheme === "dark" ? "Switch to light theme" : "Switch to dark theme",
-      icon: <Icon name={scheme === "dark" ? "sun" : "moon"} className="h-3.5 w-3.5" />,
-      onSelect: () => {
-        const next = scheme === "dark" ? "light" : "dark";
-        setAppearance(next);
-        fireAndForget(store.getState().syncThemeToServer({ appearance: next }));
-      },
     },
   ];
 
@@ -218,6 +210,9 @@ export function WorkspaceHeader({
       </div>
 
       <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-1">
+        {/* Morning or Evening: the one control the calm header keeps for the whole app. */}
+        <SunMoonToggle className="mr-1" />
+
         {isRoom && (
           <DropdownMenu
             align="end"

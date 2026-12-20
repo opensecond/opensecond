@@ -8,6 +8,7 @@ import { TOP_STRIP_PX } from "./spaces.ts";
 import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
 import { useNavRoom } from "./liveAgentWork.ts";
 import { useShellCounts } from "./useShellCounts.ts";
+import { waitingThings } from "./waiting.ts";
 
 /** How long the rail's mark is hovered before it turns into the "open sidebar" glyph. */
 export const RAIL_MARK_SWAP_MS = 150;
@@ -19,8 +20,8 @@ interface RailButtonProps {
   label: string;
   shortcut?: string;
   selected?: boolean;
-  /** A 6px status dot on the icon's corner (amber: something waits on you). */
-  dot?: "warning" | "unread";
+  /** A status dot on the icon's corner (the sun: something waits for your yes). */
+  dot?: "waiting" | "unread";
   testId?: string;
   onClick: () => void;
   children: ReactNode;
@@ -49,8 +50,8 @@ function RailButton({ label, shortcut, selected = false, dot, testId, onClick, c
           <span
             aria-hidden="true"
             className={cn(
-              "absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full",
-              dot === "warning" ? "bg-[var(--eh-warn)]" : "bg-[var(--eh-text)]",
+              "absolute top-1.5 right-1.5 rounded-full",
+              dot === "waiting" ? "h-2 w-2 bg-[var(--eh-sun)]" : "h-1.5 w-1.5 bg-[var(--eh-text)]",
             )}
           />
         )}
@@ -133,23 +134,15 @@ export function WorkspaceRail({ isMac }: WorkspaceRailProps) {
         <RailButton label="Search" shortcut={`${mod}K`} testId="rail-search" onClick={() => store.getState().setSpotlightOpen(true)}>
           <Icon name="search" className="h-[18px] w-[18px]" aria-hidden="true" />
         </RailButton>
+        {/* No Needs you target: the Lead's chat carries the warm dot, and its greeting strip leads to what waits. */}
         <RailButton
-          label="Chat"
+          label={needsCount > 0 ? `Chat · ${waitingThings(needsCount)}` : "Chat"}
           testId="rail-nav-home"
           selected={inRoom(mainRoomId)}
-          dot={mainRoom?.unread ? "unread" : undefined}
+          dot={needsCount > 0 ? "waiting" : mainRoom?.unread ? "unread" : undefined}
           onClick={() => store.getState().selectRoom(mainRoomId)}
         >
           <Icon name="message" className="h-[18px] w-[18px]" aria-hidden="true" />
-        </RailButton>
-        <RailButton
-          label={needsCount > 0 ? `Needs You · ${needsCount}` : "Needs You"}
-          testId="rail-nav-needs"
-          selected={route.kind === "needs"}
-          dot={needsCount > 0 ? "warning" : undefined}
-          onClick={() => store.getState().navigate({ kind: "needs" })}
-        >
-          <Icon name="inbox" className="h-[18px] w-[18px]" aria-hidden="true" />
         </RailButton>
         <RailButton
           label={openTaskCount > 0 ? `Tasks · ${openTaskCount}` : "Tasks"}
@@ -166,7 +159,7 @@ export function WorkspaceRail({ isMac }: WorkspaceRailProps) {
             label={room.name}
             testId={`rail-room-${room.id}`}
             selected={inRoom(room.id)}
-            dot={room.needs > 0 ? "warning" : room.unread > 0 ? "unread" : undefined}
+            dot={room.needs > 0 ? "waiting" : room.unread > 0 ? "unread" : undefined}
             onClick={() => store.getState().selectRoom(room.id)}
           >
             {room.busy ? (
@@ -186,7 +179,7 @@ export function WorkspaceRail({ isMac }: WorkspaceRailProps) {
             label={`More rooms · ${foldedRooms.length}`}
             testId="rail-nav-rooms"
             selected={foldedRooms.some((r) => inRoom(r.id))}
-            dot={roomsNeedYou ? "warning" : roomsUnread ? "unread" : undefined}
+            dot={roomsNeedYou ? "waiting" : roomsUnread ? "unread" : undefined}
             onClick={openSidebar}
           >
             <Icon name="hash" className="h-[18px] w-[18px]" aria-hidden="true" />

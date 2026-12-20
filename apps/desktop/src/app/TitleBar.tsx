@@ -63,8 +63,8 @@ export function TitleBar({
         <IconButton
           size="sm"
           variant="ghost"
-          aria-label={scheme === "dark" ? "Switch to light appearance" : "Switch to dark appearance"}
-          tooltip={scheme === "dark" ? "Light appearance" : "Dark appearance"}
+          aria-label={scheme === "dark" ? "Switch to Morning" : "Switch to Evening"}
+          tooltip={scheme === "dark" ? "Morning" : "Evening"}
           onClick={() => {
             const next = scheme === "dark" ? "light" : "dark";
             setAppearance(next);

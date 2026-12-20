@@ -7,6 +7,7 @@ import {
   type Appearance,
   type ChatStyle,
   type ContrastMode,
+  APPEARANCE_LABELS,
 } from "@/design-system/index.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -64,9 +65,9 @@ export function ThemePopover() {
             value={choice.appearance}
             onChange={handleAppearance}
             options={[
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
-              { value: "system", label: "System" },
+              { value: "light", label: APPEARANCE_LABELS.light },
+              { value: "dark", label: APPEARANCE_LABELS.dark },
+              { value: "system", label: APPEARANCE_LABELS.system },
             ]}
           />
         </div>

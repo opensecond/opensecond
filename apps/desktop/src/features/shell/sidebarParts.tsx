@@ -4,6 +4,7 @@ import { Badge, Button, Icon, IconButton, ListRow, Tooltip, cn, type ListRowProp
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
 import { TOP_STRIP_PX } from "./spaces.ts";
+import { waitingSubtitle } from "./waiting.ts";
 
 const GROUP_KEY_PREFIX = "opensecond:sidebar-group:";
 
@@ -241,7 +242,11 @@ export function SidebarFooter({ children, bottom }: { children?: ReactNode; bott
   );
 }
 
-/** The canvas App Sidebar's 29px row: a 16px icon, the label in list type, and a trailing count, chip or dot. */
+/**
+ * The canvas App Sidebar's 29px row: a 16px icon, the label in list type, and a trailing count, chip or dot. When
+ * something in it waits for your yes (`waiting`), it grows a short sun-coloured line under the label and a warm dot; with
+ * `onReviewWaiting` that dot is its own button, straight to what waits.
+ */
 export function SbRow({
   label,
   leading,
@@ -249,6 +254,9 @@ export function SbRow({
   selected = false,
   onClick,
   className,
+  waiting = 0,
+  subtitle,
+  onReviewWaiting,
   ...rest
 }: {
   label: ReactNode;
@@ -257,31 +265,87 @@ export function SbRow({
   selected?: boolean;
   onClick?: () => void;
   className?: string;
+  /** How many things here wait for your yes. */
+  waiting?: number;
+  /** The short line under the label; defaults to the waiting line when something waits. */
+  subtitle?: string;
+  /** Opens what waits; makes the warm dot a button of its own. */
+  onReviewWaiting?: () => void;
   "data-testid"?: string;
   "data-unread"?: string;
   "data-working"?: string;
   "data-visibility"?: string;
   title?: string;
 }) {
-  return (
+  const isWaiting = waiting > 0;
+  const line = subtitle ?? (isWaiting ? waitingSubtitle(waiting) : undefined);
+  const testId = rest["data-testid"];
+  const row = (
     <button
       type="button"
       aria-current={selected ? "page" : undefined}
       onClick={onClick}
+      data-waiting={isWaiting ? "true" : undefined}
       className={cn(
-        "flex h-[29px] w-full shrink-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] px-2.5 text-left text-list transition-colors duration-100",
+        "flex w-full shrink-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] px-2.5 text-left text-list transition-colors duration-100",
+        line ? "min-h-[29px] py-1" : "h-[29px]",
         "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--eh-focus-ring)]",
         selected
           ? "bg-[var(--eh-surface-raised)] font-medium text-[var(--eh-text)]"
           : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)]",
+        isWaiting && onReviewWaiting && "pr-8",
         className,
       )}
       {...rest}
     >
       {leading && <span className="flex w-4 shrink-0 items-center justify-center">{leading}</span>}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {trailing && <span className="ml-auto flex shrink-0 items-center gap-1.5">{trailing}</span>}
+      {line ? (
+        <span className="flex min-w-0 flex-1 flex-col leading-[1.25]">
+          <span className={cn("truncate", isWaiting && "text-[var(--eh-text)]")}>{label}</span>
+          <span
+            data-testid={testId ? `${testId}-subtitle` : undefined}
+            className={cn("truncate text-micro", isWaiting ? "text-[var(--eh-sun-text)]" : "text-[var(--eh-text-faint)]")}
+          >
+            {line}
+          </span>
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+      )}
+      {(trailing || (isWaiting && !onReviewWaiting)) && (
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {trailing}
+          {isWaiting && !onReviewWaiting && <SunDot />}
+        </span>
+      )}
     </button>
+  );
+  if (!isWaiting || !onReviewWaiting) return row;
+  return (
+    <div className="relative">
+      {row}
+      <button
+        type="button"
+        data-testid={testId ? `${testId}-review` : undefined}
+        aria-label={`Review ${waiting} waiting for your yes`}
+        title="Review what waits for your yes"
+        onClick={onReviewWaiting}
+        className="absolute top-1/2 right-1.5 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full transition-colors duration-100 hover:bg-[var(--eh-sun-soft)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+      >
+        <SunDot />
+      </button>
+    </div>
+  );
+}
+
+/** The warm dot: something here waits for your yes. */
+export function SunDot({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-sun-dot="true"
+      className={cn("h-2 w-2 shrink-0 rounded-full bg-[var(--eh-sun)] shadow-[0_0_0_3px_var(--eh-sun-soft)]", className)}
+    />
   );
 }
 

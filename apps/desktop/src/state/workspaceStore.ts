@@ -35,7 +35,7 @@ import type {
 import { HISTORY_PAGE_SIZE } from "@/api/wire.ts";
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
-import { parseDeepLink, routeKey, sameRoute, type DesktopRoute } from "@/app/routes.ts";
+import { parseDeepLink, routeKey, sameRoute, teammateImportCode, type DesktopRoute } from "@/app/routes.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { applyScopeView } from "@/features/shell/channels.ts";
@@ -258,6 +258,8 @@ export interface WorkspaceState {
   traceDrawer: TraceDrawerState | null;
   fileViewer: OpenFileViewerState | null;
   quickNoteOpen: boolean;
+  /** The Import teammate window, with the code it opens with (empty when opened by hand). */
+  teammateImport: { code: string } | null;
   /** The New Task / Run on device launcher (ADR 0038): a run on a device always belongs to a task. */
   taskLauncher: TaskLauncherState | null;
   runtime: WorkspaceRuntimeData;
@@ -286,6 +288,9 @@ export interface WorkspaceState {
   closeFileViewer: () => void;
   setFileViewerMode: (mode: "modal" | "split") => void;
   setQuickNoteOpen: (open: boolean) => void;
+  /** Opens the Import teammate window, filled with an import code (or a teammate's name) when there is one. */
+  openTeammateImport: (code?: string) => void;
+  closeTeammateImport: () => void;
   openTaskLauncher: (launcher: TaskLauncherState | null) => void;
   setHutStatus: (status: HutStatusSnapshot | null) => void;
   setSidebarOpen: (open: boolean) => void;
@@ -996,6 +1001,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       traceDrawer: null,
       fileViewer: options.demoMode === "fileviewer" ? { file: PREVIEW_SAMPLE_FILES[0]!, mode: "modal" } : null,
       quickNoteOpen: options.demoMode === "quicknote",
+      teammateImport: null,
       taskLauncher: null,
       runtime: {
         target: PREVIEW_ROOM_TARGET,
@@ -1026,6 +1032,8 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       closeFileViewer: () => set({ fileViewer: null }),
       setFileViewerMode: (mode) => set((s) => (s.fileViewer ? { fileViewer: { ...s.fileViewer, mode } } : s)),
       setQuickNoteOpen: (quickNoteOpen) => set({ quickNoteOpen }),
+      openTeammateImport: (code = "") => set({ teammateImport: { code } }),
+      closeTeammateImport: () => set({ teammateImport: null }),
       openTaskLauncher: (taskLauncher) => set({ taskLauncher }),
 
       setHutStatus: (hutStatus) => set({ hutStatus }),
@@ -1103,6 +1111,11 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         const parsed = parseDeepLink(rawUrl);
         if (!parsed) return false;
         set((s) => ({ deepLinkSeq: s.deepLinkSeq + 1 }));
+        if (parsed.importTeammate) {
+          // An Import from the website opens over wherever you are; nothing navigates.
+          get().openTeammateImport(teammateImportCode(parsed.importTeammate));
+          return true;
+        }
         get().navigate(parsed.route);
         if (parsed.route.kind === "room" && parsed.draftText) {
           get().setDraft(parsed.route.roomId, parsed.draftText);

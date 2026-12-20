@@ -173,8 +173,11 @@ describe("First Chat conversational welcome", () => {
     expect(await screen.findByTestId("first-chat-welcome")).toBeInTheDocument();
     const sidebar = screen.getByTestId("workspace-sidebar");
     expect(sidebar).toHaveAttribute("data-sidebar-stage", "new");
-    expect(screen.getByTestId("sidebar-nav-needs")).toHaveTextContent(/^Needs you$/);
-    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond$/);
+    // No Needs you entry: what waits shows on the assistant's own row and in its chat's greeting strip.
+    expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond/);
+    expect(screen.getByTestId("sidebar-nav-home-subtitle")).toHaveTextContent(/^\d+ waiting for your yes$/);
+    expect(screen.getByTestId("sidebar-nav-home-review")).toHaveAccessibleName(/^Review \d+ waiting for your yes$/);
     expect(screen.getByTestId("sidebar-nav-main-channel")).toHaveTextContent(/^#Main$/);
     expect(screen.getByTestId("sidebar-nav-search")).toHaveTextContent("Search");
     expect(screen.getByTestId("sidebar-nav-connections")).toHaveTextContent("Apps1");

@@ -43,7 +43,8 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
   const r = RADIUS_SCALE[options?.radius ?? "balanced"];
   const d = DENSITY_SCALE[options?.density ?? "comfortable"];
   const goals = dark ? GOAL_COLORS.dark : GOAL_COLORS.light;
-  const shade = dark ? "rgba(0, 0, 0, 0.5)" : "rgba(0, 0, 0, 0.08)";
+  // Shadows are warm in the Morning (a brown cast, never grey) and deep in the Evening.
+  const shade = dark ? "rgba(0, 0, 0, 0.5)" : "rgba(60, 40, 10, 0.08)";
 
   return {
     // Grounds
@@ -80,6 +81,12 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
     "--eh-control-edge": p.controlEdge,
     "--eh-control-off": p.controlOff,
     "--eh-switch-thumb": dark ? p.textPrimary : p.surfaceL1,
+    // The sun: "yes", the primary approval, and the warm dot on whatever waits for you. Never decoration.
+    "--eh-sun": p.sun,
+    "--eh-sun-hover": p.sunHover,
+    "--eh-sun-ink": p.sunInk,
+    "--eh-sun-soft": p.sunSoft,
+    "--eh-sun-text": p.sunText,
     // Status
     "--eh-success": p.statusSuccess,
     "--eh-success-soft": p.statusSuccessBg,
@@ -115,7 +122,7 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
     "--eh-shadow-xs": `0 1px 2px ${shade}`,
     "--eh-shadow-sm": `0 1px 3px ${shade}`,
     "--eh-shadow-md": `0 8px 24px -8px ${shade}`,
-    "--eh-shadow-lg": `0 24px 56px -16px ${dark ? "rgba(0, 0, 0, 0.7)" : "rgba(0, 0, 0, 0.16)"}`,
+    "--eh-shadow-lg": `0 24px 56px -16px ${dark ? "rgba(0, 0, 0, 0.7)" : "rgba(60, 40, 10, 0.18)"}`,
     "--eh-shadow-inset": "none",
     // Shape and density
     "--eh-radius-sm": r.sm,

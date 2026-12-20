@@ -59,9 +59,12 @@ describe("One Space", () => {
     expect(screen.queryByTestId("workspace-sidebar")).not.toBeInTheDocument();
 
     const rail = await screen.findByTestId("workspace-rail");
-    for (const label of ["Search", "Chat", "Needs You", "Tasks", "Settings"]) {
+    for (const label of ["Search", "Chat", "Tasks", "Settings"]) {
       expect(within(rail).getByRole("button", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     }
+    // No Needs You target: the Lead's Chat carries the warm dot and says what waits.
+    expect(within(rail).queryByRole("button", { name: /^Needs You/ })).not.toBeInTheDocument();
+    expect(within(rail).getByTestId("rail-nav-home")).toHaveAccessibleName(/^Chat · \d+ things? waiting for your yes$/);
     fireEvent.click(within(rail).getByRole("button", { name: /^Tasks/ }));
     expect(store.getState().route).toEqual({ kind: "tasks" });
 
@@ -93,12 +96,12 @@ describe("Two or more Spaces", () => {
     expect(frame().style.width).toBe("248px");
   });
 
-  it("puts Needs you first in Personal, then the assistant by name under Agents, then Channels, with Search above Apps in footer", () => {
+  it("has no Needs you entry in Personal: the assistant by name under Agents, then Channels, with Search above Apps in footer", () => {
     const store = renderShell({ emberName: { name: "Cinder", custom: true, at: null } });
     const home = screen.getByTestId("sidebar-nav-home");
     expect(home).toHaveTextContent("Cinder");
     expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
-    expect(before(screen.getByTestId("sidebar-nav-needs"), screen.getByTestId("sidebar-channels-section"))).toBe(true);
+    expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
     expect(before(home, screen.getByTestId("sidebar-channels-section"))).toBe(true);
     expect(before(screen.getByTestId("sidebar-channels-section"), screen.getByTestId("sidebar-nav-search"))).toBe(true);
     expect(before(screen.getByTestId("sidebar-nav-search"), screen.getByTestId("sidebar-nav-connections"))).toBe(true);
@@ -213,7 +216,7 @@ describe("Two or more Spaces", () => {
     expect(space()).toBe("proof");
     act(() => store.getState().navigate({ kind: "calendar" }));
     expect(space()).toBe("personal");
-    fireEvent.click(screen.getByTestId("sidebar-nav-needs"));
+    act(() => store.getState().navigate({ kind: "needs" }));
     expect(space()).toBe("personal");
     act(() => store.getState().goBack());
     act(() => store.getState().goBack());
