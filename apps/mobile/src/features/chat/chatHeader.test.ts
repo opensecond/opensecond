@@ -25,18 +25,18 @@ describe("countUnreadOtherRooms", () => {
 });
 
 describe("chatHeaderLeftState", () => {
-  it("returns the visible Channels button with unread badge when not inside a thread", () => {
+  it("returns the back-to-your-team button with unread badge when not inside a thread", () => {
     expect(chatHeaderLeftState(null, 0)).toEqual({
       kind: "rooms",
-      label: "Channels",
+      label: "Team",
       unreadCount: 0,
-      accessibilityLabel: "Channels",
+      accessibilityLabel: "Back to your team",
     });
     expect(chatHeaderLeftState(null, 3)).toEqual({
       kind: "rooms",
-      label: "Channels",
+      label: "Team",
       unreadCount: 3,
-      accessibilityLabel: "Channels, 3 unread",
+      accessibilityLabel: "Back to your team, 3 unread",
     });
   });
 

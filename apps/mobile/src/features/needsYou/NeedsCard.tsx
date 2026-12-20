@@ -1011,7 +1011,7 @@ function DeckApprovalThumbDock({
       {item.tier === 3 ? (
         <HoldToConfirmButton testID="tier3-hold-btn" label="Hold to approve" loading={busy} onConfirm={onApprove} />
       ) : (
-        <Button label="Approve" onPress={onApprove} loading={busy} block />
+        <Button label="Approve" variant="yes" onPress={onApprove} loading={busy} block />
       )}
       <View style={[styles.compactSecRow, { gap: spacing.xs }]}>
         <CompactDockAction label="Reject" icon="close-circle-outline" disabled={busy} onPress={onReject} />
@@ -1128,7 +1128,7 @@ function ApprovalActionDock({
       {item.tier === 3 ? (
         <HoldToConfirmButton testID="tier3-hold-btn" label="Hold to approve" loading={busy} onConfirm={onApprove} />
       ) : (
-        <Button label="Approve" onPress={onApprove} loading={busy} block />
+        <Button label="Approve" variant="yes" onPress={onApprove} loading={busy} block />
       )}
       <View style={[styles.secRow, { gap: spacing.xs }]}>
         <Grow>

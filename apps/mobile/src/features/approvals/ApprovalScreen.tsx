@@ -127,7 +127,7 @@ function ApprovalPage({ id, navigation }: { id: number; navigation: RootScreenPr
       {shown.state !== "pending" && <Outcome approval={shown} />}
       {yours ? (
         <View style={{ gap: spacing.sm }}>
-          <Button label="Approve" icon="checkmark" onPress={() => approve(shown)} loading={busy} block />
+          <Button label="Approve" icon="checkmark" variant="yes" onPress={() => approve(shown)} loading={busy} block />
           <Button label="Reject" icon="close" variant="destructive" onPress={() => reject(shown)} disabled={busy} block />
           <Text variant="footnote" tone="secondary" style={{ paddingHorizontal: spacing.xs }}>
             Approving covers exactly what is shown here, once. A changed word, file or target needs a new OK.

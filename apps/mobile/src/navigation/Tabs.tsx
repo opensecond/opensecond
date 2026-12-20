@@ -1,81 +1,53 @@
 import { createNativeBottomTabNavigator } from "@bottom-tabs/react-navigation";
-import { Platform, type ImageSourcePropType } from "react-native";
-import type { AppleIcon } from "react-native-bottom-tabs";
+import { Platform } from "react-native";
 import { ChatScreen } from "@/features/chat/ChatScreen";
 import { useEmberTint } from "@/features/ember/useEmberTint";
+import { emberName } from "@/features/ember/name";
+import { HomeScreen } from "@/features/team/HomeScreen";
 import { MoreScreen } from "@/features/more/MoreScreen";
-import { NeedsYouScreen } from "@/features/needsYou/NeedsYouScreen";
-import { useNeedsCount } from "@/features/needsYou/useNeedsCount";
-import { TasksScreen } from "@/features/tasks/TasksScreen";
 import { useOpenSecondState } from "@/state/queries";
 import { useTheme } from "@/theme";
 import { TranslucentBars } from "@/ui";
-import { emberName } from "@/features/ember/name";
 import { emberTabOptions } from "./emberTab";
 import { withHeader } from "./TabHeader";
-import { androidTabIcon, emberFacesIn } from "./tabIcons";
-import type { IconTab } from "./tabIconNames";
+import { TAB_SCREENS } from "./tabScreens";
+import { emberFacesIn } from "./tabIcons";
 import type { TabParamList } from "./types";
 
-// Each platform's own tab bar around the same screens (react-native-bottom-tabs): UIKit's UITabBarController on iOS,
-// Liquid Glass from iOS 26 and the standard blur before, with SF Symbols; Material 3's bottom navigation on Android,
-// with Material icons (bundled PNGs, tabIcons.ts) and its pill behind the one picked. Your ember's tab has the ember itself
-// as its icon on both, in the tint its look names (emberTab.ts). Each tab has a native header of its own (TabHeader.tsx).
+// Home, a conversation, and More, side by side under no tab bar at all: the home list's own floating dock (Apps and
+// Search, HomeParts.tsx) holds the bottom of the screen, and what waits on you is the Waiting pill at the top of the list,
+// shown only while something waits. There are no Needs you or Tasks tabs. The navigator stays a tab navigator so each
+// screen keeps its place and its header (TabHeader.tsx) when you go from one to another.
 const Tab = createNativeBottomTabNavigator<TabParamList>();
-
-/** SF Symbols, the plain one and the filled one for the tab picked. */
-const symbols: Record<IconTab, [string, string]> = {
-  NeedsYou: ["hand.raised", "hand.raised.fill"],
-  Tasks: ["checklist", "checklist"],
-  More: ["ellipsis.circle", "ellipsis.circle.fill"],
-};
 
 // The chat's list is drawn upside down, so iOS 26's scroll-edge fade would cover it whole: react-native-screens
 // (4.30.1 here; native-stack 7.21's scrollEdgeEffects option, set on RNSScreen) turns it off for the screen's content
 // scroll view, and the chat's header is the solid standard bar.
 const Chat = withHeader(ChatScreen, { largeTitle: false, solid: true, screen: { scrollEdgeEffects: { top: "hidden", bottom: "hidden" } } });
-const NeedsYou = withHeader(NeedsYouScreen, {
-  largeTitle: false,
-  solid: true,
-  screen: { headerShown: false, scrollEdgeEffects: { top: "hidden", bottom: "hidden" } },
-});
-const Tasks = withHeader(TasksScreen, { largeTitle: true });
+const Home = withHeader(HomeScreen, { largeTitle: true });
 const More = withHeader(MoreScreen, { largeTitle: true });
+
+/** No bar: the home list's dock stands in for it. */
+const noTabBar = () => null;
 
 export function Tabs() {
   const { colors } = useTheme();
-  const needs = useNeedsCount();
   const state = useOpenSecondState().data;
   const onDuty = state?.on;
   const ember = emberName(state);
-  // ADR 0038: no Sessions tab. Runs on your devices live inside their tasks; one with no task yet shows in Tasks.
   const tint = useEmberTint();
-  const icon =
-    (tab: IconTab) =>
-    ({ focused }: { focused: boolean }): ImageSourcePropType | AppleIcon => {
-      if (Platform.OS === "ios") return { sfSymbol: symbols[tab][focused ? 1 : 0] as AppleIcon["sfSymbol"] };
-      return androidTabIcon(tab, focused);
-    };
   return (
     <TranslucentBars.Provider value={Platform.OS === "ios"}>
       <Tab.Navigator
-        hapticFeedbackEnabled
-        // Every tab's label on Android too (Material's default with five shows only the picked one's), as on iOS.
-        labeled
+        initialRouteName={TAB_SCREENS[0]}
+        tabBar={noTabBar}
         tabBarActiveTintColor={colors.focal}
         tabBarInactiveTintColor={colors.textTertiary}
-        activeIndicatorColor={colors.focalSoft}
-        tabBarStyle={Platform.OS === "android" ? { backgroundColor: colors.surface } : undefined}
         screenOptions={{ sceneStyle: { backgroundColor: colors.background } }}
       >
+        <Tab.Screen name="Home" component={Home} options={{ title: "Home" }} />
         <Tab.Screen name="Chat" component={Chat} options={emberTabOptions(onDuty, emberFacesIn(tint), ember)} />
-        <Tab.Screen
-          name="NeedsYou"
-          component={NeedsYou}
-          options={{ title: "Needs you", tabBarIcon: icon("NeedsYou"), tabBarBadge: needs > 0 ? String(needs) : undefined }}
-        />
-        <Tab.Screen name="Tasks" component={Tasks} options={{ title: "Tasks", tabBarIcon: icon("Tasks") }} />
-        <Tab.Screen name="More" component={More} options={{ title: "More", tabBarIcon: icon("More") }} />
+        <Tab.Screen name="More" component={More} options={{ title: "More" }} />
       </Tab.Navigator>
     </TranslucentBars.Provider>
   );

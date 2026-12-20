@@ -190,8 +190,13 @@ there stays the glance). The step states are wire words in `src/api/wire.ts`; th
 and `planView.ts`, with their tests. Without the switch (an older server) nothing below happens and the app is as it
 was.
 
-- **Tabs**: Your ember's, Needs you, Tasks and More. Sessions leaves the tab bar and opens as a page from More (and from the
-  chat's Sessions button). The switch's last value is kept with the prefs, so the bar is right before the state answers.
+- **Home**: your team, with no tab bar. The Spaces switcher, a sun-coloured **Waiting (N)** pill at the top only while
+  something waits on you (it opens the swipe or hold-to-approve deck), then your teammates (each a face from the cast,
+  a sun dot and a short waiting line on the ones waiting) and your channels; a floating Liquid Glass dock holds **Apps**
+  and **Search**. Tasks opens from More; there are no Needs you or Tasks tabs.
+- **The warm look** (`src/theme/warm.ts`): Morning (white cards on warm paper) and Evening (warm charcoal), following the
+  phone unless you pick one (Settings › Appearance, or the sun and moon on Home), kept on this phone. The sun colour
+  (#FFB84D) means only Yes, a primary approval, or something waiting on you. Turned off, the theme OpenSecond keeps shows.
 - **Tasks**: a line to what needs you (its tab lists it), then Running (a blocked task that runs stays here with its red
   mark; then the sessions running with no task), Blocked, Open, and the other sessions with no task (waiting on you, or
   finished in the last day), each opening its session. A row leads with a shape for its state (a turning ring while a run
@@ -252,12 +257,12 @@ Not run by CI (no Xcode or Android SDK there); record the result in the pull req
   and a tap above it closes it. The chat's title is centred, and the Sessions button's count sits whole on its icon's
   corner.
 - The native chrome, on iOS 26 and on one older iOS (18):
-  - the five tabs (four with `ui.taskPlans` on: Sessions moves under More): four with SF Symbols, Your ember's with the
-    ember in its own colours (grey off duty), and the Needs you badge;
-  - large titles that collapse as Needs you, Tasks, Sessions and More scroll;
+  - Home's floating dock (Liquid Glass on iOS 26, the warm solid stand-in before it and with Reduce Transparency on) and
+    the Waiting pill, shown only while something waits;
+  - large titles that collapse as Home, Tasks, Sessions and More scroll;
   - the chat's solid header with no scroll-edge fade over its list, on a cold start straight into the chat (iOS 26
     Simulator: quit the app, open it), and again after switching rooms and tabs;
-  - VoiceOver on the tab bar: each tab's label, and the badge read out.
+  - VoiceOver on the dock and the Waiting pill: each control's label, and the count read out.
 - The native chrome, on Android 14 or later:
   - predictive back from a tab's root, from a pushed screen, from a modal, and from New session's folder browser (which
     holds back for itself);
@@ -318,7 +323,7 @@ Not run by CI (no Xcode or Android SDK there); record the result in the pull req
 ```
 App.tsx              providers: safe area, the query cache, the theme, navigation
 app.config.ts        the Expo config; android/ and ios/ are generated from it (Expo CNG)
-assets/              the icon, OpenSecond's face (and its grey off-duty copy), and Android's tab icons (assets/tabs)
+assets/              the icon and OpenSecond's face (and its grey off-duty copy)
 plugins/             config plugins: release signing for the generated Gradle project, the camera as the scanner uses it
 src/
   config/            Main's room id, the app's link schemes, and whether the build has the account (account.ts)

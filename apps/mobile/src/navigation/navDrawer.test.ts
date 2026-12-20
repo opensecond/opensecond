@@ -5,7 +5,7 @@ describe("navigation drawer", () => {
   it("opens with the flat primary group, then the quiet Tools group, and Settings at the foot", () => {
     const { groups, footer } = navDrawerGroups();
     expect(groups.map((g) => g.title ?? null)).toEqual([null, "Tools"]);
-    expect(groups[0]!.items.map((i) => i.label)).toEqual(["Chat", "Needs you", "Tasks", "Channels"]);
+    expect(groups[0]!.items.map((i) => i.label)).toEqual(["Home", "Chat", "Waiting", "Channels", "Apps"]);
     expect(footer).toMatchObject({ label: "Settings", target: { kind: "screen", screen: "Settings" } });
   });
 
@@ -14,10 +14,13 @@ describe("navigation drawer", () => {
     const items = [...groups.flatMap((g) => g.items), footer];
     expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
     expect(items.filter((i) => i.target.kind === "tab").map((i) => i.target)).toEqual([
+      { kind: "tab", tab: "Home" },
       { kind: "tab", tab: "Chat" },
-      { kind: "tab", tab: "NeedsYou" },
-      { kind: "tab", tab: "Tasks" },
     ]);
+    expect(items.find((i) => i.id === "waiting")?.target).toEqual({ kind: "screen", screen: "Waiting" });
+    // No Needs you or Tasks tab is left to send anything to.
+    expect(items.map((i) => i.label)).not.toContain("Needs you");
+    expect(items.map((i) => i.label)).not.toContain("Tasks");
     expect(items.find((i) => i.id === "diary")?.target).toEqual({ kind: "screen", screen: "Diary" });
   });
 

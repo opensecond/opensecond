@@ -98,6 +98,7 @@ import { ChatTitle } from "./ChatTitle";
 import { headerItems } from "@/navigation/headerButtons";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
+import { ThreadsContextSheet } from "./ThreadsContextSheet";
 import { hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
 import { setDraft } from "./composerText";
@@ -200,6 +201,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [pickingTarget, setPickingTarget] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
+  const [threadsContextOpen, setThreadsContextOpen] = useState(false);
+  const openThreadsContext = useCallback(() => setThreadsContextOpen(true), []);
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
@@ -372,6 +375,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : undefined,
     islandRing,
     rosterPill,
+    openThreadsContext,
   );
 
   // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
@@ -763,6 +767,18 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           setContextSheetOpen(false);
         }}
       />
+      <ThreadsContextSheet
+        visible={threadsContextOpen}
+        onClose={() => setThreadsContextOpen(false)}
+        threads={threads}
+        plan={live?.plan}
+        usage={roomContext}
+        agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
+        onOpenThread={(t) => {
+          setThreadsContextOpen(false);
+          openRoomThread(t);
+        }}
+      />
       <NodeDetailsSheet
         visible={nodeDetailsOpen}
         room={room}
@@ -831,6 +847,7 @@ function useChatHeader(
   onOpenThreadTask?: () => void,
   islandRing?: ReactElement | null,
   roster?: { count: number; onPress: () => void; working?: number; faces?: readonly { id: string; name: string }[] } | null,
+  onThreadsContext?: () => void,
 ) {
   const { colors, radius, spacing } = useTheme();
   const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
@@ -898,6 +915,18 @@ function useChatHeader(
         )}
       </Pressable>
     );
+    const threadsContext = onThreadsContext ? (
+      <Pressable
+        onPress={onThreadsContext}
+        testID="room-threads-context"
+        accessibilityRole="button"
+        accessibilityLabel="Threads and context"
+        hitSlop={ios ? 8 : undefined}
+        style={ios ? { marginRight: spacing.lg } : styles.action}
+      >
+        <Icon name="list-outline" size={ios ? undefined : 24} color={colors.text} />
+      </Pressable>
+    ) : null;
     const roomNotifications = (
       <Pressable
         onPress={onRoomNotifications}
@@ -974,11 +1003,12 @@ function useChatHeader(
             )
           : () => (
               <Pressable
-                onPress={() => navigation.navigate("Rooms")}
+                onPress={() => navigation.navigate("Home")}
+                onLongPress={() => navigation.navigate("Rooms")}
                 testID="chat-header-rooms-button"
                 accessibilityRole="button"
                 accessibilityLabel={leftState.accessibilityLabel}
-                accessibilityHint="Opens the room switcher"
+                accessibilityHint="Goes back to your team; a long press opens the channel switcher"
                 hitSlop={8}
                 style={({ pressed }) => [
                   styles.roomsBtn,
@@ -993,7 +1023,7 @@ function useChatHeader(
                   },
                 ]}
               >
-                <Icon name="albums-outline" size={15} color={colors.text} />
+                <Icon name="chevron-back" size={15} color={colors.text} />
                 <Text variant="footnote" weight="600" numberOfLines={1}>
                   {leftState.label}
                 </Text>
@@ -1045,6 +1075,9 @@ function useChatHeader(
                         },
                       ]
                     : []),
+                  ...(onThreadsContext
+                    ? [{ id: "threads-context", symbol: "sidebar.right" as const, label: "Threads and context", onPress: onThreadsContext }]
+                    : []),
                   {
                     id: "room-notifications",
                     symbol: roomNotifMuted ? ("bell.slash" as const) : ("bell" as const),
@@ -1076,6 +1109,7 @@ function useChatHeader(
                 {livePill}
                 {agentsPill}
                 {approvals}
+                {threadsContext}
                 {roomNotifications}
                 {nodeDetails}
                 {runDevice}
@@ -1106,6 +1140,7 @@ function useChatHeader(
     onOpenThreadTask,
     islandRing,
     roster,
+    onThreadsContext,
   ]);
 }
 

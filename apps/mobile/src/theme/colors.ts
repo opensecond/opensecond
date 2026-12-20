@@ -193,8 +193,26 @@ export function paletteFrom(
   if (!quietId) return { ...base, ...derivedQuiet(t, scheme === "dark") };
   const q = QUIET_TONES[quietId];
   const high = contrastMode === "high";
+  // The warm look keeps nothing of the server's tokens: its raised card, statuses and bubbles are its own too.
+  const warm =
+    quietId === "warm-morning" || quietId === "warm-evening"
+      ? {
+          surfaceRaised: q.surfaceL3,
+          onStatus: scheme === "dark" ? q.background : q.surface,
+          switchThumb: scheme === "dark" ? q.text : q.surface,
+          working: q.statusInfo,
+          running: q.statusWarning,
+          info: q.statusInfo,
+          done: q.statusSuccess,
+          warning: q.statusWarning,
+          danger: q.statusError,
+          bubbleTheirs: q.surfaceL2,
+          bubbleTheirsEdge: q.borderDefault,
+        }
+      : {};
   return {
     ...base,
+    ...warm,
     // The quiet grounds and three ink tiers (high contrast lifts tertiary to secondary).
     border: high ? q.borderHeavy : q.borderDefault,
     // The earlier accent stays neutral ink; the focal accent carries the hue at its landmarks only.
@@ -217,8 +235,8 @@ export function paletteFrom(
     onPrimary: q.ctaFg,
     // Your bubble is the third tonal step; the assistant's, in bubbles, the one tint (light) or its lifted fill (dark).
     bubbleMine: q.surfaceL3,
-    bubbleTheirs: scheme === "light" ? q.surfaceL2 : base.bubbleTheirs,
-    bubbleTheirsEdge: scheme === "light" ? q.borderHeavy : base.bubbleTheirsEdge,
+    bubbleTheirs: scheme === "light" ? q.surfaceL2 : (warm.bubbleTheirs ?? base.bubbleTheirs),
+    bubbleTheirsEdge: scheme === "light" ? q.borderHeavy : (warm.bubbleTheirsEdge ?? base.bubbleTheirsEdge),
     onBubbleMine: q.text,
     track: q.controlFill,
     raised: q.controlActive,

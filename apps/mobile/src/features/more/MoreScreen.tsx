@@ -10,7 +10,7 @@ import { useOpenSecondState } from "@/state/queries";
 import { ListRow, Screen, Section } from "@/ui";
 
 /**
- * The daily tools without a tab of their own: Today, your diary, OpenSecond's browser and the rooms, then Settings (where devices, connections,
+ * The daily tools beside the home list: Today, your tasks, your diary, OpenSecond's browser and the rooms, then Settings (where devices, connections,
  * agents and approvals, and what your ember knows about you live) and the opensecond.ai account in builds that have it.
  */
 export function MoreScreen({ navigation }: TabScreenProps<"More">) {
@@ -44,6 +44,14 @@ export function MoreScreen({ navigation }: TabScreenProps<"More">) {
           onPress={() => navigation.navigate("Today")}
         />
         <ListRow
+          key="tasks"
+          icon="checkbox-outline"
+          iconWeight="duotone"
+          title="Tasks"
+          subtitle="Your projects and their tasks"
+          onPress={() => navigation.navigate("TaskList")}
+        />
+        <ListRow
           key="diary"
           icon="book-outline"
           iconWeight="duotone"
@@ -60,6 +68,14 @@ export function MoreScreen({ navigation }: TabScreenProps<"More">) {
           title="OpenSecond's browser"
           subtitle={browserLine}
           onPress={() => navigation.navigate("Browser")}
+        />
+        <ListRow
+          key="apps"
+          icon="grid-outline"
+          iconWeight="duotone"
+          title="Apps"
+          subtitle="Every app account, by Space or by app, and what stays on your computer"
+          onPress={() => navigation.navigate("Apps")}
         />
         <ListRow
           key="rooms"

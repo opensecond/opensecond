@@ -1,3 +1,5 @@
+import { EVENING, MORNING, WARM_PRESET } from "./warm";
+
 /**
  * The quiet monochrome themes on phones: Light, Dark, Pure Black and Liquid Glass, the
  * same ladder, hairlines, brand trio, status quartet and helper hues as the desktop. Every tone
@@ -5,8 +7,8 @@
  * read on any parent and need no blur; Liquid Glass on a phone is its tonal steps alone.
  */
 
-/** The four themes a person picks between. */
-export type QuietThemeId = "light" | "warm-dark" | "pure-black" | "liquid-glass";
+/** The four themes a person picks between, and the warm look's Morning and Evening (warm.ts). */
+export type QuietThemeId = "light" | "warm-dark" | "pure-black" | "liquid-glass" | "warm-morning" | "warm-evening";
 
 /** Server preset ids in the quiet family. */
 export const MONOCHROME_PRESET = "monochrome";
@@ -269,10 +271,13 @@ export const QUIET_TONES: Readonly<Record<QuietThemeId, QuietTones>> = {
   "warm-dark": warmDark,
   "pure-black": pureBlack,
   "liquid-glass": liquidGlass,
+  "warm-morning": MORNING,
+  "warm-evening": EVENING,
 };
 
 /** The quiet theme a preset shows as in a scheme, or `null` for an earlier accent preset (which keeps its own colours). */
 export function quietThemeFor(presetId: string | undefined, scheme: "light" | "dark"): QuietThemeId | null {
+  if (presetId === WARM_PRESET) return scheme === "light" ? "warm-morning" : "warm-evening";
   if (!presetId || !QUIET_PRESET_IDS.includes(presetId)) return null;
   if (scheme === "light") return "light";
   if (presetId === PURE_BLACK_PRESET) return "pure-black";

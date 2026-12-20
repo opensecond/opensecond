@@ -1,8 +1,9 @@
 import { linkSchemes } from "@/config/constants";
+import { teammateImportSlug } from "./teammateLink";
 
 /**
  * An app link (opensecond://) as the screen it opens: a task, a project, a session, the browser,
- * the pending approvals or one request, the diary or a quick note.
+ * the pending approvals or one request, the diary or a quick note, what waits on you, your apps, or a shared teammate.
  */
 export type OpenSecondLink =
   | { screen: "Task" | "Project" | "Approval"; id: number }
@@ -10,7 +11,10 @@ export type OpenSecondLink =
   | { screen: "Browser" }
   | { screen: "Approvals" }
   | { screen: "Diary" }
-  | { screen: "QuickNote" };
+  | { screen: "QuickNote" }
+  | { screen: "Waiting" }
+  | { screen: "Apps" }
+  | { screen: "ImportTeammate"; slug: string };
 
 const numbered = { task: "Task", project: "Project", approval: "Approval" } as const;
 
@@ -30,6 +34,10 @@ export function isSsoCallbackUrl(url: string): boolean {
 export function opensecondLink(url: string): OpenSecondLink | null {
   const scheme = linkSchemes.find((s) => url.startsWith(s));
   if (scheme === undefined) return null;
+  const teammate = teammateImportSlug(url);
+  if (teammate !== null) return { screen: "ImportTeammate", slug: teammate };
+  const plain = /^(waiting|apps)\/?(?=$|[?#])/.exec(url.slice(scheme.length));
+  if (plain) return { screen: plain[1] === "apps" ? "Apps" : "Waiting" };
   // The kind ends at the path's end, a slash, a query or a fragment: `approvalsfoo` is no kind.
   const match = /^(task|project|session|browser|approvals|approval|diary|note)(?=$|[/?#])(?:\/([^?#]+))?/.exec(url.slice(scheme.length));
   if (!match) return null;
