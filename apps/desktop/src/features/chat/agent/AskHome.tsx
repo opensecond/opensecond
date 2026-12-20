@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import { DropdownMenu, Icon, type IconName } from "@/design-system/index.ts";
-import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
+import { clearFirstChat, useIsFirstChat } from "@/features/onboarding/firstChat.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -59,11 +59,16 @@ export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer
   const needsTotal = own ? Math.max(own.room.needs, own.agent.pendingApprovals) : allNeeds;
 
   // First Chat after onboarding: the main room opens on a conversational welcome instead of the greeting.
-  const [firstChat, setFirstChat] = useState(isFirstChat);
-  const showWelcome = firstChat && roomId === mainId;
+  const firstChat = useIsFirstChat();
+  const onboardingState = useWorkspace((s) => s.onboardingState);
+  const [dismissedLocally, setDismissedLocally] = useState(false);
+  const onboardingNew = Boolean(
+    onboardingState && onboardingState.stage === "new" && !onboardingState.dismissed && !onboardingState.completed,
+  );
+  const showWelcome = !dismissedLocally && (firstChat || onboardingNew) && roomId === mainId;
   const endFirstChat = () => {
     clearFirstChat();
-    setFirstChat(false);
+    setDismissedLocally(true);
   };
 
   const greeting = roomId === mainId ? "What should we work on?" : `What should we work on in ${roomName}?`;

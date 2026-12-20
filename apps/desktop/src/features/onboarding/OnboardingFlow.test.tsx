@@ -216,7 +216,7 @@ describe("OnboardingFlow · Step 1 Welcome", () => {
     vi.stubGlobal("fetch", fetchImpl);
     const { store, onStartHut, onMintLocalPairCode, onSaveSession } = await renderOnboarding(fetchImpl, { connected: false });
 
-    expect(screen.getByRole("heading", { name: "Welcome to OpenSecond" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome to OpenSecond by Calico" })).toBeInTheDocument();
     const welcome = screen.getByTestId("onboarding-step-welcome");
     expect(welcome).toHaveTextContent("Step 1 · Welcome");
     expect(welcome).toHaveTextContent("Private AI that lives on your computer. Your chats, memory and keys stay here.");
@@ -353,6 +353,98 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
     expect(within(screen.getByTestId("onboarding-server-office")).getByText("None yet")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-switch-account"));
     expect(screen.getByTestId("onboarding-step-sign-in")).toBeInTheDocument();
+    store.getState().dispose();
+  });
+
+  it("when signed in with zero servers linked, shows the two-card choice screen and wires Set up here and Wait for it", async () => {
+    const fetchImpl = makeFetchForStatus({});
+    vi.stubGlobal("fetch", fetchImpl);
+    const setKeepLit = vi.fn(() => Promise.resolve(NOOP_HUT));
+    let listeners: Array<(next: AccountAuthState) => void> = [];
+    const signedInEmpty: AccountAuthState = {
+      ...SIGNED_OUT,
+      phase: "signed_in",
+      activeAccount: {
+        key: "https://auth.example.com::acct-1",
+        accountId: "acct-1",
+        email: "user@example.com",
+        issuer: "https://auth.example.com",
+        clientId: "cli-1",
+        directoryUrl: "https://relay.example.com",
+        relayDomain: "relay.example.com",
+        expiresAt: 9999999999,
+      },
+      machines: [],
+    };
+    const listMachines = vi.fn(() => Promise.resolve([]));
+    const bridge = getDesktopBridge();
+    window.opensecond = {
+      ...bridge,
+      hut: { ...bridge.hut, setKeepLit },
+      account: {
+        ...bridge.account,
+        getStatus: () => Promise.resolve(signedInEmpty),
+        listMachines,
+        onChange: (cb) => {
+          listeners.push(cb);
+          return () => {
+            listeners = listeners.filter((l) => l !== cb);
+          };
+        },
+      },
+    };
+
+    const { store, onStartHut } = await renderOnboarding(fetchImpl, { connected: false });
+    fireEvent.click(screen.getByTestId("onboarding-connect-link"));
+    fireEvent.click(screen.getByTestId("onboarding-sign-in"));
+
+    expect(await screen.findByRole("heading", { name: "Where should OpenSecond live?" })).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-live-here")).toHaveTextContent("On this computer");
+    expect(screen.getByTestId("onboarding-live-elsewhere")).toHaveTextContent("It's already on another computer");
+    expect(document.body.textContent ?? "").not.toMatch(/\b(home|hut|ember|emberhut)\b/i);
+
+    // Wait for it triggers discovery and switches to Pick your server when a server appears.
+    fireEvent.click(screen.getByTestId("onboarding-wait-for-server"));
+    expect(await screen.findByTestId("onboarding-waiting-status")).toHaveTextContent("Waiting for your server…");
+    expect(listMachines).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      const updated: AccountAuthState = {
+        ...signedInEmpty,
+        machines: [
+          {
+            id: "studio-1",
+            publicKey: "pk",
+            name: "Studio Mini",
+            relayUrl: "wss://relay.example.com/v1/sealed/studio-1",
+            connected: true,
+            lastSeen: Date.now(),
+            linkedAt: Date.now(),
+            role: "home",
+          },
+        ],
+      };
+      for (const l of listeners) l(updated);
+    });
+    expect(await screen.findByRole("heading", { name: "Pick your server" })).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-server-studio-1")).toHaveTextContent("Studio Mini");
+
+    // Flip back to zero servers, toggle checkboxes, and click Set up here.
+    act(() => {
+      for (const l of listeners) l(signedInEmpty);
+    });
+    expect(await screen.findByRole("heading", { name: "Where should OpenSecond live?" })).toBeInTheDocument();
+    const keepClosed = screen.getByTestId("onboarding-keep-when-closed");
+    const keepLogin = screen.getByTestId("onboarding-keep-at-login");
+    expect(keepClosed).toHaveAttribute("aria-checked", "false");
+    expect(keepLogin).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(keepClosed);
+    expect(keepClosed).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByTestId("onboarding-setup-here"));
+
+    await waitFor(() => expect(setKeepLit).toHaveBeenCalledWith({ whenClosed: true, atLogin: false }));
+    await waitFor(() => expect(onStartHut).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     store.getState().dispose();
   });
 });

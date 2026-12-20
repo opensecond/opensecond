@@ -38,7 +38,7 @@ import {
   type OnboardingApiProviderId,
 } from "@/features/onboarding/providerCatalog.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
-import type { AccountAuthState, AccountSignInProvider, SessionTokens, HutStatusSnapshot } from "@/shared/ipc.ts";
+import type { AccountAuthState, AccountSignInProvider, HutKeepLit, HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface OnboardingFlowProps {
@@ -523,6 +523,13 @@ export function OnboardingFlow({
     setStage("think");
     ensureLocal().catch(() => undefined);
   };
+  const handleSetupHere = (keep: HutKeepLit) => {
+    getDesktopBridge()
+      .hut.setKeepLit(keep)
+      .then((status) => store.getState().setHutStatus(status))
+      .catch(() => undefined);
+    getStarted();
+  };
   const backToThink = () => setStage("think", "back");
   const backToWelcome = () => setStage("welcome", "back");
 
@@ -560,7 +567,8 @@ export function OnboardingFlow({
             <h1 className="text-display font-semibold tracking-[-0.035em]">
               Welcome to
               <br />
-              OpenSecond
+              OpenSecond{" "}
+              <span className="mt-1 block text-card-title font-normal tracking-[-0.02em] text-[var(--eh-text-faint)]">by Calico</span>
             </h1>
             <p className="mt-[18px] max-w-[440px] text-lead text-[var(--eh-text-muted)]">
               Private AI that lives on your computer. Your chats, memory and keys stay here.
@@ -677,8 +685,11 @@ export function OnboardingFlow({
         <ConnectServers
           email="you@example.com"
           machines={PREVIEW_SERVERS}
+          initialKeep={hutStatus?.keep}
           onSwitch={switchAccount}
           onOpenPreview={() => store.getState().navigate({ kind: "room", roomId: 1 })}
+          onSetupHere={handleSetupHere}
+          onPairWithCode={() => setStage("connect", "back")}
           {...(previewProvider ? { provider: previewProvider } : {})}
         />
       ) : !signedIn ? (
@@ -687,8 +698,11 @@ export function OnboardingFlow({
         <ConnectServers
           email={connectAuth.activeAccount?.email ?? connectAuth.activeAccount?.accountId ?? ""}
           machines={connectAuth.machines}
+          initialKeep={hutStatus?.keep}
           onSwitch={switchAccount}
           onOpened={openServerSession}
+          onSetupHere={handleSetupHere}
+          onPairWithCode={() => setStage("connect", "back")}
         />
       ),
     );

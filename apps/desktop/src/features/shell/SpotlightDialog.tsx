@@ -107,7 +107,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: "Toggle sidebar",
         subtitle: "Collapse or reveal the navigation sidebar",
-        badge: isMac ? "⌘B" : "Ctrl+B",
+        badge: isMac ? "⌘\\" : "Ctrl+\\",
         icon: <Icon name="panel-left" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
         run: () => {
           store.getState().toggleSidebar();

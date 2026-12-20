@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { cloudAccountApi } from "@/api/account.ts";
-import { Button, Icon, Input, cn } from "@/design-system/index.ts";
+import { Button, Checkbox, Icon, Input, cn } from "@/design-system/index.ts";
 import { AppleMark, GitHubMark, GoogleMark } from "@/features/account/AccountSignInPanel.tsx";
 import { groupByHome } from "@/features/account/accountComputers.tsx";
 import { useOpenHome } from "@/features/account/useOpenHome.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
-import type { AccountAuthState, AccountLinkedMachine, AccountSignInProvider, SessionTokens } from "@/shared/ipc.ts";
+import type { AccountAuthState, AccountLinkedMachine, AccountSignInProvider, HutKeepLit, SessionTokens } from "@/shared/ipc.ts";
 
 /** The account's sign-in state, live. */
 export function useAccountAuth(): AccountAuthState | null {
@@ -379,23 +379,185 @@ export function ConnectServers({
   email,
   provider,
   machines,
+  initialKeep,
   onSwitch,
   onOpened,
   onOpenPreview,
+  onSetupHere,
+  onPairWithCode,
 }: {
   email: string;
   provider?: AccountSignInProvider;
   /** `null` while the list loads. Preview passes sample servers and no `onOpened`. */
   machines: AccountLinkedMachine[] | null;
+  initialKeep?: HutKeepLit;
   onSwitch: () => void;
   onOpened?: (session: SessionTokens) => void | Promise<void>;
   /** Preview only: Open goes straight into the sample workspace. */
   onOpenPreview?: () => void;
+  /** Zero servers linked yet: set up OpenSecond on this computer with chosen background options. */
+  onSetupHere?: (keep: HutKeepLit) => void;
+  /** Zero servers linked yet: return to code pairing instead of waiting for auto-discovery. */
+  onPairWithCode?: () => void;
 }) {
   const opener = useOpenHome(onOpened ?? (() => undefined));
   const { homes } = groupByHome(machines ?? []);
   const sorted = [...homes].sort((a, b) => +b.home.connected - +a.home.connected);
   const mark = PROVIDERS.find((p) => p.id === provider)?.mark;
+  const noServers = machines !== null && sorted.length === 0;
+
+  const [whenClosed, setWhenClosed] = useState(initialKeep?.whenClosed ?? true);
+  const [atLogin, setAtLogin] = useState(initialKeep?.atLogin ?? true);
+  const [waiting, setWaiting] = useState(false);
+
+  useEffect(() => {
+    if (!waiting || !noServers) return undefined;
+    const id = window.setInterval(() => {
+      cloudAccountApi.listMachines().catch(() => undefined);
+    }, 4_000);
+    return () => window.clearInterval(id);
+  }, [waiting, noServers]);
+
+  useEffect(() => {
+    if (!noServers) setWaiting(false);
+  }, [noServers]);
+
+  const accountRow = (
+    <div className="flex items-center gap-2.5 px-1 pb-1">
+      {mark}
+      <span className="text-list text-[var(--eh-text-muted)]">
+        Signed in as <b className="text-[var(--eh-text)]">{email}</b>
+      </span>
+      <button
+        type="button"
+        data-testid="onboarding-switch-account"
+        className="ml-auto text-caption text-[var(--eh-text-muted)] underline"
+        onClick={onSwitch}
+      >
+        Switch
+      </button>
+    </div>
+  );
+
+  if (noServers) {
+    return (
+      <ConnectLayout
+        testId="onboarding-step-servers"
+        title="Where should OpenSecond live?"
+        text="No servers are linked to this account yet. Set up OpenSecond on this computer, or wait while you connect one that's already running."
+      >
+        <section className="flex flex-col gap-3">
+          {accountRow}
+          <div data-testid="onboarding-live-here" className={cn(CARD, "overflow-hidden border-[var(--eh-border-heavy)]")}>
+            <div className="flex items-start gap-3.5 px-[18px] py-4">
+              <span className={TILE}>
+                <Icon name="laptop" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-body font-semibold">On this computer</div>
+                <div className="mt-0.5 text-caption text-[var(--eh-text-faint)]">
+                  Your chats, memory and keys stay private on this computer.
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 border-t border-[var(--eh-border-subtle)] px-[18px] py-3.5">
+              <Checkbox
+                data-testid="onboarding-keep-when-closed"
+                checked={whenClosed}
+                onCheckedChange={setWhenClosed}
+                label="Keep running when closed"
+                description="Keep your assistant working in the background after closing the window"
+              />
+              <Checkbox
+                data-testid="onboarding-keep-at-login"
+                checked={atLogin}
+                onCheckedChange={setAtLogin}
+                label="Start at login"
+                description="Start automatically when you sign in to this computer"
+              />
+            </div>
+            <div className="flex items-center justify-end border-t border-[var(--eh-border-subtle)] px-[18px] py-3.5">
+              <Button
+                variant="primary"
+                size="lg"
+                data-testid="onboarding-setup-here"
+                iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
+                onClick={() => onSetupHere?.({ whenClosed, atLogin })}
+              >
+                Set up here
+              </Button>
+            </div>
+          </div>
+
+          <div data-testid="onboarding-live-elsewhere" className={cn(CARD, "overflow-hidden")}>
+            <div className="flex items-start gap-3.5 px-[18px] py-4">
+              <span className={TILE}>
+                <Icon name="server" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-body font-semibold">It&apos;s already on another computer</div>
+                <div className="mt-0.5 text-caption text-[var(--eh-text-faint)]">
+                  On that computer, open Settings › Devices and sign in to this account. It will appear here automatically.
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--eh-border-subtle)] px-[18px] py-3.5">
+              {!waiting ? (
+                <>
+                  {onPairWithCode && (
+                    <Button variant="ghost" size="md" data-testid="onboarding-pair-instead" onClick={onPairWithCode}>
+                      Pair with a code
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    className="ml-auto"
+                    data-testid="onboarding-wait-for-server"
+                    onClick={() => {
+                      setWaiting(true);
+                      cloudAccountApi.listMachines().catch(() => undefined);
+                    }}
+                  >
+                    Wait for it
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span
+                    data-testid="onboarding-waiting-status"
+                    className="flex items-center gap-2 text-caption text-[var(--eh-text-muted)]"
+                  >
+                    <Icon name="loader" className="h-3.5 w-3.5 animate-spin text-[var(--eh-text-muted)]" />
+                    Waiting for your server…
+                  </span>
+                  <div className="ml-auto flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      data-testid="onboarding-refresh-servers"
+                      onClick={() => {
+                        cloudAccountApi.listMachines().catch(() => undefined);
+                      }}
+                    >
+                      Check now
+                    </Button>
+                    {onPairWithCode && (
+                      <Button variant="ghost" size="md" data-testid="onboarding-pair-instead" onClick={onPairWithCode}>
+                        Pair with a code
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+        {opener.dialog}
+      </ConnectLayout>
+    );
+  }
+
   return (
     <ConnectLayout
       testId="onboarding-step-servers"
@@ -403,36 +565,9 @@ export function ConnectServers({
       text="Your server keeps your chats and tasks. Workers are extra computers that do jobs for it. Open the server, and this computer becomes a window onto it."
     >
       <section className="flex flex-col gap-3">
-        <div className="flex items-center gap-2.5 px-1 pb-1">
-          {mark}
-          <span className="text-list text-[var(--eh-text-muted)]">
-            Signed in as <b className="text-[var(--eh-text)]">{email}</b>
-          </span>
-          <button
-            type="button"
-            data-testid="onboarding-switch-account"
-            className="ml-auto text-caption text-[var(--eh-text-muted)] underline"
-            onClick={onSwitch}
-          >
-            Switch
-          </button>
-        </div>
+        {accountRow}
         {machines === null ? (
           <div className="px-1 text-caption text-[var(--eh-text-faint)]">Finding your servers…</div>
-        ) : sorted.length === 0 ? (
-          <div className="flex flex-col items-start gap-2.5 rounded-[var(--eh-radius-lg)] border border-dashed border-[var(--eh-border)] px-4 py-5">
-            <span className="text-list text-[var(--eh-text-muted)]">No servers linked to this account yet.</span>
-            <Button
-              variant="secondary"
-              size="md"
-              data-testid="onboarding-refresh-servers"
-              onClick={() => {
-                cloudAccountApi.listMachines().catch(() => undefined);
-              }}
-            >
-              Refresh servers
-            </Button>
-          </div>
         ) : (
           sorted.map((g, i) => (
             <ServerCard

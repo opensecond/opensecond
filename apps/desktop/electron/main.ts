@@ -290,7 +290,7 @@ function installAppMenu(): void {
   const viewSubmenu: MenuItemConstructorOptions[] = [
     {
       label: sidebarLabel,
-      accelerator: "CommandOrControl+B",
+      accelerator: "CommandOrControl+\\",
       click: () => sendMenuAction({ kind: "toggleSidebar" }),
     },
     { type: "separator" },

@@ -107,7 +107,7 @@ export function FocalRow({ className, ...rest }: ListRowProps) {
 }
 
 /** The sidebar's column below the window's top strip; the arrow keys move between its rows. */
-export function SidebarBox({ children }: { children: ReactNode }) {
+export function SidebarBox({ stage, children }: { stage?: "new" | "active"; children: ReactNode }) {
   const navContainerRef = useRef<HTMLDivElement | null>(null);
   const handleNavKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -127,6 +127,7 @@ export function SidebarBox({ children }: { children: ReactNode }) {
       ref={navContainerRef}
       onKeyDown={handleNavKeyDown}
       data-testid="workspace-sidebar"
+      data-sidebar-stage={stage}
       className="flex h-full flex-col text-[var(--eh-text)]"
     >
       <div className="eh-drag-region shrink-0" style={{ height: TOP_STRIP_PX }} aria-hidden="true" />
@@ -153,7 +154,7 @@ export function SidebarHeader({ isMac, children, extra }: { isMac: boolean; chil
           variant="ghost"
           aria-label="Collapse sidebar"
           tooltip="Collapse sidebar"
-          shortcut={isMac ? "⌘B" : "Ctrl+B"}
+          shortcut={isMac ? "⌘\\" : "Ctrl+\\"}
           onClick={() => store.getState().toggleSidebar()}
           icon={<Icon name="panel-left" className="h-4 w-4" />}
         />
@@ -343,17 +344,51 @@ export function SbSection({
 export const SB_HEAD_BUTTON =
   "grid h-5 w-5 place-items-center rounded-[5px] text-[var(--eh-text-faint)] hover:bg-[var(--eh-surface-raised)] hover:text-[var(--eh-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
 
-/** An 18px square initial (or emblem) for an agent or a person. */
+/** A 16px square initial (or emblem) for an agent or a person. */
 export function SbAvatar({ children, round = false, me = false }: { children: ReactNode; round?: boolean; me?: boolean }) {
   return (
     <span
       className={cn(
-        "flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden text-micro font-semibold",
-        round ? "rounded-full" : "rounded-[5px]",
+        "flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden text-micro font-semibold",
+        round ? "rounded-full" : "rounded-[4px]",
         me ? "bg-[var(--eh-text)] text-[var(--eh-bg)]" : "bg-[var(--eh-surface-raised)] text-[var(--eh-text)]",
       )}
     >
       {children}
     </span>
+  );
+}
+
+/** The assistant's mark: the 11px OpenSecond emblem on a 16px ink square. */
+export function AssistantMark() {
+  return (
+    <SbAvatar me>
+      <svg viewBox="-54 -54 108 108" width="11" height="11" fill="currentColor" aria-hidden="true">
+        <circle cx="-14" r="35" />
+        <path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" />
+      </svg>
+    </SbAvatar>
+  );
+}
+
+/** 16px grid+plus mark for the sidebar Apps row. */
+export function AppsGridPlusIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-icon-name="apps-grid-plus"
+    >
+      <rect x="2" y="2" width="4.75" height="4.75" rx="1.1" />
+      <rect x="9.25" y="2" width="4.75" height="4.75" rx="1.1" />
+      <rect x="2" y="9.25" width="4.75" height="4.75" rx="1.1" />
+      <path d="M11.625 9.25v4.75M9.25 11.625h4.75" />
+    </svg>
   );
 }

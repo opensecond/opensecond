@@ -7,7 +7,7 @@ import { islandVisible, resetIslands } from "@/features/chat/roomIslandStore.ts"
 import { TaskDetailPage } from "@/features/tasks/TaskDetailPage.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { formatRunningFor } from "./LiveAgentPill.tsx";
+import { LiveAgentPill, formatRunningFor } from "./LiveAgentPill.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 import { WorkspaceRail } from "./WorkspaceRail.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
@@ -31,7 +31,7 @@ function renderWith(ui: ReactNode, store = createWorkspaceStore({ demoMode: null
 
 describe("Ambient live agent pill", () => {
   it("shows what runs across rooms, jumps into a thread, and links to all activity", () => {
-    const store = renderWith(<WorkspaceSidebar isMac={false} />);
+    const store = renderWith(<LiveAgentPill />);
 
     // Preview Mode runs one assistant task, and a device run that works on another task: that run shows once, as its task.
     const pill = screen.getByTestId("live-agent-pill");
@@ -53,11 +53,16 @@ describe("Ambient live agent pill", () => {
     expect(store.getState().route).toEqual({ kind: "settings", pane: "activity" });
   });
 
+  it("is not rendered in WorkspaceSidebar even while work is running", () => {
+    renderWith(<WorkspaceSidebar isMac={false} />);
+    expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
+  });
+
   it("is gone entirely, in the sidebar and the rail, when nothing runs", () => {
     const idle = createWorkspaceStore({ demoMode: "idle" });
     renderWith(
       <>
-        <WorkspaceSidebar isMac={false} />
+        <LiveAgentPill />
         <WorkspaceRail isMac={false} />
       </>,
       idle,
@@ -97,13 +102,13 @@ describe("Tasks badge", () => {
         ],
       },
     });
-    renderWith(<WorkspaceSidebar isMac={false} />, store);
-    expect(screen.getByTestId("sidebar-nav-tasks")).toHaveTextContent("2");
+    renderWith(<WorkspaceRail isMac={false} />, store);
+    expect(screen.getByTestId("rail-nav-tasks")).toHaveAccessibleName("Tasks · 2");
   });
 });
 
 describe("Sidebar focus", () => {
-  it("highlights an assistant thread's room, not Tasks; a personal task keeps Tasks", () => {
+  it("highlights an assistant thread's room, not Tasks; a personal task keeps rail Tasks active while hidden in sidebar", () => {
     const store = createWorkspaceStore({ demoMode: null });
     store.getState().navigate({ kind: "task", taskId: 301 });
     renderWith(
@@ -114,12 +119,12 @@ describe("Sidebar focus", () => {
       store,
     );
     expect(screen.getByTestId("sidebar-room-3")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByTestId("sidebar-nav-tasks")).not.toHaveAttribute("aria-current");
+    expect(screen.queryByTestId("sidebar-nav-tasks")).not.toBeInTheDocument();
     expect(screen.getByTestId("rail-room-3")).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("rail-nav-tasks")).not.toHaveAttribute("aria-current");
 
     act(() => store.getState().navigate({ kind: "task", taskId: 311 }));
-    expect(screen.getByTestId("sidebar-nav-tasks")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("rail-nav-tasks")).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("sidebar-room-3")).not.toHaveAttribute("aria-current");
   });
 });
@@ -239,10 +244,12 @@ describe("Room-scoped agent work", () => {
     renderWith(
       <>
         <WorkspaceSidebar isMac={false} />
+        <LiveAgentPill />
         <RoomIsland roomId={3} roomName="Design System" />
       </>,
       store,
     );
+    expect(within(screen.getByTestId("workspace-sidebar")).queryByTestId("live-agent-pill")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("room-island-pill"));
     const island = screen.getByTestId("room-island");
     // The worker's task, the task a coding session on the workstation runs (once, as its task), your own session.

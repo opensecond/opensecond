@@ -319,7 +319,7 @@ export function ConnectionDetail({
         <div className="min-w-0 flex-1">
           <p className="mb-1.5 text-caption text-[var(--eh-text-faint)]">
             <button type="button" data-testid="connection-detail-back" className="hover:text-[var(--eh-text)]" onClick={onBack}>
-              Connections
+              Apps
             </button>
             {category && ` · ${category}`}
           </p>

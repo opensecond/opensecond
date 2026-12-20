@@ -6,6 +6,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { MessageBubble } from "@/features/chat/MessageBubble.tsx";
 import { clearFirstChat, isFirstChat, markFirstChat } from "@/features/onboarding/firstChat.ts";
+import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
@@ -155,6 +156,37 @@ describe("First Chat conversational welcome", () => {
     withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
     await waitFor(() => expect(isFirstChat()).toBe(false));
     expect(screen.queryByTestId("first-chat-welcome")).toBeNull();
+    store.getState().dispose();
+  });
+
+  it("pairs FirstChatWelcome with the minimal first-run sidebar and restores full sidebar on dismiss", async () => {
+    markFirstChat();
+    const store = createWorkspaceStore({ demoMode: "ask" });
+    withProviders(
+      <>
+        <WorkspaceSidebar isMac={false} />
+        <ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />
+      </>,
+      store,
+    );
+
+    expect(await screen.findByTestId("first-chat-welcome")).toBeInTheDocument();
+    const sidebar = screen.getByTestId("workspace-sidebar");
+    expect(sidebar).toHaveAttribute("data-sidebar-stage", "new");
+    expect(screen.getByTestId("sidebar-nav-needs")).toHaveTextContent(/^Needs you$/);
+    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent(/^OpenSecond$/);
+    expect(screen.getByTestId("sidebar-nav-main-channel")).toHaveTextContent(/^#Main$/);
+    expect(screen.getByTestId("sidebar-nav-search")).toHaveTextContent("Search");
+    expect(screen.getByTestId("sidebar-nav-connections")).toHaveTextContent("Apps1");
+    expect(screen.getByTestId("sidebar-nav-settings")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-channels-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-agents-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-external-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-starred-section")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("first-chat-dismiss"));
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-sidebar-stage", "active"));
+    expect(screen.getByTestId("sidebar-channels-section")).toBeInTheDocument();
     store.getState().dispose();
   });
 });
