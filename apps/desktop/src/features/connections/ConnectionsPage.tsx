@@ -1194,6 +1194,7 @@ export function ConnectionsPage() {
                         connector: c.connector,
                         title: connectorDisplayTitle(c.connector, c.label),
                         detail: c.account || c.label,
+                        account: c.account ?? null,
                         statusLabel:
                           c.state === "paused"
                             ? "Paused"

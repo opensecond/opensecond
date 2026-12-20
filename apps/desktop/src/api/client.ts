@@ -119,6 +119,7 @@ import type {
   InboundClientCreated,
   InboundClientsPage,
   InboundMemoryConfig,
+  IntakePrivacyConfig,
   McpAddRequest,
   McpAddResult,
   McpProbe,
@@ -704,6 +705,16 @@ export class OpenSecondApiClient {
   /** Turns Focus on or off; answers with its reading status. */
   setFocusConfig(update: FocusConfigUpdate): Promise<FocusConfigView> {
     return this.put<FocusConfigView>("/api/plugins/focus/config", update);
+  }
+
+  /** What stays on this computer: local-only chats, sources and rooms. A server a release behind answers 404. */
+  getIntakePrivacy(signal?: AbortSignal): Promise<IntakePrivacyConfig> {
+    return this.get<IntakePrivacyConfig>("/api/privacy/intake", undefined, signal ? { signal } : undefined);
+  }
+
+  /** Saves the whole local-only list and answers with what the server kept. */
+  setIntakePrivacy(config: IntakePrivacyConfig): Promise<IntakePrivacyConfig> {
+    return this.put<IntakePrivacyConfig>("/api/privacy/intake", config);
   }
 
   /** How the built-in services (Focus, Memory, Guided Setup) run. */

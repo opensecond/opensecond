@@ -16,6 +16,7 @@ import {
   Icon,
 } from "@/design-system/index.ts";
 import { bytesToBase64DataUrl } from "@/features/fileViewer/fileViewerUtils.ts";
+import { LocalOnlyCard } from "@/features/privacy/LocalOnlyCard.tsx";
 import { BuiltinAiCard, ChoiceRow } from "./BuiltinAiCard.tsx";
 import { RoomNotificationsOverviewCard } from "@/features/notifications/RoomNotificationsOverviewCard.tsx";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
@@ -754,9 +755,12 @@ export function SettingsPrivacyPane() {
       <div>
         <h2 className="text-chat font-semibold text-[var(--eh-text)]">Privacy &amp; Notifications</h2>
         <p className="text-caption text-[var(--eh-text-muted)]">
-          Built-in AI, agent tool permissions, app lock, quiet hours schedule, desktop notification tests, and archived rooms.
+          What stays on this computer, built-in AI, agent tool permissions, app lock, quiet hours schedule, desktop notification tests, and
+          archived rooms.
         </p>
       </div>
+
+      <LocalOnlyCard />
 
       <BuiltinAiCard />
 

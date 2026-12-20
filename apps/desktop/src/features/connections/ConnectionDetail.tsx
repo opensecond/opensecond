@@ -5,6 +5,7 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { formatAuthLabel, formatDecisionLabel, formatHealthLabel, markForConnector } from "./connectorMarks.ts";
 import { CATEGORIES, type DirectoryEntry } from "./directory.ts";
+import { LocalOnlyRow, LocalOnlyStatus } from "@/features/privacy/LocalOnly.tsx";
 import { PermissionRow } from "./PermissionRow.tsx";
 import { attentionDetails, type ToolPermission } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
@@ -307,6 +308,12 @@ export function ConnectionDetail({
   const canDisconnect =
     Boolean(previewAccount && onPreviewDisconnect) || Boolean(isLive && conn && !conn.legacy && conn.kind !== "ai" && conn.id !== "hands");
   const morePreview = !isLive && !previewAccount ? attentionDetails(isPreview) : null;
+  // The app as the server's local-only list names it; AI engines and this computer's own hands bring nothing in.
+  const privacySource = isLive
+    ? conn && conn.kind !== "ai" && conn.id !== "hands"
+      ? conn.connector
+      : null
+    : (parentConnector?.connector ?? entry?.id ?? null);
 
   const statusPill = broken ? (
     <span className="rounded-full bg-[var(--eh-text)] px-2.5 py-0.5 text-caption font-semibold tracking-normal text-[var(--eh-bg)]">
@@ -568,6 +575,21 @@ export function ConnectionDetail({
                 Nothing was lost. Your settings and Spaces stay the same after you sign in.
               </p>
             </div>
+          )}
+
+          {privacySource && (
+            <>
+              <Label note="Your choice, any time">Where it's handled</Label>
+              <LocalOnlyRow
+                sourceKey={privacySource}
+                title="Local only"
+                testId="connection-detail-local-only"
+                className="border-t border-[var(--eh-border-subtle)]"
+                onNote={`${title} stays on your computer. Your teammates read it here and never send it to cloud AI.`}
+                offNote={`Your teammates can use ${title} with any AI you've connected. Turn this on to keep it on this computer.`}
+              />
+              <LocalOnlyStatus className="pb-2" />
+            </>
           )}
 
           {isLive && conn && (
