@@ -19,6 +19,7 @@ const LazyDesignSystemGallery = import.meta.env.DEV
   ? lazy(() => import("@/features/gallery/DesignSystemGallery.tsx").then((m) => ({ default: m.DesignSystemGallery })))
   : null;
 const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => ({ default: m.ConnectScreen })));
+import type { OnboardingDemoStage } from "@/features/onboarding/OnboardingFlow.tsx";
 const LazyOnboardingFlow = lazy(() => import("@/features/onboarding/OnboardingFlow.tsx").then((m) => ({ default: m.OnboardingFlow })));
 
 interface StartupParams {
@@ -472,6 +473,10 @@ function AppInner({ startup }: { startup: StartupParams }) {
 
   // On macOS the setup header is the window's top bar (the traffic lights sit in its inset), as on the canvas.
   const onboardingOwnsChrome = route.kind === "onboarding" && platform.isElectron && platform.platform === "darwin";
+  // The browser preview can open setup on a later step: `?route=onboarding&demo=setup-teammates`.
+  const onboardingDemoStage = (["welcome", "home", "think", "teammates", "apps"] as const satisfies readonly OnboardingDemoStage[]).find(
+    (s) => startup.demoMode === `setup-${s}`,
+  );
   useEffect(() => {
     if (!platform.isElectron || platform.platform !== "darwin") return;
     // The setup header is 72px tall; everywhere else the window's own 36px strip holds the traffic lights.
@@ -520,6 +525,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
               onSaveSession={handleSaveSession}
               onSyncServerTheme={applyServerThemePage}
               windowChrome={onboardingOwnsChrome}
+              {...(onboardingDemoStage ? { initialStage: onboardingDemoStage } : {})}
             />
           )}
           {route.kind === "connect" && (

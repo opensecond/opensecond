@@ -28,3 +28,4 @@ export * from "./goals.ts";
 export * from "./compute.ts";
 export * from "./wake.ts";
 export * from "./teammates.ts";
+export * from "./privacy.ts";

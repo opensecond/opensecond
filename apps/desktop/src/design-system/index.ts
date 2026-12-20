@@ -46,3 +46,4 @@ export * from "./primitives/TeammateAvatar.tsx";
 export * from "./primitives/Textarea.tsx";
 export * from "./primitives/Toast.tsx";
 export * from "./primitives/Tooltip.tsx";
+export * from "./theme/scenery.ts";

@@ -1,4 +1,7 @@
 import { Button, Icon, LogoTile } from "@/design-system/index.ts";
+import { LocalOnlyBadge } from "@/features/privacy/LocalOnly.tsx";
+import { connectionSourceKeys } from "@/features/privacy/intakePrivacy.ts";
+import { useIntakePrivacy } from "@/features/privacy/useIntakePrivacy.ts";
 import { markForConnector } from "./connectorMarks.ts";
 
 export interface SpaceCardAccount {
@@ -7,6 +10,8 @@ export interface SpaceCardAccount {
   title: string;
   detail: string;
   statusLabel: string;
+  /** The account the server knows it by, for the local-only check (`connector:account`). */
+  account?: string | null;
   onClick?: () => void;
 }
 
@@ -27,6 +32,7 @@ export interface AppsBySpaceViewProps {
  * Approved F1 view: 3-column grid grouping connected accounts and projects under each Space card.
  */
 export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
+  const privacy = useIntakePrivacy();
   if (cards.length === 0) {
     return (
       <div
@@ -75,7 +81,11 @@ export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
                       <span className="block truncate text-list text-[var(--eh-text)]">{acc.title}</span>
                       <span className="block truncate text-caption text-[var(--eh-text-faint)]">{acc.detail}</span>
                     </span>
-                    <small className="shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]">{acc.statusLabel}</small>
+                    {privacy.isLocalOnly(connectionSourceKeys(acc.connector, acc.account)) ? (
+                      <LocalOnlyBadge className="shrink-0" />
+                    ) : (
+                      <small className="shrink-0 text-caption tabular-nums text-[var(--eh-text-faint)]">{acc.statusLabel}</small>
+                    )}
                   </>
                 );
                 return acc.onClick ? (

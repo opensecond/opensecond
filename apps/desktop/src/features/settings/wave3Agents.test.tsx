@@ -114,7 +114,7 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
     await waitFor(() => expect(putAgentBrain).toHaveBeenCalledTimes(2));
 
     // Create Agent blocks external_principal in Personal Space
-    fireEvent.click(screen.getByRole("button", { name: "New agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "New teammate" }));
     fireEvent.change(screen.getByPlaceholderText("e.g. Triage Bot"), { target: { value: "Client Bot" } });
     fireEvent.click(within(screen.getByTestId("new-agent-space")).getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Personal Space" }));

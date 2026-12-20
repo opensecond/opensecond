@@ -13,10 +13,10 @@ export const builtInTheme: ThemePage = {
   },
 };
 
-/** Categorical goal ring/dot colors by goal rank (1..7). */
+/** Goal ring and dot colours by rank (1..7): the cast first (Coder, Lead, Everyday, Guard, Scout), deep in the Morning and bright in the Evening. */
 export const GOAL_COLORS = {
-  light: ["#B45A00", "#21803A", "#8E3FBF", "#1F72A8", "#C8203F", "#8A6A00", "#00837C"],
-  dark: ["#FF9F0A", "#30D158", "#BF5AF2", "#64D2FF", "#FF375F", "#FFD60A", "#63E6E2"],
+  light: ["#3F8FDB", "#F08A3C", "#DD5A4C", "#36A97A", "#7F69DE", "#A87400", "#00837C"],
+  dark: ["#7CC4F8", "#FFB84D", "#FF8D7A", "#7FD9AE", "#B9A7F8", "#FFD60A", "#63E6E2"],
 } as const;
 
 /** What each appearance is called: the Morning (light), the Evening (dark), or following the sun (the system setting). */

@@ -349,6 +349,7 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
 
     // Step 1 starts nothing; Get started opens Think, and its Lite link signs in on the Lite page.
     fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-choice-lite"));
     expect(await screen.findByTestId("lite-signin-box")).toBeInTheDocument();
@@ -405,7 +406,8 @@ describe("AccountSignInPanel & Cloud Account helpers", () => {
     expect(await screen.findByTestId("onboarding-start-lite-btn")).toBeInTheDocument();
 
     // Signed in, Connect then Sign in goes straight to the account's servers, without account management.
-    // Back from Lite returns to Think, and Back again to the welcome.
+    // Back from Lite returns to Your AI, then Where it lives, then the welcome.
+    fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-back"));
     fireEvent.click(screen.getByTestId("onboarding-connect-link"));

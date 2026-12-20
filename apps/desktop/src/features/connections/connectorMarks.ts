@@ -31,6 +31,7 @@ const CONNECTOR_MARKS: Record<string, Mark> = {
   imap: { icon: "mail" },
   slack: { logo: slackLogo },
   whatsapp: { logo: whatsappLogo },
+  imessage: { icon: "message-text" },
   github: { logo: githubLogo, mono: true },
   linear: { logo: linearLogo, mono: true },
   notion: { logo: notionLogo, mono: true },

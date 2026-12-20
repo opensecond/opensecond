@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowserInfo, BrowserInput, BrowserSession } from "@/api/types.ts";
-import { Badge, Button, DropdownMenu, IconButton, Input, cn, useToast, Icon } from "@/design-system/index.ts";
+import { Badge, Button, DropdownMenu, IconButton, Input, TeammateAvatar, cn, useToast, Icon } from "@/design-system/index.ts";
+import { teammateRoleFor } from "@/features/connections/ImportTeammateDialog.tsx";
 import { PREVIEW_BROWSER } from "@/features/phase4PreviewData.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -231,7 +232,7 @@ export function BrowserPage() {
   const statusCopy = isMine
     ? "You're driving"
     : isUnclaimed
-      ? "Ember asked you to take over"
+      ? "Your assistant asked you to take over"
       : info.control === "owner"
         ? "Driving on your other device"
         : info.driver
@@ -451,6 +452,14 @@ export function BrowserPage() {
           {/* Status + Handoff + File Request Row */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-4 py-1.5 text-caption">
             <div className="flex items-center gap-2">
+              {!isMine && info.control !== "owner" && (info.driver || isUnclaimed) && (
+                <TeammateAvatar
+                  role={info.driver ? teammateRoleFor(info.driver) : "lead"}
+                  state={isUnclaimed ? "waiting" : "working"}
+                  size={22}
+                  decorative
+                />
+              )}
               <Badge tone={isMine || isUnclaimed ? "accent" : info.driver ? "info" : "neutral"} dot>
                 {statusCopy}
               </Badge>

@@ -2,56 +2,87 @@ import type { ReactNode } from "react";
 import { Button, Icon, OsMark, cn } from "@/design-system/index.ts";
 
 export type StepDirection = "forward" | "back";
-export type SetupStep = 1 | 2 | 3;
+/** Welcome, Where it lives, Your AI, First teammates, First apps. */
+export type SetupStep = 1 | 2 | 3 | 4 | 5;
 
-const STAGES = ["Welcome", "Think", "First chat"] as const;
+const STEPS = ["Welcome", "Where it lives", "Your AI", "Teammates", "Apps"] as const;
+export const SETUP_STEP_COUNT = STEPS.length;
 
-/** Canvas Stage Pill: one setup step, done (clickable), current or upcoming. */
-export function StagePill({
-  n,
-  label,
-  state,
-  onSelect,
-}: {
-  n: number;
-  label: string;
-  state: "done" | "current" | "upcoming";
-  onSelect?: () => void;
-}) {
-  const content = (
-    <>
-      <span
-        className={cn(
-          "grid h-5 w-5 place-items-center rounded-full text-micro font-semibold",
-          state === "current" && "bg-[var(--eh-text)] text-[var(--eh-bg)]",
-          state === "done" && "text-[var(--eh-text)] shadow-[inset_0_0_0_1px_var(--eh-border-heavy)]",
-          state === "upcoming" && "bg-[var(--eh-surface-raised)] text-[var(--eh-text-faint)]",
-        )}
-      >
-        {n}
-      </span>
-      {label}
-    </>
-  );
-  const cls = cn(
-    "inline-flex h-8 items-center gap-2 rounded-[var(--eh-radius-pill)] border pr-3.5 pl-1.5 text-list font-medium",
-    state === "current"
-      ? "border-[var(--eh-border-heavy)] bg-[var(--eh-card-bg)] text-[var(--eh-text)]"
-      : "border-[var(--eh-border-subtle)] text-[var(--eh-text-faint)]",
-    state === "done" && "text-[var(--eh-text-muted)]",
-  );
-  if (state === "done" && onSelect) {
-    return (
-      <button type="button" className={cn(cls, "cursor-pointer hover:text-[var(--eh-text)]")} onClick={onSelect}>
-        {content}
-      </button>
-    );
-  }
+/** How long setup has left, said the way a person would. */
+export function timeLeft(step: SetupStep): string {
+  return step <= 2 ? "About 2 minutes left" : step === 3 ? "About a minute left" : "Under a minute left";
+}
+
+/** The progress dots: the current step is a short sun pill, the ones done are ink, the rest quiet. */
+export function StepDots({ step, className }: { step: SetupStep; className?: string }) {
   return (
-    <span className={cls} aria-current={state === "current" ? "step" : undefined}>
-      {content}
-    </span>
+    <nav
+      data-testid="onboarding-stages"
+      aria-label={`Step ${step} of ${SETUP_STEP_COUNT}`}
+      className={cn("flex items-center gap-1.5", className)}
+    >
+      {STEPS.map((label, i) => {
+        const n = i + 1;
+        const state = n < step ? "done" : n === step ? "current" : "upcoming";
+        return (
+          <span
+            key={label}
+            title={label}
+            aria-current={state === "current" ? "step" : undefined}
+            className={cn(
+              "h-1.5 rounded-full transition-[width,background-color] duration-300",
+              state === "current" ? "w-6 bg-[var(--eh-sun)]" : "w-1.5",
+              state === "done" && "bg-[var(--eh-text-muted)]",
+              state === "upcoming" && "bg-[var(--eh-border-heavy)]",
+            )}
+          />
+        );
+      })}
+    </nav>
   );
+}
+
+/** The warm primary pill: "Get started", "Continue". The sun means go. */
+export function SunButton({
+  children,
+  onClick,
+  disabled,
+  loading,
+  testId,
+  className,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+  testId?: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      onClick={onClick}
+      className={cn(
+        "ob-sun inline-flex h-12 items-center justify-center gap-2.5 rounded-[var(--eh-radius-pill)] bg-[var(--eh-sun)] px-6 text-body-lg font-semibold text-[var(--eh-sun-ink)]",
+        "transition-[background-color,transform] duration-150 hover:bg-[var(--eh-sun-hover)] active:scale-[0.98]",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
+        "disabled:cursor-not-allowed disabled:opacity-60",
+        className,
+      )}
+    >
+      {loading ? <Icon name="loader" className="h-4 w-4 animate-spin" /> : null}
+      {children}
+      {loading ? null : <Icon name="arrow-right" className="ob-arrow h-4 w-4" />}
+    </button>
+  );
+}
+
+/** One italic serif word in a headline, the warm accent ("settled in", "live?"). */
+export function Accent({ children }: { children: ReactNode }) {
+  return <span className="eh-serif-accent">{children}</span>;
 }
 
 export interface SetupShellProps {
@@ -59,26 +90,34 @@ export interface SetupShellProps {
   /** Which view is showing: a new view slides in, from the right going forward and from the left going back. */
   view: string;
   direction: StepDirection;
-  /** The footer's left side; defaults to the privacy line. */
+  /** The footer's middle line; defaults to the privacy line. */
   note?: ReactNode;
   onBack?: () => void;
-  /** Pressing a done stage pill (only Welcome can be done before the First chat). */
+  /** Kept for the Connect pages: going back to the very start. */
   onWelcome?: () => void;
-  /** `center`: the content sits in the middle of the page (Welcome); `tight`: sub-pages under Think start higher. */
+  /** The footer's Continue pill, when the step has one. */
+  onContinue?: () => void;
+  continueLabel?: string;
+  continueDisabled?: boolean;
+  continueLoading?: boolean;
+  /** `center`: the content sits in the middle of the page; `tight`: sub-pages under Your AI start higher. */
   align?: "top" | "tight" | "center";
   /** The header is the window's top bar: it drags the window and leaves room for the macOS traffic lights. */
   windowChrome?: boolean;
   children: ReactNode;
 }
 
-/** Canvas Setup Header, the page and its footer: privacy line on the left, Back on the right. */
+/** The setup frame: mark and name, progress dots, time left; the page; Back, a quiet line, and Continue. */
 export function SetupShell({
   step,
   view,
   direction,
   note,
   onBack,
-  onWelcome,
+  onContinue,
+  continueLabel = "Continue",
+  continueDisabled,
+  continueLoading,
   align = "top",
   windowChrome = false,
   children,
@@ -86,33 +125,17 @@ export function SetupShell({
   return (
     <div
       data-testid="onboarding-flow"
-      className="ob-mono flex min-h-0 flex-1 flex-col overflow-x-clip bg-[var(--eh-bg)] text-[var(--eh-text)]"
+      className="ob-mono ob-warm flex min-h-0 flex-1 flex-col overflow-x-clip bg-[var(--eh-bg)] text-[var(--eh-text)]"
     >
       <header
-        className={cn(
-          "grid h-[72px] shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-[var(--eh-border-subtle)] px-7",
-          windowChrome && "eh-drag-region pl-[88px]",
-        )}
+        className={cn("grid h-[64px] shrink-0 grid-cols-[1fr_auto_1fr] items-center px-7", windowChrome && "eh-drag-region pl-[88px]")}
       >
-        <span className="flex items-center gap-2.5 text-list font-semibold">
+        <span className="flex items-center gap-2.5 text-body-lg font-semibold">
           <OsMark size={22} />
-          Set up OpenSecond
+          OpenSecond
         </span>
-        <nav data-testid="onboarding-stages" aria-label={`Step ${step} of 3`} className="eh-no-drag flex gap-2">
-          {STAGES.map((label, i) => {
-            const n = i + 1;
-            return (
-              <StagePill
-                key={label}
-                n={n}
-                label={label}
-                state={n < step ? "done" : n === step ? "current" : "upcoming"}
-                onSelect={n === 1 ? onWelcome : undefined}
-              />
-            );
-          })}
-        </nav>
-        <span className="justify-self-end text-caption text-[var(--eh-text-faint)]">About 2 minutes</span>
+        <StepDots step={step} className="eh-no-drag" />
+        <span className="justify-self-end text-caption text-[var(--eh-text-muted)]">{timeLeft(step)}</span>
       </header>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
@@ -120,15 +143,28 @@ export function SetupShell({
           data-dir={direction}
           data-view={view}
           className={cn(
-            "ob-step mx-auto flex w-full max-w-[1072px] flex-col px-8",
-            align === "center" ? "my-auto py-10" : align === "tight" ? "pt-[30px] pb-10" : "pt-16 pb-10",
+            "ob-step mx-auto flex w-full max-w-[1120px] flex-col px-8",
+            align === "center" ? "my-auto py-10" : align === "tight" ? "pt-[30px] pb-10" : "pt-12 pb-10",
           )}
         >
           {children}
         </div>
       </main>
-      <footer className="flex h-[76px] shrink-0 items-center justify-between gap-4 border-t border-[var(--eh-border-subtle)] px-7">
-        <span className="flex items-center gap-2 text-caption text-[var(--eh-text-faint)]">
+      <footer className="grid h-[80px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-t border-[var(--eh-border-subtle)] px-7">
+        <span>
+          {onBack && (
+            <Button
+              size="lg"
+              variant="secondary"
+              data-testid="onboarding-back"
+              className="rounded-[var(--eh-radius-pill)] px-6"
+              onClick={onBack}
+            >
+              Back
+            </Button>
+          )}
+        </span>
+        <span className="flex items-center justify-center gap-2 text-center text-caption text-[var(--eh-text-muted)]">
           {note ?? (
             <>
               <Icon name="lock" className="h-3.5 w-3.5" />
@@ -136,11 +172,13 @@ export function SetupShell({
             </>
           )}
         </span>
-        {onBack && (
-          <Button size="lg" variant="secondary" data-testid="onboarding-back" onClick={onBack}>
-            Back
-          </Button>
-        )}
+        <span className="justify-self-end">
+          {onContinue && (
+            <SunButton testId="onboarding-continue" onClick={onContinue} disabled={continueDisabled} loading={continueLoading}>
+              {continueLabel}
+            </SunButton>
+          )}
+        </span>
       </footer>
     </div>
   );

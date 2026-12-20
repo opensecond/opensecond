@@ -21,7 +21,7 @@ const WorkingPage = lazy(() => import("@/features/working/WorkingPage.tsx").then
 
 interface NavMeta {
   id: SettingsPane;
-  group: "General" | "Runtime" | "Safety & Memory" | "System";
+  group: "General" | "Runtime" | "System";
   label: string;
   keywords: string;
   icon: ReactNode;
@@ -31,35 +31,35 @@ const SETTINGS_NAV: readonly NavMeta[] = [
   {
     id: "ember",
     group: "General",
-    label: "Ember & Chat",
+    label: "Assistant & chat",
     keywords: "name busy queue interrupt sidebar goals projects weekly report review progress rings",
     icon: <Icon name="sliders" className="h-4 w-4" />,
   },
   {
     id: "appearance",
     group: "General",
-    label: "Appearance & Theme",
-    keywords: "paper blue dark light system ember tint custom accent contrast reduced motion",
+    label: "Look",
+    keywords: "appearance theme morning evening follow the sun dark light system tint custom accent contrast reduced motion",
     icon: <Icon name="palette" className="h-4 w-4" />,
   },
   {
     id: "account",
     group: "Runtime",
-    label: "Providers",
-    keywords: "providers pools failover history quotas claude codex opencode acp billing account sign in",
+    label: "Models",
+    keywords: "models providers pools failover history quotas claude codex opencode acp billing account sign in",
     icon: <Icon name="cpu" className="h-4 w-4" />,
   },
   {
     id: "devices",
     group: "Runtime",
-    label: "Devices",
+    label: "Devices & servers",
     keywords: "device home remote companion worker pairing qr code failover primary fallback sidecar keep running logs",
     icon: <Icon name="laptop" className="h-4 w-4" />,
   },
   {
     id: "connections",
     group: "Runtime",
-    label: "Connections",
+    label: "Apps & connections",
     keywords:
       "plugins connections hub slack gmail whatsapp calendar chrome mac hands runners environments data sources mcp tools skills github linear notion filesystem postgres brave search bunyan memory qr reconnect",
     icon: <Icon name="plug" className="h-4 w-4" />,
@@ -67,49 +67,49 @@ const SETTINGS_NAV: readonly NavMeta[] = [
   {
     id: "activity",
     group: "Runtime",
-    label: "Activity & Scheduled",
+    label: "Activity & scheduled",
     keywords: "activity jobs background workers sessions services systemd running scheduled check-ins watches routines recurring",
     icon: <Icon name="activity" className="h-4 w-4" />,
   },
   {
     id: "chrome",
     group: "Runtime",
-    label: "Chrome Profiles",
+    label: "Chrome profiles",
     keywords: "extension browser tabs takeover handback",
     icon: <Icon name="globe" className="h-4 w-4" />,
   },
   {
     id: "credentials",
     group: "Runtime",
-    label: "Model & Credentials",
-    keywords: "claude subscription cli oauth api key anthropic openai deepseek openrouter ollama endpoint",
+    label: "Sign-ins & keys",
+    keywords: "credentials claude subscription cli oauth api key anthropic openai deepseek openrouter ollama endpoint",
     icon: <Icon name="key" className="h-4 w-4" />,
   },
   {
     id: "agents",
-    group: "Safety & Memory",
-    label: "Agents & Approvals",
-    keywords: "policies locked approvers trusted requesters persona",
+    group: "General",
+    label: "Teammates & approvals",
+    keywords: "agents teammates policies locked approvers trusted requesters persona",
     icon: <Icon name="bot" className="h-4 w-4" />,
   },
   {
     id: "aboutYou",
-    group: "Safety & Memory",
-    label: "About You & Memory",
-    keywords: "facts lessons trial rules forget export zip nightly",
+    group: "System",
+    label: "Memory",
+    keywords: "about you facts lessons trial rules forget export zip nightly",
     icon: <Icon name="heart-handshake" className="h-4 w-4" />,
   },
   {
     id: "privacy",
-    group: "Safety & Memory",
-    label: "Privacy & Notifications",
+    group: "General",
+    label: "Privacy & notifications",
     keywords:
       "built-in ai focus ember lite perceive privacy memory guided setup agent permissions bypass websearch webfetch strict tools quiet hours alerts test archived notifications rooms mute sound preview badge icon custom title",
     icon: <Icon name="shield" className="h-4 w-4" />,
   },
   {
     id: "sharing",
-    group: "Safety & Memory",
+    group: "System",
     label: "Sharing",
     keywords: "collaboration waitlist multi-hut",
     icon: <Icon name="share" className="h-4 w-4" />,
@@ -117,7 +117,7 @@ const SETTINGS_NAV: readonly NavMeta[] = [
   {
     id: "advanced",
     group: "System",
-    label: "Shortcuts & Diagnostics",
+    label: "Shortcuts & diagnostics",
     keywords: "keyboard shortcuts hotkeys loop lag workplace",
     icon: <Icon name="keyboard" className="h-4 w-4" />,
   },
@@ -130,7 +130,7 @@ const SETTINGS_NAV: readonly NavMeta[] = [
   },
 ];
 
-const GROUPS: readonly NavMeta["group"][] = ["General", "Runtime", "Safety & Memory", "System"];
+const GROUPS: readonly NavMeta["group"][] = ["General", "Runtime", "System"];
 
 export interface SettingsPageProps {
   initialPane?: SettingsPane;

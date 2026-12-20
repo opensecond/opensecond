@@ -13,6 +13,7 @@ import {
   PREVIEW_TRUSTED_REQUESTERS,
 } from "@/features/phase4PreviewData.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { TeammateRoster } from "./TeammateRoster.tsx";
 
 const PREVIEW_VERIFIED_MODELS = ["claude-opus-4-5", "claude-sonnet-4-5", "gemini-4-neon"];
 
@@ -405,6 +406,14 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
   const selected = agents.find((a) => a.id === selectedId) ?? agents[0] ?? null;
   const currentPolicies = selected ? (policiesByAgent[selected.id] ?? []) : [];
 
+  const openNewAgent = () => {
+    setCreateError(null);
+    setNewHomeSpace(spaceFilter || "1");
+    setNewPrincipalKind("internal_specialist");
+    setNewPolicyId("");
+    setNewAgentOpen(true);
+  };
+
   const toggleEnabled = async (agent: Agent, enabled: boolean) => {
     const client = store.getState().getClient();
     const prevAgents = agents;
@@ -610,9 +619,9 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
     <div className="flex flex-col gap-5" data-testid="settings-pane-agents">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-chat font-semibold text-[var(--eh-text)]">Agents &amp; Approval Policies</h2>
+          <h2 className="text-page-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Teammates</h2>
           <p className="text-caption text-[var(--eh-text-muted)]">
-            Configure autonomous agents, immutable core safety gates, custom policies, and trusted approvers.
+            Who works with you, what each one may do, and who says yes. The core safety gates always ask you.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -627,17 +636,15 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
           </Button>
           <Button
             size="sm"
-            variant="primary"
-            iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />}
-            onClick={() => {
-              setCreateError(null);
-              setNewHomeSpace(spaceFilter || "1");
-              setNewPrincipalKind("internal_specialist");
-              setNewPolicyId("");
-              setNewAgentOpen(true);
-            }}
+            variant="secondary"
+            data-testid="settings-agents-import"
+            iconLeft={<Icon name="upload" className="h-3.5 w-3.5" />}
+            onClick={() => store.getState().openTeammateImport()}
           >
-            New agent
+            Import
+          </Button>
+          <Button size="sm" variant="secondary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={openNewAgent}>
+            New teammate
           </Button>
         </div>
       </div>
@@ -666,23 +673,15 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
         )}
       </div>
 
-      {/* Agent selector pills */}
-      <div className="flex flex-wrap gap-2">
-        {agents.map((ag) => (
-          <Button
-            key={ag.id}
-            size="sm"
-            variant={selected?.id === ag.id ? "primary" : "secondary"}
-            iconLeft={<Icon name="bot" className="h-3.5 w-3.5" />}
-            onClick={() => setSelectedId(ag.id)}
-          >
-            <span>{ag.name}</span>
-            {ag.relation === "guest" && <Badge tone="neutral">Guest</Badge>}
-            {ag.principalKind === "external_principal" && <Badge tone="warn">External</Badge>}
-          </Button>
-        ))}
-        {agents.length === 0 && <p className="text-caption text-[var(--eh-text-muted)]">No agents found in this Space scope.</p>}
-      </div>
+      {/* The roster: one card per teammate; the picked one's setup opens below. */}
+      <TeammateRoster
+        agents={agents}
+        selectedId={selected?.id ?? null}
+        onSelect={setSelectedId}
+        onNew={openNewAgent}
+        spaceLabel={(ag) => spaceLabelOf(ag.homeSpace ?? 1, spaces)}
+      />
+      {agents.length === 0 && <p className="text-caption text-[var(--eh-text-muted)]">No teammates in this Space yet.</p>}
 
       {selected && (
         <Card>
