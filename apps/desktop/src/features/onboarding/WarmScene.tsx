@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { scenePalette, type ScenePalette } from "@/design-system/index.ts";
-import { cn } from "@/design-system/index.ts";
+import { cn, useTheme } from "@/design-system/index.ts";
 
 export type SceneMode = "morning" | "evening";
 
@@ -298,4 +298,10 @@ export function CloudVignette({ mode, className }: { mode: SceneMode; className?
       </g>
     </svg>
   );
+}
+
+/** Morning while the app is light, Evening while it is dark. */
+export function useSceneMode(): SceneMode {
+  const { scheme } = useTheme();
+  return scheme === "dark" ? "evening" : "morning";
 }

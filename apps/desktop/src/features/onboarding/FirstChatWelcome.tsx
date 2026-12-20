@@ -8,6 +8,7 @@ import notionLogo from "@/design-system/logos/notion.svg";
 import slackLogo from "@/design-system/logos/slack.svg";
 import { firstChatBrain, firstStepsDone, markFirstStep } from "@/features/onboarding/firstChat.ts";
 import { PhoneHandoffArt, delay } from "@/features/onboarding/onboardingArt.tsx";
+import { SettledInBanner } from "@/features/onboarding/SettledInBanner.tsx";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -325,248 +326,254 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
     (pairing ? `opensecond://connect?code=${encodeURIComponent(pairing.code)}&server=${encodeURIComponent(activeUrl ?? "")}` : "");
 
   return (
-    <div data-testid="first-chat-welcome" className="ob-mono relative mb-8 flex flex-col gap-[22px]">
-      <IconButton
-        aria-label="Dismiss welcome"
-        data-testid="first-chat-dismiss"
-        size="sm"
-        variant="ghost"
-        className="absolute top-0 right-0"
-        icon={<Icon name="x" className="h-3.5 w-3.5" />}
-        onClick={() => {
-          handleDismiss().catch(() => undefined);
-        }}
-      />
-      <Bubble>
-        <h1
-          data-testid="first-chat-brain"
-          className="font-display text-screen-title leading-[1.2] font-semibold tracking-[-0.025em] text-[var(--eh-text)]"
-        >
-          {brain ? `Hi, I'm ready. ${brain} is connected.` : "Hi, I'm ready."}
-        </h1>
-        <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
-          I run on this computer and work for you in the background. Here are a few first steps, so I can actually help. Pick any, or just
-          ask me something.
-        </p>
-        <div data-testid="first-steps" className={`${CARD} mt-1.5`}>
-          <div className="flex items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3 text-caption text-[var(--eh-text-faint)]">
-            <b className="text-list font-semibold text-[var(--eh-text)]">First steps</b>
-            <span>
-              {doneCount} of {total} done
-            </span>
-            <span className="ml-auto">
-              <Bar value={doneCount / total} width={120} />
-            </span>
-          </div>
-          {steps.map((step, i) => {
-            const alias = TEST_ID_ALIAS[step.id];
-            const isDone = useServerState ? step.status === "done" : localDone.has(alias);
-            const isSkipped = useServerState && step.status === "skipped";
-            const isNext = step.id === nextId;
-            return (
-              <div
-                key={step.id}
-                style={delay(80 + i * 30)}
-                className={cn(
-                  "flex items-center gap-3 px-4 py-[7px] transition-colors",
-                  i > 0 && "border-t border-[var(--eh-border-subtle)]",
-                  isNext && "bg-[var(--eh-surface-raised)]",
-                )}
-              >
-                <button
-                  type="button"
-                  data-testid={`first-step-${alias}`}
-                  data-done={isDone || undefined}
-                  data-status={useServerState ? step.status : isDone ? "done" : "todo"}
-                  disabled={busyStep === step.id}
-                  onClick={() => {
-                    runStep(step).catch(() => undefined);
-                  }}
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left hover:opacity-90"
+    <>
+      <SettledInBanner />
+      <div data-testid="first-chat-welcome" className="ob-mono relative mb-8 flex flex-col gap-[22px]">
+        <IconButton
+          aria-label="Dismiss welcome"
+          data-testid="first-chat-dismiss"
+          size="sm"
+          variant="ghost"
+          className="absolute top-0 right-0"
+          icon={<Icon name="x" className="h-3.5 w-3.5" />}
+          onClick={() => {
+            handleDismiss().catch(() => undefined);
+          }}
+        />
+        <Bubble>
+          <h1
+            data-testid="first-chat-brain"
+            className="font-display text-screen-title leading-[1.2] font-semibold tracking-[-0.025em] text-[var(--eh-text)]"
+          >
+            {brain ? `Hi, I'm ready. ${brain} is connected.` : "Hi, I'm ready."}
+          </h1>
+          <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
+            I run on this computer and work for you in the background. Here are a few first steps, so I can actually help. Pick any, or just
+            ask me something.
+          </p>
+          <div data-testid="first-steps" className={`${CARD} mt-1.5`}>
+            <div className="flex items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3 text-caption text-[var(--eh-text-faint)]">
+              <b className="text-list font-semibold text-[var(--eh-text)]">First steps</b>
+              <span>
+                {doneCount} of {total} done
+              </span>
+              <span className="ml-auto">
+                <Bar value={doneCount / total} width={120} />
+              </span>
+            </div>
+            {steps.map((step, i) => {
+              const alias = TEST_ID_ALIAS[step.id];
+              const isDone = useServerState ? step.status === "done" : localDone.has(alias);
+              const isSkipped = useServerState && step.status === "skipped";
+              const isNext = step.id === nextId;
+              return (
+                <div
+                  key={step.id}
+                  style={delay(80 + i * 30)}
+                  className={cn(
+                    "flex items-center gap-3 px-4 py-[7px] transition-colors",
+                    i > 0 && "border-t border-[var(--eh-border-subtle)]",
+                    isNext && "bg-[var(--eh-surface-raised)]",
+                  )}
                 >
-                  <span
-                    className={cn(
-                      "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px]",
-                      isDone
-                        ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
-                        : isSkipped
-                          ? "border-[var(--eh-border)] text-[var(--eh-text-faint)]"
-                          : "border-[var(--eh-border-heavy)]",
-                    )}
-                  >
-                    {isDone && <Icon name="check" className="h-3 w-3" />}
-                    {isSkipped && <Icon name="minus" className="h-2.5 w-2.5" />}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <b
-                      className={cn(
-                        "text-list",
-                        isDone
-                          ? "font-medium text-[var(--eh-text-faint)] line-through"
-                          : isSkipped
-                            ? "font-medium text-[var(--eh-text-faint)]"
-                            : isNext
-                              ? "font-semibold text-[var(--eh-text)]"
-                              : "font-medium text-[var(--eh-text)]",
-                      )}
-                    >
-                      {step.title}
-                    </b>
-                    <small className="text-caption text-[var(--eh-text-faint)]">
-                      {useServerState && step.detail ? step.detail : step.summary}
-                    </small>
-                  </span>
-                  {step.id === "connect_apps" && !isDone && (
-                    <span className="flex gap-1.5">
-                      {APPS.slice(0, 3).map((a) => (
-                        <img key={a.id} src={a.logo} alt="" className="h-[18px] w-[18px]" />
-                      ))}
-                    </span>
-                  )}
-                  {!isDone && !isSkipped && (
-                    <span className={`text-caption font-medium ${isNext ? "text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]"}`}>
-                      {isNext ? "Start ›" : "›"}
-                    </span>
-                  )}
-                </button>
-                {useServerState && (
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {step.canAck && !isDone && (
-                      <button
-                        type="button"
-                        data-testid={`first-step-ack-${alias}`}
-                        disabled={busyStep !== null}
-                        onClick={() => {
-                          handleStepAction(step.id, "ack").catch(() => undefined);
-                        }}
-                        className="rounded-full border border-[var(--eh-border)] px-2.5 py-0.5 text-micro text-[var(--eh-text)] hover:bg-[var(--eh-surface-raised)]"
-                      >
-                        Got it
-                      </button>
-                    )}
-                    {!isDone && !isSkipped && (
-                      <button
-                        type="button"
-                        data-testid={`first-step-skip-${alias}`}
-                        disabled={busyStep !== null}
-                        onClick={() => {
-                          handleStepAction(step.id, "skip").catch(() => undefined);
-                        }}
-                        className="text-micro text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]"
-                      >
-                        Skip
-                      </button>
-                    )}
-                    {isSkipped && (
-                      <button
-                        type="button"
-                        data-testid={`first-step-reset-${alias}`}
-                        disabled={busyStep !== null}
-                        onClick={() => {
-                          handleStepAction(step.id, "reset").catch(() => undefined);
-                        }}
-                        className="text-micro text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
-                      >
-                        Undo
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </Bubble>
-
-      {!useServerState && open === "apps" && (
-        <>
-          <Mine>Connect my apps</Mine>
-          <Bubble testId="first-chat-apps">
-            <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
-              Start with the ones you use every day. I only read what you allow, and I ask before I send or change anything.
-            </p>
-            <div className={CARD}>
-              {APPS.map((app, i) => (
-                <div key={app.id} className={`flex items-center gap-3 px-4 py-3 ${i ? "border-t border-[var(--eh-border-subtle)]" : ""}`}>
-                  <img src={app.logo} alt="" className="h-[22px] w-[22px] shrink-0" />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="text-list font-semibold text-[var(--eh-text)]">{app.name}</b>
-                    <small className="text-caption text-[var(--eh-text-faint)]">{app.hint}</small>
-                  </span>
                   <button
                     type="button"
-                    data-testid={`first-chat-connect-${app.id}`}
-                    className={i ? PILL_BTN : PILL_PRIMARY}
-                    onClick={() => go({ kind: "connections" })}
+                    data-testid={`first-step-${alias}`}
+                    data-done={isDone || undefined}
+                    data-status={useServerState ? step.status : isDone ? "done" : "todo"}
+                    disabled={busyStep === step.id}
+                    onClick={() => {
+                      runStep(step).catch(() => undefined);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left hover:opacity-90"
                   >
-                    Connect
+                    <span
+                      className={cn(
+                        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px]",
+                        isDone
+                          ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
+                          : isSkipped
+                            ? "border-[var(--eh-border)] text-[var(--eh-text-faint)]"
+                            : "border-[var(--eh-border-heavy)]",
+                      )}
+                    >
+                      {isDone && <Icon name="check" className="h-3 w-3" />}
+                      {isSkipped && <Icon name="minus" className="h-2.5 w-2.5" />}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <b
+                        className={cn(
+                          "text-list",
+                          isDone
+                            ? "font-medium text-[var(--eh-text-faint)] line-through"
+                            : isSkipped
+                              ? "font-medium text-[var(--eh-text-faint)]"
+                              : isNext
+                                ? "font-semibold text-[var(--eh-text)]"
+                                : "font-medium text-[var(--eh-text)]",
+                        )}
+                      >
+                        {step.title}
+                      </b>
+                      <small className="text-caption text-[var(--eh-text-faint)]">
+                        {useServerState && step.detail ? step.detail : step.summary}
+                      </small>
+                    </span>
+                    {step.id === "connect_apps" && !isDone && (
+                      <span className="flex gap-1.5">
+                        {APPS.slice(0, 3).map((a) => (
+                          <img key={a.id} src={a.logo} alt="" className="h-[18px] w-[18px]" />
+                        ))}
+                      </span>
+                    )}
+                    {!isDone && !isSkipped && (
+                      <span className={`text-caption font-medium ${isNext ? "text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]"}`}>
+                        {isNext ? "Start ›" : "›"}
+                      </span>
+                    )}
                   </button>
+                  {useServerState && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {step.canAck && !isDone && (
+                        <button
+                          type="button"
+                          data-testid={`first-step-ack-${alias}`}
+                          disabled={busyStep !== null}
+                          onClick={() => {
+                            handleStepAction(step.id, "ack").catch(() => undefined);
+                          }}
+                          className="rounded-full border border-[var(--eh-border)] px-2.5 py-0.5 text-micro text-[var(--eh-text)] hover:bg-[var(--eh-surface-raised)]"
+                        >
+                          Got it
+                        </button>
+                      )}
+                      {!isDone && !isSkipped && (
+                        <button
+                          type="button"
+                          data-testid={`first-step-skip-${alias}`}
+                          disabled={busyStep !== null}
+                          onClick={() => {
+                            handleStepAction(step.id, "skip").catch(() => undefined);
+                          }}
+                          className="text-micro text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]"
+                        >
+                          Skip
+                        </button>
+                      )}
+                      {isSkipped && (
+                        <button
+                          type="button"
+                          data-testid={`first-step-reset-${alias}`}
+                          disabled={busyStep !== null}
+                          onClick={() => {
+                            handleStepAction(step.id, "reset").catch(() => undefined);
+                          }}
+                          className="text-micro text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                        >
+                          Undo
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ))}
+              );
+            })}
+          </div>
+        </Bubble>
+
+        {!useServerState && open === "apps" && (
+          <>
+            <Mine>Connect my apps</Mine>
+            <Bubble testId="first-chat-apps">
+              <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
+                Start with the ones you use every day. I only read what you allow, and I ask before I send or change anything.
+              </p>
+              <div className={CARD}>
+                {APPS.map((app, i) => (
+                  <div key={app.id} className={`flex items-center gap-3 px-4 py-3 ${i ? "border-t border-[var(--eh-border-subtle)]" : ""}`}>
+                    <img src={app.logo} alt="" className="h-[22px] w-[22px] shrink-0" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <b className="text-list font-semibold text-[var(--eh-text)]">{app.name}</b>
+                      <small className="text-caption text-[var(--eh-text-faint)]">{app.hint}</small>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`first-chat-connect-${app.id}`}
+                      className={i ? PILL_BTN : PILL_PRIMARY}
+                      onClick={() => go({ kind: "connections" })}
+                    >
+                      Connect
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <span className="flex items-center gap-3.5">
+                <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
+                  Browse all apps
+                </button>
+                <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
+                  Have two Gmail accounts? Add both
+                </button>
+              </span>
+              <StepsPill done={doneCount} total={total} />
+            </Bubble>
+          </>
+        )}
+
+        {!useServerState && open === "task" && (
+          <Bubble testId="first-chat-task">
+            <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
+              What&apos;s one thing you&apos;d like off your plate this week?
+            </p>
+            <div className={`${CARD} flex flex-col gap-2 px-4 py-3.5`}>
+              <b className="text-list font-semibold text-[var(--eh-text)]">How tasks work</b>
+              <ul className="flex flex-col text-caption leading-[1.6] text-[var(--eh-text-muted)]">
+                <li>
+                  • <b className="text-[var(--eh-text)]">Working:</b> I keep going, even if you close the app.
+                </li>
+                <li>
+                  • <b className="text-[var(--eh-text)]">Needs you:</b> before I book or pay, I stop and ask. It shows up in Needs you and
+                  on your phone.
+                </li>
+                <li>
+                  • <b className="text-[var(--eh-text)]">Done:</b> you get the result here, with what I did.
+                </li>
+              </ul>
             </div>
-            <span className="flex items-center gap-3.5">
-              <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
-                Browse all apps
-              </button>
-              <button type="button" className={LINK} onClick={() => go({ kind: "connections" })}>
-                Have two Gmail accounts? Add both
-              </button>
-            </span>
             <StepsPill done={doneCount} total={total} />
           </Bubble>
-        </>
-      )}
+        )}
 
-      {!useServerState && open === "task" && (
-        <Bubble testId="first-chat-task">
-          <p className="text-body leading-[1.6] text-[var(--eh-text-muted)]">
-            What&apos;s one thing you&apos;d like off your plate this week?
-          </p>
-          <div className={`${CARD} flex flex-col gap-2 px-4 py-3.5`}>
-            <b className="text-list font-semibold text-[var(--eh-text)]">How tasks work</b>
-            <ul className="flex flex-col text-caption leading-[1.6] text-[var(--eh-text-muted)]">
-              <li>
-                • <b className="text-[var(--eh-text)]">Working:</b> I keep going, even if you close the app.
-              </li>
-              <li>
-                • <b className="text-[var(--eh-text)]">Needs you:</b> before I book or pay, I stop and ask. It shows up in Needs you and on
-                your phone.
-              </li>
-              <li>
-                • <b className="text-[var(--eh-text)]">Done:</b> you get the result here, with what I did.
-              </li>
-            </ul>
+        <Dialog open={phoneOpen} onOpenChange={setPhoneOpen} size="sm" title="Connect your phone" data-testid="first-chat-phone-dialog">
+          <div className="ob-mono flex flex-col items-center gap-3 py-2 text-center">
+            <PhoneHandoffArt />
+            <p className="text-caption text-[var(--eh-text-muted)]">Scan with the OpenSecond app to reach this computer from anywhere.</p>
+            {pairing ? (
+              <>
+                <QrMatrixSvg value={qrValue} sizePx={168} label="Phone pairing QR" />
+                <span
+                  data-testid="first-chat-pair-code"
+                  className="font-mono text-body font-semibold tracking-widest text-[var(--eh-text)]"
+                >
+                  {pairing.code}
+                </span>
+              </>
+            ) : (
+              <Icon name="loader" className="h-5 w-5 animate-spin text-[var(--eh-text-muted)]" />
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPhoneOpen(false);
+                go({ kind: "settings", pane: "devices" });
+              }}
+            >
+              More in Settings › Devices
+            </Button>
           </div>
-          <StepsPill done={doneCount} total={total} />
-        </Bubble>
-      )}
-
-      <Dialog open={phoneOpen} onOpenChange={setPhoneOpen} size="sm" title="Connect your phone" data-testid="first-chat-phone-dialog">
-        <div className="ob-mono flex flex-col items-center gap-3 py-2 text-center">
-          <PhoneHandoffArt />
-          <p className="text-caption text-[var(--eh-text-muted)]">Scan with the OpenSecond app to reach this computer from anywhere.</p>
-          {pairing ? (
-            <>
-              <QrMatrixSvg value={qrValue} sizePx={168} label="Phone pairing QR" />
-              <span data-testid="first-chat-pair-code" className="font-mono text-body font-semibold tracking-widest text-[var(--eh-text)]">
-                {pairing.code}
-              </span>
-            </>
-          ) : (
-            <Icon name="loader" className="h-5 w-5 animate-spin text-[var(--eh-text-muted)]" />
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setPhoneOpen(false);
-              go({ kind: "settings", pane: "devices" });
-            }}
-          >
-            More in Settings › Devices
-          </Button>
-        </div>
-      </Dialog>
-    </div>
+        </Dialog>
+      </div>
+    </>
   );
 }

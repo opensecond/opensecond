@@ -4,13 +4,7 @@ import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { LocalOnlyBadge } from "@/features/privacy/LocalOnly.tsx";
 import { Accent, StepDots, SunButton } from "./onboardingParts.tsx";
 import { STARTER_TEAMMATES, type StarterId } from "./starterTeammates.ts";
-import { CloudVignette, CottageVignette, VillageScene, type SceneMode } from "./WarmScene.tsx";
-
-/** Morning while the app is light, Evening while it is dark. */
-export function useSceneMode(): SceneMode {
-  const { scheme } = useTheme();
-  return scheme === "dark" ? "evening" : "morning";
-}
+import { CloudVignette, CottageVignette, VillageScene, useSceneMode } from "./WarmScene.tsx";
 
 /** The Morning / Evening pill: flips the whole app between its two looks. */
 export function MorningEveningToggle({ className }: { className?: string }) {
