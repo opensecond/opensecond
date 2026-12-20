@@ -19,21 +19,84 @@
 .hero-say{align-self:center;padding:48px 0}
 .hero-say .sub{margin-top:24px;max-width:25em}
 .hero-say .fine{margin-top:16px}
-.porch{background:linear-gradient(var(--sky-1),var(--sky-2) 34%,var(--sky-3) 56%);border-radius:28px;min-height:clamp(600px,calc(100svh - 118px),780px);display:flex;align-items:flex-end;justify-content:center;padding:40px 32px 44px}
-.visit{position:relative;width:min(468px,100%)}
-.talk{position:relative;background:var(--color-card);color:var(--ink);border-radius:22px;padding:22px 24px 24px;box-shadow:var(--lift);font-size:16.5px;line-height:1.5}
-.talk-who{display:flex;align-items:baseline;gap:9px;font-size:14.5px;font-weight:600}
+.porch{overflow:clip;background:linear-gradient(var(--sky-1),var(--sky-2) 32%,var(--sky-3) 52%,transparent 52.1%),var(--p-front);border-radius:28px;min-height:clamp(640px,calc(100svh - 118px),780px);display:flex;flex-direction:column;align-items:center}
+/* the yard is what shows above the card. The land behind it is as wide as it needs to be to fill it, and its ground
+   (66.5% down the drawing) always meets the top of the card, so everyone in it keeps their feet on the grass. */
+.yard{position:relative;flex:1;align-self:stretch}
+.field{position:absolute;inset:0;container-type:size}
+.land{--w:max(100cqw,132.6cqh);position:absolute;left:50%;width:var(--w);aspect-ratio:670/760;top:calc(100cqh - var(--w)*.7543);transform:translateX(-50%)}
+
+/* the team: everyone has a spot and something to work with. Whoever is at the card leaves it empty for a while. */
+.team{list-style:none;padding:0}
+.spot{position:absolute;left:var(--x);top:var(--y);width:0;height:0;--face:92px;--side:1}
+.spot[data-spot="scout"]{--x:40%;--y:37.4%;--face:80px}
+.spot[data-spot="lead"]{--x:max(11.5%,50% - 50cqw + 69px);--y:63.8%;--side:-1;--face:86px}
+.spot[data-spot="coder"]{--x:55.5%;--y:64.8%}
+.spot[data-spot="everyday"]{--x:min(83.5%,50% + 50cqw - 74px);--y:64.8%}
+.kit{position:absolute;bottom:0;left:calc(var(--face)*(.56*var(--side) - .26));width:calc(var(--face)*.52);height:calc(var(--face)*.52);overflow:visible}
+.mate{position:absolute;bottom:0;left:0;translate:-50%;display:flex;flex-direction:column;align-items:center;gap:0;padding:0;border:0;background:none;color:var(--ink);font:600 13px/1 var(--font-ui);letter-spacing:-.005em;white-space:nowrap;cursor:pointer;border-radius:16px;-webkit-tap-highlight-color:transparent}
+.mate[hidden]{display:none}
+.mate .face{margin:-5px 0 0}
+.spot[data-spot="scout"] .face{margin-top:2px}
+.mate .face::before{content:"";position:absolute;left:26%;width:48%;height:8%;bottom:-1%;border-radius:50%;background:rgba(15,30,30,.22)}
+.mate:hover .gaze{animation:none!important}
+.pill{position:relative;z-index:1;display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--color-card) 80%,transparent);-webkit-backdrop-filter:blur(10px) saturate(1.2);backdrop-filter:blur(10px) saturate(1.2);box-shadow:0 0 0 1px var(--line),0 6px 16px -8px rgba(10,12,40,.5);font-variant-numeric:tabular-nums;animation:pill 5s ease-in-out infinite;animation-delay:var(--beat,0s);transition:background-color .2s ease}
+.mate:hover .pill{background:var(--color-card)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--dot);animation:pulse 2.2s ease-out infinite}
+.spot[data-spot="scout"]{--dot:#8f78ee;--beat:-1.4s}.spot[data-spot="lead"]{--dot:#f08a3c}.spot[data-spot="coder"]{--dot:#4a9fe8;--beat:-2.6s}.spot[data-spot="everyday"]{--dot:#f0705f;--beat:-3.8s}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@keyframes pill{50%{transform:translateY(-3px)}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--dot) 60%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
+
+.pl-narrow{display:none}
+/* a narrow scene keeps one house and spreads the team over two rows: the hill, and the grass by the card */
+@container (max-width:610px){
+  .pl-wide{display:none}
+  .pl-narrow{display:inline}
+  .pl-home{transform:translateY(-20px)}
+  .spot[data-spot="scout"]{--x:calc(50% - 9cqw)}
+  .spot[data-spot="lead"]{--x:max(50% - 33cqw,50% - 50cqw + 60px);--y:45.6%}
+  .spot[data-spot="coder"]{--x:calc(50% + 5.5cqw)}
+  .spot[data-spot="everyday"]{--x:calc(50% + 34.5cqw)}
+}
+@container (max-width:420px){
+  .spot,.spot[data-spot]{--face:76px}
+  .spot[data-spot="coder"]{--x:calc(50% + 2.2cqw)}
+  .spot[data-spot="everyday"]{--x:calc(50% + 33.2cqw)}
+  .kit{left:calc(var(--face)*(.5*var(--side) - .26))}
+  .pill{height:26px;padding:0 8px 0 7px;gap:5px}
+  .mate{font-size:11.5px}
+}
+@container (max-width:345px){
+  .pl-home,.pl-narrow{display:none}
+  .spot[data-spot="scout"]{--x:calc(50% + 1cqw)}
+  .spot[data-spot="coder"]{--x:calc(50% + 10cqw)}
+  .spot[data-spot="coder"] .pill{left:-21px}
+  .spot[data-spot="everyday"]{--x:calc(50% + 50cqw - 56px);--y:56%}
+}
+
+/* the card: one at a time, and as tall as the longest of the four so nothing moves when they swap */
+.visit{position:relative;width:min(468px,100% - 64px);margin-bottom:32px;--hand:#f08a3c}
+.visit[data-on="coder"]{--hand:#3f8fdb}.visit[data-on="scout"]{--hand:#7f69de}.visit[data-on="everyday"]{--hand:#dd5a4c}
+.talk{position:relative;display:grid;background:var(--color-card);color:var(--ink);border-radius:22px;padding:20px 24px 22px;box-shadow:var(--lift);font-size:16px;line-height:1.5}
+.say{grid-area:1/1;display:flex;flex-direction:column;visibility:hidden;opacity:0}
+.say.is-on{visibility:visible;opacity:1;transition:opacity .28s ease}
+.talk-who{display:flex;align-items:baseline;gap:8px;font-size:14.5px;font-weight:600}
 .talk-who span{font-weight:400;font-size:13.5px;color:var(--faint)}
-.talk p+p{margin-top:10px}
-.talk .talk-who+p{margin-top:9px}
-.talk [data-talk-line]{font-weight:600}
-.talk-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.talk .talk-who+p{margin-top:7px}
+.talk code{font:500 .86em/1 var(--font-mono);padding:3px 6px;border-radius:6px;background:var(--color-card-2)}
+.did{list-style:none;padding:0;margin-top:8px;display:grid;gap:3px;font-size:15px;color:var(--muted)}
+.did li{display:flex;gap:9px}
+.did svg{flex:none;margin-top:4px;color:var(--ok)}
+.did b{font-weight:600;color:var(--ink);margin-right:4px}
+.talk .ask{font-weight:600;margin-top:auto;padding-top:10px}
+.talk-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .talk-acts[hidden],.talk-acts [hidden]{display:none}
 .talk-acts .btn{height:42px;font-size:15px;letter-spacing:-.005em}
 /* it peeks over the card: the card hides its feet, its hands rest on the edge */
-.peek{position:absolute;left:22px;bottom:calc(100% - 22px);--face:168px;animation:peek .9s .25s cubic-bezier(.2,1.2,.4,1) backwards}
-.talk::before,.talk::after{content:"";position:absolute;top:-8px;left:68px;width:18px;height:18px;border-radius:50%;background:#f08a3c;animation:hands .3s .85s backwards}
-.talk::after{left:128px}
+.peek{position:absolute;left:34px;bottom:calc(100% - 22px);--face:168px;animation:peek .9s .25s cubic-bezier(.2,1.2,.4,1) backwards}
+.talk::before,.talk::after{content:"";position:absolute;top:-8px;left:80px;width:18px;height:18px;border-radius:50%;background:var(--hand);animation:hands .3s .85s backwards}
+.talk::after{left:140px}
 @keyframes peek{from{transform:translateY(74%)}}
 @keyframes hands{from{transform:translateY(10px) scale(.4);opacity:0}}
 
@@ -123,9 +186,10 @@ html:not([data-theme="light"]) .end .place{background:linear-gradient(var(--pape
 .cast .face[data-face="bills"]{--deep:#1d7a57}
 .home+.sf{border-top:0}
 
+@media (max-width:1280px){.peek{left:22px}.talk::before{left:68px}.talk::after{left:128px}}
 @media (max-width:1080px){
   .home .hero{gap:36px}
-  .porch{padding-inline:22px}
+  .visit{width:min(468px,100% - 44px)}
   .day li{grid-template-columns:84px 72px minmax(0,1fr)}
   .day .face{--face:68px}
   .slip{grid-column:3;justify-self:start;margin-top:14px;max-width:340px}
@@ -136,7 +200,7 @@ html:not([data-theme="light"]) .end .place{background:linear-gradient(var(--pape
   .home .wrap{padding-inline:20px}
   .home .hero{grid-template-columns:minmax(0,1fr);gap:32px;padding:36px 12px 0}
   .hero-say{padding:0 8px}
-  .porch{min-height:570px;border-radius:24px;padding:24px 14px 16px}
+  .porch{min-height:740px;border-radius:24px}
   .apps,.safe,.faq{grid-template-columns:minmax(0,1fr)}
   .apps>.ring{order:2}
   .ring{max-width:400px}
@@ -147,14 +211,13 @@ html:not([data-theme="light"]) .end .place{background:linear-gradient(var(--pape
   .start ol{gap:26px}
 }
 @media (max-width:560px){
-  /* on a phone the card is as wide as the scene, so the neighbourhood moves up to stay in view */
-  .porch{background:linear-gradient(var(--sky-1),var(--sky-2) 26%,var(--sky-3) 44%,transparent 44.1%),var(--p-front)}
-  .porch .place-art{height:440px}
   .actions .btn{flex:1 1 auto}
-  .talk{font-size:16px;padding:18px 18px 18px}
+  .porch{min-height:680px}
+  .visit{width:calc(100% - 24px);margin-bottom:12px}
+  .talk{padding:16px 18px 18px}
   .talk-acts .btn{flex:1;height:46px}
-  .peek{--face:126px;left:12px}
-  .talk::before{left:43px}.talk::after{left:88px}
+  .peek{--face:116px;left:6px}
+  .talk::before{left:35px}.talk::after{left:76px}
   .ring{width:min(100%,330px)}
   .tile{width:54px;height:54px;border-radius:16px}
   .tile img,.tile .mono{width:26px;height:26px}
@@ -166,4 +229,6 @@ html:not([data-theme="light"]) .end .place{background:linear-gradient(var(--pape
   .end .place{height:340px}
   .cast{bottom:22px}
 }
+@media (max-width:370px){.porch{min-height:740px}}
+@media (max-width:340px){.peek{--face:104px;bottom:calc(100% - 13px)}.talk::before{left:31px}.talk::after{left:67px}}
 @media (prefers-reduced-motion:reduce){.peek,.talk::before,.talk::after,.tile{animation:none!important;transition:none!important}}

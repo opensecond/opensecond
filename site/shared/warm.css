@@ -38,6 +38,7 @@
   --p-roofa:#3b2f5e;--p-roofad:#302650;--p-roofb:#2e3465;--p-roofbd:#252a55;--p-roofc:#4a3560;
   --p-door1:#2b2650;--p-door2:#33285a;--p-door3:#262c58;
   --p-path:#4a4a7c;--p-post:#1b1f3e;--p-lamp:#ffdf9a;--p-flower:#8f86c9;--p-lap:#3a2f58;
+  --p-desk:#a08ccb;--p-mark:#ff9a7a;--p-screen:#23285a;--p-code:#8fd0fb;
   --p-stars:1;--p-lit:1;
   color-scheme:dark;
 }
@@ -60,6 +61,7 @@ html[data-theme="light"]{
   --p-roofa:#e8705a;--p-roofad:#cf5a45;--p-roofb:#5a8fd0;--p-roofbd:#4678b8;--p-roofc:#e9a13b;
   --p-door1:#3f7f9c;--p-door2:#c65f4b;--p-door3:#4a8a63;
   --p-path:#f3dfb8;--p-post:#5d5244;--p-lamp:#fff3d6;--p-flower:#ffffff;--p-lap:#4a4038;
+  --p-desk:#b98a5e;--p-mark:#e8705a;--p-screen:#eaf6ff;--p-code:#3f8fdb;
   --p-stars:0;--p-lit:0;
   color-scheme:light;
 }

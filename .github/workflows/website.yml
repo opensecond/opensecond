@@ -62,10 +62,10 @@ jobs:
           npm install --global --prefix "$RUNNER_TEMP/pnpm" "pnpm@$(node -p "require('./website/package.json').packageManager.replace(/^pnpm@/, '')")"
           echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
       - run: pnpm --dir website install --frozen-lockfile
-      - name: Release feed tests
-        run: pnpm --dir website test
-      - name: Chromium, to draw the Mermaid diagrams
+      - name: Chromium, for the home page's tests and the Mermaid diagrams
         run: pnpm --dir website exec playwright install --with-deps chromium
+      - name: Tests
+        run: pnpm --dir website test
       - name: Build (fails on a broken link)
         env:
           GITHUB_TOKEN: ${{ github.token }}
