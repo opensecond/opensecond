@@ -116,10 +116,10 @@ export function CalendarPage() {
     return () => clearInterval(id);
   }, [loadCalendar, connectionMode]);
 
-  // Auto-scroll to 2 hours before current time (or 8 AM)
+  // Open on the working day: 2 hours before now, never before 7 AM nor past 4 PM (or 8 AM on other weeks).
   useEffect(() => {
     if (mode === "month" || !scrollRef.current) return;
-    const targetHour = showsToday ? Math.max(0, new Date().getHours() - 2) : 8;
+    const targetHour = showsToday ? Math.min(16, Math.max(7, new Date().getHours() - 2)) : 8;
     scrollRef.current.scrollTop = Math.max(0, targetHour * HOUR_HEIGHT_PX - 14);
   }, [mode, showsToday]);
 
@@ -396,7 +396,7 @@ export function CalendarPage() {
                       <span
                         className={cn(
                           "inline-flex h-5 w-5 items-center justify-center rounded-full text-caption font-semibold tabular-nums",
-                          isToday ? "bg-[var(--eh-danger)] text-[var(--eh-on-status)]" : "text-[var(--eh-text)]",
+                          isToday ? "bg-[var(--eh-text)] text-[var(--eh-bg)]" : "text-[var(--eh-text)]",
                         )}
                       >
                         {day.getDate()}
@@ -456,16 +456,21 @@ export function CalendarPage() {
                         className="flex min-w-0 flex-col gap-1 overflow-hidden border-r border-[var(--eh-border-subtle)] px-1.5 py-2"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1">
-                          <span
-                            className={cn(
-                              "truncate text-caption font-semibold",
-                              isToday ? "text-[var(--eh-text)]" : "text-[var(--eh-text)]",
-                            )}
-                          >
-                            {day.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })}
+                          <span className="flex min-w-0 flex-col" aria-current={isToday ? "date" : undefined}>
+                            <span className="truncate text-caption text-[var(--eh-text-muted)]">
+                              {day.toLocaleDateString(undefined, { weekday: "short" })}
+                              {isToday && <span className="sr-only"> (today)</span>}
+                            </span>
+                            <span
+                              className={cn(
+                                "grid h-7 min-w-7 place-items-center self-start rounded-full px-1 text-body font-semibold tabular-nums",
+                                isToday ? "bg-[var(--eh-text)] text-[var(--eh-bg)]" : "text-[var(--eh-text)]",
+                              )}
+                            >
+                              {day.getDate()}
+                            </span>
                           </span>
                           <div className="flex flex-wrap items-center gap-1">
-                            {isToday && <Badge tone="danger">Today</Badge>}
                             {conflicts > 0 && (
                               <Badge tone="warn" variant="soft" data-testid={`conflict-badge-${iso}`}>
                                 <Icon name="alert-triangle" className="h-3 w-3 shrink-0" />
@@ -543,7 +548,7 @@ export function CalendarPage() {
                             <div
                               aria-hidden="true"
                               style={{ top: `${nowTopPx}px` }}
-                              className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-[var(--eh-danger)]"
+                              className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-[var(--eh-sun)]"
                             />
                           )}
 
