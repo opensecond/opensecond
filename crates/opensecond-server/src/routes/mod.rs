@@ -48,6 +48,7 @@ mod health;
 mod health_data;
 mod history;
 mod inbound;
+mod intake_privacy;
 mod jobs;
 mod lab;
 mod link;
@@ -298,6 +299,7 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(engine_setup::lite_token))
         .routes(routes!(builtin_ai::get, builtin_ai::put))
         .routes(routes!(builtin_ai::test))
+        .routes(routes!(intake_privacy::get, intake_privacy::put))
         .routes(routes!(lab::trace))
         .routes(routes!(lab::labels, lab::label))
         .routes(routes!(lab::scoreboard))

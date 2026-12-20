@@ -45,6 +45,7 @@ pub mod health;
 pub mod health_data;
 pub mod history;
 pub mod hut_turns;
+pub mod intake_privacy;
 pub mod jobs;
 pub mod lab;
 pub mod learning;

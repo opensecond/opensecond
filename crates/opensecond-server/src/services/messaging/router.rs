@@ -12,9 +12,15 @@
 //!   from explicit overrides, WhatsApp room links, person-card project/Space links,
 //!   `connector_routing_rules`, and `space_bindings` instead of dumping everything into
 //!   `RoomId::MAIN`.
-//! - **Stage 2–3 (`UniformScorer` + `SplitConformalGate`):** unassigned cloud-allowed chats fail
-//!   safe to [`IntakeAction::RouteMain`]; local-only chats, abstentions without an admitted
-//!   fallback, and denials fail closed to [`IntakeAction::SilentIndex`].
+//! - **Stage 2 (`RoomProfileScorer`):** a zero-cloud, deterministic TF-IDF scorer compares the
+//!   chat's own metadata (name, channel, correspondent, person-card project, topic hints) with
+//!   each admitted room's profile (its name, its Space's name, slug and description, its
+//!   project, and the agents working in that Space). It only ever sees the `Admissible` set, so
+//!   for a local-only chat the cloud rooms and Main were already compiled out at Stage 0.
+//! - **Stage 3 (`SplitConformalGate`):** a room is committed only when it clearly wins; weak or
+//!   ambiguous matches abstain, so unassigned cloud-allowed chats fail safe to
+//!   [`IntakeAction::RouteMain`]; local-only chats, abstentions without an admitted fallback,
+//!   and denials fail closed to [`IntakeAction::SilentIndex`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,9 +36,10 @@ use opensecond_db::{
     SettingKey, SettingStore, SpaceStore, StoredConnectorRouting, WhatsAppStore,
 };
 use opensecond_route::{
-    AttributeMatcher, BanditCalibrator, Candidate, DecisionEngine, DecisionTrace, Integrity,
-    RouteOutcome, RouteRequest, RoutingAttributes, Rule, RuleAction, RuleTable, Secrecy,
-    SemanticScorer, SinkClearance, SplitConformalGate, TrustLabel, TrustLattice, UniformScorer,
+    Admissible, AttributeMatcher, BanditCalibrator, Candidate, DecisionEngine, DecisionTrace,
+    Integrity, RouteOutcome, RouteRequest, RoutingAttributes, Rule, RuleAction, RuleTable,
+    ScoreDistribution, Secrecy, SemanticScorer, SinkClearance, SplitConformalGate, TrustLabel,
+    TrustLattice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +170,9 @@ pub struct IntakeEvent {
     pub person_project: Option<String>,
     /// Non-Personal Space ID from the linked person card, if any.
     pub person_space: Option<SpaceId>,
+    /// Extra local-only topic cues (a subject line, a group description) for Stage 2 scoring.
+    /// Never sent anywhere: the scorer runs in-process.
+    pub topic_hints: Vec<String>,
 }
 
 impl IntakeEvent {
@@ -199,7 +209,15 @@ impl IntakeEvent {
             is_group,
             person_project,
             person_space,
+            topic_hints: Vec::new(),
         }
+    }
+
+    /// Adds a local topic cue (a subject line, a group description) for Stage 2 scoring.
+    #[must_use]
+    pub fn with_topic_hint(mut self, hint: impl Into<String>) -> Self {
+        self.topic_hints.push(hint.into());
+        self
     }
 }
 
@@ -313,11 +331,13 @@ pub struct IntakeRoutingSnapshot {
     pub wa_chats: Vec<WaChat>,
     /// Rooms belonging to configured non-main agents (excluded as intake destinations).
     pub agent_rooms: BTreeSet<RoomId>,
+    /// Topic cues per Space: the names of the agents working in it (Stage 2 room profiles).
+    pub space_cues: BTreeMap<SpaceId, Vec<String>>,
 }
 
 /// Pre-compiled, zero-I/O intake routing engine wrapping `opensecond_route::DecisionEngine`.
 #[derive(Debug)]
-pub struct IntakeRouteEngine<S = UniformScorer>
+pub struct IntakeRouteEngine<S = RoomProfileScorer>
 where
     S: SemanticScorer<IntakeEvent, IntakeAction>,
 {
@@ -326,11 +346,11 @@ where
     engine: DecisionEngine<IntakeEvent, IntakeAction, S, String>,
 }
 
-impl IntakeRouteEngine<UniformScorer> {
-    /// Compiles an engine using the default [`UniformScorer`] baseline.
+impl IntakeRouteEngine<RoomProfileScorer> {
+    /// Compiles an engine using the local [`RoomProfileScorer`] built from the same snapshot.
     #[must_use]
     pub fn from_snapshot(snapshot: &IntakeRoutingSnapshot) -> Self {
-        Self::from_snapshot_with_scorer(snapshot, UniformScorer)
+        Self::from_snapshot_with_scorer(snapshot, RoomProfileScorer::from_snapshot(snapshot))
     }
 }
 
@@ -430,14 +450,18 @@ impl IntakeRouter {
         let space_bindings = self.connections.bindings().await?;
         let connector_routing = self.connections.list_connector_routing().await?;
         let wa_chats = self.whatsapp.chats().await?;
-        let agent_rooms = self
-            .agents
-            .list()
-            .await?
-            .into_iter()
-            .filter(|agent| !agent.id.is_main())
-            .map(|agent| agent.room)
-            .collect();
+        let agents = self.agents.list().await?;
+        let mut agent_rooms = BTreeSet::new();
+        let mut space_cues: BTreeMap<SpaceId, Vec<String>> = BTreeMap::new();
+        for agent in agents.into_iter().filter(|agent| !agent.id.is_main()) {
+            agent_rooms.insert(agent.room);
+            if agent.enabled && agent.home_space != SpaceId::PERSONAL {
+                space_cues
+                    .entry(agent.home_space)
+                    .or_default()
+                    .push(agent.name);
+            }
+        }
 
         Ok(IntakeRoutingSnapshot {
             privacy,
@@ -449,6 +473,7 @@ impl IntakeRouter {
             connector_routing,
             wa_chats,
             agent_rooms,
+            space_cues,
         })
     }
 
@@ -457,7 +482,7 @@ impl IntakeRouter {
     /// # Errors
     ///
     /// [`DbError`] if reading routing policy or database metadata fails.
-    pub async fn load_engine(&self) -> Result<IntakeRouteEngine<UniformScorer>, DbError> {
+    pub async fn load_engine(&self) -> Result<IntakeRouteEngine, DbError> {
         let snapshot = self.load_snapshot().await?;
         Ok(IntakeRouteEngine::from_snapshot(&snapshot))
     }
@@ -1024,6 +1049,238 @@ fn normalized_nonempty(value: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
 }
 
+/// Words too common in chat ids, addresses and room names to say anything about a topic.
+const STOPWORDS: &[&str] = &[
+    "and", "are", "but", "chat", "com", "dm", "email", "for", "from", "gmail", "group", "has",
+    "her", "his", "http", "https", "imessage", "mail", "net", "not", "org", "our", "re", "sms",
+    "slack", "team", "the", "this", "wa", "was", "whatsapp", "with", "www", "you", "your",
+];
+
+/// A similarity below this counts as no match at all.
+const MIN_SIMILARITY: f64 = 0.15;
+/// The weight the fail-safe destination (Main, or `SilentIndex` when Main isn't admitted) keeps
+/// against matched rooms, so a weak match can't clear the conformal gate.
+const FALLBACK_WEIGHT: f64 = 0.05;
+
+/// Lowercase alphanumeric tokens of `text`, without stopwords, very short tokens, or a plural
+/// `s` (so `invoices` matches `invoice`).
+fn tokens(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 3)
+        .map(str::to_lowercase)
+        .filter(|word| !STOPWORDS.contains(&word.as_str()))
+        .map(|word| {
+            if word.len() > 4 && word.ends_with('s') && !word.ends_with("ss") {
+                word[..word.len() - 1].to_owned()
+            } else {
+                word
+            }
+        })
+}
+
+fn term_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeMap<String, f64> {
+    let mut counts = BTreeMap::new();
+    for text in texts {
+        for token in tokens(text) {
+            *counts.entry(token).or_insert(0.0) += 1.0;
+        }
+    }
+    counts
+}
+
+fn l2_normalized(mut vector: BTreeMap<String, f64>) -> BTreeMap<String, f64> {
+    let norm = vector.values().map(|w| w * w).sum::<f64>().sqrt();
+    if norm > 0.0 && norm.is_finite() {
+        for weight in vector.values_mut() {
+            *weight /= norm;
+        }
+    } else {
+        vector.clear();
+    }
+    vector
+}
+
+/// Stage 2 local semantic scorer: TF-IDF cosine similarity between an inbound chat's own
+/// metadata and each room's profile. Deterministic, zero I/O and zero cloud: it reads only the
+/// [`IntakeRoutingSnapshot`] it was built from and the [`IntakeEvent`] in front of it.
+///
+/// It scores only what Stage 0 admitted, so it can never resurrect a cloud destination for a
+/// local-only chat. A room that clearly wins gets most of the probability mass and clears the
+/// [`SplitConformalGate`]; weak or tied matches leave the fail-safe destination enough weight
+/// that the gate abstains; a chat matching nothing gets a uniform distribution (abstain).
+#[derive(Clone, Debug, Default)]
+pub struct RoomProfileScorer {
+    idf: BTreeMap<String, f64>,
+    /// The weight of a word no room profile has: the rarest there is, so words the chat has
+    /// and no room shares pull its similarity down instead of being ignored.
+    unseen_idf: f64,
+    profiles: BTreeMap<RoomId, BTreeMap<String, f64>>,
+}
+
+impl RoomProfileScorer {
+    /// Builds room profiles from `snapshot`: each active room's name, its Space's name, slug,
+    /// description and agent cues, and its project's name.
+    #[must_use]
+    pub fn from_snapshot(snapshot: &IntakeRoutingSnapshot) -> Self {
+        let index = SnapshotIndex::build(snapshot);
+        let space_of: BTreeMap<RoomId, SpaceId> = snapshot
+            .scopes
+            .iter()
+            .map(|meta| (meta.room, meta.space))
+            .collect();
+        let spaces: BTreeMap<SpaceId, &Space> = index
+            .non_personal_spaces
+            .iter()
+            .map(|space| (space.id, *space))
+            .collect();
+        let projects: BTreeMap<_, &Project> = snapshot
+            .projects
+            .iter()
+            .map(|project| (project.id, project))
+            .collect();
+
+        let mut texts: Vec<(RoomId, Vec<String>)> = Vec::with_capacity(index.active_rooms.len());
+        for room in &index.active_rooms {
+            let mut profile = vec![room.name.clone()];
+            if let Some(space) = space_of.get(&room.id).and_then(|id| spaces.get(id)) {
+                profile.push(space.name.clone());
+                profile.extend(space.slug.clone());
+                profile.extend(space.description.clone());
+                if let Some(cues) = snapshot.space_cues.get(&space.id) {
+                    profile.extend(cues.iter().cloned());
+                }
+            }
+            if let Some(project) = room.project.and_then(|id| projects.get(&id)) {
+                profile.push(project.name.clone());
+            }
+            texts.push((room.id, profile));
+        }
+        Self::from_profiles(texts)
+    }
+
+    /// Builds the scorer from free-text profiles per room.
+    #[must_use]
+    pub fn from_profiles<I, T>(profiles: I) -> Self
+    where
+        I: IntoIterator<Item = (RoomId, T)>,
+        T: IntoIterator,
+        T::Item: AsRef<str>,
+    {
+        let counted: Vec<(RoomId, BTreeMap<String, f64>)> = profiles
+            .into_iter()
+            .map(|(room, texts)| {
+                let owned: Vec<T::Item> = texts.into_iter().collect();
+                (room, term_counts(owned.iter().map(AsRef::as_ref)))
+            })
+            .collect();
+        let mut df: BTreeMap<&str, u32> = BTreeMap::new();
+        for (_, counts) in &counted {
+            for term in counts.keys() {
+                *df.entry(term.as_str()).or_insert(0) += 1;
+            }
+        }
+        let n = f64::from(u32::try_from(counted.len()).unwrap_or(u32::MAX));
+        let unseen_idf = (1.0 + n).ln() + 1.0;
+        let idf: BTreeMap<String, f64> = df
+            .into_iter()
+            .map(|(term, df)| {
+                (
+                    term.to_owned(),
+                    ((1.0 + n) / (1.0 + f64::from(df))).ln() + 1.0,
+                )
+            })
+            .collect();
+        let profiles = counted
+            .into_iter()
+            .map(|(room, counts)| {
+                let weighted = counts
+                    .into_iter()
+                    .map(|(term, tf)| {
+                        let w = tf * idf.get(&term).copied().unwrap_or(0.0);
+                        (term, w)
+                    })
+                    .collect();
+                (room, l2_normalized(weighted))
+            })
+            .collect();
+        Self {
+            idf,
+            unseen_idf,
+            profiles,
+        }
+    }
+
+    /// The chat's own cues: its name, channel or correspondent, person-card project, and
+    /// topic hints.
+    fn query(&self, event: &IntakeEvent) -> BTreeMap<String, f64> {
+        let mut texts: Vec<&str> = vec![event.name.as_str()];
+        texts.extend(event.channel.as_deref());
+        texts.extend(event.person_project.as_deref());
+        texts.extend(event.topic_hints.iter().map(String::as_str));
+        let weighted = term_counts(texts)
+            .into_iter()
+            .map(|(term, tf)| {
+                let idf = self.idf.get(&term).copied().unwrap_or(self.unseen_idf);
+                (term, tf * idf)
+            })
+            .collect();
+        l2_normalized(weighted)
+    }
+
+    /// Cosine similarity of `event` to `room`'s profile, in `[0, 1]`.
+    #[must_use]
+    pub fn similarity(&self, event: &IntakeEvent, room: RoomId) -> f64 {
+        let query = self.query(event);
+        self.profiles
+            .get(&room)
+            .map_or(0.0, |profile| cosine(&query, profile))
+    }
+}
+
+fn cosine(query: &BTreeMap<String, f64>, profile: &BTreeMap<String, f64>) -> f64 {
+    query
+        .iter()
+        .filter_map(|(term, w)| profile.get(term).map(|p| w * p))
+        .sum::<f64>()
+        .clamp(0.0, 1.0)
+}
+
+impl SemanticScorer<IntakeEvent, IntakeAction> for RoomProfileScorer {
+    fn score(
+        &self,
+        ctx: &IntakeEvent,
+        admissible: &Admissible<IntakeAction>,
+    ) -> ScoreDistribution<IntakeAction> {
+        let query = self.query(ctx);
+        let mut weights: Vec<(IntakeAction, f64)> = Vec::new();
+        if !query.is_empty() {
+            for action in admissible {
+                if let IntakeAction::RouteRoom { room_id, .. } = action
+                    && let Some(profile) = self.profiles.get(room_id)
+                {
+                    let similarity = cosine(&query, profile);
+                    if similarity >= MIN_SIMILARITY {
+                        weights.push((*action, similarity * similarity));
+                    }
+                }
+            }
+        }
+        if !weights.is_empty() {
+            let fallback = if admissible.contains(&IntakeAction::RouteMain) {
+                Some(IntakeAction::RouteMain)
+            } else if admissible.contains(&IntakeAction::SilentIndex) {
+                Some(IntakeAction::SilentIndex)
+            } else {
+                None
+            };
+            if let Some(fallback) = fallback {
+                weights.push((fallback, FALLBACK_WEIGHT));
+            }
+        }
+        ScoreDistribution::from_probabilities(admissible, &weights, "room-profile", 0.0, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1203,7 +1460,10 @@ mod tests {
 
         let snapshot = IntakeRoutingSnapshot {
             privacy,
-            rooms: vec![room(1, "Main", None, false), room(2, "Ops", None, false)],
+            rooms: vec![
+                room(1, "Main", None, false),
+                room(2, "Allotment", None, false),
+            ],
             ..IntakeRoutingSnapshot::default()
         };
         let engine = IntakeRouteEngine::from_snapshot(&snapshot);
@@ -1427,5 +1687,201 @@ mod tests {
             let trace = engine.decide(&event, 1_000);
             assert_eq!(resolved_action(&trace.outcome), IntakeAction::RouteMain);
         }
+    }
+
+    fn finance_snapshot(privacy: IntakePrivacyConfig) -> IntakeRoutingSnapshot {
+        let mut finance = space(2, "Finance", Some("finance"), Some(10));
+        finance.description = Some("Invoices, billing disputes and refunds".to_owned());
+        let mut garden = space(3, "Garden club", Some("garden"), Some(20));
+        garden.description = Some("Seed swaps and the allotment rota".to_owned());
+        IntakeRoutingSnapshot {
+            privacy,
+            rooms: vec![
+                room(1, "Main", None, false),
+                room(10, "Billing", None, false),
+                room(20, "Allotment", None, false),
+            ],
+            scopes: vec![scope(10, 2), scope(20, 3)],
+            spaces: vec![space(1, "Personal", None, Some(1)), finance, garden],
+            ..IntakeRoutingSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn room_profile_scorer_commits_a_clear_room_match() {
+        let snapshot = finance_snapshot(IntakePrivacyConfig::default());
+        let engine = IntakeRouteEngine::from_snapshot(&snapshot);
+        let event = IntakeEvent::from_chat(
+            "imessage:+15550100",
+            "Billing dispute",
+            "iMessage",
+            false,
+            None,
+            None,
+        )
+        .with_topic_hint("Refund for the duplicate invoice");
+        let trace = engine.decide(&event, 1_000);
+
+        assert_eq!(
+            trace.outcome,
+            RouteOutcome::Routed {
+                action: IntakeAction::RouteRoom {
+                    room_id: RoomId::new(10),
+                    cloud_allowed: true,
+                },
+                path: DecisionPath::ConformalCommit,
+            }
+        );
+        assert_eq!(
+            trace.scores.as_ref().map(|s| s.stage_tag.as_str()),
+            Some("room-profile")
+        );
+        // Deterministic: the same chat routes the same way every time.
+        assert_eq!(engine.decide(&event, 2_000).outcome, trace.outcome);
+    }
+
+    #[test]
+    fn space_agent_cues_pull_matching_chats_into_that_space() {
+        let mut snapshot = finance_snapshot(IntakePrivacyConfig::default());
+        snapshot
+            .space_cues
+            .insert(SpaceId::new(3), vec!["Seedling Swap Scout".to_owned()]);
+        let engine = IntakeRouteEngine::from_snapshot(&snapshot);
+        let event = IntakeEvent::from_chat(
+            "wa:garden-swap",
+            "Seedling swap Saturday",
+            "WhatsApp",
+            true,
+            None,
+            None,
+        );
+        assert_eq!(
+            resolved_action(&engine.decide(&event, 1_000).outcome),
+            IntakeAction::RouteRoom {
+                room_id: RoomId::new(20),
+                cloud_allowed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn room_profile_scorer_abstains_to_main_on_ambiguous_or_weak_matches() {
+        let snapshot = IntakeRoutingSnapshot {
+            rooms: vec![
+                room(1, "Main", None, false),
+                room(10, "Billing Europe", None, false),
+                room(11, "Billing Americas", None, false),
+                room(12, "Quarterly planning offsite agenda", None, false),
+            ],
+            ..IntakeRoutingSnapshot::default()
+        };
+        let engine = IntakeRouteEngine::from_snapshot(&snapshot);
+
+        // Two rooms match "billing" equally well: no single winner, so fail safe to Main.
+        let tied = IntakeEvent::from_chat(
+            "imessage:+15550101",
+            "Billing question",
+            "iMessage",
+            false,
+            None,
+            None,
+        );
+        let trace = engine.decide(&tied, 1_000);
+        assert!(matches!(
+            trace.outcome,
+            RouteOutcome::Abstain {
+                safe_fallback: Some(IntakeAction::RouteMain),
+                ..
+            }
+        ));
+        assert_eq!(resolved_action(&trace.outcome), IntakeAction::RouteMain);
+
+        // One shared word with a long, unrelated profile is too weak to commit.
+        let weak = IntakeEvent::from_chat(
+            "imessage:+15550102",
+            "Agenda for the dentist and the plumber",
+            "iMessage",
+            false,
+            None,
+            None,
+        );
+        let scorer = RoomProfileScorer::from_snapshot(&snapshot);
+        let similarity = scorer.similarity(&weak, RoomId::new(12));
+        assert!(similarity > 0.0 && similarity < 0.6, "{similarity}");
+        assert_eq!(
+            resolved_action(&engine.decide(&weak, 1_000).outcome),
+            IntakeAction::RouteMain
+        );
+    }
+
+    #[test]
+    fn local_only_chat_never_reaches_a_cloud_room_the_scorer_would_pick() {
+        let mut privacy = IntakePrivacyConfig::default();
+        privacy
+            .local_only_chats
+            .insert("imessage:+15550103".to_owned());
+        let snapshot = finance_snapshot(privacy);
+        let engine = IntakeRouteEngine::from_snapshot(&snapshot);
+        let event = IntakeEvent::from_chat(
+            "imessage:+15550103",
+            "Billing dispute",
+            "iMessage",
+            false,
+            None,
+            None,
+        )
+        .with_topic_hint("Refund for the duplicate invoice");
+        let trace = engine.decide(&event, 1_000);
+
+        assert_eq!(resolved_action(&trace.outcome), IntakeAction::SilentIndex);
+        let billing = IntakeAction::RouteRoom {
+            room_id: RoomId::new(10),
+            cloud_allowed: true,
+        };
+        assert!(
+            trace
+                .pruned_by_privacy
+                .iter()
+                .any(|p| { p.action == billing && p.reason == PruneReason::CloudEgressForbidden })
+        );
+        assert!(
+            trace
+                .scores
+                .iter()
+                .flat_map(|dist| dist.scores.iter())
+                .all(|entry| !entry.action.allows_cloud()),
+            "the scorer must only ever see local destinations"
+        );
+    }
+
+    #[test]
+    fn local_only_chat_may_be_scored_into_a_local_only_room() {
+        let mut privacy = IntakePrivacyConfig::default();
+        privacy.local_only_sources.insert("imessage".to_owned());
+        privacy.local_only_rooms.insert(10);
+        let snapshot = finance_snapshot(privacy);
+        let engine = IntakeRouteEngine::from_snapshot(&snapshot);
+        let event = IntakeEvent::from_chat(
+            "imessage:+15550104",
+            "Billing dispute",
+            "iMessage",
+            false,
+            None,
+            None,
+        )
+        .with_topic_hint("Refund for the duplicate invoice");
+        assert_eq!(
+            resolved_action(&engine.decide(&event, 1_000).outcome),
+            IntakeAction::RouteRoom {
+                room_id: RoomId::new(10),
+                cloud_allowed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn tokens_drop_noise_and_fold_plurals() {
+        let got: Vec<String> = tokens("Re: The INVOICES for wa:+1555 via Gmail").collect();
+        assert_eq!(got, vec!["invoice", "1555", "via"]);
     }
 }

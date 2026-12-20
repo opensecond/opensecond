@@ -245,6 +245,7 @@ pub(crate) struct Inner {
     ember_lite: crate::services::ember_lite::EmberLite,
     builtin_ai: crate::services::builtin_ai::BuiltinAi,
     lab: crate::services::lab::LabService,
+    intake_privacy: crate::services::intake_privacy::IntakePrivacyService,
     hosting: crate::config::HostingConfig,
     public_url: String,
     has_relay: bool,
@@ -1480,6 +1481,10 @@ impl AppState {
             ember_lite,
             builtin_ai,
             lab: crate::services::lab::LabService::new(db.lab()),
+            intake_privacy: crate::services::intake_privacy::IntakePrivacyService::new(
+                db.settings(),
+                db.rooms(),
+            ),
             hosting,
             public_url: state_public_url,
             has_relay,
@@ -1543,6 +1548,12 @@ impl AppState {
     #[must_use]
     pub fn lab(&self) -> &crate::services::lab::LabService {
         &self.inner.lab
+    }
+
+    /// The owner's intake privacy policy: local-only chats, sources and rooms, and overrides.
+    #[must_use]
+    pub fn intake_privacy(&self) -> &crate::services::intake_privacy::IntakePrivacyService {
+        &self.inner.intake_privacy
     }
 
     /// How the built-in services run their model calls.

@@ -547,6 +547,9 @@ pub const BUILTIN_AI: &str = "/api/settings/builtin-ai";
 /// `POST`: tries a built-in AI choice on a sample message
 /// ([`crate::builtin_ai::BuiltinAiTestResult`]).
 pub const BUILTIN_AI_TEST: &str = "/api/settings/builtin-ai/test";
+/// `GET`/`PUT`: which inbound chats and sources stay local-only, local-only rooms, and explicit
+/// room overrides ([`crate::intake_privacy::IntakePrivacyView`]).
+pub const INTAKE_PRIVACY: &str = "/api/privacy/intake";
 /// `GET`: the gates' receipts with the numbers behind each ([`crate::lab::LabTrace`]),
 /// developer mode's Lab.
 pub const LAB_TRACE: &str = "/api/lab/trace";
