@@ -269,6 +269,8 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   for (const [width, columns] of [[320, 1], [390, 1], [768, 2], [1440, 4]]) {
     const phone = await open(width < 700 ? { viewport: { width, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width, height: 900 } });
     assert.equal(await phone.page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), columns, `${width}px: ${columns} across`);
+    const [bar, find] = await phone.page.locator(".uc-bar, .uc-search").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
+    assert.ok(find.right <= bar.right - 19 && find.width >= 180, `${width}px: search fits beside or above the pills (${find.width}px wide)`);
     assert.deepEqual(await phone.page.locator(".uc-card, .uc-foot, .uc-with").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.closest("li").id)), [], `${width}px: inside every card`);
     // Against the phone's own width: innerWidth grows with a page that is too wide.
     const wide = async () => (await phone.page.evaluate(() => document.documentElement.scrollWidth)) - width;

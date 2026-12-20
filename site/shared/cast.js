@@ -52,6 +52,13 @@ export function setState(el, state) {
   if (el) el.dataset.state = state;
 }
 
+// The same spot, another character: the hero's card is visited by whoever you pick.
+export function become(el, face) {
+  if (!CAST[face]) return;
+  el.dataset.face = face;
+  el.innerHTML = draw(CAST[face]);
+}
+
 function look(el, x, y) {
   el.style.setProperty("--gx", `${x.toFixed(1)}px`);
   el.style.setProperty("--gy", `${y.toFixed(1)}px`);

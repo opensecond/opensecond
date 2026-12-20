@@ -25,7 +25,7 @@ shared/
   cbase.css, cta.css    base styles and primary action buttons
   warm.css              every page's colours in Morning and Evening, type, header and footer, the scenes, the characters
   cast.js               draws the characters ([data-face]) and moves their eyes
-  home.css, home.js     the home page's layout, and the question in its hero that you can answer
+  home.css, home.js     the home page's layout, and the team in its hero: pick someone and they come to the card
   use-cases.css, .js    the teammates directory: cards, filter and search, the details and import windows
   web.css               the marketing pages' shared components
   screens/              app screens shown on the marketing pages, exported from the canvas: re-export when the app changes
@@ -80,6 +80,9 @@ Cheer stays at the edges and the middle stays calm:
 - **One family of characters.** Each is the disc and crescent of the OpenSecond mark with two eyes. Add one with
   `<span data-face="sun" data-state="waiting" aria-hidden="true"></span>`; `cast.js` lists the faces and states. A face
   only repeats what the words beside it say, and faces stay away from prices, security details and errors.
+- **A team at work.** In the home page's hero each teammate has a spot, something to work with and a pill that says what
+  they're on. Pick one and they come to the card; their spot stays empty until you pick someone else. The card is as tall
+  as the longest of the four, so keep their words about the same length.
 - **One sun colour**, for "yes" and "this needs you", and nothing else.
 
 ## Motion and accessibility
