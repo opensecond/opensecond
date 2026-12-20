@@ -11,7 +11,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const SITE_DIR = path.join(ROOT, "site");
 const html = fs.readFileSync(path.join(SITE_DIR, "use-cases/index.html"), "utf8");
 const js = fs.readFileSync(path.join(SITE_DIR, "shared/use-cases.js"), "utf8");
-const COUNTS = { home: 6, engineering: 6, research: 6, work: 6, money: 6 };
+const COUNTS = { home: 6, money: 6, work: 6, code: 6, watching: 6 };
+const HEADINGS = ["Life & Home", "Money & Bills", "Work & People", "Building & Code", "Watching & Finding"];
 const CATEGORIES = Object.keys(COUNTS);
 const FACES = ["sun", "inbox", "calendar", "bills", "travel"];
 const LOCAL = [
@@ -72,7 +73,11 @@ test("use cases: filterTeammates narrows by category, by every word, and ignores
   assert.deepEqual(slugs({ query: "SOW" }), ["scope-creep-catcher"]);
   assert.deepEqual(slugs({ category: "money", query: "double charge" }), ["duplicate-charge-spotter"]);
   assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-delay-rescue"]);
-  assert.deepEqual(slugs({ category: "home", query: "airline" }), []);
+  assert.deepEqual(slugs({ category: "code", query: "airline" }), []);
+  // The words the search box suggests each find something.
+  for (const query of ["bills", "school", "flights", "code"]) assert.ok(slugs({ query }).length > 0, query);
+  assert.ok(slugs({ query: "school" }).includes("school-family-sorter"));
+  assert.ok(slugs({ query: "flights" }).includes("flight-delay-rescue"));
   assert.deepEqual(slugs({ query: "no-such-teammate" }), []);
 });
 
@@ -89,10 +94,7 @@ test("use cases: an import carries a name and nothing else", () => {
 });
 
 test("use cases: no teammate's prompt or instructions are anywhere in the page or its script", () => {
-  // The one sentence that says the word, because it says there is nothing to tinker with.
-  const said = "Recipes stay inside OpenSecond — no prompt tinkering needed.";
-  assert.equal(html.split(said).length, 2);
-  const rest = `${html.replace(said, "")}\n${js}`;
+  const rest = `${html}\n${js}`;
   for (const trace of [/prompt/i, /\binstructions?\b/i, /\byou are (?:an?|the)\b/i, /\bact as\b/i, /\byour (?:role|task|goal) is\b/i, /\{\{|\$\{[a-z_]+\}\}/i, /\bsystem (?:message|text)\b/i]) {
     assert.equal(rest.match(trace)?.[0], undefined, `${trace}`);
   }
@@ -101,6 +103,16 @@ test("use cases: no teammate's prompt or instructions are anywhere in the page o
     for (const text of body.split(/<[^>]+>/)) assert.ok(text.trim().length <= 170, `${slug}: "${text.slice(0, 50)}…" is ${text.length} characters`);
     assert.equal(/<!--/.test(body), false, `${slug}: no comments`);
   }
+});
+
+test("use cases: everything a visitor reads is in plain words", () => {
+  // What shows on the page and in the windows: the text between tags, so slugs and search words don't count.
+  const words = html.slice(html.indexOf("<main"), html.indexOf("</dialog>", html.indexOf("data-modal"))).replace(/<[^>]+>/g, " ");
+  for (const jargon of [/\btriage\b/i, /\bSLA\b/, /\bSOW\b/, /scope creep/i, /\bchurn/i, /tetris/i, /\bEOB\b/, /out-of-network/i, /billing code/i, /deprecat/i, /N\+1/, /itemi[sz]ed/i, /\bdependenc/i, /\bRFP\b/i, /\bworkflow/i, /\btrigger/i, /\bprompt/i]) {
+    assert.equal(words.match(jargon)?.[0], undefined, `${jargon}`);
+  }
+  assert.deepEqual([...html.matchAll(/<h2 id="uc-[a-z]+">([^<]+)<\/h2>/g)].map((m) => m[1].replace("&amp;", "&")), HEADINGS);
+  assert.match(html, /placeholder="Search bills, school, flights, code…"/);
 });
 
 test("use cases: in the header, the footer and the sitemap, on every page", () => {
@@ -207,11 +219,11 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   // Filter and search, with no page load.
   await page.evaluate(() => { window.sameLoad = true; });
   assert.equal((await shown()).length, cards.length);
-  await page.click('[data-filter="engineering"]');
+  await page.click('[data-filter="code"]');
   assert.deepEqual(await shown(), [
-    "oncall-alert-triage", "stale-pr-ci-unblocker", "product-friend", "dependency-breaking-guard", "secret-leak-guard", "cloud-bill-watcher",
+    "product-friend", "oncall-alert-triage", "stale-pr-ci-unblocker", "cloud-bill-watcher", "secret-leak-guard", "dependency-breaking-guard",
   ]);
-  assert.equal(await page.getAttribute('[data-filter="engineering"]', "aria-pressed"), "true");
+  assert.equal(await page.getAttribute('[data-filter="code"]', "aria-pressed"), "true");
   assert.equal(await page.getAttribute('[data-filter="all"]', "aria-pressed"), "false");
   assert.equal(await page.locator("[data-group]:visible").count(), 1);
   await page.fill("[data-search]", "medical");
@@ -242,7 +254,7 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   await page.locator("#flight-delay-rescue .uc-out").click({ force: true });
   assert.ok(await drawer.isVisible());
   assert.equal(await modal.isVisible(), false);
-  assert.match(await drawer.innerText(), /Finance & Travel[\s\S]*Flight Delay & Credit Rescue[\s\S]*A Tuesday with it[\s\S]*When it wakes up[\s\S]*It always asks before[\s\S]*Import teammate/);
+  assert.match(await drawer.innerText(), /Life & Home[\s\S]*Trip & Flight Helper[\s\S]*A Tuesday with it[\s\S]*When it wakes up[\s\S]*It always asks before[\s\S]*Import teammate/);
   await drawer.locator("[data-import]").click();
   assert.ok(await modal.isVisible());
   assert.equal(await drawer.isVisible(), false);
@@ -252,7 +264,7 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   // The name is a real button: the keyboard gets there too.
   await page.focus("#medical-bill-fighter .uc-open");
   await page.keyboard.press("Enter");
-  assert.match(await drawer.innerText(), /Medical Bill Fighter[\s\S]*Local only/);
+  assert.match(await drawer.innerText(), /Check My Medical Bills[\s\S]*Local only/);
   await page.keyboard.press("Escape");
   // Import on the card goes straight to the import window.
   await page.click("#product-friend [data-import]");

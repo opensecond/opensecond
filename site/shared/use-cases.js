@@ -29,7 +29,7 @@ export function filterTeammates(items, { category = "all", query = "" } = {}) {
 }
 
 async function mount(root) {
-  const { mountAll, hop } = await import("./cast.js?v=0da3dec1d1");
+  const { mountAll, hop } = await import("./cast.js?v=cec6d1029d");
   const $ = (sel, from = root) => from.querySelector(sel);
   const cards = [...root.querySelectorAll("[data-teammate]")];
   const items = cards.map((el) => ({
