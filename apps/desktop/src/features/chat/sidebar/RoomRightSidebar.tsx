@@ -22,6 +22,7 @@ import {
   useRoomSidebarRoom,
 } from "./roomSidebarStore.ts";
 import { ThreadDetailView } from "./ThreadDetailView.tsx";
+import { TeamRoutinesPanel } from "./TeamRoutinesPanel.tsx";
 import { ThreadsListView } from "./ThreadsListView.tsx";
 import { collectChannelThreads, filterAndGroupThreads } from "./threadModel.ts";
 
@@ -34,14 +35,25 @@ export interface RoomRightSidebarSplitProps {
   onOpenExternal: (url: string) => void;
   /** Optional Linux Electron window buttons rendered at the far right of the sidebar header when open. */
   linuxControls?: ReactNode;
+  /**
+   * The W1 layout: the room's header, given apart from the chat (`children` is then the chat below it). The header runs
+   * across the chat and the sidebar (Context, routines, the threads list); with a thread open the list takes the chat's
+   * place under it and the thread is its own pane with its own header (W1.2). Left out: the header stays in `children`
+   * and the sidebar keeps its own tab bar.
+   */
+  header?: ReactNode;
   children: ReactNode;
 }
+
+/** W1.5's routines panel is a touch narrower than the threads list and Context. */
+const TEAM_PANEL_PX = 432;
 
 /**
  * Resizable right sidebar split pane (`440px` for Threads list / Context, gliding smoothly to `600px` when drilling
  * into an open thread, plus draggable seam grip, expand toggle `↗`, and collapse button).
  */
-export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, children }: RoomRightSidebarSplitProps) {
+export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, header, children }: RoomRightSidebarSplitProps) {
+  const w1 = header !== undefined;
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -159,7 +171,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, c
     [containerWidth, defaultWidthPx, maxWidthPx],
   );
 
-  const clampedWidth = clampWidth(rawTargetWidth);
+  const clampedWidth = clampWidth(w1 && roomState.tab === "team" && !isThreadMode ? TEAM_PANEL_PX : rawTargetWidth);
   const widthMode: "list" | "thread" = isThreadMode ? "thread" : "list";
 
   const widthFromPointer = (clientX: number) => {
@@ -202,6 +214,131 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, c
     setRoomSidebarExpanded(false);
     setRoomSidebarWidth(widthMode, next);
   };
+
+  const threadDetail = activeThread ? (
+    <ThreadDetailView
+      roomId={roomId}
+      parentRoomName={roomName}
+      thread={activeThread}
+      expanded={expanded}
+      onToggleExpand={() => setRoomSidebarExpanded(!expanded)}
+      onBack={() => {
+        closeRoomSidebarThread(roomId);
+        if (w1) setRoomSidebarOpen(false);
+      }}
+      onCloseSidebar={() => setRoomSidebarOpen(false)}
+      onOpenExternal={onOpenExternal}
+      onRefreshThreads={() => setRefreshTick((t) => t + 1)}
+      linuxControls={linuxControls}
+      layout={w1 ? "w1" : "panel"}
+    />
+  ) : null;
+
+  const threadsList = (
+    <ThreadsListView
+      roomId={roomId}
+      threads={threads}
+      searchQuery={roomState.searchQuery}
+      filterMode={roomState.filterMode}
+      creating={creatingThread}
+      onCancelCreate={() => setCreatingThread(false)}
+      onOpenThread={(threadId) => openRoomSidebarThread(roomId, threadId)}
+      onOpenExternal={onOpenExternal}
+      onCreated={() => setRefreshTick((t) => t + 1)}
+      activeThreadId={activeThread?.id ?? null}
+      onStartCreate={w1 ? () => setCreatingThread(true) : undefined}
+    />
+  );
+
+  if (w1 && activeThread) {
+    // W1.2: the list under the room's header, the thread as its own pane beside it; the chat stays mounted, out of sight.
+    return (
+      <div ref={containerRef} data-layout="w1" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <section
+          data-testid="room-threads-pane"
+          className={cn("flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden", expanded && "hidden")}
+        >
+          {header}
+          {threadsList}
+        </section>
+        <div hidden className="hidden">
+          {children}
+        </div>
+        <aside
+          data-testid="room-right-sidebar"
+          data-mode="thread"
+          data-width-px={expanded ? containerWidth : Math.round(containerWidth / 2)}
+          aria-label="Thread"
+          className={cn(
+            "flex h-full min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
+            !expanded && "border-l border-[var(--eh-border-subtle)]",
+          )}
+        >
+          {threadDetail}
+        </aside>
+      </div>
+    );
+  }
+
+  if (w1) {
+    // W1.3 / W1.5: one header across the chat and the sidebar; the sidebar under it has no tab bar of its own.
+    return (
+      <div data-layout="w1" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {header}
+        <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+          <div
+            role="separator"
+            tabIndex={0}
+            data-testid="room-right-sidebar-resizer"
+            aria-label="Resize threads and context sidebar"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN_PX}
+            aria-valuemax={maxWidthPx}
+            aria-valuenow={clampedWidth}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onDoubleClick={() => {
+              setRoomSidebarExpanded(false);
+              setRoomSidebarWidth(widthMode, defaultWidthPx);
+            }}
+            onKeyDown={handleKeyDown}
+            className="group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none justify-center focus-visible:outline-none"
+          >
+            <div
+              className={cn(
+                "h-full w-px transition-colors duration-150",
+                dragging
+                  ? "bg-[var(--eh-border-heavy)]"
+                  : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+              )}
+            />
+          </div>
+          <aside
+            data-testid="room-right-sidebar"
+            data-mode={roomState.tab}
+            data-width-px={clampedWidth}
+            aria-label={roomState.tab === "team" ? "What they own and routines" : roomState.tab === "context" ? "Context" : "Threads"}
+            style={{ width: `${clampedWidth}px` }}
+            className={cn(
+              "flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
+              !dragging && "transition-[width] duration-200 ease-[var(--eh-ease)]",
+            )}
+          >
+            {roomState.tab === "context" ? (
+              <ContextTabView roomId={roomId} roomName={roomName} threads={threads} onOpenExternal={onOpenExternal} layout="w1" />
+            ) : roomState.tab === "team" ? (
+              <TeamRoutinesPanel roomId={roomId} onClose={() => setRoomSidebarOpen(false)} />
+            ) : (
+              threadsList
+            )}
+          </aside>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -258,18 +395,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, c
         )}
       >
         {activeThread ? (
-          <ThreadDetailView
-            roomId={roomId}
-            parentRoomName={roomName}
-            thread={activeThread}
-            expanded={expanded}
-            onToggleExpand={() => setRoomSidebarExpanded(!expanded)}
-            onBack={() => closeRoomSidebarThread(roomId)}
-            onCloseSidebar={() => setRoomSidebarOpen(false)}
-            onOpenExternal={onOpenExternal}
-            onRefreshThreads={() => setRefreshTick((t) => t + 1)}
-            linuxControls={linuxControls}
-          />
+          threadDetail
         ) : (
           <>
             <header className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-3">
@@ -353,18 +479,10 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, c
 
             {roomState.tab === "context" ? (
               <ContextTabView roomId={roomId} roomName={roomName} threads={threads} onOpenExternal={onOpenExternal} />
+            ) : roomState.tab === "team" ? (
+              <TeamRoutinesPanel roomId={roomId} onClose={() => setRoomSidebarOpen(false)} />
             ) : (
-              <ThreadsListView
-                roomId={roomId}
-                threads={threads}
-                searchQuery={roomState.searchQuery}
-                filterMode={roomState.filterMode}
-                creating={creatingThread}
-                onCancelCreate={() => setCreatingThread(false)}
-                onOpenThread={(threadId) => openRoomSidebarThread(roomId, threadId)}
-                onOpenExternal={onOpenExternal}
-                onCreated={() => setRefreshTick((t) => t + 1)}
-              />
+              threadsList
             )}
           </>
         )}

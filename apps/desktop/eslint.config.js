@@ -29,12 +29,12 @@ const TYPE_SCALE_LOCKS = [
   {
     selector: "Literal[value=/text-\\[\\d+(?:\\.\\d+)?px\\]/]",
     message:
-      "Arbitrary font size: use a type role (text-display, -hero, -title, -card-title, -screen-title, -lead, -page-title, -section-title, -chat, -body-lg, -body, -list, -caption, -micro).",
+      "Arbitrary font size: use a type role (text-display, -hero, -title, -card-title, -screen-title, -lead, -page-title, -section-title, -chat, -body-lg, -body, -list, -caption, -micro, -greeting, -header, -row, -tab, -meta, -kbd).",
   },
   {
     selector: "TemplateElement[value.raw=/text-\\[\\d+(?:\\.\\d+)?px\\]/]",
     message:
-      "Arbitrary font size: use a type role (text-display, -hero, -title, -card-title, -screen-title, -lead, -page-title, -section-title, -chat, -body-lg, -body, -list, -caption, -micro).",
+      "Arbitrary font size: use a type role (text-display, -hero, -title, -card-title, -screen-title, -lead, -page-title, -section-title, -chat, -body-lg, -body, -list, -caption, -micro, -greeting, -header, -row, -tab, -meta, -kbd).",
   },
 ];
 const LOCKED_FILES = ["src/design-system/primitives/**/*.{ts,tsx}", "src/features/**/*.{ts,tsx}"];

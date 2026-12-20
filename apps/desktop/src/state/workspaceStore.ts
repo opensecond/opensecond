@@ -1,3 +1,5 @@
+import { w1DemoAppsCount } from "@/features/connections/w1AppsDemo.ts";
+import { W1_OWNER_NAME, isW1Demo, w1Evening, w1MessagesByRoom, w1Spaces } from "./w1Fixtures.ts";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError, OpenSecondApiClient } from "@/api/client.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
@@ -276,6 +278,12 @@ export interface WorkspaceState {
   lastOnboardingEvent: OnboardingChangedEvent | null;
   spaces: SpaceView[];
   spacesLoaded: boolean;
+  /** The person's first name for the Lead's greeting, when known on this device (null: the greeting goes without it). */
+  ownerName: string | null;
+  /** Preview only: greet as Morning (false) or Evening (true) whatever the clock says, so a demo matches its look. */
+  previewEvening: boolean | null;
+  /** Preview only: how many apps the demo's teammates reach, for the sidebar's Apps count. */
+  previewAppsCount: number | null;
   activeSpaceId: number;
   goalsVersion: number;
   connectionsCache: ConnectionView[];
@@ -543,6 +551,9 @@ function rememberLastServer(serverUrl: string): void {
     // A bridge with no credentials (a test's, a preview's) keeps no last server.
   }
 }
+
+/** The W1 demo has no earlier pages to load. */
+const emptyEarlier = (): Record<number, boolean> => ({});
 
 export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}): StoreApi<WorkspaceState> {
   const liveStore = createLiveStore();
@@ -955,6 +966,12 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     for (const [k, v] of Object.entries(PREVIEW_MESSAGES_BY_ROOM)) {
       initialMsgs[Number(k)] = [...v];
     }
+    const w1 = isW1Demo(options.demoMode);
+    if (w1) {
+      for (const key of Object.keys(initialPinned)) delete initialPinned[Number(key)];
+      for (const key of Object.keys(initialMsgs)) delete initialMsgs[Number(key)];
+      Object.assign(initialMsgs, w1MessagesByRoom());
+    }
     initialMsgs[initialRoomId] = [...initialPreview.chat];
 
     return {
@@ -980,7 +997,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       runtimePopoverOpen: false,
 
       roomMessages: initialMsgs,
-      roomHasEarlier: { 1: true },
+      roomHasEarlier: w1 ? emptyEarlier() : { 1: true },
       loadingEarlier: {},
       pinnedByRoom: initialPinned,
       queuedByRoom: options.demoMode === "queue" ? { [initialRoomId]: [...PREVIEW_QUEUED] } : {},
@@ -1019,8 +1036,11 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       onboardingState: null,
       onboardingVersion: 0,
       lastOnboardingEvent: null,
-      spaces: [],
-      spacesLoaded: false,
+      ownerName: w1 ? W1_OWNER_NAME : null,
+      previewEvening: w1 ? w1Evening() : null,
+      previewAppsCount: w1 ? w1DemoAppsCount() : null,
+      spaces: w1 ? w1Spaces() : [],
+      spacesLoaded: w1,
       activeSpaceId: 1,
       goalsVersion: 0,
       connectionsCache: [],
@@ -1204,6 +1224,12 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         for (const [k, v] of Object.entries(PREVIEW_MESSAGES_BY_ROOM)) {
           initialMsgs[Number(k)] = [...v];
         }
+        const w1 = isW1Demo(demoMode);
+        if (w1) {
+          for (const key of Object.keys(initialPinned)) delete initialPinned[Number(key)];
+          for (const key of Object.keys(initialMsgs)) delete initialMsgs[Number(key)];
+          Object.assign(initialMsgs, w1MessagesByRoom());
+        }
         initialMsgs[1] = [...preview.chat];
         set({
           connectionMode: "preview",
@@ -1215,7 +1241,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
           activeRoom: 1,
           route: { kind: "room", roomId: 1 },
           roomMessages: initialMsgs,
-          roomHasEarlier: { 1: true },
+          roomHasEarlier: w1 ? emptyEarlier() : { 1: true },
           pinnedByRoom: initialPinned,
           queuedByRoom: demoMode === "queue" ? { 1: [...PREVIEW_QUEUED] } : {},
           attachments: {},

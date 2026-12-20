@@ -140,13 +140,13 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
       </ThemeProvider>,
     );
 
-    // An assistant the person never named is "Your assistant"; there is no Needs you entry, and what waits for your yes
-    // is a warm dot on the assistant's row that opens it.
-    expect(screen.getByTestId("sidebar-nav-home")).toHaveTextContent("Your assistant");
+    // An assistant the person never named is "OpenSecond", pinned first; there is no Needs you entry, and what waits for
+    // your yes is a warm dot on the assistant's row that opens it.
+    expect(screen.getByTestId("sidebar-row-1")).toHaveTextContent("OpenSecond");
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("sidebar-nav-home-review"));
+    fireEvent.click(screen.getByTestId("sidebar-row-1-waiting"));
     expect(store.getState().route).toEqual({ kind: "needs" });
     expect(screen.getByTestId("needs-you-page")).toBeInTheDocument();
 
@@ -809,26 +809,26 @@ describe("Quiet shell geometry", () => {
     }
   });
 
-  it("shows Settings as one full-window overlay with a single rail, and Escape returns to the page underneath", async () => {
+  it("shows Settings in the page beside the sidebar, and Escape returns to the page underneath", async () => {
     const store = createWorkspaceStore({ demoMode: null });
     renderShell(store);
 
     store.getState().navigate({ kind: "needs" });
     store.getState().navigate({ kind: "settings", pane: "appearance" });
 
-    const overlay = await screen.findByTestId("settings-overlay");
-    expect(overlay.className).toContain("z-40");
-    expect(await within(overlay).findByTestId("settings-rail")).toBeInTheDocument();
-    expect(within(overlay).getByTestId("settings-island").className).toContain("rounded-[16px]");
-    expect(within(overlay).queryByTestId("workspace-sidebar")).not.toBeInTheDocument();
-    // The workspace sidebar stays mounted under the overlay but out of reach.
-    expect(screen.getByTestId("workspace-sidebar-frame")).toHaveAttribute("inert");
+    const page = await screen.findByTestId("settings-page");
+    expect(await within(page).findByTestId("settings-rail")).toBeInTheDocument();
+    expect(within(page).getByTestId("settings-island")).toBeInTheDocument();
+    expect(within(page).queryByTestId("workspace-sidebar")).not.toBeInTheDocument();
+    // The workspace sidebar stays beside Settings, in reach (W1.7).
+    expect(screen.getByTestId("workspace-sidebar")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-overlay")).not.toBeInTheDocument();
 
-    fireEvent.click(within(overlay).getByTestId("settings-nav-updates"));
+    fireEvent.click(within(page).getByTestId("settings-nav-updates"));
     expect(store.getState().route).toEqual({ kind: "settings", pane: "updates" });
 
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("settings-overlay")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("settings-page")).not.toBeInTheDocument());
     expect(store.getState().route).toEqual({ kind: "needs" });
     expect(store.getState().history.some((h) => h.kind === "settings")).toBe(false);
   });

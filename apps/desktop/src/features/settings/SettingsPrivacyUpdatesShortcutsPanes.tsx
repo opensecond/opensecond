@@ -826,6 +826,7 @@ export function SettingsPrivacyPane() {
       </Card>
 
       {/* Quiet hours & Notification test */}
+      <div id="settings-notifications" className="scroll-mt-4" />
       <Card>
         <CardBody className="flex flex-col gap-3.5 py-3.5">
           <div className="flex items-center justify-between gap-3">

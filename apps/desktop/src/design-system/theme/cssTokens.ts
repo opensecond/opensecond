@@ -87,6 +87,10 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
     "--eh-sun-ink": p.sunInk,
     "--eh-sun-soft": p.sunSoft,
     "--eh-sun-text": p.sunText,
+    // The cast's tiles: a wash of each teammate's colour on white by day, a faint warm tile by night.
+    "--eh-cast-tint": dark ? "0%" : "20%",
+    "--eh-cast-tile": dark ? "rgba(255, 248, 238, 0.07)" : "#FFFFFF",
+    "--eh-tile": dark ? "rgba(255, 248, 238, 0.07)" : p.surfaceL4,
     // Status
     "--eh-success": p.statusSuccess,
     "--eh-success-soft": p.statusSuccessBg,
@@ -123,6 +127,10 @@ export function tokensToCssVars(scheme: ColorScheme, options?: AppearanceCssOpti
     "--eh-shadow-sm": `0 1px 3px ${shade}`,
     "--eh-shadow-md": `0 8px 24px -8px ${shade}`,
     "--eh-shadow-lg": `0 24px 56px -16px ${dark ? "rgba(0, 0, 0, 0.7)" : "rgba(60, 40, 10, 0.18)"}`,
+    // W1's lift under cards and the composer: a hairline shadow and a long soft one.
+    "--eh-shadow-lift": dark
+      ? "0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 40px -20px rgba(0, 0, 0, 0.7)"
+      : "0 1px 2px rgba(60, 40, 10, 0.05), 0 14px 34px -22px rgba(60, 40, 10, 0.32)",
     "--eh-shadow-inset": "none",
     // Shape and density
     "--eh-radius-sm": r.sm,

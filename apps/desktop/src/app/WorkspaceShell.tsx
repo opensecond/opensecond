@@ -6,41 +6,30 @@ import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwardin
 import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
-import { AgentSpaceSidebar } from "@/features/shell/AgentSpaceSidebar.tsx";
-import { SpacesRail } from "@/features/shell/SpacesRail.tsx";
-import { SPACES_RAIL_PX, TOP_STRIP_PX, useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
+import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
+import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { SpotlightDialog } from "@/features/shell/SpotlightDialog.tsx";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
-import { WorkspaceSidebar } from "@/features/shell/WorkspaceSidebar.tsx";
-import { WorkStrip } from "@/features/workStrip/WorkStrip.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { RouteErrorBoundary } from "./RouteErrorBoundary.tsx";
 import { RouteOutlet } from "./RouteOutlet.tsx";
-import type { DesktopRoute } from "./routes.ts";
+import { useEscapeLeavesSettings } from "./useEscapeLeavesSettings.ts";
 import { routeKey, routeTitle } from "./routes.ts";
-import { SettingsOverlay } from "./SettingsOverlay.tsx";
 
-// Only Personal on its own folds to an icon rail: it loads on first use, so the entry bundle stays in budget.
 // The Import teammate window loads the first time it opens (from a website link or the workspace menu).
 const LazyImportTeammateDialog = lazy(() =>
   import("@/features/connections/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
 );
-const WorkspaceRail = lazy(() => import("@/features/shell/WorkspaceRail.tsx").then((m) => ({ default: m.WorkspaceRail })));
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
 );
 
-/**
- * Shell geometry. Beside the 46px Spaces rail the sidebar is 204px and folds away; with Personal alone there is no rail,
- * and the sidebar is 228px and folds to its own 52px icon rail.
- */
-export const SHELL_SIDEBAR_PX = 248;
-export const SHELL_SIDEBAR_ALONE_PX = 248;
-export const SHELL_RAIL_PX = 52;
+/** Shell geometry (W1): one 272px sidebar for every Space; it folds away entirely. */
+export const SHELL_SIDEBAR_PX = 272;
 const SIDEBAR_BOUNDS = { minPx: 200, maxPx: 420, minOtherPx: 420 } as const;
 
 export interface WorkspaceShellProps {
@@ -58,20 +47,10 @@ export interface WorkspaceShellProps {
   onSyncServerTheme: (page: ThemePage) => void;
 }
 
-/** The page Settings was opened over: it stays drawn under the overlay so closing it lands where you were. */
-function pageUnderSettings(history: readonly DesktopRoute[], activeRoom: number): DesktopRoute {
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history[i]!;
-    if (entry.kind !== "settings") return entry;
-  }
-  return { kind: "room", roomId: activeRoom };
-}
-
 /**
- * The desktop workspace. A 36px strip runs along the top of the window: the macOS window buttons, then the room's work
- * tabs. Below it, on the quiet window surface, sit the Spaces rail (once there is an external agent) and the sidebar of
- * the Space you are in; every page lives in one opaque inset card with an 8px frame on the right and bottom, 10px corners,
- * a hairline border and a 46px header. Settings opens as a full-window overlay above it all.
+ * The desktop workspace (W1): the 272px sidebar with the Space pills, Search, everyone you work with and the footer; then
+ * the page on flat paper under its 60px header. A room can open the Threads and Context sidebar on its right. Settings is
+ * a page like any other, so the sidebar stays beside it.
  */
 export function WorkspaceShell({
   isMac,
@@ -89,8 +68,7 @@ export function WorkspaceShell({
 }: WorkspaceShellProps) {
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
-  const history = useWorkspace((s) => s.history);
-  const activeRoom = useWorkspace((s) => s.activeRoom);
+  useEscapeLeavesSettings(route.kind === "settings");
   const teammateImportOpen = useWorkspace((s) => s.teammateImport !== null);
   const state = useWorkspace((s) => s.state);
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
@@ -99,9 +77,8 @@ export function WorkspaceShell({
   const connectionMode = useWorkspace((s) => s.connectionMode);
   useLiteTokenForwarding();
 
-  const settingsOpen = route.kind === "settings";
-  const panelRoute = settingsOpen ? pageUnderSettings(history, activeRoom) : route;
-  const showRightSidebar = panelRoute.kind === "room" && roomSidebarOpen && !settingsOpen;
+  const panelRoute = route;
+  const showRightSidebar = panelRoute.kind === "room" && roomSidebarOpen;
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
   const linuxWindowControls = isLinuxElectron ? (
     <div className="ml-1 flex items-center gap-0.5 pl-1.5">
@@ -122,11 +99,9 @@ export function WorkspaceShell({
       <IconButton size="sm" variant="ghost" aria-label="Close window" onClick={onClose} icon={<Icon name="x" className="h-3.5 w-3.5" />} />
     </div>
   ) : undefined;
-  const { spaces, spaceOf } = useSpaces();
-  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
-  const space = spaceOf(panelRoute);
-  const hasRail = spaces.length > 0 || sharedSpaces.length > 0;
-  const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
+  const { activeSpaceId } = useWorkspaceSpaces();
+  // The page alone says which Space you are in, so deep links and Back land in the right one.
+  const agentSpace = useSpaces().spaceOf(panelRoute);
 
   const handleBackToMain = () => {
     const st = store.getState().state;
@@ -149,81 +124,46 @@ export function WorkspaceShell({
       data-testid="workspace-shell"
       data-connection-mode={connectionMode}
       data-sidebar={sidebarOpen ? "open" : "rail"}
-      data-space={space?.agent.id ?? (activeSpaceId === 1 ? "personal" : `space-${activeSpaceId}`)}
+      data-space={agentSpace?.agent.id ?? (activeSpaceId === 1 ? "personal" : `space-${activeSpaceId}`)}
       className="relative flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-sidebar-bg)]"
     >
-      {hasRail && (
-        <SpacesRail
-          spaces={spaces}
-          spaceOf={spaceOf}
-          active={space}
-          sharedSpaces={sharedSpaces}
-          activeSpaceId={activeSpaceId}
-          hidden={settingsOpen}
-        />
-      )}
       <SidebarFrame
-        hidden={settingsOpen}
         open={sidebarOpen}
         widthPx={sidebarWidth}
-        defaultPx={hasRail ? SHELL_SIDEBAR_PX : SHELL_SIDEBAR_ALONE_PX}
-        foldedPx={hasRail ? 0 : SHELL_RAIL_PX}
-        besidePx={hasRail ? SPACES_RAIL_PX : 0}
+        defaultPx={SHELL_SIDEBAR_PX}
         onWidthChange={(w) => store.getState().setSidebarWidth(w)}
       >
-        {sidebarOpen ? (
-          space ? (
-            <AgentSpaceSidebar key={space.agent.id} isMac={isMac} space={space} />
-          ) : (
-            <WorkspaceSidebar isMac={isMac} />
-          )
-        ) : hasRail ? null : (
-          <Suspense fallback={null}>
-            <WorkspaceRail isMac={isMac} />
-          </Suspense>
-        )}
+        {sidebarOpen ? <UnifiedSidebar isMac={isMac} /> : null}
       </SidebarFrame>
 
-      {/* The strip's empty ground stays a window drag region; on Windows its end stays clear of the window controls. */}
-      {/* Canvas App Shell: flat paper beside the sidebar, one faint hairline between them and under the tab strip. */}
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 flex-col border-l border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]",
-          settingsOpen && "invisible",
-        )}
-      >
-        <div
-          className={cn(
-            "eh-drag-region shrink-0",
-            // Framed pages (Tasks, a task, Connections) open straight onto their own header: no rule under the strip.
-            !["tasks", "task", "connections"].includes(panelRoute.kind) && "border-b border-[var(--eh-border-subtle)]",
-          )}
-          style={{ height: TOP_STRIP_PX, paddingRight: isWin ? 132 : 0 }}
-        >
-          {!settingsOpen && <WorkStrip isMac={isMac} />}
-        </div>
-        <main
-          data-testid="workspace-panel"
-          inert={settingsOpen || undefined}
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
-        >
+      {/* Flat paper beside the sidebar; the page's own 60px header is the window's drag region. */}
+      <div className="flex min-w-0 flex-1 flex-col bg-[var(--eh-bg)]">
+        <main data-testid="workspace-panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
           {(() => {
-            const centerColumn = (
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <WorkspaceHeader
-                  isMac={isMac}
-                  platform={platform}
-                  hideWindowControls={showRightSidebar}
-                  onMinimize={onMinimize}
-                  onToggleMaximize={onToggleMaximize}
-                  onClose={onClose}
-                />
+            const header = (
+              <WorkspaceHeader
+                isMac={isMac}
+                platform={platform}
+                hideWindowControls={showRightSidebar}
+                onMinimize={onMinimize}
+                onToggleMaximize={onToggleMaximize}
+                onClose={onClose}
+              />
+            );
+            const page = (
+              <>
                 <UpdateBanner onOpenUpdatesPane={() => store.getState().navigate({ kind: "settings", pane: "updates" })} />
                 <FileViewerHost>
                   <RouteErrorBoundary key={routeKey(panelRoute)} routeLabel={routeTitle(panelRoute, state)} onBackToMain={handleBackToMain}>
                     <RouteOutlet route={panelRoute} {...outletProps} />
                   </RouteErrorBoundary>
                 </FileViewerHost>
+              </>
+            );
+            const centerColumn = (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {header}
+                {page}
               </div>
             );
             if (panelRoute.kind !== "room") return centerColumn;
@@ -231,13 +171,15 @@ export function WorkspaceShell({
               <RoomSidebarHostContext.Provider value={true}>
                 {showRightSidebar ? (
                   <Suspense fallback={centerColumn}>
+                    {/* W1: one header runs across the chat and the right sidebar; the sidebar lays out the rest. */}
                     <LazyRoomRightSidebarSplit
                       roomId={panelRoute.roomId}
                       isMac={isMac}
                       onOpenExternal={onOpenExternal}
                       linuxControls={linuxWindowControls}
+                      header={header}
                     >
-                      {centerColumn}
+                      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{page}</div>
                     </LazyRoomRightSidebarSplit>
                   </Suspense>
                 ) : (
@@ -249,7 +191,7 @@ export function WorkspaceShell({
         </main>
       </div>
 
-      {!sidebarOpen && !settingsOpen && (
+      {!sidebarOpen && (
         <div className="eh-no-drag absolute z-20" style={{ left: isMac ? 80 : 9, top: 6 }}>
           <IconButton
             size="sm"
@@ -262,14 +204,6 @@ export function WorkspaceShell({
             icon={<Icon name="panel-left" className="h-4 w-4" />}
           />
         </div>
-      )}
-
-      {settingsOpen && (
-        <SettingsOverlay isMac={isMac} onClose={() => store.getState().closeSettings()}>
-          <RouteErrorBoundary key={routeKey(route)} routeLabel={routeTitle(route, state)} onBackToMain={handleBackToMain}>
-            <RouteOutlet route={route} {...outletProps} />
-          </RouteErrorBoundary>
-        </SettingsOverlay>
       )}
 
       <SpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
@@ -285,16 +219,10 @@ export function WorkspaceShell({
 }
 
 interface SidebarFrameProps {
-  /** Hidden (kept mounted) while the Settings overlay covers the window. */
-  hidden: boolean;
   open: boolean;
   /** The width you dragged it to; null until then. */
   widthPx: number | null;
   defaultPx: number;
-  /** What stays when folded: its icon rail, or nothing beside the Spaces rail. */
-  foldedPx: number;
-  /** The Spaces rail's width, beside it. */
-  besidePx: number;
   onWidthChange: (widthPx: number | null) => void;
   children: ReactNode;
 }
@@ -303,7 +231,7 @@ interface SidebarFrameProps {
  * The sidebar's box: its width eases between open and folded over 200ms. The open sidebar keeps a
  * resize handle on its edge, a 12px hit area that shows a hairline only while hovered or dragged.
  */
-function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, onWidthChange, children }: SidebarFrameProps) {
+function SidebarFrame({ open, widthPx, defaultPx, onWidthChange, children }: SidebarFrameProps) {
   const frameRef = useRef<HTMLElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [windowWidth, setWindowWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
@@ -314,9 +242,9 @@ function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, on
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const clamp = (raw: number) => clampFixedPaneWidth(raw, windowWidth - besidePx, { ...SIDEBAR_BOUNDS, defaultPx });
+  const clamp = (raw: number) => clampFixedPaneWidth(raw, windowWidth, { ...SIDEBAR_BOUNDS, defaultPx });
   const openWidth = clamp(widthPx ?? defaultPx);
-  const width = open ? openWidth : foldedPx;
+  const width = open ? openWidth : 0;
 
   const fromPointer = (clientX: number) => clamp(clientX - (frameRef.current?.getBoundingClientRect().left ?? 0));
 
@@ -350,12 +278,10 @@ function SidebarFrame({ hidden, open, widthPx, defaultPx, foldedPx, besidePx, on
     <aside
       ref={frameRef}
       data-testid="workspace-sidebar-frame"
-      data-state={open ? "open" : foldedPx > 0 ? "rail" : "folded"}
-      inert={hidden || undefined}
+      data-state={open ? "open" : "folded"}
       style={{ width: `${width}px` }}
       className={cn(
         "relative z-10 flex h-full shrink-0 flex-col",
-        hidden && "invisible",
         dragging ? "select-none" : "transition-[width] duration-200 ease-linear motion-reduce:transition-none",
       )}
     >

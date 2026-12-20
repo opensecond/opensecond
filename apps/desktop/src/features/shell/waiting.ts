@@ -12,6 +12,15 @@ export function waitingThings(count: number): string {
   return `${count} ${count === 1 ? "thing" : "things"} waiting for your yes`;
 }
 
+const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
+
+/** The greeting's second line: "Three things are waiting for your yes", "One thing is waiting for your yes". */
+export function waitingSentence(count: number): string {
+  const n = Math.max(0, Math.floor(count));
+  const word = COUNT_WORDS[n] ?? String(n);
+  return n === 1 ? `${word} thing is waiting for your yes` : `${word} things are waiting for your yes`;
+}
+
 /** Morning before noon, afternoon until six, evening after: the greeting the Lead's chat opens with. */
 export function greetingFor(date: Date): string {
   const hour = date.getHours();

@@ -1,25 +1,33 @@
-import { useState } from "react";
-import type { PinnedMessage } from "@/api/types.ts";
+import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
+import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
-import { Badge, DropdownMenu, IconButton, cn, Icon, type MenuEntry } from "@/design-system/index.ts";
-import { PinnedMessagesBar } from "@/features/chat/PinnedMessagesBar.tsx";
+import { Badge, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
+import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
-import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
-import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
+
+// Icon & notifications opens rarely: it loads the first time it does.
+const RoomNotificationModal = lazy(() =>
+  import("@/features/notifications/RoomNotificationModal.tsx").then((m) => ({ default: m.RoomNotificationModal })),
+);
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { toggleRoomSidebar, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
-import { channelIcon, isBoundedScope, isStarred } from "./channels.ts";
+import {
+  openRoomSidebarTab,
+  setRoomSidebarOpen,
+  useRoomSidebar,
+  useRoomSidebarOpenTab,
+  useRoomSidebarThreadOpen,
+} from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
+import { castRoleFor } from "./castRole.ts";
+import { useShellCounts } from "./useShellCounts.ts";
 import { useScopeActions } from "./useScopeActions.ts";
-
-const EMPTY_PINNED: readonly PinnedMessage[] = [];
 
 export interface WorkspaceHeaderProps {
   isMac: boolean;
@@ -30,9 +38,69 @@ export interface WorkspaceHeaderProps {
   onClose?: () => void;
 }
 
+/** The teammates working in a room: everyone for the Lead's chat, the channel's own roster elsewhere, none in a 1:1. */
+export function roomTeammates(
+  state: Pick<OpenSecondState, "agents" | "rooms"> | null | undefined,
+  roomId: number,
+  mainRoomId: number,
+): { id: string; name: string; role: TeammateRole }[] {
+  const agents = state?.agents ?? [];
+  if (agents.some((a) => a.id !== MAIN_AGENT_ID && a.room === roomId)) return [];
+  const room = state?.rooms?.find((r) => r.id === roomId);
+  const ids =
+    roomId === mainRoomId
+      ? agents.filter((a) => a.id !== MAIN_AGENT_ID && a.enabled).map((a) => a.id)
+      : (room?.agents ?? []).map((a) => a.agent).filter((id) => id !== MAIN_AGENT_ID);
+  return ids.map((id) => {
+    const agent = agents.find((a) => a.id === id);
+    const named = room?.agents?.find((a) => a.agent === id)?.name;
+    const name = agent?.name ?? named ?? id;
+    return { id, name, role: castRoleFor({ id, name }) };
+  });
+}
+
+/** The threads a room's chat opened that are still going, and whether one waits on you. */
+export function openThreadsOf(messages: readonly ChatMsg[]): { count: number; waiting: boolean } {
+  const seen = new Map<string, string>();
+  for (const m of messages) {
+    for (const t of m.threads ?? []) seen.set(t.task > 0 ? `task:${t.task}` : `room:${t.room}`, t.status);
+  }
+  const open = [...seen.values()].filter((status) => status !== "done" && status !== "canceled");
+  return { count: open.length, waiting: open.includes("waiting") };
+}
+
+function teammatesLine(n: number): string | null {
+  return n > 0 ? `${n} ${n === 1 ? "teammate" : "teammates"}` : null;
+}
+
+function routeSubtitle(kind: string, needsCount: number): string | null {
+  if (kind === "needs") return needsCount > 0 ? `${needsCount} ${needsCount === 1 ? "thing" : "things"}` : null;
+  return null;
+}
+
+function HeaderTab({ on, onClick, testId, children }: { on: boolean; onClick: () => void; testId: string; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={on}
+      data-testid={testId}
+      onClick={onClick}
+      className={cn(
+        "flex items-center gap-[7px] rounded-full px-3.5 text-tab transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]",
+        on
+          ? "bg-[var(--eh-card-bg)] font-semibold text-[var(--eh-text)] shadow-[0_0_0_1px_var(--eh-border)]"
+          : "font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
- * 46px drag header with a light bottom divider: back, channel icon, title, roster, quiet status indicators, then the
- * Morning / Evening switch, the actions menu, and the right-sidebar toggle.
+ * The 60px header (W1): the chat's name, "· 4 teammates" and their faces; on the right the Threads | Context switch for
+ * the right sidebar and the Morning / Evening switch. The name opens the channel's actions.
  */
 export function WorkspaceHeader({
   isMac,
@@ -48,8 +116,6 @@ export function WorkspaceHeader({
   const state = useWorkspace((s) => s.state);
   const activeRoom = useWorkspace((s) => s.activeRoom);
   const roomSidebarOpen = useRoomSidebar((s) => s.open);
-  const pinned = useWorkspace((s) => s.pinnedByRoom[activeRoom] ?? EMPTY_PINNED);
-  const liveTurn = useWorkspace((s) => s.liveTurn);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
@@ -59,7 +125,6 @@ export function WorkspaceHeader({
   const room = state?.rooms?.find((r) => r.id === activeRoom) ?? state?.rooms?.[0];
   const roomNotifPrefs = isRoom ? (roomNotificationsByRoom[activeRoom] ?? room?.notifications ?? state?.roomNotifications ?? null) : null;
   const effNotifMode = effectiveNotificationMode(roomNotifPrefs);
-  const isWorking = Boolean(liveTurn || (state?.room === activeRoom && state.busy));
   const island = useRoomIsland(activeRoom);
   // The room's work strip, when open above the card, already shows its live work.
   const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
@@ -67,7 +132,32 @@ export function WorkspaceHeader({
   const agentName = state?.agents?.find((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom)?.name;
   const starred = isStarred(state, activeRoom);
   const scopeActions = useScopeActions();
-  const titleText = isRoom ? (agentName ?? room?.name ?? `Channel #${activeRoom}`) : routeTitle(route, state);
+  const titleText = isRoom
+    ? (agentName ?? room?.name ?? `Channel #${activeRoom}`)
+    : route.kind === "needs"
+      ? "Waiting for your yes"
+      : routeTitle(route, state);
+
+  const { needsCount } = useShellCounts();
+  const openTab = useRoomSidebarOpenTab(activeRoom);
+  // With a thread open (W1.2) the thread pane carries the Morning / Evening switch, and the header stays short.
+  const threadOpen = useRoomSidebarThreadOpen(activeRoom) && roomSidebarOpen;
+  const roomMessages = useWorkspace((s) => s.roomMessages[activeRoom]);
+  const threads = useMemo(() => openThreadsOf(roomMessages ?? []), [roomMessages]);
+  const teammates = useMemo(() => roomTeammates(state, activeRoom, mainRoomId), [state, activeRoom, mainRoomId]);
+  // A channel with only the Lead in it still shows its face, so its roster stays one click away.
+  const isChannel =
+    activeRoom !== mainRoomId &&
+    (state?.rooms ?? []).some((r) => r.id === activeRoom) &&
+    !(state?.agents ?? []).some((a) => a.id !== MAIN_AGENT_ID && a.room === activeRoom);
+  const stackFaces = useMemo<{ id: string; name: string; role: TeammateRole }[]>(
+    () => (teammates.length > 0 || !isChannel ? teammates : [{ id: MAIN_AGENT_ID, name: "Lead", role: "lead" }]),
+    [teammates, isChannel],
+  );
+  const pickTab = (tab: "threads" | "context") => {
+    if (roomSidebarOpen && openTab === tab) setRoomSidebarOpen(false);
+    else openRoomSidebarTab(activeRoom, tab);
+  };
 
   const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
@@ -116,18 +206,22 @@ export function WorkspaceHeader({
     },
   ];
 
-  // Pages whose canvas frame carries its own header (Tasks, a task, Connections) skip this bar; search lives in the sidebar.
-  // Linux keeps it for its window buttons.
+  // Pages that draw their own header (Tasks, a task, Apps) skip this bar; Linux keeps it for its window buttons.
   if (!isLinuxElectron && (route.kind === "tasks" || route.kind === "task" || route.kind === "connections")) return null;
+
+  const subtitle = isRoom ? teammatesLine(teammates.length) : routeSubtitle(route.kind, needsCount);
+
+  const title = <h2 className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{titleText}</h2>;
 
   const header = (
     <header
+      data-testid="workspace-header"
       className={cn(
-        "eh-drag-region relative z-20 flex h-[46px] shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-4",
+        "eh-drag-region relative z-20 flex h-[60px] shrink-0 select-none items-center gap-3.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] pr-5 pl-7",
         isWin && "pr-[140px]",
       )}
     >
-      <div className="eh-no-drag flex min-w-0 items-center gap-2">
+      <div className="eh-no-drag flex min-w-0 items-center gap-2 text-body-lg">
         {canGoBack && (
           <IconButton
             size="sm"
@@ -136,34 +230,76 @@ export function WorkspaceHeader({
             tooltip={`Back (${isMac ? "⌘[" : "Ctrl+["})`}
             icon={<Icon name="arrow-left" className="h-3.5 w-3.5" />}
             onClick={() => store.getState().goBack()}
+            className="-ml-2"
           />
         )}
 
-        {isRoom && (roomNotifPrefs?.icon || activeRoom !== mainRoomId) && (
-          <button
-            type="button"
-            data-testid="room-header-icon"
-            aria-label="Change channel icon"
-            title="Change channel icon"
-            onClick={() => setNotifModalOpen(true)}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--eh-radius-sm)] transition-colors duration-150 hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
-          >
-            {roomNotifPrefs?.icon || !room || agentName ? (
-              <RoomIconBadge icon={roomNotifPrefs?.icon} roomName={titleText} roomKey={String(activeRoom)} size="title" />
-            ) : (
-              <Icon
-                name={isBoundedScope(room) ? "message" : channelIcon(room)}
-                data-testid="room-header-visibility"
-                aria-label={channelIcon(room) === "hash" ? "Public channel" : "Private channel"}
-                className="h-4 w-4 text-[var(--eh-text-muted)]"
-              />
+        {isRoom ? (
+          <DropdownMenu
+            align="start"
+            aria-label="Channel actions"
+            items={channelMenuItems}
+            trigger={({ toggle, ...aria }) => (
+              <button
+                type="button"
+                data-testid="room-actions-trigger"
+                aria-label={`${titleText}: channel actions`}
+                onClick={toggle}
+                {...aria}
+                className="min-w-0 rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"
+              >
+                {title}
+              </button>
             )}
-          </button>
+          />
+        ) : (
+          title
         )}
 
-        <h2 className="truncate text-body font-semibold tracking-[-0.012em] text-[var(--eh-text)]">{titleText}</h2>
+        {subtitle && (
+          <>
+            <span aria-hidden="true" className="text-row text-[var(--eh-text-faint)]">
+              ·
+            </span>
+            <span data-testid="workspace-header-subtitle" className="truncate text-row text-[var(--eh-text-faint)]">
+              {subtitle}
+            </span>
+          </>
+        )}
 
-        {isRoom && room && <AgentRosterPopover roomId={activeRoom} />}
+        {isRoom && stackFaces.length > 0 && !threadOpen && (
+          <AgentRosterPopover
+            roomId={activeRoom}
+            onShowRoutines={() => openRoomSidebarTab(activeRoom, activeRoom === mainRoomId ? "context" : "team")}
+            renderTrigger={({ toggle, aria, working, label }) => (
+              <button
+                type="button"
+                data-testid="room-roster-pill"
+                data-working={working ? "true" : undefined}
+                aria-label={label}
+                title={stackFaces.map((t) => t.name).join(", ")}
+                onClick={toggle}
+                {...aria}
+                className="ml-0.5 flex shrink-0 items-center rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"
+              >
+                <span data-testid="header-cast-stack" className="flex">
+                  {stackFaces.slice(0, 5).map((t) => (
+                    <span key={t.id} className="-mr-[5px] block rounded-[9px] shadow-[0_0_0_2px_var(--eh-bg)]">
+                      <CastTile role={t.role} size={24} radius={7} />
+                    </span>
+                  ))}
+                </span>
+                {working && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="room-roster-pill-working"
+                    className="eh-working-dot ml-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-success)]"
+                  />
+                )}
+              </button>
+            )}
+          />
+        )}
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
         {isRoom && !stripOpen && island.tucked && island.threads[0] && (
@@ -173,33 +309,11 @@ export function WorkspaceHeader({
             aria-label={`Show live work (${island.threads.length})`}
             title="Show live work"
             onClick={() => showIsland(activeRoom)}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-caption text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+            className="ml-2 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-caption text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
           >
             <ThreadRing thread={island.threads[0]} />
             {island.threads.length > 1 && <span className="tabular-nums">{island.threads.length}</span>}
           </button>
-        )}
-
-        {isRoom && pinned.length > 0 && (
-          <PinnedMessagesBar
-            roomId={activeRoom}
-            pinned={pinned}
-            variant="pill"
-            onJumpToMessage={(messageId) => {
-              store
-                .getState()
-                .jumpToMessage(activeRoom, messageId)
-                .catch(() => undefined);
-            }}
-            onUnpinMessage={(messageId) => store.getState().unpinMessage(activeRoom, messageId)}
-          />
-        )}
-
-        {isRoom && isWorking && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--eh-text)]" aria-hidden="true" />
-            <span className="hidden sm:inline">Working…</span>
-          </span>
         )}
 
         {degradedBadge && (
@@ -209,45 +323,33 @@ export function WorkspaceHeader({
         )}
       </div>
 
-      <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-1">
+      <span className="flex-1" />
+
+      <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-3.5">
+        {isRoom && (
+          <div
+            role="tablist"
+            aria-label="Threads and context"
+            className="flex h-9 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-[3px]"
+          >
+            <HeaderTab testId="room-right-sidebar-toggle" on={roomSidebarOpen && openTab === "threads"} onClick={() => pickTab("threads")}>
+              {threads.waiting && (
+                <span aria-label="Something waits on you" role="img" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-sun)]" />
+              )}
+              Threads
+              {threads.count > 0 && <span className="font-medium text-[var(--eh-text-faint)] tabular-nums">{threads.count}</span>}
+            </HeaderTab>
+            <HeaderTab testId="room-context-tab" on={roomSidebarOpen && openTab === "context"} onClick={() => pickTab("context")}>
+              Context
+            </HeaderTab>
+          </div>
+        )}
+
         {/* Morning or Evening: the one control the calm header keeps for the whole app. */}
-        <SunMoonToggle className="mr-1" />
-
-        {isRoom && (
-          <DropdownMenu
-            align="end"
-            aria-label="Channel actions"
-            items={channelMenuItems}
-            trigger={({ toggle, ...aria }) => (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                data-testid="room-actions-trigger"
-                aria-label="Channel actions"
-                tooltip="Channel actions"
-                icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
-                onClick={toggle}
-                {...aria}
-              />
-            )}
-          />
-        )}
-
-        {isRoom && (
-          <IconButton
-            size="sm"
-            variant={roomSidebarOpen ? "secondary" : "ghost"}
-            data-testid="room-right-sidebar-toggle"
-            aria-label={roomSidebarOpen ? "Hide threads and context sidebar" : "Show threads and context sidebar"}
-            aria-expanded={roomSidebarOpen}
-            tooltip={roomSidebarOpen ? "Hide threads & context" : "Threads & context"}
-            icon={<Icon name="panel-left" className="h-3.5 w-3.5 rotate-180" />}
-            onClick={toggleRoomSidebar}
-          />
-        )}
+        {!(isRoom && threadOpen) && <SunMoonToggle />}
 
         {isLinuxElectron && !hideWindowControls && (
-          <div className="ml-1 flex items-center gap-0.5 pl-1.5">
+          <div className="flex items-center gap-0.5">
             <IconButton
               size="sm"
               variant="ghost"
@@ -278,7 +380,11 @@ export function WorkspaceHeader({
   return (
     <>
       {header}
-      {isRoom && <RoomNotificationModal roomId={activeRoom} open={notifModalOpen} onOpenChange={setNotifModalOpen} />}
+      {isRoom && notifModalOpen && (
+        <Suspense fallback={null}>
+          <RoomNotificationModal roomId={activeRoom} open={notifModalOpen} onOpenChange={setNotifModalOpen} />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -2,7 +2,7 @@
 
 /*
  * Type roles (the only font sizes features may use): page title, section title, body, list,
- * caption, micro (the 11px floor), and the 14/22 chat prose voice. Headings always sit above the
+ * caption, micro (the 11px floor), the 15/23 chat prose voice, and the W1 desktop roles below. Headings always sit above the
  * prose they head (20 > 15.5 > 14). Weights: 400 prose, 600 subheads and labels, 700 for H1, page titles and
  * strong emphasis only. Every role is in px against a true 16px
  * root, so Tailwind's rem spacing and these sizes stay in one proportion.
@@ -26,8 +26,8 @@
   --text-page-title--line-height: 28px;
   --text-section-title: 15.5px;
   --text-section-title--line-height: 22px;
-  --text-chat: 14px;
-  --text-chat--line-height: 22px;
+  --text-chat: 15px;
+  --text-chat--line-height: 23px;
   --text-body: 14px;
   --text-body--line-height: 21px;
   --text-list: 13px;
@@ -36,9 +36,22 @@
   --text-caption--line-height: 16px;
   --text-micro: 11px;
   --text-micro--line-height: 14px;
+  /* W1 desktop roles: the Lead's greeting, the 60px header's title, sidebar rows, pill tabs, row lines and key hints. */
+  --text-greeting: 23px;
+  --text-greeting--line-height: 1.25;
+  --text-header: 16px;
+  --text-header--line-height: 1.4;
+  --text-row: 14px;
+  --text-row--line-height: 1.4;
+  --text-tab: 13.5px;
+  --text-tab--line-height: 1.3;
+  --text-meta: 12.5px;
+  --text-meta--line-height: 1.45;
+  --text-kbd: 11.5px;
+  --text-kbd--line-height: 1;
 
   /* The one reading column (chat, prose pages, composer): `max-w-column`. */
-  --container-column: 768px;
+  --container-column: 720px;
 }
 
 :root {
@@ -766,7 +779,7 @@
     box-shadow:
       0 0 0 1px var(--eh-composer-border),
       inset 0 1px 0 var(--eh-inner-highlight),
-      var(--eh-shadow-md);
+      var(--eh-shadow-lift);
   }
 
   .eh-recessed {
@@ -796,8 +809,9 @@
   min-height: 64px;
 }
 
+.eh-composer-plane:hover,
 .eh-composer-plane:focus-within {
-  --eh-composer-border: var(--eh-focus-ring);
+  --eh-composer-border: var(--eh-border-heavy);
 }
 
 /* The active nav row: the soft focal fill, a 2px focal bar on its left edge, and its icon in the accent. */

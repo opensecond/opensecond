@@ -55,6 +55,11 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
         onSyncServerTheme={vi.fn()}
       />,
     );
+    // Settings opens on Look: the three looks, the privacy wall and where OpenSecond lives.
+    expect(screen.getByTestId("settings-look-overview")).toBeInTheDocument();
+    expect(screen.getByTestId("privacy-wall")).toHaveTextContent("Local only");
+    expect(screen.getByTestId("settings-where-it-lives")).toHaveTextContent("OpenSecond Cloud");
+    fireEvent.click(screen.getByTestId("settings-nav-ember"));
 
     expect(screen.getByTestId("settings-pane-ember")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Interrupt now"));
@@ -121,6 +126,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
         onSyncServerTheme={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByTestId("settings-nav-ember"));
     expect(screen.getByTestId("settings-weekly-review")).toHaveTextContent("Weekly Review & Goals");
     fireEvent.click(screen.getByTestId("settings-open-weekly-report"));
     expect(store.getState().route).toEqual({ kind: "report" });
@@ -280,7 +286,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
 
     fireEvent.click(screen.getByTestId("theme-option-light"));
     expect(document.documentElement.style.getPropertyValue("--eh-bg")).toBe("#FFFFFF");
-    expect(document.documentElement.style.getPropertyValue("--eh-cta")).toBe("#1C1917");
+    expect(document.documentElement.style.getPropertyValue("--eh-cta")).toBe("#1B1712");
 
     fireEvent.click(screen.getByRole("radio", { name: "Compact" }));
     expect(document.documentElement.getAttribute("data-density")).toBe("compact");

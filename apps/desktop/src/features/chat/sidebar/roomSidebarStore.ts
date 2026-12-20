@@ -3,7 +3,8 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { ChatFile, Fact, NodeCard, NodeLink, Note, RoomTarget } from "@/api/types.ts";
 
-export type RightSidebarTab = "threads" | "context";
+/** Threads, Context, or (W1.5) what a channel's teammates own and their routines. */
+export type RightSidebarTab = "threads" | "context" | "team";
 export type ThreadFilterMode = "all" | "waiting" | "working" | "idle" | "resolved";
 
 export const SIDEBAR_LIST_DEFAULT_PX = 440;
@@ -88,6 +89,9 @@ const EMPTY_PREVIEW_EDITS: RoomPreviewEdits = {
   createdThreads: [],
 };
 
+/** The W1 demo's working thread: Coder's Billing PR #419. */
+export const W1_DEMO_THREAD_ID = "task:419";
+
 const RIGHT_SIDEBAR_DEMO_MODES = new Set([
   "rc1",
   "rc2",
@@ -101,8 +105,17 @@ const RIGHT_SIDEBAR_DEMO_MODES = new Set([
   "context",
 ]);
 
+/**
+ * The W1 demo (`?demo=1`, `?demo=w1`, `?demo=w1-…`): its threads, context and routines come from the W1 fixtures.
+ * `w1-threads`, `w1-thread`, `w1-context` and `w1-team` open the sidebar on that screen; the others leave it closed.
+ */
+export function isW1SidebarDemo(mode: string | null | undefined): boolean {
+  const m = mode?.trim().toLowerCase();
+  return m === "1" || m === "w1" || m === "true" || Boolean(m?.startsWith("w1-"));
+}
+
 export function isRightSidebarDemo(mode: string | null | undefined): boolean {
-  return typeof mode === "string" && RIGHT_SIDEBAR_DEMO_MODES.has(mode.toLowerCase());
+  return typeof mode === "string" && (RIGHT_SIDEBAR_DEMO_MODES.has(mode.toLowerCase()) || isW1SidebarDemo(mode));
 }
 
 function readStorage(key: string): string | null {
@@ -201,7 +214,27 @@ export function setRoomSidebarWidth(mode: "list" | "thread", widthPx: number): v
 }
 
 export function setRoomSidebarTab(roomId: number, tab: RightSidebarTab): void {
-  patchRoom(roomId, { tab, ...(tab === "context" ? { activeThreadId: null } : {}) });
+  patchRoom(roomId, { tab, ...(tab !== "threads" ? { activeThreadId: null } : {}) });
+}
+
+/** Opens the sidebar on a tab (the header's Threads / Context pill, or a channel's teammates); a thread closes. */
+export function openRoomSidebarTab(roomId: number, tab: RightSidebarTab): void {
+  writeStorage(OPEN_KEY, "true");
+  roomSidebarStore.setState((s) => ({
+    open: true,
+    expanded: false,
+    rooms: { ...s.rooms, [roomId]: { ...(s.rooms[roomId] ?? DEFAULT_ROOM_STATE), tab, activeThreadId: null } },
+  }));
+}
+
+/** The open tab while the sidebar is open in this room, or null when it is closed. */
+export function useRoomSidebarOpenTab(roomId: number): RightSidebarTab | null {
+  return useStore(roomSidebarStore, (s) => (s.open ? (s.rooms[roomId]?.tab ?? DEFAULT_ROOM_STATE.tab) : null));
+}
+
+/** True while a thread is open beside the list in this room (W1.2): the header then leaves the look switch to the thread. */
+export function useRoomSidebarThreadOpen(roomId: number): boolean {
+  return useStore(roomSidebarStore, (s) => s.open && (s.rooms[roomId]?.activeThreadId ?? null) != null);
 }
 
 export function openRoomSidebarThread(roomId: number, threadId: string): void {
@@ -230,6 +263,22 @@ export function setRoomSidebarFilter(roomId: number, filterMode: ThreadFilterMod
 export function initRoomSidebarForDemo(demoMode: string | null | undefined, roomId = 1): void {
   if (!isRightSidebarDemo(demoMode)) return;
   const key = demoMode!.toLowerCase();
+  if (isW1SidebarDemo(key)) {
+    const w1Tabs: Record<string, Pick<RoomSidebarRoomState, "tab" | "activeThreadId">> = {
+      "w1-threads": { tab: "threads", activeThreadId: null },
+      "w1-thread": { tab: "threads", activeThreadId: W1_DEMO_THREAD_ID },
+      "w1-context": { tab: "context", activeThreadId: null },
+      "w1-team": { tab: "team", activeThreadId: null },
+    };
+    const open = w1Tabs[key];
+    roomSidebarStore.setState((s) => ({
+      open: open != null,
+      expanded: false,
+      demoVariant: key,
+      rooms: open ? { ...s.rooms, [roomId]: { ...DEFAULT_ROOM_STATE, ...open } } : s.rooms,
+    }));
+    return;
+  }
   let roomState: RoomSidebarRoomState = { ...DEFAULT_ROOM_STATE, tab: "threads", activeThreadId: null };
   if (key === "rc2" || key === "thread-working" || key === "rc3" || key === "thread-waiting") {
     roomState = { ...DEFAULT_ROOM_STATE, tab: "threads", activeThreadId: "task:401" };

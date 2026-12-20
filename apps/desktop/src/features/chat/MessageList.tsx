@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, Live } from "@/api/types.ts";
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
-import { Button, EmptyState, IconButton, Icon } from "@/design-system/index.ts";
+import { Button, EmptyState, IconButton, Icon, type TeammateRole } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { replyingToLine } from "@/features/shell/channels.ts";
@@ -22,6 +22,9 @@ export interface MessageListProps {
   roomId: number;
   roomName: string;
   authorLabel: string;
+  /** Which of the cast writes here, and the role written after its name. */
+  authorRole?: TeammateRole;
+  authorTitle?: string | null;
   messages: readonly ChatMsg[];
   pinnedIds: ReadonlySet<number>;
   liveTurn: Live | null;
@@ -63,7 +66,7 @@ const REPIN_PX = 28;
 /** 28px after the user's turns, 24px after the assistant's, tighter after event batches. */
 function rowGap(row: Row): string {
   if (row.kind === "events") return "pb-3.5";
-  return row.msg.mine ? "pb-[28px]" : "pb-[24px]";
+  return "pb-[24px]";
 }
 
 /** Virtualized message list supporting pagination, jump-to highlight, LiveTurnV3 tail, and floating Quote selection pill. */
@@ -71,6 +74,8 @@ export function MessageList({
   roomId,
   roomName,
   authorLabel,
+  authorRole,
+  authorTitle,
   messages,
   pinnedIds,
   liveTurn,
@@ -349,6 +354,8 @@ export function MessageList({
       replyingTo={replyLine(msg)}
       message={msg}
       authorLabel={authorLabel}
+      authorRole={authorRole}
+      authorTitle={authorTitle}
       isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
       isHighlighted={highlightedId === msg.id}
       onReply={onReply}
@@ -449,7 +456,7 @@ export function MessageList({
         onMouseUp={refreshSelection}
         onKeyUp={refreshSelection}
         data-testid="chat-message-list"
-        className="flex-1 overflow-y-auto px-4 pt-7 pb-2"
+        className="flex-1 overflow-y-auto px-4 pt-7 pb-0"
         style={topClearance ? { paddingTop: topClearance } : undefined}
       >
         <div className="mx-auto flex w-full max-w-column flex-col">

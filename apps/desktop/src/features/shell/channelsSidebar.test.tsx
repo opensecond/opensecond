@@ -93,7 +93,7 @@ describe("Slack-style Channels sidebar", () => {
 });
 
 describe("Channel header roster pill", () => {
-  it("stacks crisp cutout faces with no ring each, and marks work once with a quiet dot", () => {
+  it("stacks the cast faces with no ring each, and marks work once with a quiet dot", () => {
     const store = renderWithStore(<WorkspaceHeader isMac={false} />);
     act(() => store.getState().selectRoom(3));
     act(() =>
@@ -125,8 +125,8 @@ describe("Channel header roster pill", () => {
     expect(pill).toHaveAttribute("data-working", "true");
     expect(within(pill).getByTestId("room-roster-pill-working")).toBeInTheDocument();
     expect(pill.querySelector('[data-slot="agent-ring"]')).toBeNull();
-    expect(within(pill).getByTestId("agent-emblem-main")).toHaveAttribute("data-cutout", "true");
-    expect(within(pill).getByTestId("agent-emblem-analyst").textContent).toBe("RA");
+    expect(pill).toHaveAccessibleName(/Research Analyst/);
+    expect(within(pill).getByTestId("header-cast-stack").children).toHaveLength(1);
 
     // In the open roster each Agent has its own row, so its ring breathes there.
     fireEvent.click(pill);

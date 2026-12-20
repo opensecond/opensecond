@@ -20,6 +20,7 @@ import openrouterLogo from "@/design-system/logos/openrouter.svg";
 import postgresLogo from "@/design-system/logos/postgres.svg";
 import slackLogo from "@/design-system/logos/slack.svg";
 import whatsappLogo from "@/design-system/logos/whatsapp.svg";
+import imessageLogo from "./logos/imessage.svg";
 
 const CONNECTOR_MARKS: Record<string, Mark> = {
   gmail: { logo: gmailLogo },
@@ -31,7 +32,7 @@ const CONNECTOR_MARKS: Record<string, Mark> = {
   imap: { icon: "mail" },
   slack: { logo: slackLogo },
   whatsapp: { logo: whatsappLogo },
-  imessage: { icon: "message-text" },
+  imessage: { logo: imessageLogo },
   github: { logo: githubLogo, mono: true },
   linear: { logo: linearLogo, mono: true },
   notion: { logo: notionLogo, mono: true },

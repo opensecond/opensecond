@@ -13,14 +13,17 @@ import type {
   ScopeView,
   SpaceView,
 } from "@/api/types.ts";
-import { Button, Icon, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
+import { Button, CastTile, Icon, Input, LogoTile, Textarea, cn, useToast } from "@/design-system/index.ts";
+import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { eligibleRosterAgents, roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { roleForWho } from "./castWho.ts";
 import { demoContextForRoom } from "./demoData.ts";
 import {
   isRightSidebarDemo,
+  isW1SidebarDemo,
   patchRoomPreviewEdits,
   useRoomPreviewEdits,
   useRoomSidebar,
@@ -36,7 +39,12 @@ export interface ContextTabViewProps {
   roomName: string;
   threads: readonly ChannelThreadItem[];
   onOpenExternal: (url: string) => void;
+  /** `w1`: under the room's header, with no tab bar above it (W1.3). Only the spacing differs. */
+  layout?: "panel" | "w1";
 }
+
+/** How many files Context lists before "See all". */
+const FILES_PREVIEW = 2;
 
 function outputIcon(kind: ChannelOutputItem["kind"]) {
   if (kind === "pr") return "git-branch" as const;
@@ -46,7 +54,7 @@ function outputIcon(kind: ChannelOutputItem["kind"]) {
 }
 
 /** Context tab (`RC5`) with Instructions, Pinned dropzone, Workspace target, Memory, Files & outputs, and quiet bottom strip. */
-export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: ContextTabViewProps) {
+export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layout = "panel" }: ContextTabViewProps) {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -61,7 +69,9 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
-  const demoData = useMemo(() => demoContextForRoom(roomId), [roomId]);
+  // The W1 demo shows its own Context whole, never the older preview's card, links, files or roster.
+  const isW1 = isPreview && isW1SidebarDemo(demoVariant);
+  const demoData = useMemo(() => demoContextForRoom(roomId, demoVariant), [demoVariant, roomId]);
 
   const [fetchedCard, setFetchedCard] = useState<NodeCard | null | undefined>(undefined);
   const [fetchedLinks, setFetchedLinks] = useState<NodeLink[] | null | undefined>(undefined);
@@ -93,7 +103,8 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
   const [noteDraft, setNoteDraft] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
-  const [sortMode, setSortMode] = useState<"edited" | "name">("edited");
+  const [sortMode] = useState<"edited" | "name">("edited");
+  const [showAllFiles, setShowAllFiles] = useState(false);
   const [showAgentEditor, setShowAgentEditor] = useState(false);
   const [showLinkEditor, setShowLinkEditor] = useState(false);
   const [linkTargetRoom, setLinkTargetRoom] = useState<number | null>(null);
@@ -151,7 +162,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
       ? edits.card
       : fetchedCard !== undefined
         ? fetchedCard
-        : state?.nodeCard?.room === roomId
+        : state?.nodeCard?.room === roomId && !isW1
           ? state.nodeCard
           : isDemo
             ? demoData.card
@@ -161,9 +172,9 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
     if (edits.links != null) return edits.links;
     if (Array.isArray(fetchedLinks)) return fetchedLinks;
     const fromState = (state?.nodeLinks ?? []).filter((l) => l.from === roomId || l.to === roomId);
-    if (fromState.length > 0) return fromState;
+    if (fromState.length > 0 && !isW1) return fromState;
     return isDemo ? demoData.links : [];
-  }, [demoData.links, edits.links, fetchedLinks, isDemo, roomId, state?.nodeLinks]);
+  }, [demoData.links, edits.links, fetchedLinks, isDemo, isW1, roomId, state?.nodeLinks]);
 
   const facts: Fact[] = useMemo(() => {
     if (edits.facts != null) return edits.facts;
@@ -236,6 +247,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
   ]);
 
   const outputs = useMemo(() => {
+    if (isW1) return demoData.outputs;
     const collected = collectChannelOutputs(roomMessages, pinnedMsgs, state?.issues ?? [], threads, sortMode);
     if (isDemo) {
       const existing = new Set(collected.map((o) => o.title));
@@ -248,7 +260,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
       });
     }
     return collected;
-  }, [demoData.outputs, isDemo, pinnedMsgs, roomMessages, sortMode, state?.issues, threads]);
+  }, [demoData.outputs, isDemo, isW1, pinnedMsgs, roomMessages, sortMode, state?.issues, threads]);
 
   const availableAgents = useMemo(() => spaceAgents(state, mainRoom), [mainRoom, state]);
   const roster = useMemo(() => {
@@ -258,6 +270,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
   }, [fetchedScope?.agents, room]);
 
   const rosterSummary = useMemo(() => {
+    if (isW1) return demoData.agents;
     if (roster.length > 0) {
       return roster.map((entry) => ({
         id: entry.agent,
@@ -266,7 +279,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
       }));
     }
     return isDemo ? demoData.agents : [];
-  }, [availableAgents, demoData.agents, isDemo, roster]);
+  }, [availableAgents, demoData.agents, isDemo, isW1, roster]);
 
   const eligibility = useMemo(() => eligibleRosterAgents(availableAgents, room, roster), [availableAgents, room, roster]);
   const peerRooms = useMemo(() => (state?.rooms ?? []).filter((r) => r.id !== roomId && r.active && !r.task), [roomId, state?.rooms]);
@@ -556,16 +569,24 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
     }
   };
 
+  const demoPins = isDemo && pinnedUploads.length === 0 && messagePinnedFiles.length === 0 ? (demoData.pinned ?? []) : [];
+  const appMarks = isDemo ? (demoData.appMarks ?? []) : workspaceMeta.apps.map((a) => a.toLowerCase().replace(/\s+/g, "-"));
+  const filesTotal = Math.max(outputs.length, isDemo ? (demoData.filesTotal ?? 0) : 0);
+  const filesFolded = !showAllFiles && filesTotal > FILES_PREVIEW + 1;
+  const shownOutputs = filesFolded ? outputs.slice(0, FILES_PREVIEW) : outputs;
+
+  const sectionCls = "border-b border-[var(--eh-border-subtle)] py-4 last:border-b-0";
+  const headCls = "mb-2 flex items-center justify-between gap-2 text-list font-medium text-[var(--eh-text-muted)]";
+  const actionCls = "text-list font-medium text-[var(--eh-text)] underline-offset-[3px] hover:underline";
+  const lineCls = "flex min-h-8 items-center gap-[11px] text-body text-[var(--eh-text)]";
+
   return (
-    <div data-testid="context-tab-view" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        {/* 1. Instructions — ONE soft editable block */}
-        <section
-          data-testid="context-instructions"
-          className="rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/55 px-3.5 py-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-caption font-semibold text-[var(--eh-text)]">Instructions</h3>
+    <div data-testid="context-tab-view" data-layout={layout} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6">
+        {/* Instructions */}
+        <section data-testid="context-instructions" className={sectionCls}>
+          <div className={headCls}>
+            <h3>Instructions</h3>
             {!editingCard && (
               <button
                 type="button"
@@ -574,21 +595,21 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
                   setCardDraft(card?.summary ?? "");
                   setEditingCard(true);
                 }}
-                className="text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+                className={actionCls}
               >
                 Edit
               </button>
             )}
           </div>
           {editingCard ? (
-            <div className="mt-2 flex flex-col gap-2">
+            <div className="flex flex-col gap-2">
               <Textarea
                 data-testid="context-instructions-input"
                 value={cardDraft}
                 onChange={(e) => setCardDraft(e.target.value)}
                 rows={3}
                 maxRows={6}
-                placeholder="Keep responses concise and note channel conventions…"
+                placeholder="How teammates should work in this chat…"
                 autoFocus
               />
               <div className="flex items-center justify-end gap-1.5">
@@ -610,39 +631,34 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
               </div>
             </div>
           ) : (
-            <p className="mt-1.5 text-list leading-relaxed text-[var(--eh-text-muted)]">
-              {card?.summary || "Add instructions for agents in this channel…"}
+            <p className={cn("text-body leading-[1.5]", card?.summary ? "text-[var(--eh-text)]" : "text-[var(--eh-text-faint)]")}>
+              {card?.summary || "Tell teammates how to work in this chat."}
             </p>
           )}
         </section>
 
-        {/* 2. Pinned dropzone */}
-        <section data-testid="context-pinned" className="space-y-2">
-          <h3 className="text-caption font-medium text-[var(--eh-text-faint)]">Pinned</h3>
-          <div
-            data-testid="context-pin-dropzone"
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!dragOverPin) setDragOverPin(true);
-            }}
-            onDragLeave={() => setDragOverPin(false)}
-            onDrop={handlePinDrop}
-            onClick={() => pinInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                pinInputRef.current?.click();
-              }
-            }}
-            className={cn(
-              "flex cursor-pointer items-center justify-center rounded-[var(--eh-radius-card)] border border-dashed px-4 py-5 text-center text-caption transition-colors",
-              dragOverPin
-                ? "border-[var(--eh-text)] bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
-                : "border-[var(--eh-border)] text-[var(--eh-text-faint)] hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text-muted)]",
-            )}
-          >
+        {/* Pinned: drop a file anywhere on the section to pin it */}
+        <section
+          data-testid="context-pin-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!dragOverPin) setDragOverPin(true);
+          }}
+          onDragLeave={() => setDragOverPin(false)}
+          onDrop={handlePinDrop}
+          className={cn(
+            sectionCls,
+            "transition-colors",
+            dragOverPin && "bg-[var(--eh-selected-bg)] outline-2 outline-offset-4 outline-[var(--eh-border-heavy)] outline-dashed",
+          )}
+        >
+          <div data-testid="context-pinned">
+            <div className={headCls}>
+              <h3>Pinned</h3>
+              <button type="button" onClick={() => pinInputRef.current?.click()} className={actionCls}>
+                + Pin
+              </button>
+            </div>
             <input
               ref={pinInputRef}
               type="file"
@@ -653,100 +669,115 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
                 e.target.value = "";
               }}
             />
-            <span>Drag a file here to pin it</span>
+            {demoPins.length === 0 && pinnedUploads.length === 0 && messagePinnedFiles.length === 0 ? (
+              <p className="text-list text-[var(--eh-text-faint)]">{dragOverPin ? "Drop to pin it here" : "Drag a file here to pin it"}</p>
+            ) : (
+              <div className="flex flex-col">
+                {demoPins.map((pin) => (
+                  <div key={pin.id} className={lineCls}>
+                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <span className="min-w-0 truncate">{pin.name}</span>
+                    {pin.meta && <span className="ml-auto shrink-0 text-meta text-[var(--eh-text-faint)]">{pin.meta}</span>}
+                  </div>
+                ))}
+                {pinnedUploads.map((item) => (
+                  <div key={item.id} className={cn(lineCls, "group")}>
+                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => store.getState().openFileViewer(item.file, "modal")}
+                      className="min-w-0 truncate text-left hover:underline"
+                    >
+                      {item.file.name}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Unpin ${item.file.name}`}
+                      onClick={() =>
+                        patchRoomPreviewEdits(roomId, (prev) => ({
+                          ...prev,
+                          pinnedFiles: (prev.pinnedFiles ?? []).filter((f) => f.id !== item.id),
+                        }))
+                      }
+                      className="ml-auto text-[var(--eh-text-faint)] opacity-0 transition-opacity group-hover:opacity-100 hover:text-[var(--eh-text)] focus:opacity-100"
+                    >
+                      <Icon name="x" className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+                {messagePinnedFiles.map((pin) => (
+                  <div key={pin.id} className={cn(lineCls, "group")}>
+                    <Icon name="file-text" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => pin.file && store.getState().openFileViewer(pin.file, "modal")}
+                      className="min-w-0 truncate text-left hover:underline"
+                    >
+                      {pin.file?.name ?? pin.text}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Unpin ${pin.file?.name ?? "message"}`}
+                      onClick={() => {
+                        store
+                          .getState()
+                          .unpinMessage(roomId, pin.id)
+                          .catch(() => undefined);
+                      }}
+                      className="ml-auto text-[var(--eh-text-faint)] opacity-0 transition-opacity group-hover:opacity-100 hover:text-[var(--eh-text)] focus:opacity-100"
+                    >
+                      <Icon name="x" className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-
-          {(pinnedUploads.length > 0 || messagePinnedFiles.length > 0) && (
-            <div className="flex flex-col gap-0.5">
-              {pinnedUploads.map((item) => (
-                <div
-                  key={item.id}
-                  className="group flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-caption hover:bg-[var(--eh-hover)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => store.getState().openFileViewer(item.file, "modal")}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-[var(--eh-text)]"
-                  >
-                    <Icon name="pin" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-                    <span className="truncate">{item.file.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Unpin ${item.file.name}`}
-                    onClick={() =>
-                      patchRoomPreviewEdits(roomId, (prev) => ({
-                        ...prev,
-                        pinnedFiles: (prev.pinnedFiles ?? []).filter((f) => f.id !== item.id),
-                      }))
-                    }
-                    className="text-[var(--eh-text-faint)] opacity-0 transition-opacity group-hover:opacity-100 hover:text-[var(--eh-text)]"
-                  >
-                    <Icon name="x" className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-              {messagePinnedFiles.map((pin) => (
-                <div
-                  key={pin.id}
-                  className="group flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-caption hover:bg-[var(--eh-hover)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => pin.file && store.getState().openFileViewer(pin.file, "modal")}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-[var(--eh-text)]"
-                  >
-                    <Icon name="pin" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-                    <span className="truncate">{pin.file?.name ?? pin.text}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Unpin ${pin.file?.name ?? "message"}`}
-                    onClick={() => {
-                      store
-                        .getState()
-                        .unpinMessage(roomId, pin.id)
-                        .catch(() => undefined);
-                    }}
-                    className="text-[var(--eh-text-faint)] opacity-0 transition-opacity group-hover:opacity-100 hover:text-[var(--eh-text)]"
-                  >
-                    <Icon name="x" className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
 
-        {/* 3. Linked folder & Workspace — flat borderless row */}
-        <section data-testid="context-workspace" className="border-t border-[var(--eh-border-subtle)] pt-4">
-          <button
-            type="button"
-            data-testid="context-workspace-toggle"
-            onClick={() => {
-              setTargetFolder(workspaceMeta.folder);
-              setEditingTarget((v) => !v);
-            }}
-            className="flex w-full items-start gap-2.5 rounded-[var(--eh-radius-row)] px-1 py-1.5 text-left transition-colors hover:bg-[var(--eh-hover)]"
-          >
-            <Icon name="folder" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-2 truncate text-list">
-                <span className="font-semibold text-[var(--eh-text)]">{workspaceMeta.folder}</span>
-                <span className="truncate text-caption text-[var(--eh-text-muted)]">
-                  {workspaceMeta.device} · {workspaceMeta.mode}
+        {/* Where the work happens: the folder, its computer and Space, and the apps it can reach */}
+        <section data-testid="context-workspace" className={sectionCls}>
+          <div className="flex items-center gap-[11px]">
+            <button
+              type="button"
+              data-testid="context-workspace-toggle"
+              onClick={() => {
+                setTargetFolder(workspaceMeta.folder);
+                setEditingTarget((v) => !v);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-[11px] text-left"
+            >
+              <Icon name="folder" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+              <span className="min-w-0 leading-[1.4]">
+                <span className="block truncate text-body font-semibold text-[var(--eh-text)]">{workspaceMeta.folder}</span>
+                <span className="block truncate text-meta text-[var(--eh-text-faint)]">
+                  {[workspaceMeta.device, workspaceMeta.spaceName].filter(Boolean).join(" · ")}
                 </span>
-              </div>
-              <div className="mt-0.5 truncate text-caption text-[var(--eh-text-faint)]">
-                {["Linked folder", workspaceMeta.spaceName, workspaceMeta.apps.length > 0 ? workspaceMeta.apps.join(", ") : null]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
-            </div>
-          </button>
+              </span>
+            </button>
+            {appMarks.length > 0 && (
+              <span className="flex shrink-0 gap-1.5" title={workspaceMeta.apps.join(", ")}>
+                <span className="sr-only">{workspaceMeta.apps.join(", ")}</span>
+                {appMarks.slice(0, 4).map((key) => {
+                  const mark = markForConnector(key);
+                  return (
+                    <LogoTile
+                      key={key}
+                      src={mark.logo}
+                      mono={mark.mono}
+                      className="h-7! w-7! rounded-[10px]! border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)]! [&>*]:h-[15px]! [&>*]:w-[15px]!"
+                      size="xs"
+                    >
+                      {mark.icon ? <Icon name={mark.icon} className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                    </LogoTile>
+                  );
+                })}
+              </span>
+            )}
+          </div>
 
           {editingTarget && (
-            <div data-testid="context-workspace-editor" className="mt-2 flex flex-col gap-2 pl-6">
+            <div data-testid="context-workspace-editor" className="mt-3 flex flex-col gap-2 pl-[27px]">
               <div className="flex items-center gap-2">
                 <select
                   aria-label="Target device"
@@ -789,16 +820,11 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
           )}
         </section>
 
-        {/* 4. Memory — flat borderless facts + hover Forget + inline + Remember + collapsible Agent notes */}
-        <section data-testid="context-memory" className="space-y-2 border-t border-[var(--eh-border-subtle)] pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-caption font-medium text-[var(--eh-text-faint)]">Memory</h3>
-            <button
-              type="button"
-              data-testid="context-remember-toggle"
-              onClick={() => setAddingFact((v) => !v)}
-              className="text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-            >
+        {/* Memory: what it keeps, each with Forget; Agent notes folded below */}
+        <section data-testid="context-memory" className={sectionCls}>
+          <div className={headCls}>
+            <h3>Memory</h3>
+            <button type="button" data-testid="context-remember-toggle" onClick={() => setAddingFact((v) => !v)} className={actionCls}>
               + Remember
             </button>
           </div>
@@ -809,7 +835,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
                 data-testid="context-remember-input"
                 value={factDraft}
                 onChange={(e) => setFactDraft(e.target.value)}
-                placeholder="Remember a preference or decision…"
+                placeholder="Something to remember"
                 aria-label="Memory note"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -835,50 +861,54 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
           )}
 
           {facts.length === 0 ? (
-            <p className="text-caption text-[var(--eh-text-faint)]">No saved memories yet.</p>
+            <p className="text-list text-[var(--eh-text-faint)]">Nothing remembered here yet.</p>
           ) : (
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col">
               {facts.map((fact) => (
-                <div key={fact.id} data-testid={`context-fact-${fact.id}`} className="group flex flex-col gap-0.5">
-                  <div className="text-list leading-snug text-[var(--eh-text)]">{fact.text}</div>
-                  <div className="flex items-center justify-between gap-2 text-caption text-[var(--eh-text-faint)]">
-                    <span className="truncate">{fact.source}</span>
-                    <button
-                      type="button"
-                      data-testid={`context-forget-${fact.id}`}
-                      disabled={forgettingId === fact.id}
-                      onClick={() => {
-                        handleForgetFact(fact).catch(() => undefined);
-                      }}
-                      className="shrink-0 text-[var(--eh-text-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:text-[var(--eh-text)]"
-                    >
-                      Forget
-                    </button>
+                <div
+                  key={fact.id}
+                  data-testid={`context-fact-${fact.id}`}
+                  className="flex items-baseline gap-3.5 py-1 text-body leading-[1.45] text-[var(--eh-text)]"
+                >
+                  <div className="min-w-0 flex-1">
+                    {fact.text}
+                    {fact.source && <small className="block text-meta text-[var(--eh-text-faint)]">{fact.source}</small>}
                   </div>
+                  <button
+                    type="button"
+                    data-testid={`context-forget-${fact.id}`}
+                    disabled={forgettingId === fact.id}
+                    onClick={() => {
+                      handleForgetFact(fact).catch(() => undefined);
+                    }}
+                    className="shrink-0 text-list font-medium text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+                  >
+                    Forget
+                  </button>
                 </div>
               ))}
             </div>
           )}
 
-          {/* Collapsible Agent notes */}
-          <div className="pt-1">
+          <div className="mt-1">
             <button
               type="button"
               data-testid="context-agent-notes-toggle"
               aria-expanded={notesExpanded}
               onClick={() => setNotesExpanded((v) => !v)}
-              className="flex items-center gap-1.5 text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+              className="flex min-h-[26px] items-center gap-[7px] text-tab text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
             >
-              <Icon name={notesExpanded ? "chevron-down" : "chevron-right"} className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>Agent notes · {notes.length}</span>
+              <Icon name={notesExpanded ? "chevron-down" : "chevron-right"} className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Agent notes</span>
+              <span className="tabular-nums text-[var(--eh-text-faint)]">{notes.length}</span>
             </button>
 
             {notesExpanded && (
-              <div data-testid="context-agent-notes-list" className="mt-2 flex flex-col gap-2 pl-4">
+              <div data-testid="context-agent-notes-list" className="mt-2 flex flex-col gap-2 pl-[21px]">
                 {notes.map((n) => (
-                  <div key={n.uid} className="flex flex-col gap-0.5 text-caption">
+                  <div key={n.uid} className="flex flex-col gap-0.5 text-tab">
                     <span className="text-[var(--eh-text-muted)]">{n.text}</span>
-                    <span className="text-micro text-[var(--eh-text-faint)]">{formatRelativeAgo(n.updated || n.at)}</span>
+                    <span className="text-caption text-[var(--eh-text-faint)]">{formatRelativeAgo(n.updated || n.at)}</span>
                   </div>
                 ))}
                 <div className="flex items-center gap-1.5 pt-1">
@@ -886,7 +916,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
                     data-testid="context-add-note-input"
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
-                    placeholder="Add note…"
+                    placeholder="Add a note"
                     aria-label="Add agent note"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -912,162 +942,146 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal }: Co
           </div>
         </section>
 
-        {/* 5. Files & outputs — flat borderless rows */}
-        <section data-testid="context-files" className="space-y-2 border-t border-[var(--eh-border-subtle)] pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-caption font-medium text-[var(--eh-text-faint)]">Files &amp; outputs</h3>
-            <button
-              type="button"
-              data-testid="context-files-sort"
-              onClick={() => setSortMode((prev) => (prev === "edited" ? "name" : "edited"))}
-              className="text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-            >
-              {sortMode === "edited" ? "Edited ↓" : "Name ↓"}
-            </button>
+        {/* Files: the latest few, and See all */}
+        <section data-testid="context-files" className={sectionCls}>
+          <div className={headCls}>
+            <h3>Files</h3>
+            {filesFolded && (
+              <button
+                type="button"
+                data-testid="context-files-all"
+                onClick={() => setShowAllFiles(true)}
+                className="text-list font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+              >
+                See all {filesTotal}
+              </button>
+            )}
           </div>
 
           {outputs.length === 0 ? (
-            <p className="text-caption text-[var(--eh-text-faint)]">No files or outputs yet.</p>
+            <p className="text-list text-[var(--eh-text-faint)]">No files yet.</p>
           ) : (
-            <div className="flex flex-col gap-0.5">
-              {outputs.map((item) => (
+            <div className="flex flex-col">
+              {shownOutputs.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   data-testid={`context-output-${item.id}`}
                   onClick={() => handleOpenOutput(item)}
-                  className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--eh-hover)]"
+                  className={cn(lineCls, "w-full text-left hover:underline")}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Icon name={outputIcon(item.kind)} className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-                    <span className="truncate text-list text-[var(--eh-text)]">{item.title}</span>
-                  </span>
-                  {item.timeLabel && <span className="shrink-0 text-micro tabular-nums text-[var(--eh-text-faint)]">{item.timeLabel}</span>}
+                  <Icon name={outputIcon(item.kind)} className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{item.title}</span>
+                  {item.timeLabel && (
+                    <span className="ml-auto shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{item.timeLabel}</span>
+                  )}
                 </button>
               ))}
             </div>
           )}
         </section>
-      </div>
 
-      {/* 6. Quiet bottom strip: Agents & Linked */}
-      <footer className="shrink-0 space-y-1.5 border-t border-[var(--eh-border-subtle)] px-4 py-3 text-caption">
-        <div data-testid="context-agents-row" className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="w-12 shrink-0 text-[var(--eh-text-faint)]">Agents</span>
-            <span className="flex min-w-0 items-center gap-1.5 truncate text-[var(--eh-text)]">
-              {rosterSummary.length === 0 ? (
-                <span className="text-[var(--eh-text-faint)]">Default assistant</span>
-              ) : (
-                rosterSummary.map((ag, idx) => (
-                  <span key={ag.id} className="inline-flex shrink-0 items-center gap-1">
-                    {idx > 0 && (
-                      <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                        ·
-                      </span>
-                    )}
-                    {ag.mode === "active" && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />}
-                    <span className={ag.mode === "active" ? "font-medium text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]"}>
-                      {ag.name}
-                      {ag.mode !== "active" ? ` (${ag.mode})` : ""}
-                    </span>
+        {/* Teammates: who works in this chat, as the cast */}
+        <section data-testid="context-agents-row" className={sectionCls}>
+          <div className={headCls}>
+            <h3>Teammates</h3>
+            <button type="button" data-testid="context-agents-add" onClick={() => setShowAgentEditor((v) => !v)} className={actionCls}>
+              + Add
+            </button>
+          </div>
+          {rosterSummary.length === 0 ? (
+            <p className="text-list text-[var(--eh-text-faint)]">Only the Lead works here.</p>
+          ) : (
+            <div className="grid grid-cols-5 gap-y-3 text-center text-meta text-[var(--eh-text-muted)]">
+              {rosterSummary.map((ag) => (
+                <div key={ag.id} className="grid justify-items-center gap-1.5">
+                  <CastTile role={roleForWho(ag.id === "main" ? "lead" : ag.id)} size={38} radius={11} />
+                  <span className="max-w-full truncate">
+                    {ag.name}
+                    {ag.mode !== "active" ? ` (${ag.mode})` : ""}
                   </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {showAgentEditor && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {eligibility.members.length === 0 ? (
+                <span className="text-meta text-[var(--eh-text-faint)]">Everyone in this Space is already here.</span>
+              ) : (
+                eligibility.members.map((ag) => (
+                  <Button key={ag.id} size="sm" variant="secondary" onClick={() => handleAddAgent(ag.id)}>
+                    {ag.name}
+                  </Button>
                 ))
               )}
-            </span>
-          </div>
-          <button
-            type="button"
-            data-testid="context-agents-add"
-            onClick={() => setShowAgentEditor((v) => !v)}
-            className="shrink-0 text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-          >
-            + Add
-          </button>
-        </div>
-
-        {showAgentEditor && (
-          <div className="flex flex-wrap gap-1.5 pl-14 pt-0.5">
-            {eligibility.members.length === 0 ? (
-              <span className="text-micro text-[var(--eh-text-faint)]">All space agents are already added.</span>
-            ) : (
-              eligibility.members.map((ag) => (
-                <Button key={ag.id} size="sm" variant="secondary" onClick={() => handleAddAgent(ag.id)}>
-                  {ag.name}
-                </Button>
-              ))
-            )}
-          </div>
-        )}
-
-        <div data-testid="context-linked-row" className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="w-12 shrink-0 text-[var(--eh-text-faint)]">Linked</span>
-            <span className="truncate text-[var(--eh-text-muted)]">
-              {links.length === 0
-                ? "No linked channels"
-                : links.map((l, idx) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() => store.getState().navigate({ kind: "room", roomId: l.peer })}
-                      className="inline hover:text-[var(--eh-text)]"
-                    >
-                      {idx > 0 ? " · " : ""}
-                      {l.note || `${l.direction === "incoming" ? "Reads from" : "Links to"} #${l.peerName}`}
-                    </button>
-                  ))}
-            </span>
-          </div>
-          {peerRooms.length > 0 && (
-            <button
-              type="button"
-              data-testid="context-link-add"
-              onClick={() => setShowLinkEditor((v) => !v)}
-              className="shrink-0 text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-            >
-              + Link
-            </button>
+            </div>
           )}
-        </div>
+        </section>
 
-        {showLinkEditor && peerRooms.length > 0 && (
-          <div className="flex items-center gap-1.5 pl-14 pt-0.5">
-            <select
-              aria-label="Channel to link"
-              value={linkTargetRoom ?? peerRooms[0]?.id ?? ""}
-              onChange={(e) => setLinkTargetRoom(Number(e.target.value))}
-              className="h-7 min-w-0 flex-1 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] px-2 text-micro text-[var(--eh-text)]"
-            >
-              {peerRooms.map((r) => (
-                <option key={r.id} value={r.id}>
-                  #{r.name}
-                </option>
+        {/* Linked chats, when there are any */}
+        {(links.length > 0 || showLinkEditor) && (
+          <section data-testid="context-linked-row" className={sectionCls}>
+            <div className={headCls}>
+              <h3>Linked</h3>
+              {peerRooms.length > 0 && (
+                <button type="button" data-testid="context-link-add" onClick={() => setShowLinkEditor((v) => !v)} className={actionCls}>
+                  + Link
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col">
+              {links.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => store.getState().navigate({ kind: "room", roomId: l.peer })}
+                  className={cn(lineCls, "text-left hover:underline")}
+                >
+                  <Icon name="link" className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                  <span className="truncate">{l.note || `${l.direction === "incoming" ? "Reads from" : "Links to"} #${l.peerName}`}</span>
+                </button>
               ))}
-            </select>
-            <select
-              aria-label="Link kind"
-              value={linkKind}
-              onChange={(e) => setLinkKind(e.target.value as LinkKind)}
-              className="h-7 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] px-2 text-micro text-[var(--eh-text)]"
-            >
-              <option value="informs">Informs</option>
-              <option value="depends_on">Depends on</option>
-              <option value="relates_to">Relates to</option>
-            </select>
-            <Button
-              size="sm"
-              variant="primary"
-              loading={savingLink}
-              onClick={() => {
-                handleAddLink().catch(() => undefined);
-              }}
-            >
-              Link
-            </Button>
-          </div>
+            </div>
+            {showLinkEditor && peerRooms.length > 0 && (
+              <div className="mt-2 flex items-center gap-1.5">
+                <select
+                  aria-label="Channel to link"
+                  value={linkTargetRoom ?? peerRooms[0]?.id ?? ""}
+                  onChange={(e) => setLinkTargetRoom(Number(e.target.value))}
+                  className="h-7 min-w-0 flex-1 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] px-2 text-micro text-[var(--eh-text)]"
+                >
+                  {peerRooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      #{r.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Link kind"
+                  value={linkKind}
+                  onChange={(e) => setLinkKind(e.target.value as LinkKind)}
+                  className="h-7 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] px-2 text-micro text-[var(--eh-text)]"
+                >
+                  <option value="informs">Informs</option>
+                  <option value="depends_on">Depends on</option>
+                  <option value="relates_to">Relates to</option>
+                </select>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={savingLink}
+                  onClick={() => {
+                    handleAddLink().catch(() => undefined);
+                  }}
+                >
+                  Link
+                </Button>
+              </div>
+            )}
+          </section>
         )}
-      </footer>
+      </div>
     </div>
   );
 }

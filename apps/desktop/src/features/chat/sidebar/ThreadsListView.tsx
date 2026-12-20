@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { Button, Icon, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
+import { Button, CastTile, Icon, IconButton, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { roleForWho } from "./castWho.ts";
 import { patchRoomPreviewEdits, setRoomSidebarFilter, setRoomSidebarSearch, type ThreadFilterMode } from "./roomSidebarStore.ts";
 import { filterAndGroupThreads, type ChannelThreadItem, type ThreadGroupKey } from "./threadModel.ts";
 
@@ -14,6 +15,10 @@ export interface ThreadsListViewProps {
   onOpenThread: (threadId: string) => void;
   onOpenExternal: (url: string) => void;
   onCreated?: () => void;
+  /** The thread open beside the list (W1.2), drawn selected. */
+  activeThreadId?: string | null;
+  /** Shows a New thread button beside the search (the W1 layout, where the sidebar has no tab bar). */
+  onStartCreate?: () => void;
 }
 
 const SECTION_META: readonly { key: ThreadGroupKey; label: string }[] = [
@@ -32,27 +37,37 @@ const FILTER_OPTIONS: readonly { value: ThreadFilterMode; label: string }[] = [
 ];
 
 function ThreadStatusGlyph({ group }: { group: ThreadGroupKey }) {
+  const box = "mt-[3px] h-[18px] w-[18px] shrink-0";
   if (group === "waiting") {
     return (
-      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" className="mt-[2px] shrink-0 text-[var(--eh-warn)]">
-        <circle cx="7" cy="7" r="5.5" stroke="currentColor" strokeWidth="1.25" />
-        <path d="M7 1.5A5.5 5.5 0 0 1 7 12.5V1.5Z" fill="currentColor" />
+      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-sun)]")}>
+        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M9 2A7 7 0 0 1 9 16V2Z" fill="currentColor" />
       </svg>
     );
   }
   if (group === "working") {
     return (
-      <Icon
-        name="circle-dashed"
-        className="mt-[2px] h-3.5 w-3.5 shrink-0 animate-[spin_6s_linear_infinite] text-[var(--eh-text-muted)]"
-        aria-hidden="true"
-      />
+      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-text)]")}>
+        <circle cx="9" cy="9" r="7" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
+        <path
+          d="M9 2a7 7 0 1 1-6.6 4.7"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          className="origin-center animate-[spin_2.4s_linear_infinite] motion-reduce:animate-none"
+        />
+      </svg>
     );
   }
   if (group === "resolved") {
-    return <Icon name="check-circle" className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+    return <Icon name="check-circle" className={cn(box, "text-[var(--eh-text-faint)]")} aria-hidden="true" />;
   }
-  return <Icon name="circle-dashed" className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />;
+  return (
+    <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={cn(box, "text-[var(--eh-text-faint)]")}>
+      <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2.6" />
+    </svg>
+  );
 }
 
 /** Flat borderless Threads list (`RC1`) grouped into Waiting on you, Working, Idle, and collapsed Resolved sections. */
@@ -66,6 +81,8 @@ export function ThreadsListView({
   onOpenThread,
   onOpenExternal,
   onCreated,
+  activeThreadId = null,
+  onStartCreate,
 }: ThreadsListViewProps) {
   const store = useWorkspaceStoreApi();
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -142,15 +159,11 @@ export function ThreadsListView({
 
   return (
     <div data-testid="threads-list-view" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Search row + filter toggle */}
-      <div className="shrink-0 px-3 pt-3 pb-2">
-        <div className="flex items-center gap-1.5">
-          <div className="relative min-w-0 flex-1">
-            <Icon
-              name="search"
-              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--eh-text-faint)]"
-              aria-hidden="true"
-            />
+      {/* Search pill, with the filter inside it */}
+      <div className="shrink-0 px-6 pt-4 pb-1">
+        <div className="flex items-center gap-2">
+          <label className="flex h-[38px] min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--eh-border)] pr-1.5 pl-3.5 text-[var(--eh-text-faint)] transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]">
+            <Icon name="search" className="h-4 w-4 shrink-0" aria-hidden="true" />
             <input
               type="text"
               data-testid="threads-search-input"
@@ -158,24 +171,35 @@ export function ThreadsListView({
               value={searchQuery}
               onChange={(e) => setRoomSidebarSearch(roomId, e.target.value)}
               placeholder="Search threads"
-              className="h-8 w-full rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-input-bg)] pr-2.5 pl-8 text-list text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:border-[var(--eh-border-heavy)] focus:outline-none"
+              className="h-full min-w-0 flex-1 bg-transparent text-body text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
             />
-          </div>
-          <button
-            type="button"
-            data-testid="threads-filter-toggle"
-            aria-label="Filter threads"
-            aria-expanded={filterOpen}
-            onClick={() => setFilterOpen((v) => !v)}
-            className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--eh-radius-md)] transition-colors",
-              filterOpen || filterMode !== "all"
-                ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
-                : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
-            )}
-          >
-            <Icon name="sliders" className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              data-testid="threads-filter-toggle"
+              aria-label="Filter threads"
+              aria-expanded={filterOpen}
+              onClick={() => setFilterOpen((v) => !v)}
+              className={cn(
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors",
+                filterOpen || filterMode !== "all"
+                  ? "bg-[var(--eh-pressed)] text-[var(--eh-text)]"
+                  : "text-[var(--eh-text-faint)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
+              )}
+            >
+              <Icon name="sliders" className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </label>
+          {onStartCreate && (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              data-testid="sidebar-new-thread-btn"
+              aria-label="New thread"
+              tooltip="New thread"
+              icon={<Icon name="plus" className="h-4 w-4" />}
+              onClick={onStartCreate}
+            />
+          )}
         </div>
 
         {filterOpen && (
@@ -208,7 +232,7 @@ export function ThreadsListView({
           onSubmit={(e) => {
             handleCreate(e).catch(() => undefined);
           }}
-          className="mx-3 mb-2 flex shrink-0 flex-col gap-2 rounded-[var(--eh-radius-card)] bg-[var(--eh-surface-raised)]/65 p-3"
+          className="mx-6 mt-3 mb-1 flex shrink-0 flex-col gap-2 rounded-[var(--eh-radius-card)] bg-[var(--eh-surface-raised)] p-3"
         >
           <Input
             data-testid="threads-create-title"
@@ -237,14 +261,14 @@ export function ThreadsListView({
         </form>
       )}
 
-      {/* Flat grouped thread sections */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      {/* Grouped thread sections: Waiting on you, Working, Idle, and Resolved folded away */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         {sections.length === 0 ? (
-          <div className="px-3 py-8 text-center text-caption text-[var(--eh-text-faint)]">
+          <div className="px-6 py-8 text-center text-list text-[var(--eh-text-faint)]">
             {searchQuery.trim() || filterMode !== "all" ? "No threads match this filter." : "No threads in this channel yet."}
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col">
             {sections.map((section) => {
               const isOpen = expanded[section.key];
               return (
@@ -254,46 +278,40 @@ export function ThreadsListView({
                     data-testid={`threads-section-toggle-${section.key}`}
                     aria-expanded={isOpen}
                     onClick={() => handleToggleSection(section.key)}
-                    className="flex w-full items-center gap-1.5 rounded-[var(--eh-radius-row)] px-2 py-1 text-left text-caption font-medium text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]"
+                    className="mx-6 mt-[22px] mb-1 flex items-center gap-1.5 text-left text-list font-medium text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
                   >
-                    <span>
-                      {section.label} · {section.items.length}
-                    </span>
-                    <Icon name={isOpen ? "chevron-down" : "chevron-right"} className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{section.label}</span>
+                    <span className="font-normal text-[var(--eh-text-faint)] tabular-nums">{section.items.length}</span>
+                    <Icon name={isOpen ? "chevron-down" : "chevron-right"} className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </button>
 
                   {isOpen && (
-                    <div className="mt-0.5 flex flex-col gap-0.5">
-                      {section.items.map((thread) => (
-                        <div
-                          key={thread.id}
-                          className="group relative rounded-[var(--eh-radius-row)] transition-colors hover:bg-[var(--eh-hover)]"
-                        >
-                          <button
-                            type="button"
-                            data-testid={`sidebar-thread-row-${thread.id}`}
-                            onClick={() => onOpenThread(thread.id)}
-                            className="flex w-full items-start gap-2.5 px-2 py-2 text-left"
+                    <div className="flex flex-col">
+                      {section.items.map((thread) => {
+                        const selected = thread.id === activeThreadId;
+                        const showPrLine = thread.prNumber != null && !thread.title.includes(`#${thread.prNumber}`);
+                        return (
+                          <div
+                            key={thread.id}
+                            className={cn(
+                              "group relative mx-3 rounded-[13px] transition-colors",
+                              selected ? "bg-[var(--eh-surface-raised)]" : "hover:bg-[var(--eh-hover)]",
+                            )}
                           >
-                            {/* Left status glyph + optional L-branch connector */}
-                            <div className="flex w-3.5 shrink-0 flex-col items-center">
+                            <button
+                              type="button"
+                              data-testid={`sidebar-thread-row-${thread.id}`}
+                              aria-current={selected ? "true" : undefined}
+                              onClick={() => onOpenThread(thread.id)}
+                              className="flex w-full items-start gap-[13px] px-3 py-[11px] text-left"
+                            >
                               <ThreadStatusGlyph group={thread.group} />
-                              {thread.prNumber != null && (
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    "mt-1 ml-[6px] w-2.5 rounded-bl-[5px] border-b border-l border-[var(--eh-border)]",
-                                    thread.group === "working" && thread.progressFraction != null ? "h-[30px]" : "h-[20px]",
-                                  )}
-                                />
-                              )}
-                            </div>
 
-                            {/* Right content column */}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
                                 <span className="flex min-w-0 items-center gap-1.5">
-                                  <span className="truncate text-list font-medium text-[var(--eh-text)]">{thread.title}</span>
+                                  <span className="truncate text-chat leading-[1.45] font-semibold tracking-[-0.012em] text-[var(--eh-text)]">
+                                    {thread.title}
+                                  </span>
                                   {thread.externalUrl && (
                                     <span
                                       role="link"
@@ -310,52 +328,54 @@ export function ThreadsListView({
                                           onOpenExternal(thread.externalUrl!);
                                         }
                                       }}
-                                      className="inline-flex shrink-0 text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text)]"
+                                      className="inline-flex shrink-0 text-[var(--eh-text-faint)] opacity-0 transition group-hover:opacity-100 hover:text-[var(--eh-text)] focus:opacity-100"
                                     >
                                       <Icon name="external-link" className="h-3 w-3" aria-hidden="true" />
                                     </span>
                                   )}
                                 </span>
-                                <span className="shrink-0">
-                                  {thread.unread && !thread.timeLabel ? (
-                                    <span
-                                      data-testid={`thread-unread-dot-${thread.id}`}
-                                      aria-label="Unread"
-                                      className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]"
+
+                                <div className="truncate text-tab leading-[1.5] text-[var(--eh-text-muted)]">{thread.subtitle}</div>
+
+                                {thread.group === "working" && thread.progressFraction != null && (
+                                  <div
+                                    data-testid="thread-progress-hairline"
+                                    className="mt-[9px] h-[3px] w-[200px] max-w-full overflow-hidden rounded-full bg-[var(--eh-border)]"
+                                  >
+                                    <div
+                                      className="h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-300"
+                                      style={{ width: `${Math.max(4, Math.round(thread.progressFraction * 100))}%` }}
                                     />
-                                  ) : thread.timeLabel ? (
-                                    <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{thread.timeLabel}</span>
-                                  ) : null}
-                                </span>
+                                  </div>
+                                )}
+
+                                {showPrLine && (
+                                  <div
+                                    data-testid={`thread-pr-branch-${thread.id}`}
+                                    className="mt-1 flex items-center gap-1 text-meta tabular-nums text-[var(--eh-text-faint)]"
+                                  >
+                                    <Icon name="git-branch" className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>{`#${thread.prNumber}`}</span>
+                                  </div>
+                                )}
                               </div>
 
-                              <div className="mt-0.5 truncate text-caption text-[var(--eh-text-muted)]">{thread.subtitle}</div>
-
-                              {thread.group === "working" && thread.progressFraction != null && (
-                                <div
-                                  data-testid="thread-progress-hairline"
-                                  className="mt-1.5 h-[2px] w-32 overflow-hidden rounded-full bg-[var(--eh-border-subtle)]"
-                                >
-                                  <div
-                                    className="h-full rounded-full bg-[var(--eh-text-muted)] transition-[width] duration-300"
-                                    style={{ width: `${Math.max(4, Math.round(thread.progressFraction * 100))}%` }}
+                              <span className="flex shrink-0 items-center gap-[9px] self-start text-meta tabular-nums text-[var(--eh-text-faint)]">
+                                {thread.unread && !thread.timeLabel ? (
+                                  <span
+                                    data-testid={`thread-unread-dot-${thread.id}`}
+                                    aria-label="Unread"
+                                    className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]"
                                   />
-                                </div>
-                              )}
-
-                              {thread.prNumber != null && (
-                                <div
-                                  data-testid={`thread-pr-branch-${thread.id}`}
-                                  className="mt-1 flex items-center gap-1 pl-1 text-micro tabular-nums text-[var(--eh-text-faint)]"
-                                >
-                                  <Icon name="git-branch" className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>{`#${thread.prNumber}`}</span>
-                                </div>
-                              )}
-                            </div>
-                          </button>
-                        </div>
-                      ))}
+                                ) : thread.timeLabel ? (
+                                  <span>{thread.timeLabel}</span>
+                                ) : null}
+                                <CastTile role={roleForWho(thread.teammate ?? thread.workerName ?? "lead")} size={24} radius={7} />
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </section>

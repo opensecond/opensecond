@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ChatFile, ChatMsg, SessionStep, TaskPage } from "@/api/types.ts";
-import { Button, Checkbox, DropdownMenu, Icon, IconButton, LivingEmberMark, Markdown, cn, useToast } from "@/design-system/index.ts";
+import { Button, CastTile, Checkbox, DropdownMenu, Icon, IconButton, Markdown, cn, useToast } from "@/design-system/index.ts";
+import { SunMoonToggle } from "@/features/shell/SunMoonToggle.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { roleForWho } from "./castWho.ts";
+import "./sidebarW1.css";
 import { patchRoomPreviewEdits, useRoomPreviewEdits } from "./roomSidebarStore.ts";
 import {
   planStepsToViews,
   type ChannelThreadItem,
   type ThreadDecisionView,
+  type ThreadMessageView,
   type ThreadMilestoneView,
   type ThreadPlanStepView,
   type ThreadToolStepView,
@@ -23,35 +27,23 @@ export interface ThreadDetailViewProps {
   onOpenExternal: (url: string) => void;
   onRefreshThreads?: () => void;
   linuxControls?: ReactNode;
+  /**
+   * `w1`: the thread is its own pane beside the list (W1.2), with a close button, the look switch and no menu;
+   * `panel` (default): it fills the sidebar with Back and a menu.
+   */
+  layout?: "panel" | "w1";
 }
 
-function WorkerInitial({ name }: { name: string }) {
-  const letter = name.trim().charAt(0).toUpperCase() || "A";
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-[var(--eh-soft-2)] text-micro font-semibold text-[var(--eh-text)]"
-    >
-      {letter}
-    </span>
-  );
+/** A teammate's tile beside its turn: its character of the cast (the Lead for the main assistant). */
+function TurnAvatar({ name, isLead, size = 34 }: { name: string; isLead?: boolean; size?: number }) {
+  return <CastTile role={roleForWho(isLead ? "lead" : name)} size={size} radius={Math.round(size * 0.29)} />;
 }
 
-function AgentAvatar({ name, isLead }: { name: string; isLead?: boolean }) {
-  if (isLead) {
-    return (
-      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-        <LivingEmberMark size={18} state="idle" />
-      </span>
-    );
-  }
-  const letter = name.trim().charAt(0).toUpperCase() || "A";
+/** The plan's thin progress bar, in ink. */
+function PlanBar({ pct, widthPx }: { pct: number; widthPx: number }) {
   return (
-    <span
-      aria-hidden="true"
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-[var(--eh-soft-2)] text-micro font-semibold text-[var(--eh-text-muted)]"
-    >
-      {letter}
+    <span className="block h-[3px] shrink-0 overflow-hidden rounded-full bg-[var(--eh-border)]" style={{ width: widthPx }}>
+      <span className="block h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-300" style={{ width: `${pct}%` }} />
     </span>
   );
 }
@@ -87,9 +79,10 @@ function InlinePlanBlock({
   const activeStep = steps.find((s) => s.state === "doing") ?? null;
   const upcomingSteps = steps.filter((s) => s.state === "todo" || s.state === "blocked");
   const doneCount = doneSteps.length;
-  const displayedStepCount = isWorking && activeStep != null ? doneCount + 1 : doneCount;
+  // "4 of 5 steps": what is done; the step at work shows itself below with its spinner.
+  const displayedStepCount = doneCount;
   const totalCount = steps.length;
-  const progressPct = totalCount > 0 ? Math.min(100, Math.round((displayedStepCount / totalCount) * 100)) : 0;
+  const progressPct = totalCount > 0 ? Math.min(100, Math.round((doneCount / totalCount) * 100)) : 0;
 
   if (!planOpen) {
     return (
@@ -98,16 +91,15 @@ function InlinePlanBlock({
         data-testid="inline-plan-collapsed"
         aria-expanded={false}
         onClick={() => setPlanOpen(true)}
-        className="flex w-full items-center justify-between gap-2 rounded-[var(--eh-radius-row)] py-1 text-left text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+        className="flex w-full items-center justify-between gap-2 py-1 text-left text-body text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
       >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Icon name="chevron-right" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-          <span className="font-medium text-[var(--eh-text)]">Plan</span>
-          <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-            ·
-          </span>
-          <span className="tabular-nums">
-            {displayedStepCount} of {totalCount} steps
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+          <span>
+            Plan ·{" "}
+            <span className="font-semibold tabular-nums text-[var(--eh-text)]">
+              {displayedStepCount} of {totalCount} steps
+            </span>
           </span>
           {summaryNote && (
             <>
@@ -118,49 +110,47 @@ function InlinePlanBlock({
             </>
           )}
         </span>
-        {durationLabel && <span className="shrink-0 tabular-nums text-[var(--eh-text-faint)]">{durationLabel}</span>}
+        {durationLabel && <span className="shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{durationLabel}</span>}
       </button>
     );
   }
 
-  const foldEarlier = doneSteps.length > 3 && !showEarlierDone;
+  // Short plans show every step; a long one folds what is long done and what is still ahead.
+  const foldEarlier = doneSteps.length > 3 && totalCount > 5 && !showEarlierDone;
   const hiddenDoneCount = foldEarlier ? doneSteps.length - 3 : 0;
   const visibleDoneSteps = foldEarlier ? doneSteps.slice(-3) : doneSteps;
+  const foldUpcoming = upcomingSteps.length > 0 && totalCount > 5 && !showUpcoming;
 
   return (
-    <div data-testid="inline-plan-expanded" aria-expanded={true} className="flex flex-col gap-1.5">
+    <div data-testid="inline-plan-expanded" aria-expanded={true} className="flex flex-col">
       <button
         type="button"
         data-testid="inline-plan-toggle"
         aria-expanded={true}
         onClick={() => setPlanOpen(false)}
-        className="flex w-full items-center gap-2 py-0.5 text-left text-caption"
+        className="flex w-full items-center gap-[9px] text-left text-body text-[var(--eh-text-muted)]"
       >
-        <Icon name="chevron-down" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-        <span className="text-[var(--eh-text-muted)]">Plan</span>
-        <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-          ·
+        <Icon name="chevron-down" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+        <span>
+          Plan ·{" "}
+          <span className="font-semibold tabular-nums text-[var(--eh-text)]">
+            {displayedStepCount} of {totalCount} steps
+          </span>
         </span>
-        <span className="font-medium tabular-nums text-[var(--eh-text)]">
-          {displayedStepCount} of {totalCount} steps
-        </span>
-        <span className="ml-1 h-[2px] w-20 overflow-hidden rounded-full bg-[var(--eh-border-subtle)]">
-          <span
-            className="block h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-300"
-            style={{ width: `${Math.max(progressPct, displayedStepCount > 0 ? 4 : 0)}%` }}
-          />
+        <span className="ml-1.5">
+          <PlanBar pct={Math.max(progressPct, displayedStepCount > 0 ? 4 : 0)} widthPx={110} />
         </span>
       </button>
 
-      <div className="ml-1.5 flex flex-col gap-1 pl-2.5">
+      <div className="mt-2 ml-[7px] grid border-l border-[var(--eh-border)] pl-[17px]">
         {hiddenDoneCount > 0 && (
           <button
             type="button"
             data-testid="inline-plan-earlier-toggle"
             onClick={() => setShowEarlierDone(true)}
-            className="flex items-center gap-1.5 py-0.5 text-left text-caption text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]"
+            className="flex h-[31px] items-center gap-2.5 text-left text-body text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]"
           >
-            <Icon name="chevron-right" className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {hiddenDoneCount} earlier {hiddenDoneCount === 1 ? "step" : "steps"} done
             </span>
@@ -168,55 +158,57 @@ function InlinePlanBlock({
         )}
 
         {visibleDoneSteps.map((step) => (
-          <div key={step.id} className="flex items-center justify-between gap-2 py-0.5 text-caption">
-            <span className="flex min-w-0 items-center gap-2 text-[var(--eh-text-muted)]">
-              <Icon name="check" className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-              <span className="truncate">{step.title}</span>
-            </span>
+          <div key={step.id} className="flex h-[31px] items-center gap-2.5 text-body text-[var(--eh-text-muted)]">
+            <Icon name="check" className="h-4 w-4 shrink-0 text-[var(--eh-success)]" aria-hidden="true" />
+            <span className="truncate">{step.title}</span>
             {step.linkLabel && step.linkUrl && (
               <button
                 type="button"
                 onClick={() => onOpenExternal(step.linkUrl!)}
-                className="inline-flex shrink-0 items-center gap-0.5 text-micro text-[var(--eh-text-faint)] underline-offset-2 transition-colors hover:text-[var(--eh-text)] hover:underline"
+                className="ml-auto shrink-0 text-list text-[var(--eh-text-faint)] underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] transition-colors hover:text-[var(--eh-text)]"
               >
-                <span>{step.linkLabel}</span>
-                <span aria-hidden="true">↗</span>
+                {step.linkLabel}
               </button>
             )}
           </div>
         ))}
 
         {activeStep && (
-          <div className="flex items-center gap-2 py-0.5 text-caption font-medium text-[var(--eh-text)]">
-            <Icon
-              name="circle-dashed"
-              className="h-3 w-3 shrink-0 animate-[spin_6s_linear_infinite] text-[var(--eh-text-muted)]"
-              aria-hidden="true"
-            />
+          <div className="flex h-[31px] items-center gap-2.5 text-body font-medium text-[var(--eh-text)]">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--eh-text)]">
+              <circle cx="9" cy="9" r="7" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
+              <path
+                d="M9 2a7 7 0 1 1-6.6 4.7"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                className="origin-center animate-[spin_2.4s_linear_infinite] motion-reduce:animate-none"
+              />
+            </svg>
             <span className="truncate">{activeStep.title}</span>
           </div>
         )}
 
-        {upcomingSteps.length > 0 && !showUpcoming && (
+        {foldUpcoming && (
           <button
             type="button"
             data-testid="inline-plan-upcoming-toggle"
             onClick={() => setShowUpcoming(true)}
-            className="flex items-center gap-1.5 py-0.5 text-left text-caption text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]"
+            className="flex h-[31px] items-center gap-2.5 text-left text-body text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]"
           >
-            <Icon name="chevron-right" className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {upcomingSteps.length} upcoming {upcomingSteps.length === 1 ? "step" : "steps"}
             </span>
           </button>
         )}
 
-        {showUpcoming &&
+        {!foldUpcoming &&
           upcomingSteps.map((step) => (
-            <div key={step.id} className="flex items-center gap-2 py-0.5 text-caption text-[var(--eh-text-faint)]">
+            <div key={step.id} className="flex h-[31px] items-center gap-2.5 text-body text-[var(--eh-text-faint)]">
               <Icon
                 name={step.state === "blocked" ? "alert-circle" : "circle"}
-                className={cn("h-3 w-3 shrink-0", step.state === "blocked" && "text-[var(--eh-warn)]")}
+                className={cn("h-4 w-4 shrink-0", step.state === "blocked" && "text-[var(--eh-warn)]")}
                 aria-hidden="true"
               />
               <span className="truncate">{step.title}</span>
@@ -227,40 +219,46 @@ function InlinePlanBlock({
   );
 }
 
-function ToolStepRow({ step }: { step: ThreadToolStepView }) {
-  return (
-    <div className="flex items-center justify-between gap-2 py-0.5 text-caption">
-      <span className="flex min-w-0 items-center gap-2">
-        {step.kind === "edit" ? (
-          <Icon name="file-text" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-        ) : step.kind === "command" ? (
-          <Icon name="terminal" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-        ) : step.kind === "running" ? (
-          <Icon
-            name="circle-dashed"
-            className="h-3.5 w-3.5 shrink-0 animate-[spin_6s_linear_infinite] text-[var(--eh-text-faint)]"
-            aria-hidden="true"
-          />
-        ) : (
-          <Icon name="info" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-        )}
-        <span
-          className={cn(
-            "truncate",
-            step.kind === "command" && "font-mono text-micro text-[var(--eh-text-muted)]",
-            step.kind === "edit" && "text-[var(--eh-text)]",
-            step.kind === "running" && "text-[var(--eh-text-muted)]",
-            step.kind === "info" && "text-[var(--eh-text-muted)]",
-          )}
-        >
-          {step.label}
-        </span>
+/** "Edited invoices.ts" with the file in code, or a command in code with what it found. */
+function ToolStepLabel({ step }: { step: ThreadToolStepView }) {
+  const code = "font-mono text-meta tracking-[-0.02em] text-[var(--eh-text)]";
+  if (step.kind === "edit") {
+    const file = step.label.replace(/^Edited\s+/i, "");
+    return (
+      <span className="truncate">
+        Edited <code className={code}>{file}</code>
       </span>
-      <span className="flex shrink-0 items-center gap-1.5 text-micro tabular-nums">
-        {typeof step.added === "number" && step.added > 0 && <span className="text-[var(--eh-success-text)]">+{step.added}</span>}
-        {typeof step.removed === "number" && step.removed > 0 && <span className="text-[var(--eh-danger-text)]">-{step.removed}</span>}
+    );
+  }
+  if (step.kind === "command") {
+    return (
+      <span className="truncate">
+        <code className={code}>{step.label}</code>
+        {step.detail && <> · {step.detail}</>}
+      </span>
+    );
+  }
+  return <span className="truncate">{step.label}</span>;
+}
+
+function ToolStepRow({ step }: { step: ThreadToolStepView }) {
+  const icon = step.kind === "edit" ? "edit" : step.kind === "command" ? "terminal" : step.kind === "running" ? "loader" : "chevron-right";
+  const diff =
+    (typeof step.added === "number" && step.added > 0) || (typeof step.removed === "number" && step.removed > 0)
+      ? `+${step.added ?? 0} \u2212${step.removed ?? 0}`
+      : null;
+  return (
+    <div className="flex h-[31px] items-center gap-2.5 text-tab text-[var(--eh-text-muted)]">
+      <Icon
+        name={icon}
+        className={cn("h-4 w-4 shrink-0 text-[var(--eh-text-faint)]", step.kind === "running" && "animate-spin motion-reduce:animate-none")}
+        aria-hidden="true"
+      />
+      <ToolStepLabel step={step} />
+      <span className="ml-auto flex shrink-0 items-center gap-2 text-meta tabular-nums text-[var(--eh-text-faint)]">
+        {diff && <span>{diff}</span>}
         {step.passed && <Icon name="check" className="h-3 w-3 text-[var(--eh-success)]" aria-hidden="true" />}
-        {step.durationLabel && <span className="text-[var(--eh-text-faint)]">{step.durationLabel}</span>}
+        {step.durationLabel && <span>{step.durationLabel}</span>}
       </span>
     </div>
   );
@@ -269,31 +267,97 @@ function ToolStepRow({ step }: { step: ThreadToolStepView }) {
 function MilestoneRow({ milestone }: { milestone: ThreadMilestoneView }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col">
       <button
         type="button"
         data-testid={`thread-milestone-${milestone.id}`}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 py-0.5 text-left text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+        className="flex h-[31px] w-full items-center gap-2.5 text-left text-tab text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
       >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Icon
-            name={open ? "chevron-down" : "chevron-right"}
-            className="h-3 w-3 shrink-0 text-[var(--eh-text-faint)]"
-            aria-hidden="true"
-          />
-          <span className="truncate">{milestone.title}</span>
-        </span>
-        {milestone.durationLabel && <span className="shrink-0 tabular-nums text-[var(--eh-text-faint)]">{milestone.durationLabel}</span>}
+        <Icon name={open ? "chevron-down" : "chevron-right"} className="h-4 w-4 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+        <span className="truncate">{milestone.title}</span>
+        {milestone.durationLabel && (
+          <span className="ml-auto shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{milestone.durationLabel}</span>
+        )}
       </button>
       {open && (
-        <div className="ml-4 flex flex-col gap-0.5">
+        <div className="ml-[26px] flex flex-col">
           {milestone.steps.map((s) => (
             <ToolStepRow key={s.id} step={s} />
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Your message in a thread: a warm bubble on the right. */
+function UserBubble({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
+  return (
+    <div className="flex flex-col items-end">
+      <div className="max-w-[420px] rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
+        <Markdown source={text} onOpenLink={onOpenLink} />
+      </div>
+    </div>
+  );
+}
+
+/** A teammate's turn: its tile, its name with where and when, its words, then anything it carries (a plan, its steps). */
+function ThreadTurn({
+  message,
+  teammate,
+  action,
+  onOpenLink,
+  children,
+}: {
+  message: ThreadMessageView;
+  teammate?: string | null;
+  action?: ReactNode;
+  onOpenLink: (url: string) => void;
+  children?: ReactNode;
+}) {
+  const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
+  return (
+    <div className="flex gap-[13px]">
+      <TurnAvatar name={teammate ?? message.author} isLead={message.role === "Lead"} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-2">
+          <div className="flex min-w-0 items-baseline gap-2 text-row leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+            <span className="truncate">{message.author}</span>
+            {meta && <span className="truncate text-list font-normal tracking-normal text-[var(--eh-text-faint)]">{meta}</span>}
+          </div>
+          {action && <div className="ml-auto shrink-0 self-center">{action}</div>}
+        </div>
+        {message.text && (
+          <div className="mt-0.5 text-chat leading-[1.55] text-[var(--eh-text)]">
+            <Markdown source={message.text} onOpenLink={onOpenLink} />
+          </div>
+        )}
+        {message.refs && message.refs.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-list text-[var(--eh-text-faint)]">
+            {message.refs.map((ref, idx) => (
+              <span key={`${ref.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                {idx > 0 && <span aria-hidden="true">·</span>}
+                {ref.url ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenLink(ref.url!)}
+                    className="inline-flex items-center gap-1 transition-colors hover:text-[var(--eh-text)]"
+                  >
+                    {ref.kind === "pr" && <Icon name="git-branch" className="h-3 w-3" aria-hidden="true" />}
+                    <span>{ref.label}</span>
+                    {ref.external && <span aria-hidden="true">↗</span>}
+                  </button>
+                ) : (
+                  <span>{ref.label}</span>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+        {children}
+      </div>
     </div>
   );
 }
@@ -325,7 +389,9 @@ export function ThreadDetailView({
   onOpenExternal,
   onRefreshThreads,
   linuxControls,
+  layout = "panel",
 }: ThreadDetailViewProps) {
+  const w1 = layout === "w1";
   const store = useWorkspaceStoreApi();
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const approvals = useWorkspace((s) => s.state?.approvals);
@@ -665,7 +731,14 @@ export function ThreadDetailView({
     }
   };
 
-  const placeholder = isWorking ? "Steer this thread or add a note…" : isWaiting ? "Reply or request changes…" : "Reply to this thread…";
+  const workerFirstName = (thread.workerName || "").trim();
+  const placeholder = isWorking
+    ? workerFirstName
+      ? `Steer ${workerFirstName}, or add a note`
+      : "Steer this thread, or add a note"
+    : isWaiting
+      ? "Reply or ask for changes"
+      : "Reply to this thread";
 
   const firstUserMsg = !isDiscussion ? messages.find((m) => m.mine) : undefined;
   const workerMsgs = !isDiscussion ? messages.filter((m) => !m.mine) : [];
@@ -677,55 +750,38 @@ export function ThreadDetailView({
 
   return (
     <div data-testid="thread-detail-view" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">
-      {/* Single-line clean thread header — NO pinned top Plan bar */}
-      <header className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <IconButton
-            size="sm"
-            variant="ghost"
-            data-testid="thread-back-btn"
-            aria-label="Back to threads"
-            icon={<Icon name="chevron-left" className="h-4 w-4" />}
-            onClick={onBack}
-          />
-          <span className="truncate text-list font-semibold text-[var(--eh-text)]">{thread.title}</span>
+      {/* One clean header line: close (or back), the title and where it stands, then expand, and the look switch on its own pane. */}
+      <header
+        className={cn(
+          "flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)]",
+          w1 ? "h-[60px] pr-[18px] pl-6" : "h-[60px] pr-3 pl-4",
+        )}
+      >
+        <IconButton
+          size="sm"
+          variant="ghost"
+          data-testid="thread-back-btn"
+          aria-label={w1 ? "Close thread" : "Back to threads"}
+          className="-ml-2"
+          icon={<Icon name={w1 ? "x" : "chevron-left"} className="h-4 w-4" />}
+          onClick={onBack}
+        />
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{thread.title}</span>
           {isWorking && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
-              <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                ·
-              </span>
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />
+            <span className="inline-flex shrink-0 items-center gap-[7px] text-list text-[var(--eh-text-faint)]">
+              <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-success)]" />
               <span>Working</span>
-              {thread.prNumber != null && (
-                <>
-                  <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                    ·
-                  </span>
-                  <span className="tabular-nums text-[var(--eh-text-faint)]">{`#${thread.prNumber}`}</span>
-                </>
-              )}
             </span>
           )}
           {isWaiting && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption">
-              <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                ·
-              </span>
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />
-              <span className="text-[var(--eh-warn-text)]">Waiting on you</span>
-              {thread.prNumber != null && (
-                <>
-                  <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                    ·
-                  </span>
-                  <span className="tabular-nums text-[var(--eh-text-faint)]">{`#${thread.prNumber}`}</span>
-                </>
-              )}
+            <span className="inline-flex shrink-0 items-center gap-[7px] text-list text-[var(--eh-text-faint)]">
+              <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-sun)]" />
+              <span>Waiting on you</span>
             </span>
           )}
           {isDiscussion && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
-              <span aria-hidden="true">·</span>
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-list text-[var(--eh-text-faint)]">
               <span>
                 {thread.repliesCount} {thread.repliesCount === 1 ? "reply" : "replies"}
               </span>
@@ -734,187 +790,148 @@ export function ThreadDetailView({
             </span>
           )}
           {effectiveGroup === "resolved" && !isDiscussion && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
-              <span aria-hidden="true">·</span>
-              <span>Resolved</span>
-              {thread.prNumber != null && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">{`#${thread.prNumber}`}</span>
-                </>
-              )}
-            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-list text-[var(--eh-text-faint)]">Resolved</span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           <IconButton
             size="sm"
             variant="ghost"
             data-testid="sidebar-expand-toggle"
-            aria-label={expanded ? "Restore sidebar width" : "Expand sidebar"}
-            tooltip={expanded ? "Restore width" : "Expand"}
-            icon={<Icon name={expanded ? "minimize" : "maximize"} className="h-3.5 w-3.5" />}
+            aria-label={expanded ? "Restore sidebar width" : w1 ? "Full width" : "Expand sidebar"}
+            tooltip={expanded ? "Restore width" : w1 ? "Full width" : "Expand"}
+            icon={<Icon name={expanded ? "minimize" : "maximize"} className="h-4 w-4" />}
             onClick={onToggleExpand}
           />
-          <DropdownMenu
-            align="end"
-            aria-label="Thread actions"
-            items={[
-              ...(thread.taskId != null
-                ? [
-                    {
-                      id: "open-full",
-                      label: "Open full task page",
-                      icon: <Icon name="external-link" className="h-3.5 w-3.5" />,
-                      onSelect: () => store.getState().navigate({ kind: "task", taskId: thread.taskId! }),
-                    },
-                  ]
-                : []),
-              {
-                id: "toggle-resolved",
-                label: effectiveGroup === "resolved" ? "Reopen thread" : "Mark resolved",
-                icon: <Icon name="check-circle" className="h-3.5 w-3.5" />,
-                onSelect: () => {
-                  patchRoomPreviewEdits(roomId, (prev) =>
-                    effectiveGroup === "resolved"
-                      ? {
-                          ...prev,
-                          resolvedThreadIds: prev.resolvedThreadIds.filter((id) => id !== thread.id),
-                          reopenedThreadIds: [...prev.reopenedThreadIds, thread.id],
-                        }
-                      : {
-                          ...prev,
-                          reopenedThreadIds: prev.reopenedThreadIds.filter((id) => id !== thread.id),
-                          resolvedThreadIds: [...prev.resolvedThreadIds, thread.id],
-                        },
-                  );
-                  pushToast({
-                    title: effectiveGroup === "resolved" ? "Thread reopened" : "Thread resolved",
-                    tone: "info",
-                  });
+          {!w1 && (
+            <DropdownMenu
+              align="end"
+              aria-label="Thread actions"
+              items={[
+                ...(thread.taskId != null
+                  ? [
+                      {
+                        id: "open-full",
+                        label: "Open full task page",
+                        icon: <Icon name="external-link" className="h-3.5 w-3.5" />,
+                        onSelect: () => store.getState().navigate({ kind: "task", taskId: thread.taskId! }),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "toggle-resolved",
+                  label: effectiveGroup === "resolved" ? "Reopen thread" : "Mark resolved",
+                  icon: <Icon name="check-circle" className="h-3.5 w-3.5" />,
+                  onSelect: () => {
+                    patchRoomPreviewEdits(roomId, (prev) =>
+                      effectiveGroup === "resolved"
+                        ? {
+                            ...prev,
+                            resolvedThreadIds: prev.resolvedThreadIds.filter((id) => id !== thread.id),
+                            reopenedThreadIds: [...prev.reopenedThreadIds, thread.id],
+                          }
+                        : {
+                            ...prev,
+                            reopenedThreadIds: prev.reopenedThreadIds.filter((id) => id !== thread.id),
+                            resolvedThreadIds: [...prev.resolvedThreadIds, thread.id],
+                          },
+                    );
+                    pushToast({
+                      title: effectiveGroup === "resolved" ? "Thread reopened" : "Thread resolved",
+                      tone: "info",
+                    });
+                  },
                 },
-              },
-              { kind: "separator", id: "sep" },
-              {
-                id: "close-sidebar",
-                label: "Close sidebar",
-                icon: <Icon name="x" className="h-3.5 w-3.5" />,
-                onSelect: onCloseSidebar,
-              },
-            ]}
-            trigger={({ toggle, ...aria }) => (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                data-testid="thread-menu-trigger"
-                aria-label="Thread actions"
-                icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
-                onClick={toggle}
-                {...aria}
-              />
-            )}
-          />
+                { kind: "separator", id: "sep" },
+                {
+                  id: "close-sidebar",
+                  label: "Close sidebar",
+                  icon: <Icon name="x" className="h-3.5 w-3.5" />,
+                  onSelect: onCloseSidebar,
+                },
+              ]}
+              trigger={({ toggle, ...aria }) => (
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  data-testid="thread-menu-trigger"
+                  aria-label="Thread actions"
+                  icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
+                  onClick={toggle}
+                  {...aria}
+                />
+              )}
+            />
+          )}
+          {w1 && <SunMoonToggle />}
           {linuxControls}
         </div>
       </header>
 
       {/* Scrollable thread conversation stream */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <div className="flex flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-4">
+        <div className="flex flex-col gap-[22px]">
           {isDiscussion ? (
             <>
-              {openingDiscussionMsg && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center gap-2">
-                    <AgentAvatar name={openingDiscussionMsg.author} isLead={openingDiscussionMsg.role === "Lead"} />
-                    <span className="text-list font-semibold text-[var(--eh-text)]">{openingDiscussionMsg.author}</span>
-                    {openingDiscussionMsg.role && (
-                      <span className="rounded-[4px] bg-[var(--eh-soft-1)] px-1.5 py-0.5 text-micro text-[var(--eh-text-muted)]">
-                        {openingDiscussionMsg.role}
-                      </span>
-                    )}
-                    <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{openingDiscussionMsg.time}</span>
-                  </div>
-                  <div className="pl-7 text-chat text-[var(--eh-text)]">
-                    <Markdown source={openingDiscussionMsg.text} onOpenLink={onOpenExternal} />
-                  </div>
-                </div>
-              )}
+              {openingDiscussionMsg &&
+                (openingDiscussionMsg.mine ? (
+                  <UserBubble text={openingDiscussionMsg.text} onOpenLink={onOpenExternal} />
+                ) : (
+                  <ThreadTurn message={openingDiscussionMsg} onOpenLink={onOpenExternal} />
+                ))}
 
               {discussionReplies.length > 0 && (
-                <div className="pt-1 text-micro text-[var(--eh-text-faint)]">
+                <div className="text-meta text-[var(--eh-text-faint)]">
                   {thread.repliesCount} {thread.repliesCount === 1 ? "reply" : "replies"}
                 </div>
               )}
 
-              {discussionReplies.map((reply) => (
-                <div key={reply.id} className="flex flex-col gap-1.5">
-                  {reply.mine ? (
-                    <div className="ml-auto max-w-[82%] rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2 text-chat text-[var(--eh-text)]">
-                      <Markdown source={reply.text} onOpenLink={onOpenExternal} />
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-center gap-2">
-                        <AgentAvatar name={reply.author} isLead={reply.role === "Lead"} />
-                        <span className="text-list font-semibold text-[var(--eh-text)]">{reply.author}</span>
-                        {reply.role && (
-                          <span className="rounded-[4px] bg-[var(--eh-soft-1)] px-1.5 py-0.5 text-micro text-[var(--eh-text-muted)]">
-                            {reply.role}
-                          </span>
-                        )}
-                        <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{reply.time}</span>
-                      </div>
-                      <div className="pl-7 text-chat text-[var(--eh-text)]">
-                        <Markdown source={reply.text} onOpenLink={onOpenExternal} />
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
+              {discussionReplies.map((reply) =>
+                reply.mine ? (
+                  <UserBubble key={reply.id} text={reply.text} onOpenLink={onOpenExternal} />
+                ) : (
+                  <ThreadTurn key={reply.id} message={reply} onOpenLink={onOpenExternal} />
+                ),
+              )}
             </>
           ) : (
             <>
               {/* Prompt bubble */}
-              {firstUserMsg && (
-                <div className="flex flex-col items-end gap-1">
-                  <div className="max-w-[82%] rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2.5 text-chat text-[var(--eh-text)]">
-                    <Markdown source={firstUserMsg.text} onOpenLink={onOpenExternal} />
-                  </div>
-                  <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">
-                    {firstUserMsg.author} · {firstUserMsg.time}
-                  </span>
-                </div>
-              )}
+              {firstUserMsg && <UserBubble text={firstUserMsg.text} onOpenLink={onOpenExternal} />}
 
-              {/* Working task layout (RC2): Inline Plan expanded inside worker turn + flat tool steps */}
+              {/* Working (W1.2): the teammate's turn carries its plan and what it is doing now. */}
               {isWorking && hasWorkerActivity && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <WorkerInitial name={thread.workerName || "Coding Worker"} />
-                      <span className="truncate text-list font-semibold text-[var(--eh-text)]">{thread.workerName || "Coding Worker"}</span>
-                      {thread.workerPlace && (
-                        <span className="truncate text-caption text-[var(--eh-text-faint)]">{thread.workerPlace}</span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
+                <ThreadTurn
+                  message={
+                    workerMsgs[0] ?? {
+                      id: "worker",
+                      mine: false,
+                      author: thread.workerName || "Coding Worker",
+                      place: thread.workerPlace,
+                      time: "",
+                      text: thread.activeHeadline ?? "",
+                    }
+                  }
+                  teammate={thread.teammate ?? thread.workerName}
+                  onOpenLink={onOpenExternal}
+                  action={
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       data-testid="thread-stop-btn"
                       disabled={stopping}
+                      className="h-8 px-[13px] text-list"
+                      iconLeft={<Icon name="square" weight="fill" className="h-3 w-3" aria-hidden="true" />}
                       onClick={() => {
                         handleStop().catch(() => undefined);
                       }}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-[var(--eh-radius-sm)] px-2 py-1 text-caption text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)] disabled:opacity-50"
                     >
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-[1px] bg-current" />
-                      <span>Stop</span>
-                    </button>
-                  </div>
-
-                  {/* Delicate 1px vertical guide */}
-                  <div className="ml-2.5 flex flex-col gap-3 border-l border-[var(--eh-border-subtle)] pl-4">
+                      Stop
+                    </Button>
+                  }
+                >
+                  <div className="mt-3">
                     <InlinePlanBlock
                       steps={effectivePlanSteps}
                       isWorking={true}
@@ -923,31 +940,27 @@ export function ThreadDetailView({
                       durationLabel={thread.planDurationLabel}
                       onOpenExternal={onOpenExternal}
                     />
-
-                    {(thread.milestones ?? []).map((ms) => (
-                      <MilestoneRow key={ms.id} milestone={ms} />
-                    ))}
-
-                    {(thread.activeHeadline || activeTools.length > 0) && (
-                      <div className="flex flex-col gap-1.5">
-                        {thread.activeHeadline && (
-                          <div className="flex items-center gap-2 text-caption font-medium text-[var(--eh-text)]">
-                            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />
-                            <span>{thread.activeHeadline}</span>
-                          </div>
-                        )}
-                        <div className="flex flex-col gap-1 pl-0.5">
-                          {activeTools.map((step) => (
-                            <ToolStepRow key={step.id} step={step} />
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
-                </div>
+                  {((thread.milestones?.length ?? 0) > 0 || activeTools.length > 0 || (workerMsgs[0] && thread.activeHeadline)) && (
+                    <div className="mt-4 grid">
+                      {(thread.milestones ?? []).map((ms) => (
+                        <MilestoneRow key={ms.id} milestone={ms} />
+                      ))}
+                      {workerMsgs[0] && thread.activeHeadline && (
+                        <div className="flex h-[31px] items-center gap-2.5 text-tab font-medium text-[var(--eh-text)]">
+                          <span aria-hidden="true" className="ml-1 h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--eh-success)]" />
+                          <span className="truncate">{thread.activeHeadline}</span>
+                        </div>
+                      )}
+                      {activeTools.map((step) => (
+                        <ToolStepRow key={step.id} step={step} />
+                      ))}
+                    </div>
+                  )}
+                </ThreadTurn>
               )}
 
-              {/* Waiting / Resolved layout (RC3): Collapsed inline plan above worker summary */}
+              {/* Waiting / Resolved: the plan folded above the teammate's summary */}
               {!isWorking && effectivePlanSteps.length > 0 && (
                 <InlinePlanBlock
                   steps={effectivePlanSteps}
@@ -959,58 +972,16 @@ export function ThreadDetailView({
                 />
               )}
 
-              {/* Worker summary / replies */}
-              {workerMsgs.map((msg) => (
-                <div key={msg.id} className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <WorkerInitial name={msg.author} />
-                    <span className="text-list font-semibold text-[var(--eh-text)]">{msg.author}</span>
-                    {msg.place && <span className="text-caption text-[var(--eh-text-faint)]">{msg.place}</span>}
-                    <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{msg.time}</span>
-                  </div>
-                  <div className="pl-7 text-chat text-[var(--eh-text)]">
-                    <Markdown source={msg.text} onOpenLink={onOpenExternal} />
-                    {msg.refs && msg.refs.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-[var(--eh-text-faint)]">
-                        {msg.refs.map((ref, idx) => (
-                          <span key={`${ref.label}-${idx}`} className="inline-flex items-center gap-1.5">
-                            {idx > 0 && <span aria-hidden="true">·</span>}
-                            {ref.url ? (
-                              <button
-                                type="button"
-                                onClick={() => onOpenExternal(ref.url!)}
-                                className="inline-flex items-center gap-1 transition-colors hover:text-[var(--eh-text)]"
-                              >
-                                {ref.kind === "pr" && <Icon name="git-branch" className="h-3 w-3" aria-hidden="true" />}
-                                <span>{ref.label}</span>
-                                {ref.external && <span aria-hidden="true">↗</span>}
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center gap-1">
-                                <span>{ref.label}</span>
-                                {ref.external && <span aria-hidden="true">↗</span>}
-                              </span>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
+              {/* The teammate's other turns */}
+              {(isWorking && hasWorkerActivity ? workerMsgs.slice(1) : workerMsgs).map((msg) => (
+                <ThreadTurn key={msg.id} message={msg} teammate={thread.teammate ?? msg.author} onOpenLink={onOpenExternal} />
               ))}
 
               {/* Any extra user follow-ups after the opening bubble */}
               {messages
                 .filter((m) => m.mine && m.id !== firstUserMsg?.id)
                 .map((msg) => (
-                  <div key={msg.id} className="flex flex-col items-end gap-1">
-                    <div className="max-w-[82%] rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2 text-chat text-[var(--eh-text)]">
-                      <Markdown source={msg.text} onOpenLink={onOpenExternal} />
-                    </div>
-                    <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">
-                      {msg.author} · {msg.time}
-                    </span>
-                  </div>
+                  <UserBubble key={msg.id} text={msg.text} onOpenLink={onOpenExternal} />
                 ))}
 
               {/* ONE bordered Waiting on you callout (RC3) */}
@@ -1035,7 +1006,7 @@ export function ThreadDetailView({
                       <Button
                         key={opt}
                         size="sm"
-                        variant={idx === 0 ? "primary" : "secondary"}
+                        variant={idx === 0 ? "yes" : "secondary"}
                         disabled={deciding}
                         data-testid={`thread-decision-opt-${idx}`}
                         onClick={() => {
@@ -1100,15 +1071,15 @@ export function ThreadDetailView({
         </div>
       )}
 
-      {/* Bottom thread composer */}
-      <div className="shrink-0 px-3 pb-3">
-        <div className="flex flex-col gap-2 rounded-[var(--eh-radius-composer)] border border-[var(--eh-composer-border)] bg-[var(--eh-composer-bg)] px-3 pt-2.5 pb-2">
+      {/* Bottom thread composer: the warm paper pill of the chat, with what you send queued after the step at work. */}
+      <div className="shrink-0 px-6 pb-[18px]">
+        <div className="flex flex-col rounded-[20px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] pt-3.5 pr-3 pb-2.5 pl-[18px] eh-w1-lift transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]">
           {pendingFiles.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="mb-2 flex flex-wrap gap-1.5">
               {pendingFiles.map((f, idx) => (
                 <span
                   key={`${f.name}-${idx}`}
-                  className="inline-flex items-center gap-1 rounded-[var(--eh-radius-sm)] bg-[var(--eh-soft-1)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
+                  className="inline-flex items-center gap-1 rounded-[var(--eh-radius-sm)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
                 >
                   <Icon name="paperclip" className="h-3 w-3" aria-hidden="true" />
                   <span className="max-w-[140px] truncate">{f.name}</span>
@@ -1133,51 +1104,53 @@ export function ThreadDetailView({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
-            className="w-full resize-none bg-transparent text-body text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
+            className="w-full resize-none bg-transparent text-chat leading-[1.5] text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
           />
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  handleAttachFiles(e.target.files).catch(() => undefined);
-                  e.target.value = "";
-                }}
-              />
-              <button
-                type="button"
-                aria-label="Attach file"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
-              >
-                <Icon name="plus" className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {isWorking && <span className="text-micro text-[var(--eh-text-faint)]">Queues after step</span>}
-              <button
-                type="button"
-                data-testid="thread-composer-send"
-                aria-label="Send thread message"
-                disabled={sending || (!draft.trim() && pendingFiles.length === 0)}
-                onClick={() => {
-                  handleSend().catch(() => undefined);
-                }}
-                className={cn(
-                  "inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors",
-                  draft.trim() || pendingFiles.length > 0
-                    ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)]"
-                    : "bg-[var(--eh-soft-2)] text-[var(--eh-text-faint)]",
-                )}
-              >
-                <Icon name="arrow-up" className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+          <div className="mt-2.5 -ml-2 flex items-center gap-0.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                handleAttachFiles(e.target.files).catch(() => undefined);
+                e.target.value = "";
+              }}
+            />
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="Attach file"
+              icon={<Icon name="plus" className="h-4 w-4" aria-hidden="true" />}
+              onClick={() => fileInputRef.current?.click()}
+            />
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="Apps"
+              icon={<Icon name="layout-grid" className="h-4 w-4" aria-hidden="true" />}
+              onClick={() => store.getState().navigate({ kind: "connections" })}
+            />
+            <span className="flex-1" />
+            {isWorking && <span className="mr-1.5 text-meta text-[var(--eh-text-faint)]">Sent after this step</span>}
+            <button
+              type="button"
+              data-testid="thread-composer-send"
+              aria-label="Send thread message"
+              disabled={sending || (!draft.trim() && pendingFiles.length === 0)}
+              onClick={() => {
+                handleSend().catch(() => undefined);
+              }}
+              className={cn(
+                "ml-1 inline-flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors",
+                draft.trim() || pendingFiles.length > 0
+                  ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)]"
+                  : "bg-[var(--eh-pressed)] text-[var(--eh-text-muted)]",
+              )}
+            >
+              <Icon name="arrow-up" className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </div>

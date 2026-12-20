@@ -127,7 +127,8 @@ describe("Greeting strip at the top of the Lead's chat", () => {
       needs: { total: 3, tasks: 2, sessions: 0, approvals: 1, later: 0 },
     }));
     const strip = screen.getByTestId("greeting-strip");
-    expect(strip).toHaveTextContent("Good morning · 3 things waiting for your yes");
+    expect(strip).toHaveTextContent("Good morning. Most of it is handled.");
+    expect(strip).toHaveTextContent("Three things are waiting for your yes");
     fireEvent.click(within(strip).getByRole("button"));
     expect(store.getState().route).toEqual({ kind: "needs" });
   });
@@ -139,9 +140,22 @@ describe("Greeting strip at the top of the Lead's chat", () => {
       ...quiet(s),
       needs: { total: 1, tasks: 0, sessions: 0, approvals: 1, later: 0 },
     }));
-    expect(screen.getByTestId("greeting-strip")).toHaveTextContent("Good evening · 1 thing waiting for your yes");
+    expect(screen.getByTestId("greeting-strip")).toHaveTextContent("Good evening.");
+    expect(screen.getByTestId("greeting-strip-count")).toHaveTextContent("One thing is waiting for your yes");
     act(() => store.setState((s) => ({ state: { ...s.state!, needs: { total: 0, tasks: 0, sessions: 0, approvals: 0, later: 0 } } })));
     expect(screen.queryByTestId("greeting-strip")).not.toBeInTheDocument();
+  });
+
+  it("greets the person by name when it is known on this device", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 21, 8, 30));
+    const store = renderWarm(<GreetingStrip roomId={1} />, (s) => ({
+      ...quiet(s),
+      needs: { total: 2, tasks: 0, sessions: 0, approvals: 2, later: 0 },
+    }));
+    act(() => store.setState({ ownerName: "Alex" }));
+    expect(screen.getByTestId("greeting-strip")).toHaveTextContent("Good morning, Alex. Most of it is handled.");
+    expect(screen.getByTestId("greeting-strip-count")).toHaveTextContent("Two things are waiting for your yes");
   });
 
   it("shows only in the Lead's chat, never another Channel", () => {

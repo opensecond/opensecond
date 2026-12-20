@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { AgentMode, RosterAgent, ScopeAgent } from "@/api/types.ts";
 import { DropdownMenu, Icon, Popover, SegmentedControl, Tooltip, cn } from "@/design-system/index.ts";
 import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
@@ -53,7 +53,23 @@ const toRoster = (entries: readonly ScopeAgent[]): RosterAgent[] =>
  * The Channel header's Agents: an avatar stack that opens the roster. Each Agent with its mode (Active, Listen, Mention
  * only), its lane, Remove; `+ Add agent`; and in a Thread or Task, `Invite agent as guest` and `Invite someone outside…`.
  */
-export function AgentRosterPopover({ roomId }: { roomId: number }) {
+/** What a custom roster trigger gets: the popover's toggle and aria, who works now and a ready label. */
+export interface RosterTriggerProps {
+  toggle: () => void;
+  aria: { "aria-expanded": boolean; "aria-controls": string };
+  working: boolean;
+  label: string;
+}
+
+export interface AgentRosterPopoverProps {
+  roomId: number;
+  /** Draws the trigger in place of the default pill (the W1 header's cast stack). */
+  renderTrigger?: (props: RosterTriggerProps) => ReactNode;
+  /** Adds "What they own & routines" at the foot of the roster. */
+  onShowRoutines?: () => void;
+}
+
+export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: AgentRosterPopoverProps) {
   const state = useWorkspace((s) => s.state);
   const room = state?.rooms?.find((r) => r.id === roomId);
   const actions = useScopeActions();
@@ -86,33 +102,38 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
     <>
       <Popover
         align="start"
-        trigger={({ toggle, ...aria }) => (
-          <Tooltip content={workingNames.length > 0 ? `Working now: ${workingNames.join(", ")}` : "Agents in this channel"}>
-            <button
-              type="button"
-              data-testid="room-roster-pill"
-              data-working={workingNames.length > 0 ? "true" : undefined}
-              aria-label={`Agents: ${faces.map((f) => f.name).join(", ")}${workingNames.length > 0 ? `. Working now: ${workingNames.join(", ")}` : ""}`}
-              onClick={toggle}
-              {...aria}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
-            >
-              <span className="flex -space-x-1 pl-0.5">
-                {stack.map((f) => (
-                  <StackedFace key={f.id} agent={f} working={working.has(f.id)} />
-                ))}
-              </span>
-              <span className="tabular-nums">{faces.length + guests.length}</span>
-              {workingNames.length > 0 && (
-                <span
-                  aria-hidden="true"
-                  data-testid="room-roster-pill-working"
-                  className="eh-working-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-muted)]"
-                />
-              )}
-            </button>
-          </Tooltip>
-        )}
+        trigger={({ toggle, ...props }) => {
+          const label = `Agents: ${faces.map((f) => f.name).join(", ")}${workingNames.length > 0 ? `. Working now: ${workingNames.join(", ")}` : ""}`;
+          const aria = { "aria-expanded": props["aria-expanded"], "aria-controls": props["aria-controls"] };
+          if (renderTrigger) return renderTrigger({ toggle, aria, working: workingNames.length > 0, label });
+          return (
+            <Tooltip content={workingNames.length > 0 ? `Working now: ${workingNames.join(", ")}` : "Agents in this channel"}>
+              <button
+                type="button"
+                data-testid="room-roster-pill"
+                data-working={workingNames.length > 0 ? "true" : undefined}
+                aria-label={label}
+                onClick={toggle}
+                {...aria}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] py-0.5 pr-2 pl-1 text-caption text-[var(--eh-text-muted)] transition-colors hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+              >
+                <span className="flex -space-x-1 pl-0.5">
+                  {stack.map((f) => (
+                    <StackedFace key={f.id} agent={f} working={working.has(f.id)} />
+                  ))}
+                </span>
+                <span className="tabular-nums">{faces.length + guests.length}</span>
+                {workingNames.length > 0 && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="room-roster-pill-working"
+                    className="eh-working-dot h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-text-muted)]"
+                  />
+                )}
+              </button>
+            </Tooltip>
+          );
+        }}
         className="w-[380px] p-0"
       >
         {(close) => (
@@ -275,6 +296,20 @@ export function AgentRosterPopover({ roomId }: { roomId: number }) {
                 >
                   <Icon name="user-plus" className="h-3.5 w-3.5" />
                   Invite someone outside…
+                </button>
+              )}
+              {onShowRoutines && (
+                <button
+                  type="button"
+                  data-testid="roster-show-routines"
+                  onClick={() => {
+                    close();
+                    onShowRoutines();
+                  }}
+                  className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+                >
+                  <Icon name="clock" className="h-3.5 w-3.5" />
+                  What they own &amp; routines
                 </button>
               )}
             </div>

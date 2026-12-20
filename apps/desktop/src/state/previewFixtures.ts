@@ -28,6 +28,7 @@ import {
   PREVIEW_USAGE,
 } from "@/features/phase4PreviewData.ts";
 import { demoCenterMessages } from "@/features/chat/sidebar/demoCenterMessages.ts";
+import { buildW1PreviewState, isW1Demo, w1Evening } from "./w1Fixtures.ts";
 import { isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { PREVIEW_ROUND_ARTIFACTS, previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
 
@@ -516,6 +517,11 @@ export const PREVIEW_ACCOUNT_PICKER_MESSAGES: readonly ChatMsg[] = [
 ];
 
 export function buildPreviewState(roomId = 1, demoMode: string | null = null): OpenSecondState {
+  const state = buildBasePreviewState(roomId, demoMode);
+  return isW1Demo(demoMode) ? buildW1PreviewState(roomId, state, w1Evening()) : state;
+}
+
+function buildBasePreviewState(roomId: number, demoMode: string | null): OpenSecondState {
   const showLiveDemo = demoMode === "live" || demoMode === "queue";
   // `?demo=idle`: nothing of the assistant's is running, so the live pill stays away.
   const idle = demoMode === "idle";

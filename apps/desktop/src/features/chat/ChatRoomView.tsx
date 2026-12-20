@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { ChatMsg, Live, PinnedMessage, QueuedMessage } from "@/api/types.ts";
-import { useToast, Icon } from "@/design-system/index.ts";
+import { useToast, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -100,7 +101,10 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
   const agent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const roomName = (agent?.room === roomId ? agent.name : room?.name) ?? (roomId === 1 ? "OpenSecond" : `Room #${roomId}`);
-  const authorLabel = agent?.name ?? state?.emberName?.name ?? "Ember";
+  const authorLabel = agent?.name ?? state?.emberName?.name ?? "OpenSecond";
+  const authorRole = castRoleFor(agent ?? { id: "main" });
+  // The Lead says so after its name; a teammate named for its role ("Coder") doesn't repeat it.
+  const authorTitle = agent ? (TEAMMATE_CAST[authorRole].label === agent.name ? null : TEAMMATE_CAST[authorRole].label) : "Lead";
   const isWorking = Boolean(liveTurn || (state?.room === roomId && state.busy));
   // Each Agent's live turn with whose it is: the room's own first, then the others working beside it.
   const liveTurns = useMemo<AttributedLive[]>(() => {
@@ -251,6 +255,8 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   roomId={roomId}
                   roomName={roomName}
                   authorLabel={authorLabel}
+                  authorRole={authorRole}
+                  authorTitle={authorTitle}
                   messages={messages}
                   pinnedIds={pinnedIds}
                   liveTurn={liveTurn}
