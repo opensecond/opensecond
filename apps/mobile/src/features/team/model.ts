@@ -115,6 +115,24 @@ export function waitingPill(count: number): { label: string; accessibilityLabel:
   };
 }
 
+/**
+ * The Waiting pill's short list after its count: the first few rows that wait on you, by name ("Coder, Calendar &
+ * Renewals"), and how many more. Null while nothing on the list waits (the server's count may still be above zero).
+ */
+export function waitingSummary(rows: readonly HomeRow[], max = 3): string | null {
+  const names = rows.filter((r) => r.waiting > 0).map((r) => r.name);
+  if (names.length === 0) return null;
+  const shown = names.slice(0, max).join(", ");
+  return names.length > max ? `${shown} +${names.length - max}` : shown;
+}
+
+/** The home greeting's part of the day: morning until noon, afternoon until five, then evening (and through the night). */
+export function partOfDay(hour: number): "morning" | "afternoon" | "evening" {
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "afternoon";
+  return "evening";
+}
+
 /** The rows whose name, last line or waiting line has every word of `query` in it (any case); all of them for none. */
 export function searchRows(rows: readonly HomeRow[], query: string): HomeRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -123,6 +141,13 @@ export function searchRows(rows: readonly HomeRow[], query: string): HomeRow[] {
     const text = `${r.name} ${r.preview ?? ""} ${r.waitingPreview ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
+}
+
+/** The cast a channel's huddle is drawn with: its own colour first, then the next two members. */
+export function huddleRoles(role: CastRole): CastRole[] {
+  const order: readonly CastRole[] = ["everyday", "coder", "scout", "guard", "lead"];
+  const start = order.indexOf(role);
+  return [0, 1, 2].map((i) => order[(start + i) % order.length]!);
 }
 
 /** The floating dock's two controls. Waiting lives at the top of the list, and only while something waits. */

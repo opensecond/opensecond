@@ -38,12 +38,24 @@ vi.mock("@/theme", () => ({
     radius: { pill: 999 },
     type: { body: { fontSize: 17 } },
     borderWidth: 0.5,
-    warm: { sun: "#FFB84D", sunPressed: "#FFA92B", sunInk: "#1B1712", pillRadius: 999, dockHeight: 56 },
+    warm: {
+      sun: "#FFB84D",
+      sunPressed: "#FFA92B",
+      sunInk: "#1B1712",
+      sunSoft: "#FFEFD6",
+      sunFill: "#FFF6E4",
+      sunLine: "rgba(224, 148, 30, 0.42)",
+      waitingInk: "#1B1712",
+      pillRadius: 999,
+      dockHeight: 54,
+    },
   }),
 }));
 
 vi.mock("@/ui", () => ({
   GlassPill: box("div"),
+  GlassCircle: ({ testID, label }: Props & { label: string }) => <div data-testid={testID} aria-label={label} />,
+  TeammateGroupAvatar: ({ name }: { name: string }) => <b data-group={name} />,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role, state }: { role: string; state: string }) => <b data-role={role} data-state={state} />,
   Text: box("span"),
@@ -72,10 +84,13 @@ describe("Home", () => {
     expect(renderToStaticMarkup(<WaitingPill count={0} onPress={() => undefined} />)).toBe("");
   });
 
-  it("draws Waiting (N) in the sun while something waits", () => {
-    const html = renderToStaticMarkup(<WaitingPill count={3} onPress={() => undefined} />);
+  it("draws Waiting (N) edged in the sun, a sun dot, and who waits, while something waits", () => {
+    const html = renderToStaticMarkup(<WaitingPill count={3} summary="Coder, Calendar" onPress={() => undefined} />);
     expect(html).toContain('data-testid="home-waiting-pill"');
     expect(html).toContain("Waiting (3)");
+    expect(html).toContain(" · Coder, Calendar");
+    expect(html).toContain("#FFF6E4");
+    expect(html).toContain("rgba(224, 148, 30, 0.42)");
     expect(html).toContain("#FFB84D");
   });
 
@@ -85,12 +100,19 @@ describe("Home", () => {
     );
     expect(waiting).toContain('data-testid="home-row-dot-1"');
     expect(waiting).toContain("Approve the invoice");
-    expect(waiting).toContain('data-state="waiting"');
+    // The sun dot sits at the row's right, not on the face.
+    expect(waiting).toContain('data-state="idle"');
     expect(waiting).not.toContain("Done with the draft");
 
     const quiet = renderToStaticMarkup(<HomeRowView row={row()} onPress={() => undefined} />);
     expect(quiet).not.toContain("home-row-dot-1");
     expect(quiet).toContain("Done with the draft");
+  });
+
+  it("draws a channel as a huddle of faces", () => {
+    const html = renderToStaticMarkup(<HomeRowView row={row({ kind: "channel", name: "Team Updates" })} onPress={() => undefined} />);
+    expect(html).toContain('data-group="Team Updates"');
+    expect(html).toContain("# Team Updates");
   });
 
   it("floats a dock of Apps and Search, and nothing else", () => {

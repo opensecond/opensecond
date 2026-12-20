@@ -2,15 +2,16 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
 import { minTap, useTheme } from "@/theme";
-import { GlassPill, Icon, TeammateAvatar, Text } from "@/ui";
-import { DOCK_ITEMS, waitingPill, type HomeRow } from "./model";
+import { GlassCircle, GlassPill, Icon, TeammateAvatar, TeammateGroupAvatar, Text } from "@/ui";
+import { DOCK_ITEMS, huddleRoles, waitingPill, type HomeRow } from "./model";
 
 /**
- * The Waiting pill at the top of the home list: the sun, a count, and a tap to the deck where each waiting thing is a
- * card to swipe or hold to approve. Nothing is drawn at all while nothing waits.
+ * The Waiting pill at the top of the home list: a full-width capsule edged in the sun, the sun dot, "Waiting (N)" and
+ * who waits, and a tap to the deck where each waiting thing is a card to swipe or hold to approve. Nothing is drawn at
+ * all while nothing waits.
  */
-export function WaitingPill({ count, onPress }: { count: number; onPress: () => void }) {
-  const { warm, spacing } = useTheme();
+export function WaitingPill({ count, summary, onPress }: { count: number; summary?: string | null; onPress: () => void }) {
+  const { colors, warm } = useTheme();
   const pill = waitingPill(count);
   if (!pill) return null;
   return (
@@ -18,78 +19,79 @@ export function WaitingPill({ count, onPress }: { count: number; onPress: () => 
       testID="home-waiting-pill"
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={pill.accessibilityLabel}
+      accessibilityLabel={summary ? `${pill.accessibilityLabel} ${summary}.` : pill.accessibilityLabel}
       style={({ pressed }) => [
         styles.waiting,
         {
-          backgroundColor: pressed ? warm.sunPressed : warm.sun,
+          backgroundColor: pressed ? warm.sunSoft : warm.sunFill,
+          borderColor: warm.sunLine,
           borderRadius: warm.pillRadius,
-          paddingHorizontal: spacing.lg,
-          gap: spacing.sm,
         },
       ]}
     >
-      <View style={[styles.waitingDot, { backgroundColor: warm.sunInk }]} />
-      <Text variant="headline" style={{ color: warm.sunInk }}>
-        {pill.label}
+      <View testID="home-waiting-dot" style={[styles.dot, { backgroundColor: warm.sun }]} />
+      <Text numberOfLines={1} style={[styles.waitingText, { color: colors.textSecondary }]}>
+        <Text style={[styles.waitingText, styles.waitingCount, { color: warm.waitingInk }]}>{pill.label}</Text>
+        {summary ? ` · ${summary}` : ""}
       </Text>
-      <Icon name="chevron-forward" size={16} color={warm.sunInk} />
+      <Icon name="chevron-forward" size={16} color={warm.waitingInk} />
     </Pressable>
   );
 }
 
 /**
- * A row of the home list: a teammate's face (or a channel's), its name and when it last spoke, then its last line; a row
- * that waits on you swaps the last line for what it waits on, after a warm sun dot.
+ * A row of the home list: a teammate's face (a channel's huddle), its name and when it last spoke, then its last line
+ * (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
  */
 export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => void }) {
-  const { colors, spacing, warm, borderWidth } = useTheme();
+  const { colors, warm } = useTheme();
   const ago = shortAgo(row.lastAt);
   const waiting = row.waiting > 0;
+  const line = waiting ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`)) : row.preview;
   return (
     <Pressable
       testID={`home-row-${row.room}`}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={[row.name, waiting ? `waiting on you: ${row.waitingPreview ?? `${row.waiting}`}` : row.preview]
-        .filter(Boolean)
-        .join(", ")}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          paddingHorizontal: spacing.lg,
-          paddingVertical: spacing.md,
-          gap: spacing.md,
-          backgroundColor: pressed ? colors.surfaceL3 : "transparent",
-          borderBottomWidth: borderWidth,
-          borderBottomColor: colors.borderLight,
-        },
-      ]}
+      accessibilityLabel={[row.name, waiting ? `waiting on you: ${line}` : row.preview].filter(Boolean).join(", ")}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
     >
-      <TeammateAvatar role={row.role} name={row.name} state={row.state} size={44} />
+      {row.kind === "channel" ? (
+        <TeammateGroupAvatar roles={huddleRoles(row.role)} name={row.name} size={50} />
+      ) : (
+        <TeammateAvatar
+          role={row.role}
+          name={row.name}
+          state={row.state === "waiting" ? "idle" : row.state}
+          size={50}
+          lead={row.role === "lead"}
+        />
+      )}
       <View style={styles.rowText}>
-        <View style={styles.rowTop}>
-          <Text variant="headline" numberOfLines={1} style={styles.flex}>
+        <View style={styles.line}>
+          <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
             {row.kind === "channel" ? `# ${row.name}` : row.name}
           </Text>
-          {ago ? (
-            <Text variant="caption" tone="tertiary">
-              {ago}
+          {ago ? <Text style={[styles.time, { color: colors.textTertiary }]}>{ago}</Text> : null}
+        </View>
+        <View style={styles.line}>
+          {line ? (
+            <Text numberOfLines={1} style={[styles.preview, { color: colors.textSecondary }]}>
+              {line}
             </Text>
+          ) : (
+            <View style={styles.flex} />
+          )}
+          {waiting ? (
+            <View
+              testID={`home-row-dot-${row.room}`}
+              accessible
+              accessibilityRole="image"
+              accessibilityLabel="Waiting on you"
+              style={[styles.dot, { backgroundColor: warm.sun }]}
+            />
           ) : null}
         </View>
-        {waiting ? (
-          <View style={[styles.rowTop, { gap: spacing.xs + 2 }]}>
-            <View testID={`home-row-dot-${row.room}`} style={[styles.dot, { backgroundColor: warm.sun }]} />
-            <Text variant="footnote" weight="500" numberOfLines={1} style={styles.flex}>
-              {row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`)}
-            </Text>
-          </View>
-        ) : row.preview ? (
-          <Text variant="footnote" tone="secondary" numberOfLines={1}>
-            {row.preview}
-          </Text>
-        ) : null}
       </View>
     </Pressable>
   );
@@ -155,8 +157,8 @@ export function SpacesSwitcher({
 }
 
 /**
- * The floating dock: Apps, and Search as a glass field you type into; the list below filters as you type. Its own
- * glass floats over the list's end, so nothing else holds the bottom of the screen.
+ * The floating dock: a glass circle for Apps, and Search as a glass capsule you type into; the list below filters as you
+ * type. Its own glass floats over the list's end, so nothing else holds the bottom of the screen.
  */
 export function HomeDock({
   query,
@@ -170,28 +172,14 @@ export function HomeDock({
   /** The safe area under it. */
   bottom: number;
 }) {
-  const { colors, spacing, warm, type } = useTheme();
+  const { colors, warm } = useTheme();
   const [apps, search] = DOCK_ITEMS;
   return (
-    <View
-      testID="home-dock"
-      pointerEvents="box-none"
-      style={[styles.dock, { bottom: bottom + spacing.sm, gap: spacing.sm, paddingHorizontal: spacing.lg }]}
-    >
-      <GlassPill interactive style={{ width: warm.dockHeight, height: warm.dockHeight }}>
-        <Pressable
-          testID="home-dock-apps"
-          onPress={onApps}
-          accessibilityRole="button"
-          accessibilityLabel={apps.label}
-          style={styles.dockButton}
-        >
-          <Icon name={apps.icon} size={22} color={colors.text} />
-        </Pressable>
-      </GlassPill>
+    <View testID="home-dock" pointerEvents="box-none" style={[styles.dock, { bottom: Math.max(bottom - 4, 12) }]}>
+      <GlassCircle testID="home-dock-apps" icon={apps.icon} label={apps.label} onPress={onApps} size={warm.dockHeight} />
       <GlassPill style={[styles.flex, { height: warm.dockHeight }]}>
-        <View style={[styles.searchRow, { paddingHorizontal: spacing.lg, gap: spacing.sm }]}>
-          <Icon name={search.icon} size={18} color={colors.textSecondary} />
+        <View style={styles.searchRow}>
+          <Icon name={search.icon} size={18} color={colors.text} />
           <TextInput
             testID="home-dock-search"
             value={query}
@@ -202,7 +190,7 @@ export function HomeDock({
             returnKeyType="search"
             autoCorrect={false}
             clearButtonMode="while-editing"
-            style={[styles.flex, { color: colors.text, fontSize: type.body.fontSize, minHeight: minTap }]}
+            style={[styles.flex, styles.searchInput, { color: colors.text, minHeight: minTap }]}
           />
         </View>
       </GlassPill>
@@ -212,14 +200,26 @@ export function HomeDock({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  waiting: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", minHeight: minTap - 4 },
-  waitingDot: { width: 8, height: 8, borderRadius: 4 },
-  row: { flexDirection: "row", alignItems: "center" },
-  rowText: { flex: 1, gap: 2 },
-  rowTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+  waiting: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 48,
+    gap: 10,
+    paddingLeft: 17,
+    paddingRight: 13,
+    borderWidth: 1,
+  },
+  waitingText: { flex: 1, fontSize: 15, lineHeight: 20 },
+  waitingCount: { fontWeight: "600" },
+  row: { flexDirection: "row", alignItems: "center", gap: 14, height: 81, paddingHorizontal: 4, borderRadius: 16 },
+  rowText: { flex: 1, minWidth: 0 },
+  line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  name: { flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.37 },
+  time: { fontSize: 13.5, lineHeight: 18 },
+  preview: { flex: 1, fontSize: 15, lineHeight: 21, marginTop: 2 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   chip: { flexDirection: "row", alignItems: "center", minHeight: 34 },
-  dock: { position: "absolute", left: 0, right: 0, flexDirection: "row", alignItems: "center" },
-  dockButton: { flex: 1, alignItems: "center", justifyContent: "center" },
-  searchRow: { flex: 1, flexDirection: "row", alignItems: "center" },
+  dock: { position: "absolute", left: 18, right: 18, flexDirection: "row", alignItems: "center", gap: 12 },
+  searchRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 19 },
+  searchInput: { fontSize: 17 },
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow, OpenSecondState, RoomRow } from "@/api";
 import { TAB_SCREENS } from "@/navigation/tabScreens";
-import { DOCK_ITEMS, homeRows, searchRows, shortWaiting, waitingCount, waitingPill } from "./model";
+import { DOCK_ITEMS, homeRows, huddleRoles, partOfDay, searchRows, shortWaiting, waitingCount, waitingPill, waitingSummary } from "./model";
 
 const room = (id: number, extra: Partial<RoomRow> = {}): RoomRow => ({
   id,
@@ -108,5 +108,28 @@ describe("the bottom of the screen", () => {
     const names: readonly string[] = TAB_SCREENS;
     expect(names).not.toContain("NeedsYou");
     expect(names).not.toContain("Tasks");
+  });
+
+  it("names who waits after the Waiting pill's count, three at most", () => {
+    const r = (name: string, waiting: number) => ({ name, waiting }) as Parameters<typeof waitingSummary>[0][number];
+    expect(waitingSummary([r("Coder", 0)])).toBeNull();
+    expect(waitingSummary([r("Lead", 1), r("Coder", 2), r("Scout", 0)])).toBe("Lead, Coder");
+    expect(waitingSummary([r("A", 1), r("B", 1), r("C", 1), r("D", 1), r("E", 1)])).toBe("A, B, C +2");
+  });
+
+  it("greets by the part of the day", () => {
+    expect([partOfDay(6), partOfDay(11), partOfDay(12), partOfDay(16), partOfDay(17), partOfDay(2)]).toEqual([
+      "morning",
+      "morning",
+      "afternoon",
+      "afternoon",
+      "evening",
+      "evening",
+    ]);
+  });
+
+  it("huddles a channel's faces from its own colour on", () => {
+    expect(huddleRoles("everyday")).toEqual(["everyday", "coder", "scout"]);
+    expect(new Set(huddleRoles("lead")).size).toBe(3);
   });
 });
