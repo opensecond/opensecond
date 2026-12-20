@@ -1,16 +1,15 @@
 import { useState } from "react";
 import type { PinnedMessage } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
-import { Badge, DropdownMenu, IconButton, cn, Icon } from "@/design-system/index.ts";
+import { Badge, DropdownMenu, IconButton, cn, Icon, useTheme, type MenuEntry } from "@/design-system/index.ts";
 import { PinnedMessagesBar } from "@/features/chat/PinnedMessagesBar.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
-import { FocusToggle } from "@/features/workStrip/FocusToggle.tsx";
 import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
-import { effectiveNotificationMode, formatMuteRemaining, isDefaultRoomNotificationPrefs } from "@/state/roomNotifications.ts";
+import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { toggleRoomSidebar, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
@@ -18,7 +17,6 @@ import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { channelIcon, isBoundedScope, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
-import { ThemePopover } from "./ThemePopover.tsx";
 
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
 
@@ -31,7 +29,7 @@ export interface WorkspaceHeaderProps {
   onClose?: () => void;
 }
 
-/** 46px drag header with a light bottom divider on the inset panel: back, room/page title, quiet inline pins, search trigger, the room's model chip, and appearance popover. */
+/** 46px drag header with a light bottom divider: back, channel icon, title, roster, quiet status indicators, actions menu, and right-sidebar toggle. */
 export function WorkspaceHeader({
   isMac,
   platform,
@@ -50,6 +48,7 @@ export function WorkspaceHeader({
   const liveTurn = useWorkspace((s) => s.liveTurn);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
+  const { scheme, setAppearance } = useTheme();
   const [notifModalOpen, setNotifModalOpen] = useState(false);
 
   const isRoom = route.kind === "room";
@@ -57,14 +56,6 @@ export function WorkspaceHeader({
   const room = state?.rooms?.find((r) => r.id === activeRoom) ?? state?.rooms?.[0];
   const roomNotifPrefs = isRoom ? (roomNotificationsByRoom[activeRoom] ?? room?.notifications ?? state?.roomNotifications ?? null) : null;
   const effNotifMode = effectiveNotificationMode(roomNotifPrefs);
-  const muteRemaining = formatMuteRemaining(roomNotifPrefs);
-  const hasCustomNotifPrefs = Boolean(roomNotifPrefs && !isDefaultRoomNotificationPrefs(roomNotifPrefs));
-  const notifTooltip =
-    effNotifMode === "muted"
-      ? `Notifications: Muted${muteRemaining ? ` (${muteRemaining})` : ""}`
-      : effNotifMode === "important"
-        ? "Notifications: Important only"
-        : "Notifications: All messages";
   const isWorking = Boolean(liveTurn || (state?.room === activeRoom && state.busy));
   const island = useRoomIsland(activeRoom);
   // The room's work strip, when open above the card, already shows its live work.
@@ -86,6 +77,52 @@ export function WorkspaceHeader({
         : connectionMode === "fallback"
           ? { label: "Fallback", tone: "warn" as const }
           : null;
+
+  const channelMenuItems: MenuEntry[] = [
+    ...(room
+      ? [
+          {
+            id: "star",
+            label: starred ? "Unstar" : "Star",
+            icon: (
+              <Icon name="star" weight={starred ? "fill" : "regular"} className={cn("h-3.5 w-3.5", starred && "text-[var(--eh-warn)]")} />
+            ),
+            onSelect: () => fireAndForget(scopeActions.toggleStar(activeRoom)),
+          },
+        ]
+      : []),
+    {
+      id: "notifications",
+      label: "Notifications…",
+      icon: (
+        <Icon name={effNotifMode === "muted" ? "bell-off" : effNotifMode === "important" ? "bell-ring" : "bell"} className="h-3.5 w-3.5" />
+      ),
+      onSelect: () => setNotifModalOpen(true),
+    },
+    {
+      id: "run-on-device",
+      label: "Run on device…",
+      icon: <Icon name="laptop" className="h-3.5 w-3.5" />,
+      onSelect: () => store.getState().openTaskLauncher({ mode: "run" }),
+    },
+    {
+      id: "node",
+      label: "Node card & links",
+      icon: <Icon name="info" className="h-3.5 w-3.5" />,
+      onSelect: () => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom }),
+    },
+    { kind: "separator", id: "sep-appearance" },
+    {
+      id: "appearance",
+      label: scheme === "dark" ? "Switch to light theme" : "Switch to dark theme",
+      icon: <Icon name={scheme === "dark" ? "sun" : "moon"} className="h-3.5 w-3.5" />,
+      onSelect: () => {
+        const next = scheme === "dark" ? "light" : "dark";
+        setAppearance(next);
+        fireAndForget(store.getState().syncThemeToServer({ appearance: next }));
+      },
+    },
+  ];
 
   // Pages whose canvas frame carries its own header (Tasks, a task, Connections) skip this bar; search lives in the sidebar.
   // Linux keeps it for its window buttons.
@@ -134,25 +171,6 @@ export function WorkspaceHeader({
 
         <h2 className="truncate text-body font-semibold tracking-[-0.012em] text-[var(--eh-text)]">{titleText}</h2>
 
-        {isRoom && room && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            data-testid="room-star-toggle"
-            aria-pressed={starred}
-            aria-label={starred ? "Unstar" : "Star"}
-            tooltip={starred ? "Unstar" : "Star"}
-            onClick={() => fireAndForget(scopeActions.toggleStar(activeRoom))}
-            icon={
-              <Icon
-                name="star"
-                weight={starred ? "fill" : "regular"}
-                className={cn("h-3.5 w-3.5", starred ? "text-[var(--eh-warn)]" : "text-[var(--eh-text-muted)]")}
-              />
-            }
-          />
-        )}
-
         {isRoom && room && <AgentRosterPopover roomId={activeRoom} />}
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
@@ -199,100 +217,26 @@ export function WorkspaceHeader({
         )}
       </div>
 
-      <div className="eh-no-drag flex shrink-0 items-center gap-1">
-        {isRoom && <FocusToggle roomId={activeRoom} />}
-        <button
-          type="button"
-          aria-label="Search workspace"
-          data-testid="titlebar-spotlight-trigger"
-          onClick={() => store.getState().setSpotlightOpen(true)}
-          className="inline-flex h-[30px] items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-input-bg)] pr-1.5 pl-2.5 text-caption text-[var(--eh-text-faint)] eh-recessed transition-colors duration-150 hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text-muted)]"
-        >
-          <Icon name="search" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">Search…</span>
-          <kbd className="hidden rounded-[4px] bg-[var(--eh-bg)] px-1.5 py-0.5 font-mono text-micro leading-none sm:inline">
-            {isMac ? "⌘K" : "Ctrl+K"}
-          </kbd>
-        </button>
-
+      <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-1">
         {isRoom && (
-          <>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              data-testid="room-notifications-trigger"
-              aria-label="Channel notification settings"
-              tooltip={notifTooltip}
-              onClick={() => setNotifModalOpen(true)}
-              icon={
-                <span className="relative inline-flex items-center justify-center">
-                  {effNotifMode === "muted" ? (
-                    <Icon name="bell-off" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
-                  ) : effNotifMode === "important" ? (
-                    <Icon
-                      name="bell-ring"
-                      weight={hasCustomNotifPrefs ? "duotone" : "regular"}
-                      className="h-3.5 w-3.5 text-[var(--eh-text)]"
-                    />
-                  ) : (
-                    <Icon name="bell" weight={hasCustomNotifPrefs ? "duotone" : "regular"} className="h-3.5 w-3.5" />
-                  )}
-                  {hasCustomNotifPrefs && effNotifMode !== "muted" && (
-                    <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
-                  )}
-                </span>
-              }
-            />
-            <IconButton
-              size="sm"
-              variant="ghost"
-              aria-label="Channel card & links"
-              tooltip="Node card & links"
-              icon={<Icon name="info" className="h-3.5 w-3.5" />}
-              onClick={() => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom })}
-            />
-            {/* Coding and device runs start inside a room, so the room's menu is where they launch. */}
-            <DropdownMenu
-              align="end"
-              aria-label="Channel actions"
-              items={[
-                {
-                  id: "run-on-device",
-                  label: "Run on device…",
-                  icon: <Icon name="laptop" className="h-3.5 w-3.5" />,
-                  onSelect: () => store.getState().openTaskLauncher({ mode: "run" }),
-                },
-                { kind: "separator", id: "sep" },
-                {
-                  id: "notifications",
-                  label: "Notifications…",
-                  icon: <Icon name="bell" className="h-3.5 w-3.5" />,
-                  onSelect: () => setNotifModalOpen(true),
-                },
-                {
-                  id: "node",
-                  label: "Node card & links",
-                  icon: <Icon name="info" className="h-3.5 w-3.5" />,
-                  onSelect: () => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom }),
-                },
-              ]}
-              trigger={({ toggle, ...aria }) => (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  data-testid="room-actions-trigger"
-                  aria-label="Channel actions"
-                  tooltip="Channel actions"
-                  icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
-                  onClick={toggle}
-                  {...aria}
-                />
-              )}
-            />
-          </>
+          <DropdownMenu
+            align="end"
+            aria-label="Channel actions"
+            items={channelMenuItems}
+            trigger={({ toggle, ...aria }) => (
+              <IconButton
+                size="sm"
+                variant="ghost"
+                data-testid="room-actions-trigger"
+                aria-label="Channel actions"
+                tooltip="Channel actions"
+                icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
+                onClick={toggle}
+                {...aria}
+              />
+            )}
+          />
         )}
-
-        <ThemePopover />
 
         {isRoom && (
           <IconButton

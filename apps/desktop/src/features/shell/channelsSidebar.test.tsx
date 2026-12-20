@@ -78,7 +78,9 @@ describe("Slack-style Channels sidebar", () => {
   it("stars from the header and changes an Agent's mode in the roster", () => {
     const store = renderWithStore(<WorkspaceHeader isMac={false} />);
     act(() => store.getState().selectRoom(3));
-    fireEvent.click(screen.getByTestId("room-star-toggle"));
+    expect(screen.queryByTestId("room-star-toggle")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("room-actions-trigger"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Star" }));
     expect(store.getState().state!.starred).toContain(3);
 
     fireEvent.click(screen.getByTestId("room-roster-pill"));

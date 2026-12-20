@@ -29,11 +29,16 @@ function renderWithStore(node: React.ReactNode, customize?: (store: ReturnType<t
   };
 }
 
+function openNotificationsFromHeader() {
+  fireEvent.click(screen.getByTestId("room-actions-trigger"));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Notifications/ }));
+}
+
 describe("Per-room notification UI & Settings overview", () => {
   it("opens RoomNotificationModal from WorkspaceHeader, updates live preview, validates inputs, saves, and resets", async () => {
     const { store } = renderWithStore(<WorkspaceHeader isMac={false} />);
 
-    fireEvent.click(screen.getByTestId("room-notifications-trigger"));
+    openNotificationsFromHeader();
     expect(screen.getByTestId("room-notification-modal")).toBeInTheDocument();
     expect(screen.getByTestId("room-notif-preview-title")).toHaveTextContent("OpenSecond");
     expect(screen.getByTestId("room-notif-preview-body")).toHaveTextContent("Build finished and ready for your review.");
@@ -102,7 +107,7 @@ describe("Per-room notification UI & Settings overview", () => {
     });
 
     // Reopen and verify Reset to defaults restores defaults
-    fireEvent.click(screen.getByTestId("room-notifications-trigger"));
+    openNotificationsFromHeader();
     fireEvent.click(screen.getByTestId("room-notif-reset-btn"));
     fireEvent.click(screen.getByTestId("room-notif-save-btn"));
 
@@ -119,7 +124,7 @@ describe("Per-room notification UI & Settings overview", () => {
   it("opens RoomNotificationModal outside the header's window drag region with working options and Cancel", () => {
     const { container } = renderWithStore(<WorkspaceHeader isMac />);
     const header = container.querySelector("header.eh-drag-region")!;
-    fireEvent.click(screen.getByTestId("room-notifications-trigger"));
+    openNotificationsFromHeader();
 
     const modal = screen.getByTestId("room-notification-modal");
     expect(header).not.toContainElement(modal);
@@ -200,8 +205,9 @@ describe("Per-room notification UI & Settings overview", () => {
     expect(screen.getByLabelText("Muted")).toBeInTheDocument();
 
     // Select room 2 (Important only, Time-Sensitive, Chime, orbit geometry) and click Send test inside modal
-    store.getState().selectRoom(2);
-    fireEvent.click(await screen.findByTestId("room-notifications-trigger"));
+    act(() => store.getState().selectRoom(2));
+    await screen.findByTestId("room-actions-trigger");
+    openNotificationsFromHeader();
     fireEvent.click(screen.getByTestId("room-notif-test-btn"));
 
     await vi.waitFor(() => {
