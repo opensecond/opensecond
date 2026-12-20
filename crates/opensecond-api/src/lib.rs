@@ -74,6 +74,7 @@ pub mod health_data;
 pub mod health_today;
 pub mod ids;
 pub mod inbound;
+pub mod intake_privacy;
 pub mod interrupt;
 pub mod jobs;
 pub mod lab;

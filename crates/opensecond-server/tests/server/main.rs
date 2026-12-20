@@ -78,6 +78,7 @@ mod fake_workers;
 mod family;
 mod health_routes;
 mod history_route;
+mod intake_privacy_route;
 mod lab_route;
 mod live_route;
 mod machine_link;
