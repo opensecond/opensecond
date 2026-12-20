@@ -79,6 +79,7 @@ mod messaging_fakes;
 mod awareness;
 mod findings;
 mod imported_rows;
+mod intake_routing;
 mod link_command;
 mod memory_runtime;
 mod memory_settings;
