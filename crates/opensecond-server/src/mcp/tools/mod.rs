@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::app::AppState;
 
 pub(crate) use agent_set::{agent_tools, agent_worker_tools};
+pub(crate) use external_memory::tools as external_memory_tools;
 pub(crate) use mcp_servers::server_id as mcp_server_id;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
@@ -33,6 +34,7 @@ mod approvals;
 mod browser;
 mod calendar;
 mod calls;
+mod external_memory;
 mod facts;
 mod files;
 mod gdrive;
@@ -749,5 +751,24 @@ mod tests {
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["properties"], serde_json::json!({}));
         assert!(schema.get("$defs").is_none());
+    }
+
+    #[test]
+    fn external_memory_tools_have_valid_standalone_schemas() {
+        let tools = ToolSet::new(external_memory_tools());
+        let names: std::collections::BTreeSet<&str> = tools.iter().map(AnyTool::name).collect();
+        assert_eq!(
+            names,
+            crate::services::connections::inbound::EXTERNAL_MEMORY_TOOLS
+                .into_iter()
+                .collect()
+        );
+        for tool in tools.iter() {
+            let schema = tool.input_schema();
+            assert_eq!(schema["type"], "object", "{}", tool.name());
+            assert!(schema["properties"].is_object(), "{}", tool.name());
+            assert!(!tool.description().is_empty(), "{}", tool.name());
+            assert_refs_resolve(tool.name(), &schema, &schema);
+        }
     }
 }

@@ -405,6 +405,24 @@ pub fn effective_space(space_id: Option<i64>) -> i64 {
     space_id.filter(|&id| id > 0).unwrap_or(PERSONAL_SPACE_ID)
 }
 
+fn is_sensitive_concept(
+    concept: &StoredConcept,
+    excluded_fact_ids: &std::collections::HashSet<String>,
+) -> bool {
+    let is_sensitive_id = |id: &str| {
+        excluded_fact_ids.contains(id)
+            || opensecond_core::memory::facts::SENSITIVE
+                .iter()
+                .any(|cat| id.starts_with(cat) && id.as_bytes().get(cat.len()) == Some(&b'/'))
+    };
+    is_sensitive_id(&concept.concept_id)
+        || concept.fact_id.as_deref().is_some_and(is_sensitive_id)
+        || concept
+            .topics
+            .iter()
+            .any(|t| opensecond_core::memory::facts::SENSITIVE.contains(&t.as_str()))
+}
+
 fn effective_stored_space(space_id: Option<i64>, shared: bool) -> Option<i64> {
     if shared {
         None
@@ -1181,10 +1199,7 @@ impl MemoryMnemonic {
     /// # Errors
     ///
     /// Returns [`MnemonicOpError::NotFound`] if `concept_id` is absent in the queried Space.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "builds Space-scoped ConceptGraph view, local neighborhood, and prerequisite readiness"
-    )]
+    #[cfg(test)]
     pub(crate) fn graph_view(
         &self,
         space_id: Option<i64>,
@@ -1192,10 +1207,30 @@ impl MemoryMnemonic {
         max_hops: usize,
         now_secs: i64,
     ) -> Result<MemoryGraphResponse, MnemonicOpError> {
+        let excluded = std::collections::HashSet::new();
+        self.graph_view_filtered(space_id, concept_id, max_hops, now_secs, false, &excluded)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds Space-scoped ConceptGraph view, local neighborhood, and prerequisite readiness"
+    )]
+    pub(crate) fn graph_view_filtered(
+        &self,
+        space_id: Option<i64>,
+        concept_id: Option<&str>,
+        max_hops: usize,
+        now_secs: i64,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &std::collections::HashSet<String>,
+    ) -> Result<MemoryGraphResponse, MnemonicOpError> {
         let filtered_stored: Vec<&StoredConcept> = self
             .concepts
             .values()
-            .filter(|c| space_id.is_none_or(|space| visible_in_space(c.space_id, c.shared, space)))
+            .filter(|c| {
+                space_id.is_none_or(|space| visible_in_space(c.space_id, c.shared, space))
+                    && (!exclude_sensitive || !is_sensitive_concept(c, excluded_fact_ids))
+            })
             .collect();
         let visible_ids: BTreeSet<&str> = filtered_stored
             .iter()

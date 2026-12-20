@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
-import type { InboundClientCreated, InboundClientView, SpaceView } from "@/api/types.ts";
-import { Badge, Button, Checkbox, Dialog, Icon, Input, cn, useToast } from "@/design-system/index.ts";
+import type {
+  InboundClientCreated,
+  InboundClientView,
+  InboundMemoryConfig,
+  InboundMemoryPermission,
+  InboundScope,
+  SpaceView,
+} from "@/api/types.ts";
+import { Badge, Button, Checkbox, Dialog, Icon, Input, SegmentedControl, Switch, cn, useToast } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { SpaceChips } from "./SpaceChips.tsx";
 
 const PREVIEW_RESOURCE = "https://example.local/mcp/external";
+const DEFAULT_MEMORY_CONFIG: InboundMemoryConfig = {
+  externalMemoryEnabled: false,
+  allowedSpaces: [],
+};
 const PREVIEW_CLIENTS: InboundClientView[] = [
   {
     id: 1,
@@ -17,6 +28,18 @@ const PREVIEW_CLIENTS: InboundClientView[] = [
     active: true,
   },
 ];
+
+const MEMORY_PERMISSION_OPTIONS: readonly { value: InboundMemoryPermission; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "read", label: "Read only" },
+  { value: "read_write", label: "Read & write" },
+];
+
+function memoryPermissionLabel(scopes: readonly string[]): string {
+  if (scopes.includes("memory:write")) return "Memory: Read & write";
+  if (scopes.includes("memory:read")) return "Memory: Read only";
+  return "Memory: Off";
+}
 
 export interface InboundMcpDialogProps {
   open: boolean;
@@ -33,12 +56,15 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
 
   const [resource, setResource] = useState(isPreview ? PREVIEW_RESOURCE : "");
   const [clients, setClients] = useState<InboundClientView[]>(isPreview ? PREVIEW_CLIENTS : []);
+  const [memoryConfig, setMemoryConfig] = useState<InboundMemoryConfig>(DEFAULT_MEMORY_CONFIG);
+  const [savingMemory, setSavingMemory] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [selectedSpaces, setSelectedSpaces] = useState<number[]>([1]);
   const [allowTools, setAllowTools] = useState(true);
+  const [memoryPermission, setMemoryPermission] = useState<InboundMemoryPermission>("off");
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<InboundClientCreated | null>(null);
   const [revokingId, setRevokingId] = useState<number | null>(null);
@@ -48,15 +74,17 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
     if (isPreview) {
       setResource(PREVIEW_RESOURCE);
       setClients(PREVIEW_CLIENTS);
+      setMemoryConfig(DEFAULT_MEMORY_CONFIG);
       return;
     }
     if (!client) return;
     setLoading(true);
     setError(null);
     try {
-      const page = await client.listInboundClients();
+      const [page, mem] = await Promise.all([client.listInboundClients(), client.getInboundMemoryConfig()]);
       setResource(page.resource);
       setClients(page.clients);
+      setMemoryConfig(mem);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load external AI access grants.");
     } finally {
@@ -70,6 +98,7 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
     setName("");
     setSelectedSpaces([1]);
     setAllowTools(true);
+    setMemoryPermission("off");
     setError(null);
     load().catch(() => undefined);
   }, [load, open]);
@@ -95,10 +124,45 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
     });
   };
 
+  const persistMemoryConfig = async (next: InboundMemoryConfig) => {
+    const previous = memoryConfig;
+    setMemoryConfig(next);
+    if (isPreview) return;
+    if (!client) return;
+    setSavingMemory(true);
+    setError(null);
+    try {
+      const saved = await client.updateInboundMemoryConfig(next);
+      setMemoryConfig(saved);
+      onChanged?.();
+    } catch (err) {
+      setMemoryConfig(previous);
+      setError(err instanceof Error ? err.message : "Could not update external memory sharing.");
+    } finally {
+      setSavingMemory(false);
+    }
+  };
+
+  const toggleMemoryMaster = (enabled: boolean) => {
+    persistMemoryConfig({ ...memoryConfig, externalMemoryEnabled: enabled }).catch(() => undefined);
+  };
+
+  const toggleMemorySpace = (spaceId: number, enabled: boolean) => {
+    const allowedSpaces = enabled
+      ? memoryConfig.allowedSpaces.includes(spaceId)
+        ? memoryConfig.allowedSpaces
+        : [...memoryConfig.allowedSpaces, spaceId]
+      : memoryConfig.allowedSpaces.filter((id) => id !== spaceId);
+    persistMemoryConfig({ ...memoryConfig, allowedSpaces }).catch(() => undefined);
+  };
+
   const createGrant = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const scopes = allowTools ? ["mcp:read", "mcp:tools"] : ["mcp:read"];
+    const baseScopes: InboundScope[] = allowTools ? ["mcp:read", "mcp:tools"] : ["mcp:read"];
+    const memoryScopes: InboundScope[] =
+      memoryPermission === "read" ? ["memory:read"] : memoryPermission === "read_write" ? ["memory:read", "memory:write"] : [];
+    const scopes: InboundScope[] = [...baseScopes, ...memoryScopes];
     if (isPreview) {
       const previewCreated: InboundClientCreated = {
         client: {
@@ -116,6 +180,7 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
       setClients((prev) => [...prev, previewCreated.client]);
       setCreated(previewCreated);
       setName("");
+      setMemoryPermission("off");
       return;
     }
     if (!client) return;
@@ -126,6 +191,7 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
       setCreated(result);
       setClients((prev) => [...prev, result.client]);
       setName("");
+      setMemoryPermission("off");
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create access grant.");
@@ -195,6 +261,51 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
           </div>
         )}
 
+        <div
+          data-testid="inbound-memory-section"
+          className="flex flex-col gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] p-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">External memory sharing</p>
+            <Badge tone="neutral">{memoryConfig.externalMemoryEnabled ? "On" : "Off"}</Badge>
+          </div>
+          <div data-testid="inbound-memory-master">
+            <Switch
+              checked={memoryConfig.externalMemoryEnabled}
+              onCheckedChange={toggleMemoryMaster}
+              disabled={savingMemory || loading}
+              label="Share memory with external AI apps"
+              description="Off by default. Turning this off immediately cuts off every active token."
+            />
+          </div>
+          <div className="border-t border-[var(--eh-border-subtle)] pt-3">
+            <p className="mb-2 text-caption font-medium text-[var(--eh-text-muted)]">Opted-in Spaces</p>
+            <div className="flex flex-col gap-2">
+              {availableSpaces.map((space) => {
+                const enabled = memoryConfig.allowedSpaces.includes(space.id);
+                return (
+                  <div
+                    key={space.id}
+                    data-testid={`inbound-memory-space-${space.id}`}
+                    className="flex items-center justify-between gap-3 rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2"
+                  >
+                    <span className="text-list text-[var(--eh-text)]">{space.name}</span>
+                    <Switch
+                      checked={enabled}
+                      disabled={!memoryConfig.externalMemoryEnabled || savingMemory || loading}
+                      aria-label={`Allow external memory sharing for ${space.name}`}
+                      onCheckedChange={(checked) => toggleMemorySpace(space.id, checked)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-caption text-[var(--eh-text-faint)]">
+              Spaces stay locked until opted in. Sensitive, health, and money facts are always excluded.
+            </p>
+          </div>
+        </div>
+
         {created && (
           <div
             data-testid="inbound-access-token-card"
@@ -238,6 +349,16 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
             placeholder="e.g. Claude Desktop"
           />
           <SpaceChips label="Allowed Spaces" spaces={availableSpaces} selected={selectedSpaces} onToggle={toggleSpace} />
+          <div className="flex flex-col gap-1.5" data-testid="inbound-mcp-memory-picker">
+            <span className="text-caption font-medium text-[var(--eh-text-muted)]">Memory access</span>
+            <SegmentedControl
+              size="sm"
+              aria-label="Memory access permission"
+              options={MEMORY_PERMISSION_OPTIONS}
+              value={memoryPermission}
+              onChange={setMemoryPermission}
+            />
+          </div>
           <Checkbox
             checked={allowTools}
             onCheckedChange={setAllowTools}
@@ -302,6 +423,9 @@ export function InboundMcpDialog({ open, onOpenChange, spaces = [], onChanged }:
                       </span>
                       <Badge tone={item.active ? "success" : "neutral"} dot={item.active}>
                         {item.active ? "Active" : "Revoked"}
+                      </Badge>
+                      <Badge tone="neutral" data-testid={`inbound-mcp-memory-badge-${item.id}`}>
+                        {memoryPermissionLabel(item.scopes)}
                       </Badge>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-caption text-[var(--eh-text-faint)]">

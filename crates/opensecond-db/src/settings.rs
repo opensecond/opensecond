@@ -84,6 +84,23 @@ pub const WORKSPACE_ROLE: SettingKey<String> = SettingKey::new("workspaceRole");
 /// Machine id of the current active primary when this node has been demoted to `runner`.
 pub const PRIMARY_MACHINE_ID: SettingKey<String> = SettingKey::new("primaryMachineId");
 
+/// Serialized settings for external memory sharing over `/mcp/external`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredExternalMemorySettings {
+    /// Master switch; strictly `false` by default.
+    #[serde(default)]
+    pub external_memory_enabled: bool,
+    /// Spaces explicitly opted in; strictly empty by default.
+    #[serde(default)]
+    pub allowed_spaces: Vec<i64>,
+}
+
+/// Persisted external memory sharing configuration (`external_memory_enabled` defaults `false`,
+/// `allowed_spaces` defaults empty).
+pub const EXTERNAL_MEMORY_SHARING: SettingKey<StoredExternalMemorySettings> =
+    SettingKey::new("externalMemorySharing");
+
 /// Where `room`'s execution target is kept (`roomTarget:<room>`, ADR 0038).
 #[must_use]
 pub fn room_target_key<T>(room: opensecond_core::RoomId) -> SettingKey<T> {
@@ -210,6 +227,52 @@ impl SettingStore {
             .exec(&self.conn)
             .await?;
         Ok(res.rows_affected)
+    }
+
+    /// Reads the external memory sharing config, defaulting strictly to OFF with no Spaces.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::Setting`].
+    pub async fn external_memory_settings(
+        &self,
+    ) -> Result<opensecond_core::memory::external::ExternalMemorySettings, DbError> {
+        let stored = self
+            .get_or(
+                &EXTERNAL_MEMORY_SHARING,
+                StoredExternalMemorySettings::default(),
+            )
+            .await?;
+        Ok(opensecond_core::memory::external::ExternalMemorySettings {
+            external_memory_enabled: stored.external_memory_enabled,
+            allowed_spaces: stored
+                .allowed_spaces
+                .into_iter()
+                .map(opensecond_core::SpaceId::new)
+                .collect(),
+        }
+        .normalized())
+    }
+
+    /// Persists the external memory sharing config (deduplicating and dropping invalid Space ids).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] or [`DbError::Setting`].
+    pub async fn set_external_memory_settings(
+        &self,
+        settings: &opensecond_core::memory::external::ExternalMemorySettings,
+    ) -> Result<(), DbError> {
+        let normalized = settings.clone().normalized();
+        let stored = StoredExternalMemorySettings {
+            external_memory_enabled: normalized.external_memory_enabled,
+            allowed_spaces: normalized
+                .allowed_spaces
+                .into_iter()
+                .map(opensecond_core::SpaceId::get)
+                .collect(),
+        };
+        self.set(&EXTERNAL_MEMORY_SHARING, &stored).await
     }
 }
 

@@ -155,35 +155,54 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
     if let Some(caller) = &ctx.inbound {
         call_ctx.inbound_space = Some(caller.space_of(&args));
     }
-    // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
-    // Space, policy, then the call, then its ledger row.
-    // Both boxed: the gate's look-ups are deep futures, and every tool call awaits them.
-    let bound = Box::pin(crate::services::connections::gate::bind(
-        &name, &args, &call_ctx,
-    ))
-    .await;
-    let bound = match (&ctx.inbound, bound) {
-        // An outside client's call is bound to its Spaces and scopes, which the gate checks.
-        (Some(caller), Some(mut gated)) => {
-            caller.scope_call(&args, &mut gated);
-            Some(gated)
-        }
-        // And one the gate can't place never runs.
-        (Some(_), None) => {
-            return result(ToolOutput::error(format!(
-                "inbound_not_gated: {name} isn't open to outside clients."
-            )));
-        }
-        (None, bound) => bound,
-    };
-    let pass = match bound {
-        Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
+    // External memory tools enforce Gates 1–3 (kill-switch, Space opt-in + token Spaces, scope)
+    // and record every decision in the action ledger naming `inbound_client`.
+    let pass = if let Some(caller) = &ctx.inbound
+        && crate::services::connections::inbound::is_external_memory_tool(&name)
+    {
+        match Box::pin(
+            ctx.app
+                .connections()
+                .admit_external_memory(caller, &name, &args),
+        )
+        .await
+        {
             crate::services::connections::Admission::Run(pass) => Some(pass),
             crate::services::connections::Admission::Refused(why) => {
                 return result(ToolOutput::error(why));
             }
-        },
-        None => None,
+        }
+    } else {
+        // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
+        // Space, policy, then the call, then its ledger row.
+        // Both boxed: the gate's look-ups are deep futures, and every tool call awaits them.
+        let bound = Box::pin(crate::services::connections::gate::bind(
+            &name, &args, &call_ctx,
+        ))
+        .await;
+        let bound = match (&ctx.inbound, bound) {
+            // An outside client's call is bound to its Spaces and scopes, which the gate checks.
+            (Some(caller), Some(mut gated)) => {
+                caller.scope_call(&args, &mut gated);
+                Some(gated)
+            }
+            // And one the gate can't place never runs.
+            (Some(_), None) => {
+                return result(ToolOutput::error(format!(
+                    "inbound_not_gated: {name} isn't open to outside clients."
+                )));
+            }
+            (None, bound) => bound,
+        };
+        match bound {
+            Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
+                crate::services::connections::Admission::Run(pass) => Some(pass),
+                crate::services::connections::Admission::Refused(why) => {
+                    return result(ToolOutput::error(why));
+                }
+            },
+            None => None,
+        }
     };
     let output = match tool.call(&call_ctx, args).await {
         Ok(output) => output,

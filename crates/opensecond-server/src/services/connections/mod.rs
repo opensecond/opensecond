@@ -974,7 +974,7 @@ impl ConnectionService {
         id: &str,
         before: Option<i64>,
     ) -> Result<ConnectionActivityPage, ConnectionError> {
-        if Source::of(id).is_none() {
+        if id != inbound::EXTERNAL_MEMORY_CONNECTION_ID && Source::of(id).is_none() {
             return Err(ConnectionError::NotFound);
         }
         let rows = self
@@ -1332,6 +1332,18 @@ impl ConnectionService {
                             "inbound_space_denied: this client may act only in the Spaces the \
                              owner granted it, and Space {} isn't one.",
                             call.space.get()
+                        ),
+                    )
+                    .await;
+            }
+            if call.group == "read" && !inbound.may_read {
+                return self
+                    .refuse(
+                        entry,
+                        "never",
+                        format!(
+                            "inbound_scope: reading {name} needs the mcp:read or mcp:tools scope, \
+                             which only the owner can grant."
                         ),
                     )
                     .await;

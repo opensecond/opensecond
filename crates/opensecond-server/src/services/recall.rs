@@ -372,9 +372,14 @@ impl RecallService {
             .collect())
     }
 
-    /// `docs`, each passing `filter` for its room and ADR 0045 Space partition, in order.
+    /// `docs`, each passing `filter` for its room, ADR 0045 Space partition, and sensitive-fact
+    /// exclusion, in order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "filters room, Space partition, and sensitive facts in one pass"
+    )]
     async fn in_room(&self, docs: Vec<Doc>, filter: &Filter) -> Result<Vec<Doc>, RecallError> {
-        if filter.room.is_none() && filter.space.is_none() {
+        if filter.room.is_none() && filter.space.is_none() && !filter.exclude_sensitive_facts {
             return Ok(docs);
         }
         let needs_rooms = filter.room.is_some()
@@ -386,9 +391,34 @@ impl RecallService {
         };
 
         let Some(target_space) = filter.space else {
+            let safe_facts: Option<HashSet<String>> = if filter.exclude_sensitive_facts
+                && docs.iter().any(|d| d.source == source::FACT)
+            {
+                Some(
+                    self.inner
+                        .parts
+                        .facts
+                        .facts(None)
+                        .await?
+                        .into_iter()
+                        .filter(opensecond_core::memory::external::is_external_readable_fact)
+                        .map(|f| f.id)
+                        .collect(),
+                )
+            } else {
+                None
+            };
             return Ok(docs
                 .into_iter()
-                .filter(|doc| filter.keeps_in(doc, rooms.get(&doc.id).map(|(room, _)| *room)))
+                .filter(|doc| {
+                    filter.keeps_in(doc, rooms.get(&doc.id).map(|(room, _)| *room))
+                        && (doc.source != source::FACT
+                            || safe_facts.as_ref().is_none_or(|set| {
+                                set.contains(opensecond_core::memory::recall::base_reference(
+                                    &doc.reference,
+                                ))
+                            }))
+                })
                 .collect());
         };
 
@@ -415,6 +445,10 @@ impl RecallService {
                         .facts_in_space(None, Some(target_space))
                         .await?
                         .into_iter()
+                        .filter(|f| {
+                            !filter.exclude_sensitive_facts
+                                || opensecond_core::memory::external::is_external_readable_fact(f)
+                        })
                         .map(|f| f.id)
                         .collect(),
                 )
@@ -428,9 +462,11 @@ impl RecallService {
                 continue;
             }
             let space_ok = match doc.source.as_str() {
-                source::FACT => visible_facts
-                    .as_ref()
-                    .is_some_and(|set| set.contains(&doc.reference)),
+                source::FACT => visible_facts.as_ref().is_some_and(|set| {
+                    set.contains(opensecond_core::memory::recall::base_reference(
+                        &doc.reference,
+                    ))
+                }),
                 source::CHAT => {
                     let hit_space = rooms.get(&doc.id).map_or(SpaceId::PERSONAL, |(r, _)| {
                         room_spaces.get(r).copied().unwrap_or(SpaceId::PERSONAL)
@@ -1100,7 +1136,8 @@ impl RecallService {
                 || filter.since.is_some()
                 || filter.until.is_some()
                 || filter.room.is_some()
-                || filter.space.is_some();
+                || filter.space.is_some()
+                || filter.exclude_sensitive_facts;
             let scored = Arc::clone(&vectors);
             let near = tokio::task::spawn_blocking(move || {
                 if narrow {

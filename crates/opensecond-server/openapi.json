@@ -1553,6 +1553,96 @@
         ]
       }
     },
+    "/api/connections/inbound/memory": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Reads the server-wide external memory sharing config (master switch and opted-in Spaces).",
+        "operationId": "memory_config",
+        "responses": {
+          "200": {
+            "description": "External memory sharing config (OFF and empty by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundMemoryConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Updates the server-wide external memory sharing config (master switch and opted-in Spaces).\nToggling `externalMemoryEnabled` off immediately cuts off active tokens.",
+        "operationId": "update_memory_config",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboundMemoryConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The saved external memory sharing config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundMemoryConfig"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown or invalid Space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/connections/inbound/{id}": {
       "delete": {
         "tags": [
@@ -1706,7 +1796,7 @@
             }
           },
           "403": {
-            "description": "An account token that grants none of mcp:read and mcp:tools",
+            "description": "An account token that grants none of mcp:read, mcp:tools, memory:read and memory:write",
             "headers": {
               "WWW-Authenticate": {
                 "schema": {
@@ -35977,7 +36067,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What it may do; left out: both `mcp:read` and `mcp:tools`."
+            "description": "What it may do; left out: `mcp:read` and `mcp:tools` (memory scopes stay off by default)."
           }
         }
       },
@@ -36043,7 +36133,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What it may do (`mcp:read`, `mcp:tools`)."
+            "description": "What it may do (`mcp:read`, `mcp:tools`, `memory:read`, `memory:write`)."
           },
           "createdAt": {
             "$ref": "#/components/schemas/Timestamp",
@@ -36115,6 +36205,27 @@
               "null"
             ],
             "description": "Its name."
+          }
+        }
+      },
+      "InboundMemoryConfig": {
+        "type": "object",
+        "description": "`GET` / `PUT /api/connections/inbound/memory`: server-wide external memory sharing config.",
+        "required": [
+          "externalMemoryEnabled"
+        ],
+        "properties": {
+          "externalMemoryEnabled": {
+            "type": "boolean",
+            "description": "Master switch for sharing memory over `/mcp/external` (strictly `false` by default)."
+          },
+          "allowedSpaces": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Spaces explicitly opted in for external memory sharing (strictly empty by default)."
           }
         }
       },

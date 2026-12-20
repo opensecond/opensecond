@@ -249,6 +249,8 @@ describe("Connections · live server", () => {
     let inboundClients = [
       { id: 10, name: "Desk AI", clientId: "inb_desk", spaces: [1], scopes: ["mcp:read"], createdAt: "2026-12-19T00:00:00Z", active: true },
     ];
+    let inboundMemory = { externalMemoryEnabled: false, allowedSpaces: [] as number[] };
+    let nextInboundId = 11;
     const catalogEntries = [
       {
         id: "gmail",
@@ -411,10 +413,18 @@ describe("Connections · live server", () => {
       if (url.pathname === "/api/connections/inbound" && method === "GET") {
         return Promise.resolve(jsonRes({ clients: inboundClients, resource: "https://box.example.test/mcp/external" }));
       }
+      if (url.pathname === "/api/connections/inbound/memory" && method === "GET") {
+        return Promise.resolve(jsonRes(inboundMemory));
+      }
+      if (url.pathname === "/api/connections/inbound/memory" && method === "PUT") {
+        const b = body as { externalMemoryEnabled: boolean; allowedSpaces: number[] };
+        inboundMemory = { externalMemoryEnabled: b.externalMemoryEnabled, allowedSpaces: [...b.allowedSpaces] };
+        return Promise.resolve(jsonRes(inboundMemory));
+      }
       if (url.pathname === "/api/connections/inbound" && method === "POST") {
         const b = body as { name: string; spaces: number[]; scopes?: string[] };
         const created = {
-          id: 11,
+          id: nextInboundId++,
           name: b.name,
           clientId: "inb_new",
           spaces: b.spaces,
@@ -727,14 +737,84 @@ describe("Connections · live server", () => {
 
     // AI category -> Inbound /mcp/external dialog (no placeholder toast)
     fireEvent.click(screen.getByTestId("connections-cat-ai_models"));
+    expect(await screen.findByTestId("connections-use-elsewhere")).toHaveTextContent("Memory sharing off");
     fireEvent.click(screen.getByTestId("connections-use-elsewhere-btn"));
     expect(await screen.findByTestId("inbound-mcp-resource")).toHaveTextContent("https://box.example.test/mcp/external");
+
+    // External memory sharing defaults strictly OFF with per-Space opt-in switches disabled
+    const masterSwitch = within(screen.getByTestId("inbound-memory-master")).getByRole("switch");
+    expect(masterSwitch).toHaveAttribute("aria-checked", "false");
+    const personalSpaceSwitch = within(screen.getByTestId("inbound-memory-space-1")).getByRole("switch");
+    expect(personalSpaceSwitch).toBeDisabled();
+    fireEvent.click(masterSwitch);
+    await waitFor(() => expect(masterSwitch).toHaveAttribute("aria-checked", "true"));
+    expect(personalSpaceSwitch).not.toBeDisabled();
+    fireEvent.click(personalSpaceSwitch);
+    await waitFor(() => expect(personalSpaceSwitch).toHaveAttribute("aria-checked", "true"));
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "PUT" &&
+          c.path === "/api/connections/inbound/memory" &&
+          JSON.stringify(c.body) === JSON.stringify({ externalMemoryEnabled: true, allowedSpaces: [1] }),
+      ),
+    ).toBe(true);
+
+    // Per-app memory permission picker defaults to Off, sends memory scopes when selected
+    const picker = screen.getByTestId("inbound-mcp-memory-picker");
+    expect(within(picker).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByTestId("inbound-mcp-memory-badge-10")).toHaveTextContent("Memory: Off");
+
     fireEvent.change(screen.getByTestId("inbound-mcp-name"), { target: { value: "Cursor" } });
+    fireEvent.click(within(picker).getByRole("radio", { name: "Read & write" }));
     fireEvent.click(screen.getByTestId("inbound-mcp-create"));
     expect(await screen.findByTestId("inbound-access-token")).toHaveTextContent("os_live_secret_once");
+    expect(await screen.findByTestId("inbound-mcp-memory-badge-11")).toHaveTextContent("Memory: Read & write");
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.path === "/api/connections/inbound" &&
+          Array.isArray((c.body as { scopes?: string[] }).scopes) &&
+          (c.body as { scopes: string[] }).scopes.includes("memory:read") &&
+          (c.body as { scopes: string[] }).scopes.includes("memory:write"),
+      ),
+    ).toBe(true);
+
+    // Picker resets to Off after creating a grant; test Read only and Off creations too.
+    expect(within(picker).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(screen.getByTestId("inbound-mcp-name"), { target: { value: "ReaderBot" } });
+    fireEvent.click(within(picker).getByRole("radio", { name: "Read only" }));
+    fireEvent.click(screen.getByTestId("inbound-mcp-create"));
+    expect(await screen.findByTestId("inbound-mcp-memory-badge-12")).toHaveTextContent("Memory: Read only");
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.path === "/api/connections/inbound" &&
+          (c.body as { name?: string }).name === "ReaderBot" &&
+          (c.body as { scopes: string[] }).scopes.includes("memory:read") &&
+          !(c.body as { scopes: string[] }).scopes.includes("memory:write"),
+      ),
+    ).toBe(true);
+
+    fireEvent.change(screen.getByTestId("inbound-mcp-name"), { target: { value: "NoMemBot" } });
+    fireEvent.click(screen.getByTestId("inbound-mcp-create"));
+    expect(await screen.findByTestId("inbound-mcp-memory-badge-13")).toHaveTextContent("Memory: Off");
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.path === "/api/connections/inbound" &&
+          (c.body as { name?: string }).name === "NoMemBot" &&
+          !(c.body as { scopes: string[] }).scopes.some((s) => s.startsWith("memory:")),
+      ),
+    ).toBe(true);
+
     fireEvent.click(screen.getByTestId("inbound-mcp-revoke-10"));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/connections/inbound/10")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByTestId("connections-use-elsewhere")).toHaveTextContent("Memory sharing: 1 Space");
 
     // Live Codex sign-in inside ConnectFlowDialog
     fireEvent.click(within(screen.getByTestId("connection-ai-codex")).getByRole("button", { name: "Connect" }));

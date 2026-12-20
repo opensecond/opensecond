@@ -99,7 +99,10 @@ pub(crate) async fn the_gateway_publishes_its_metadata_and_challenges_every_stra
             metadata.resource
         );
         assert_eq!(metadata.bearer_methods_supported, ["header"]);
-        assert_eq!(metadata.scopes_supported, ["mcp:read", "mcp:tools"]);
+        assert_eq!(
+            metadata.scopes_supported,
+            ["mcp:read", "mcp:tools", "memory:read", "memory:write"]
+        );
         assert!(
             metadata.authorization_servers.is_empty(),
             "no account here: client grants only"
@@ -505,6 +508,475 @@ pub(crate) async fn account_tokens_must_be_for_exactly_this_resource() {
         rows.rows[0].inbound_client.as_deref(),
         Some("oauth:desktop-client")
     );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end verification of all 4 external memory gates, 6 MCP tools, ledger, and kill-switch"
+)]
+pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_ledger() {
+    use opensecond_api::inbound::InboundMemoryConfig;
+    use opensecond_server::services::facts::{FactService, SetFact, SpaceChange};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let office = office(&app, &session).await;
+
+    // Seed normal + sensitive + health + money facts in Office, plus a fact in Personal.
+    let work_id = app
+        .state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Release Cadence".to_owned(),
+            text: "Ship desktop builds every Tuesday morning.".to_owned(),
+            source: Some("team note".to_owned()),
+            space: SpaceChange::In(office.id),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    let health_id = app
+        .state
+        .facts()
+        .set_fact(SetFact {
+            category: "health".to_owned(),
+            title: "Blood Pressure".to_owned(),
+            text: "Takes morning blood pressure reading SECRET_HEALTH_TOKEN.".to_owned(),
+            source: Some("clinic".to_owned()),
+            space: SpaceChange::In(office.id),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    let money_id = app
+        .state
+        .facts()
+        .set_fact(SetFact {
+            category: "money".to_owned(),
+            title: "Annual Bonus".to_owned(),
+            text: "Received SECRET_MONEY_TOKEN equity grant.".to_owned(),
+            source: Some("payroll".to_owned()),
+            space: SpaceChange::In(office.id),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    let sensitive_work_id = app
+        .state
+        .facts()
+        .set_fact(SetFact {
+            category: "work".to_owned(),
+            title: "Private Offer".to_owned(),
+            text: "Confidential SECRET_FLAGGED_TOKEN terms.".to_owned(),
+            source: Some("owner".to_owned()),
+            space: SpaceChange::In(office.id),
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+    let personal_id = app
+        .state
+        .facts()
+        .set_fact(SetFact {
+            category: "home".to_owned(),
+            title: "Garage Code".to_owned(),
+            text: "Personal Space SECRET_PERSONAL_TOKEN code.".to_owned(),
+            source: Some("owner".to_owned()),
+            space: SpaceChange::Personal,
+            ..SetFact::default()
+        })
+        .await
+        .unwrap();
+
+    // Mark health fact pinned and work/private-offer sensitive: yes on disk.
+    let context_dir = FactService::folder_beside(app.url.path());
+    let health_path = context_dir.join(format!("{health_id}.md"));
+    let health_markdown = std::fs::read_to_string(&health_path).unwrap();
+    std::fs::write(
+        &health_path,
+        health_markdown.replace("---\ntitle:", "---\nprofile: pin\ntitle:"),
+    )
+    .unwrap();
+    let sensitive_path = context_dir.join(format!("{sensitive_work_id}.md"));
+    let sensitive_md = std::fs::read_to_string(&sensitive_path).unwrap();
+    std::fs::write(
+        &sensitive_path,
+        sensitive_md.replace("---\ntitle:", "---\nsensitive: yes\nprofile: pin\ntitle:"),
+    )
+    .unwrap();
+
+    // REST config endpoints: 401 unsigned, default strictly OFF & empty, 400 unknown Space.
+    assert_eq!(
+        app.call(Call::get(inbound::INBOUND_MEMORY)).await.status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::put(inbound::INBOUND_MEMORY)
+                .json(&json!({ "externalMemoryEnabled": true, "allowedSpaces": [1] }))
+        )
+        .await
+        .status,
+        401
+    );
+    let initial: InboundMemoryConfig = app
+        .call(Call::get(inbound::INBOUND_MEMORY).token(&session))
+        .await
+        .read_as();
+    assert!(!initial.external_memory_enabled);
+    assert_eq!(initial.allowed_spaces, [] as [i64; 0]);
+
+    let bad_space = app
+        .call(
+            Call::put(inbound::INBOUND_MEMORY)
+                .token(&session)
+                .json(&json!({ "externalMemoryEnabled": true, "allowedSpaces": [999] })),
+        )
+        .await;
+    assert_eq!(bad_space.status, 400, "{}", bad_space.text);
+
+    // Grants: default omits memory:*; create read-only, read+write (both spaces), and personal-only.
+    let default_grant = grant(
+        &app,
+        &session,
+        json!({ "name": "Default app", "spaces": [1, office.id] }),
+    )
+    .await;
+    assert_eq!(default_grant.client.scopes, ["mcp:read", "mcp:tools"]);
+
+    let reader = grant(
+        &app,
+        &session,
+        json!({ "name": "Memory reader", "spaces": [1, office.id], "scopes": ["memory:read"] }),
+    )
+    .await;
+    let writer = grant(
+        &app,
+        &session,
+        json!({
+            "name": "Memory writer",
+            "spaces": [1, office.id],
+            "scopes": ["mcp:read", "memory:read", "memory:write"]
+        }),
+    )
+    .await;
+    let personal_only = grant(
+        &app,
+        &session,
+        json!({
+            "name": "Personal only",
+            "spaces": [1],
+            "scopes": ["memory:read", "memory:write"]
+        }),
+    )
+    .await;
+
+    // Gate 1: Default OFF refuses every memory tool call and hides them from tools/list.
+    let off_list = external(&app, Some(&writer.token), &rpc("tools/list", &json!({}))).await;
+    let off_body = off_list.json();
+    let off_names: Vec<&str> = off_body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(
+        !off_names.iter().any(|n| n.starts_with("memory_")),
+        "{off_names:?}"
+    );
+    for (name, args) in [
+        ("memory_profile", json!({ "space": office.id })),
+        (
+            "memory_recall",
+            json!({ "q": "Release", "space": office.id }),
+        ),
+        ("memory_facts", json!({ "space": office.id })),
+        ("memory_graph", json!({ "space": office.id })),
+        (
+            "memory_remember",
+            json!({
+                "space": office.id,
+                "category": "work",
+                "title": "Blocked",
+                "text": "Should not save."
+            }),
+        ),
+        (
+            "memory_forget",
+            json!({ "space": office.id, "id": work_id }),
+        ),
+    ] {
+        let (text, err) = tool(&app, &writer.token, name, &args).await;
+        assert!(
+            err && text.contains("external_memory_disabled"),
+            "{name}: {text}"
+        );
+    }
+
+    // Opt in Office only (Personal stays locked).
+    let saved: InboundMemoryConfig = app
+        .call(
+            Call::put(inbound::INBOUND_MEMORY)
+                .token(&session)
+                .json(&json!({ "externalMemoryEnabled": true, "allowedSpaces": [office.id] })),
+        )
+        .await
+        .read_as();
+    assert!(saved.external_memory_enabled);
+    assert_eq!(saved.allowed_spaces, [office.id]);
+    let reread: InboundMemoryConfig = app
+        .call(Call::get(inbound::INBOUND_MEMORY).token(&session))
+        .await
+        .read_as();
+    assert_eq!(reread, saved);
+
+    // Gate 2: Non-opted Space (Personal) refused even when token includes Personal.
+    let (text, err) = tool(&app, &writer.token, "memory_facts", &json!({ "space": 1 })).await;
+    assert!(
+        err && text.contains("external_memory_space_denied"),
+        "{text}"
+    );
+    // Token Space allow-list refuses Office when token only grants Personal.
+    let (text, err) = tool(
+        &app,
+        &personal_only.token,
+        "memory_facts",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(err && text.contains("inbound_space_denied"), "{text}");
+
+    // tools/list exposes only permitted memory tools with intersected Space enum.
+    let reader_list = external(&app, Some(&reader.token), &rpc("tools/list", &json!({}))).await;
+    let reader_tools = reader_list.json()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let reader_names: std::collections::BTreeSet<&str> = reader_tools
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        reader_names,
+        [
+            "memory_facts",
+            "memory_graph",
+            "memory_profile",
+            "memory_recall"
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(
+        reader_tools[0]["inputSchema"]["properties"]["space"]["enum"],
+        json!([office.id])
+    );
+
+    // Gate 3: Default grant lacks memory:read; memory:read-only refuses mutations and calendar.
+    let (text, err) = tool(
+        &app,
+        &default_grant.token,
+        "memory_facts",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(err && text.contains("inbound_scope"), "{text}");
+    let (text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_remember",
+        &json!({ "space": office.id, "category": "work", "title": "X", "text": "Y" }),
+    )
+    .await;
+    assert!(err && text.contains("inbound_scope"), "{text}");
+    let (text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_forget",
+        &json!({ "space": office.id, "id": work_id }),
+    )
+    .await;
+    assert!(err && text.contains("inbound_scope"), "{text}");
+    let (text, err) = tool(
+        &app,
+        &reader.token,
+        "calendar",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(err && text.contains("inbound_scope"), "{text}");
+
+    // Gate 4: Sensitive, health, money, and other-Space facts never leak on any read tool.
+    for (name, args) in [
+        ("memory_facts", json!({ "space": office.id })),
+        ("memory_profile", json!({ "space": office.id })),
+        (
+            "memory_recall",
+            json!({ "q": "SECRET", "space": office.id }),
+        ),
+        ("memory_graph", json!({ "space": office.id })),
+    ] {
+        let (text, err) = tool(&app, &reader.token, name, &args).await;
+        assert!(!err, "{name}: {text}");
+        for forbidden in [
+            "SECRET_HEALTH_TOKEN",
+            "SECRET_MONEY_TOKEN",
+            "SECRET_FLAGGED_TOKEN",
+            "SECRET_PERSONAL_TOKEN",
+            &health_id,
+            &money_id,
+            &sensitive_work_id,
+            &personal_id,
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{name} leaked {forbidden}: {text}"
+            );
+        }
+    }
+    let (facts_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_facts",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(!err && facts_text.contains(&work_id), "{facts_text}");
+    let (profile_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_profile",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(
+        !err && profile_text.contains("Release Cadence"),
+        "{profile_text}"
+    );
+    let (recall_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_recall",
+        &json!({ "q": "Tuesday", "space": office.id }),
+    )
+    .await;
+    assert!(
+        !err && recall_text.contains("Release Cadence"),
+        "{recall_text}"
+    );
+    let (graph_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_graph",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(!err && graph_text.contains(&work_id), "{graph_text}");
+
+    // memory_facts filtered explicitly to health/money returns empty list.
+    let (health_facts_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_facts",
+        &json!({ "space": office.id, "category": "health" }),
+    )
+    .await;
+    assert!(!err);
+    let parsed_health: Value = serde_json::from_str(&health_facts_text).unwrap();
+    assert_eq!(parsed_health["facts"].as_array().unwrap().len(), 0);
+
+    // memory_write mutations succeed inside allowed Space and refuse sensitive/cross-Space writes.
+    let (rem_text, err) = tool(
+        &app,
+        &writer.token,
+        "memory_remember",
+        &json!({
+            "space": office.id,
+            "category": "projects",
+            "title": "Launch Checklist",
+            "text": "Verify smoke tests before tagging."
+        }),
+    )
+    .await;
+    assert!(!err, "{rem_text}");
+    let remembered: Value = serde_json::from_str(&rem_text).unwrap();
+    let created_id = remembered["id"].as_str().unwrap().to_owned();
+
+    let (text, err) = tool(
+        &app,
+        &writer.token,
+        "memory_remember",
+        &json!({
+            "space": office.id,
+            "category": "health",
+            "title": "Meds",
+            "text": "Nope."
+        }),
+    )
+    .await;
+    assert!(err && text.contains("category must be one of"), "{text}");
+
+    for protected in [&health_id, &money_id, &sensitive_work_id, &personal_id] {
+        let (text, err) = tool(
+            &app,
+            &writer.token,
+            "memory_forget",
+            &json!({ "space": office.id, "id": protected }),
+        )
+        .await;
+        assert!(err && text.contains("no fact"), "{protected}: {text}");
+    }
+
+    let (forget_text, err) = tool(
+        &app,
+        &writer.token,
+        "memory_forget",
+        &json!({ "space": office.id, "id": created_id }),
+    )
+    .await;
+    assert!(!err && forget_text.contains(&created_id), "{forget_text}");
+
+    // Kill-switch: toggling master OFF immediately cuts off active tokens.
+    let disabled: InboundMemoryConfig = app
+        .call(
+            Call::put(inbound::INBOUND_MEMORY)
+                .token(&session)
+                .json(&json!({ "externalMemoryEnabled": false, "allowedSpaces": [office.id] })),
+        )
+        .await
+        .read_as();
+    assert!(!disabled.external_memory_enabled);
+    let (text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_facts",
+        &json!({ "space": office.id }),
+    )
+    .await;
+    assert!(err && text.contains("external_memory_disabled"), "{text}");
+
+    // Action ledger records every allowed and refused call naming inbound_client.
+    let rows: ConnectionActivityPage = app
+        .call(Call::get(&paths::connection_activity("memory")).token(&session))
+        .await
+        .read_as();
+    assert!(
+        rows.rows.len() >= 18,
+        "expected full ledger, got {}",
+        rows.rows.len()
+    );
+    assert!(
+        rows.rows.iter().all(|r| r.inbound_client.is_some()),
+        "every row must name inbound_client"
+    );
+    assert!(rows.rows.iter().any(|r| r.tool == "memory_remember"
+        && r.decision == "allowed"
+        && r.inbound_client.as_deref() == Some(writer.client.client_id.as_str())));
+    assert!(rows.rows.iter().any(|r| r.tool == "memory_facts"
+        && r.decision == "paused"
+        && r.inbound_client.as_deref() == Some(reader.client.client_id.as_str())));
 }
 
 #[tokio::test]

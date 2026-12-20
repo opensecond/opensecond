@@ -421,12 +421,21 @@ export interface SuggestionsPage {
 
 // ── Inbound `/mcp/external` gateway ──────────────────────────────────────────
 
+export type InboundScope = "mcp:read" | "mcp:tools" | "memory:read" | "memory:write" | (string & {});
+
+export type InboundMemoryPermission = "off" | "read" | "read_write";
+
+export interface InboundMemoryConfig {
+  externalMemoryEnabled: boolean;
+  allowedSpaces: number[];
+}
+
 export interface InboundClientView {
   id: number;
   name: string;
   clientId: string;
   spaces: number[];
-  scopes: string[];
+  scopes: InboundScope[];
   createdAt: Instant;
   lastUsedAt?: Instant | null;
   revokedAt?: Instant | null;
@@ -441,7 +450,7 @@ export interface InboundClientsPage {
 export interface InboundClientCreate {
   name: string;
   spaces: number[];
-  scopes?: string[] | null;
+  scopes?: InboundScope[] | null;
 }
 
 export interface InboundClientCreated {

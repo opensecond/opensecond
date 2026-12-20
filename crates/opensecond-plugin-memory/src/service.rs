@@ -1398,6 +1398,7 @@ impl MemoryService {
             without_notes: req.without_notes.unwrap_or(false),
             room: req.room_id.map(RoomId::new),
             space: req.space_id.map(SpaceId::new),
+            exclude_sensitive_facts: false,
         };
         let allow_graph_facts = filter
             .source
@@ -1764,15 +1765,27 @@ impl MemoryService {
         &self,
         query: MemoryGraphQuery,
     ) -> Result<MemoryGraphResponse, MemoryOpError> {
+        let excluded = HashSet::new();
+        self.concept_graph_filtered(query, false, &excluded).await
+    }
+
+    pub(crate) async fn concept_graph_filtered(
+        &self,
+        query: MemoryGraphQuery,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &HashSet<String>,
+    ) -> Result<MemoryGraphResponse, MemoryOpError> {
         let _ = self.require_persistence()?;
         let now_secs = self.now_secs();
         let max_hops = query.max_hops.unwrap_or(1).clamp(1, 4);
         let mn = self.inner.mnemonic.lock().await;
-        mn.graph_view(
+        mn.graph_view_filtered(
             query.space_id,
             query.concept_id.as_deref(),
             max_hops,
             now_secs,
+            exclude_sensitive,
+            excluded_fact_ids,
         )
         .map_err(map_mnemonic_err)
     }
