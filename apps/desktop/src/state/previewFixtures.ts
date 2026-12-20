@@ -27,6 +27,8 @@ import {
   PREVIEW_TODOS,
   PREVIEW_USAGE,
 } from "@/features/phase4PreviewData.ts";
+import { demoCenterMessages } from "@/features/chat/sidebar/demoCenterMessages.ts";
+import { isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { PREVIEW_ROUND_ARTIFACTS, previewAgentThreads, previewPersonalTasks } from "./previewWork.ts";
 
 export const PREVIEW_REPORT_HTML = `<!doctype html>
@@ -520,13 +522,15 @@ export function buildPreviewState(roomId = 1, demoMode: string | null = null): O
   const baseChat =
     demoMode === "ask"
       ? []
-      : [
-          ...(PREVIEW_MESSAGES_BY_ROOM[roomId] ?? []),
-          ...(demoMode === "approval" && roomId === 1 ? [PREVIEW_RECAP_REPLY] : []),
-          ...(demoMode === "account-picker" && roomId === 1 ? PREVIEW_ACCOUNT_PICKER_MESSAGES : []),
-          ...(import.meta.env.DEV && demoMode === "proposals" && roomId === 1 ? [PREVIEW_PROPOSAL_REPLY] : []),
-          ...(import.meta.env.DEV && demoMode === "quick-replies" && roomId === 1 ? PREVIEW_QUICK_REPLIES : []),
-        ];
+      : isRightSidebarDemo(demoMode) && roomId === 1
+        ? demoCenterMessages(demoMode)
+        : [
+            ...(PREVIEW_MESSAGES_BY_ROOM[roomId] ?? []),
+            ...(demoMode === "approval" && roomId === 1 ? [PREVIEW_RECAP_REPLY] : []),
+            ...(demoMode === "account-picker" && roomId === 1 ? PREVIEW_ACCOUNT_PICKER_MESSAGES : []),
+            ...(import.meta.env.DEV && demoMode === "proposals" && roomId === 1 ? [PREVIEW_PROPOSAL_REPLY] : []),
+            ...(import.meta.env.DEV && demoMode === "quick-replies" && roomId === 1 ? PREVIEW_QUICK_REPLIES : []),
+          ];
   return {
     on: true,
     busy: showLiveDemo,

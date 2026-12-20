@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
-import type { ChatMsg, Live } from "@/api/types.ts";
+import type { AnchorThread, ChatMsg, Live } from "@/api/types.ts";
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
 import { Button, EmptyState, IconButton, Icon } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
@@ -49,6 +49,7 @@ export interface MessageListProps {
   onQuickReply?: (messageId: number, text: string) => void;
   onNavigate: (route: DesktopRoute) => void;
   onOpenExternal: (url: string) => void;
+  onOpenThread?: (thread: AnchorThread) => void;
   onConnectHut: () => void;
   connectionMode?: ConnectionMode;
   isMac: boolean;
@@ -92,6 +93,7 @@ export function MessageList({
   onQuickReply,
   onNavigate,
   onOpenExternal,
+  onOpenThread,
   onConnectHut,
   connectionMode = "preview",
   topClearance,
@@ -354,6 +356,7 @@ export function MessageList({
       onExplainSimply={onExplainSimply}
       onNavigate={onNavigate}
       onOpenExternal={onOpenExternal}
+      onOpenThread={onOpenThread}
       workedMs={workedById.get(msg.id) ?? null}
       roomId={roomId}
       onQuickReply={onQuickReply && msg.id === quickId ? (text) => onQuickReply(msg.id, text) : undefined}
