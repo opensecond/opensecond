@@ -1,28 +1,39 @@
-// Dark is the default theme. A visitor can switch to light with the theme toggle; the choice is kept in this
-// browser's local storage and never leaves it. Loaded in <head> before paint so there is no flash.
+// Morning or Evening. The page opens in the visitor's own light or dark setting and follows it if it changes. Once
+// they use the switch, their choice is kept in this browser's local storage and never leaves it. Loaded in <head>
+// before paint so there is no flash.
 (() => {
   const root = document.documentElement;
   const key = "opensecond-theme";
-  let dark = true;
-  try {
-    const saved = localStorage.getItem(key);
-    if (saved === "light") dark = false;
-    else if (saved === "dark") dark = true;
-  } catch { /* storage blocked: keep dark default */ }
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  let saved = null;
+  function read(value) { return value === "light" || value === "dark" ? value : null; }
+  try { saved = read(localStorage.getItem(key)); } catch { /* storage blocked: follow the system */ }
+
+  const isDark = () => (saved ? saved === "dark" : system.matches);
 
   function apply() {
+    const dark = isDark();
     root.dataset.theme = dark ? "dark" : "light";
     root.style.colorScheme = dark ? "dark" : "light";
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = dark ? "#000000" : "#ffffff";
+    if (meta && document.body) {
+      const style = getComputedStyle(root);
+      const paper = (style.getPropertyValue("--color-paper") || style.getPropertyValue("--paper")).trim();
+      if (paper) meta.content = paper;
+    }
     for (const b of document.querySelectorAll("[data-theme-toggle]")) {
-      const nextLabel = dark ? "Light mode" : "Dark mode";
-      b.setAttribute("aria-pressed", String(!dark));
+      // A switch keeps one name and changes its state; a plain button says what pressing it does.
+      if (b.getAttribute("role") === "switch") {
+        b.setAttribute("aria-checked", String(dark));
+        continue;
+      }
+      const label = dark ? "Switch to Morning" : "Switch to Evening";
+      b.removeAttribute("aria-pressed");
       if (b.dataset.themeToggle === "icon") {
-        b.setAttribute("aria-label", `Switch to ${nextLabel.toLowerCase()}`);
-        b.title = `Switch to ${nextLabel.toLowerCase()}`;
+        b.setAttribute("aria-label", label);
+        b.title = label;
       } else {
-        b.textContent = nextLabel;
+        b.textContent = label;
       }
     }
   }
@@ -42,11 +53,24 @@
     apply();
     scrollbars();
   });
+  system.addEventListener("change", () => { if (!saved) apply(); });
+  // Another tab of this site switched: follow it.
+  addEventListener("storage", (e) => {
+    if (e.key !== key && e.key !== null) return;
+    saved = read(e.newValue);
+    apply();
+  });
+
+  let fading = 0;
   document.addEventListener("click", (e) => {
     const btn = e.target instanceof Element ? e.target.closest("[data-theme-toggle]") : null;
     if (!btn) return;
-    dark = !dark;
-    try { localStorage.setItem(key, dark ? "dark" : "light"); } catch { /* not persisted, still switched */ }
+    saved = isDark() ? "light" : "dark";
+    try { localStorage.setItem(key, saved); } catch { /* not kept, still switched */ }
+    // The light changes slowly only when someone asks for it, never while a page loads (warm.css, html.is-turning).
+    root.classList.add("is-turning");
+    clearTimeout(fading);
+    fading = setTimeout(() => root.classList.remove("is-turning"), 900);
     apply();
   });
 })();

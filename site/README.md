@@ -22,8 +22,10 @@ plugins/catalog.json    search/filter catalog for built-in connections and MCP p
 site.css                the hand-written inner pages' own styles
 shared/
   cbase.css, cta.css    base styles and primary action buttons
-  orb.css, orb.js       Direction 4 Companion Presence Orb and status pill
-  web.css               the marketing pages' tokens and components, from the Doop canvas's "Website" page
+  warm.css              every page's colours in Morning and Evening, type, header and footer, the scenes, the characters
+  cast.js               draws the characters ([data-face]) and moves their eyes
+  home.css, home.js     the home page's layout, and the question in its hero that you can answer
+  web.css               the marketing pages' shared components
   screens/              app screens shown on the marketing pages, exported from the canvas: re-export when the app changes
   app.css               example-card styles, still linked by the inner pages
   plugins.js            the apps page's catalog: renderer, search and tab filter
@@ -32,9 +34,9 @@ shared/
   oauth.js              passes desktop sign-in OAuth params back to the app
   download.js           picks this visitor's installer from `/releases/v1/index.json`
   fonts/                Inter (marketing pages), Instrument Serif and Instrument Sans (Latin subsets), with licences
-  brand/                the OpenSecond eclipse mark and lockup (white and ink), favicon, Presence Orb, Apple touch icon
+  brand/                the OpenSecond eclipse mark and lockup (white and ink), favicon, orb, Apple touch icon
   logos/                third-party service logos, unaltered from each brand's published files
-  theme.js              dark by default; an optional light switch kept in localStorage
+  theme.js              Morning or Evening: the visitor's own light or dark setting, or their choice, kept in localStorage
 _headers                response headers: strict CSP (scripts and connections to this site only), HSTS, caching
 _redirects              redirects: moved docs pages, and /research/ and everything under it to the research site
 favicon.svg, favicon.ico, apple-touch-icon.png, og.png, robots.txt, sitemap.xml
@@ -42,9 +44,8 @@ favicon.svg, favicon.ico, apple-touch-icon.png, og.png, robots.txt, sitemap.xml
 
 ## What the pages may say
 
-The marketing pages are built from the Doop canvas's "Website" page: each page keeps the canvas's markup, with its
-layout styles inline, and the shared tokens and components are in `shared/web.css`. Change the canvas first, then the
-page.
+Friendly means clear and on the visitor's side: short sentences about somebody's Tuesday, real numbers, no jokes. Examples
+are set in the US and Canada, with prices in dollars. Headings have no small label above them.
 
 Every claim describes what the code does today. Something designed but not shipped says "Coming soon" (Calico cloud,
 sharing a room or an agent). OpenSecond is in alpha (MIT or Apache-2.0).
@@ -55,8 +56,23 @@ Pages link every stylesheet and script with `?v=<version>`, one uniform hex hash
 each other with the same `?v=`. Those files are cached for a year, so after changing any CSS or JS, update `?v=`
 across every HTML and JS file in `site/`.
 
+## Morning and Evening
+
+A page opens in the visitor's own light or dark setting. The switch in the header (and the button in the footer) changes
+it, and `localStorage` keeps that choice. `data-theme` stays `light` or `dark`; people read "Morning" and "Evening".
+
+Cheer stays at the edges and the middle stays calm:
+
+- **One place.** The home page opens and ends in a small neighbourhood, and a strip of it closes every other page. The
+  drawings are inline SVG coloured by the `--p-*` and `--sky-*` variables in `warm.css`, so one drawing has both lights.
+  Nothing anyone has to read sits on a scene.
+- **One family of characters.** Each is the disc and crescent of the OpenSecond mark with two eyes. Add one with
+  `<span data-face="sun" data-state="waiting" aria-hidden="true"></span>`; `cast.js` lists the faces and states. A face
+  only repeats what the words beside it say, and faces stay away from prices, security details and errors.
+- **One sun colour**, for "yes" and "this needs you", and nothing else.
+
 ## Motion and accessibility
 
-All motion is CSS and stops under `prefers-reduced-motion`. The site is monochrome: black, white and neutral grays,
-with no tinted accent. It defaults to dark mode (`html[data-theme="dark"]`, a black canvas); visitors can switch to light
-mode (a white canvas) via the header icon or footer button, kept in `localStorage`.
+Things move because something happened: the eyes follow the pointer, a character hops when you reach it, the light
+changes when you use the switch. What runs on its own is slow and small (clouds, breathing, blinks). All of it stops
+under `prefers-reduced-motion`. The switch is a real `role="switch"`, and the pages read and work without the characters.
