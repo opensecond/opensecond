@@ -29,8 +29,13 @@ export function CreateChannelDialog({
   const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
   const agents = useMemo(() => {
     const all = spaceAgents(state, mainRoom);
-    const homeById = new Map((state?.agents ?? []).map((a) => [a.id, a.homeSpace ?? 1]));
-    return all.filter((a) => a.id === MAIN_AGENT_ID || (homeById.get(a.id) ?? 1) === targetSpaceId);
+    return all.filter((a) => {
+      if (a.id === MAIN_AGENT_ID) return true;
+      const home = a.homeSpace ?? 1;
+      if (home !== targetSpaceId) return false;
+      if (targetSpaceId === 1 && a.principalKind === "external_principal") return false;
+      return true;
+    });
   }, [state, mainRoom, targetSpaceId]);
 
   const [name, setName] = useState("");

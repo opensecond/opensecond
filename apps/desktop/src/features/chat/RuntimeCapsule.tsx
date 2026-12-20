@@ -3,12 +3,16 @@ import type { ProviderInstance, TargetBadge, UnavailableModel } from "@/api/type
 import { Popover, Tooltip, cn, Icon } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ProviderBadge } from "@/features/providers/ProviderBadge.tsx";
+import { loadAgentBrain, loadComputePolicies, loadSpaceCompute, useCompute } from "@/features/providers/computeStore.ts";
 import { loadPicker, usePicker } from "@/features/providers/pickerStore.ts";
 import { pickedOf } from "@/features/providers/providerModel.ts";
 import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
+import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
+import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { EngineSetupSheet } from "./EngineSetupSheet.tsx";
 
 const ModelPicker = lazy(() => import("@/features/providers/ModelPicker.tsx"));
+const BrainRuntimePopover = lazy(() => import("./BrainRuntimePopover.tsx"));
 
 export function supportsUsageMeters(instance: Pick<ProviderInstance, "driver"> | null | undefined): boolean {
   if (!instance) return false;
@@ -80,9 +84,24 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
   );
   const client = useWorkspace((s) => s.getClient());
   const preview = useWorkspace((s) => s.connectionMode === "preview");
+  const spaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const providersSource = useMemo(() => ({ client, preview }), [client, preview]);
+  const hasComputeBrainApi =
+    !preview && Boolean(client && typeof client.getAgentBrain === "function" && typeof client.putAgentBrain === "function");
+  const room = state?.rooms?.find((r) => r.id === roomId);
+  const mainRoom = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
+  const agents = useMemo(() => spaceAgents(state, mainRoom), [state, mainRoom]);
+  const roster = roomRoster(room);
+  const primaryEntry = roster[0];
+  const agentId = primaryEntry?.agent ?? "main";
+  const agentName = primaryEntry ? rosterName(primaryEntry, agents) : "Assistant";
+  const spaceId = room?.space ?? activeSpaceId ?? 1;
+  const spaceName = spaceId === 1 ? "Personal Space" : (spaces.find((s) => s.id === spaceId)?.name ?? `Space ${spaceId}`);
+
   const picker = usePicker(providersSource, roomId);
   const providers = useProviders(providersSource);
+  const compute = useCompute(providersSource);
   const picked = pickedOf(picker);
   const [setupFor, setSetupFor] = useState<UnavailableModel | null>(null);
   const closeSetup = useCallback(() => setSetupFor(null), []);
@@ -94,20 +113,38 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
         .loadRuntimeDetails(roomId)
         .catch(() => undefined);
     }
-    loadPicker(providersSource, roomId, open ? 15_000 : 300_000);
+    if (hasComputeBrainApi) {
+      loadAgentBrain(providersSource, agentId, open ? 15_000 : 300_000);
+      loadComputePolicies(providersSource, open ? 15_000 : 300_000);
+      loadSpaceCompute(providersSource, spaceId, open ? 15_000 : 300_000);
+    } else {
+      loadPicker(providersSource, roomId, open ? 15_000 : 300_000);
+    }
     loadProviders(providersSource, open ? 15_000 : 300_000);
-  }, [open, providersSource, roomId, store]);
+  }, [agentId, hasComputeBrainApi, open, providersSource, roomId, spaceId, store]);
+
+  const brain = hasComputeBrainApi ? (compute.agentBrains[agentId] ?? null) : null;
+  const activePolicy = hasComputeBrainApi
+    ? (compute.policies.find((p) => p.id === (brain?.policyId ?? compute.spaceCompute[spaceId]?.defaultChatPolicyId)) ?? null)
+    : null;
+  const brainTarget = brain?.primary ?? activePolicy?.tiers[0]?.target ?? null;
 
   const target = state?.roomTarget ?? null;
-  const pickedProvider = picked
-    ? (providers.page?.instances.find((i) => i.id === picked.instance.id && i.device === picked.instance.device) ??
-      providers.page?.instances.find((i) => i.id === picked.instance.id) ??
-      null)
-    : null;
+  const pickedProvider = hasComputeBrainApi
+    ? brainTarget
+      ? (providers.page?.instances.find((i) => i.id === brainTarget.instanceId && i.device === brainTarget.device) ??
+        providers.page?.instances.find((i) => i.id === brainTarget.instanceId) ??
+        null)
+      : null
+    : picked
+      ? (providers.page?.instances.find((i) => i.id === picked.instance.id && i.device === picked.instance.device) ??
+        providers.page?.instances.find((i) => i.id === picked.instance.id) ??
+        null)
+      : null;
 
   const hasOwn = Boolean(target?.own);
   const offlineHut = isOfflineHut(target);
-  const unavailableModel = Boolean(picked && !picked.instance.available);
+  const unavailableModel = Boolean(!hasComputeBrainApi && picked && !picked.instance.available);
   const limitedAccount = Boolean(
     pickedProvider &&
     supportsUsageMeters(pickedProvider) &&
@@ -119,6 +156,14 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
   const isInline = variant === "inline";
   const showTargetInline = Boolean(offlineHut || target?.machine);
   const targetLabel = target?.label?.trim() || "Server";
+  const badgeInstance = hasComputeBrainApi ? pickedProvider : picked?.instance;
+  const modelLabel = hasComputeBrainApi
+    ? brainTarget
+      ? [brainTarget.model, brain?.options?.effort].filter(Boolean).join(" · ")
+      : "Default model"
+    : picked
+      ? [picked.model.shortName, picked.reasoning].filter(Boolean).join(" · ")
+      : "Default model";
 
   const triggerContent = (
     <span className="flex items-center gap-1.5">
@@ -136,7 +181,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
           <span className="text-[var(--eh-text-faint)]">·</span>
         </>
       )}
-      {picked && <ProviderBadge instance={picked.instance} />}
+      {badgeInstance && <ProviderBadge instance={badgeInstance} />}
       <span
         className={cn(
           "max-w-[160px] truncate font-medium",
@@ -144,8 +189,16 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
           unavailableModel ? "text-[var(--eh-warn)]" : isInline ? "text-[var(--eh-text-muted)]" : "text-[var(--eh-text)]",
         )}
       >
-        {picked ? [picked.model.shortName, picked.reasoning].filter(Boolean).join(" · ") : "Default model"}
+        {modelLabel}
       </span>
+      {activePolicy && (
+        <span
+          data-testid="runtime-capsule-policy"
+          className="hidden rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] px-1.5 text-micro text-[var(--eh-text-muted)] sm:inline"
+        >
+          {activePolicy.label}
+        </span>
+      )}
       {pickedProvider && <MicroUsageBars instance={pickedProvider} />}
       {hasOwn && (
         <span data-testid="runtime-capsule-own" title="Room override active" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
@@ -200,17 +253,34 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
         <div data-testid="runtime-popover" className="flex max-w-[90vw] flex-col gap-3 p-1">
           {open && (
             <Suspense fallback={null}>
-              <ModelPicker
-                page={picker}
-                room={roomId}
-                src={providersSource}
-                isMac={isMac}
-                unavailable={targetPage?.unavailable}
-                onSetup={(item) => {
-                  setOpen(false);
-                  setSetupFor(item);
-                }}
-              />
+              {hasComputeBrainApi ? (
+                <BrainRuntimePopover
+                  roomId={roomId}
+                  agentId={agentId}
+                  agentName={agentName}
+                  spaceId={spaceId}
+                  spaceName={spaceName}
+                  src={providersSource}
+                  unavailable={targetPage?.unavailable}
+                  onSetup={(item) => {
+                    setOpen(false);
+                    setSetupFor(item);
+                  }}
+                  onClose={() => setOpen(false)}
+                />
+              ) : (
+                <ModelPicker
+                  page={picker}
+                  room={roomId}
+                  src={providersSource}
+                  isMac={isMac}
+                  unavailable={targetPage?.unavailable}
+                  onSetup={(item) => {
+                    setOpen(false);
+                    setSetupFor(item);
+                  }}
+                />
+              )}
             </Suspense>
           )}
         </div>

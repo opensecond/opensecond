@@ -1,17 +1,26 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import type { MemoryConfigUpdateRequest, MemoryProfileResponse } from "@/api/types.ts";
-import { Badge, Button, Icon } from "@/design-system/index.ts";
+import { Badge, Button, Icon, SegmentedControl, Select } from "@/design-system/index.ts";
 import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+import type { MemoryCognitionTab } from "./MemoryCognitionPanel.tsx";
 import { refreshMemorySummary, setMemoryConfigInCache, useMemorySummary } from "./memorySummaryCache.ts";
 
-/** Lazy `settings.panel` card inside Settings -> Connections displaying Memory & Retrieval telemetry. */
+const LazyMemoryCognitionPanel = lazy(() => import("./MemoryCognitionPanel.tsx"));
+
+/** Lazy `settings.panel` card inside Settings -> Connections displaying Memory & Cognition controls. */
 export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps) {
   const client = useWorkspace((s) => s.getClient());
+  const spaces = useWorkspace((s) => s.spaces);
   const { summary, loading } = useMemorySummary(events);
   const [previewing, setPreviewing] = useState(false);
   const [profilePreview, setProfilePreview] = useState<MemoryProfileResponse | null>(null);
+  const [spaceFilter, setSpaceFilter] = useState("");
+  const [activeTab, setActiveTab] = useState<MemoryCognitionTab | "">("");
+
+  const numericSpaceId = spaceFilter ? Number(spaceFilter) : undefined;
+  const nonAgentSpaces = spaces.filter((s) => s.id !== 1 && s.kind !== "agent");
 
   const applyConfigToggle = (patch: MemoryConfigUpdateRequest) => async () => {
     if (!client) return;
@@ -23,11 +32,19 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
     if (!client) return;
     setPreviewing(true);
     try {
-      setProfilePreview(await client.getMemoryProfile({ persistSnapshot: false }));
+      setProfilePreview(
+        await client.getMemoryProfile({
+          persistSnapshot: false,
+          ...(numericSpaceId !== undefined ? { spaceId: numericSpaceId } : {}),
+        }),
+      );
     } finally {
       setPreviewing(false);
     }
   };
+
+  const cognition = summary?.cognition;
+  const mnemonic = summary?.mnemonic;
 
   return (
     <PluginSettingsCard
@@ -40,18 +57,33 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
         if (client) refreshMemorySummary(client).catch(() => undefined);
       }}
       headerActions={
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={previewing}
-          disabled={!client}
-          iconLeft={<Icon name="file-search" className="h-3.5 w-3.5" />}
-          onClick={() => {
-            handlePreviewProfile().catch(() => undefined);
-          }}
-        >
-          Preview profile
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {nonAgentSpaces.length > 0 && (
+            <div data-testid="memory-space-select" className="w-36">
+              <Select
+                value={spaceFilter}
+                onChange={setSpaceFilter}
+                options={[
+                  { value: "", label: "All Spaces" },
+                  { value: "1", label: "Personal Space" },
+                  ...nonAgentSpaces.map((s) => ({ value: String(s.id), label: s.name })),
+                ]}
+              />
+            </div>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={previewing}
+            disabled={!client}
+            iconLeft={<Icon name="file-search" className="h-3.5 w-3.5" />}
+            onClick={() => {
+              handlePreviewProfile().catch(() => undefined);
+            }}
+          >
+            Preview profile
+          </Button>
+        </div>
       }
       kpis={[
         { label: "Confirmed Facts", value: summary ? `${summary.facts.confirmed} / ${summary.facts.total}` : "—" },
@@ -88,6 +120,17 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
           checked: summary?.config.autoMatchFacts ?? true,
           onToggle: (autoMatchFacts) => applyConfigToggle({ autoMatchFacts })(),
         },
+        ...(summary?.config.autoMatchEpisodes !== undefined
+          ? [
+              {
+                key: "autoMatchEpisodes",
+                label: "Auto-match past episodes",
+                description: "Recall relevant excerpts from prior rooms and sessions on turn start.",
+                checked: summary.config.autoMatchEpisodes,
+                onToggle: (autoMatchEpisodes: boolean) => applyConfigToggle({ autoMatchEpisodes })(),
+              },
+            ]
+          : []),
       ]}
       badges={
         summary
@@ -99,6 +142,19 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
               ...(summary.facts.tombstones > 0
                 ? [{ key: "tombstones", label: `Forgotten: ${summary.facts.tombstones}`, tone: "neutral" as const }]
                 : []),
+              ...((summary.facts.superseded ?? 0) > 0
+                ? [{ key: "superseded", label: `Superseded: ${summary.facts.superseded}`, tone: "neutral" as const }]
+                : []),
+              ...(cognition && cognition.openConflicts > 0
+                ? [{ key: "conflicts", label: `Open conflicts: ${cognition.openConflicts}`, tone: "warn" as const }]
+                : []),
+              ...(mnemonic
+                ? [{ key: "concepts", label: `Concepts: ${mnemonic.concepts} · Links: ${mnemonic.links}`, tone: "neutral" as const }]
+                : []),
+              ...(mnemonic && mnemonic.dueItems > 0
+                ? [{ key: "due", label: `FSRS-5 due: ${mnemonic.dueItems}`, tone: "warn" as const }]
+                : []),
+              ...(mnemonic?.hasPrerequisiteCycle ? [{ key: "cycle", label: "Prerequisite cycle", tone: "danger" as const }] : []),
             ]
           : []
       }
@@ -115,6 +171,37 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
           <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap text-caption leading-relaxed text-[var(--eh-text-muted)]">
             {profilePreview.profileMarkdown || "No eligible facts yet."}
           </pre>
+        </div>
+      )}
+
+      {client && (
+        <div className="flex flex-col gap-2.5 border-t border-[var(--eh-border-subtle)] pt-3">
+          <div data-testid="memory-cognition-tabs" className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              size="sm"
+              aria-label="Inspect Memory & Cognition"
+              value={activeTab}
+              onChange={(val) => setActiveTab(val)}
+              options={[
+                { value: "", label: "Summary" },
+                { value: "grounding", label: "Grounding & Revisions" },
+                { value: "graph", label: "Concept Graph" },
+                { value: "retention", label: "FSRS-5 Retention" },
+              ]}
+            />
+          </div>
+          {activeTab && (
+            <Suspense fallback={null}>
+              <LazyMemoryCognitionPanel
+                tab={activeTab}
+                spaceId={numericSpaceId}
+                spaces={spaces}
+                onMutated={() => {
+                  refreshMemorySummary(client).catch(() => undefined);
+                }}
+              />
+            </Suspense>
+          )}
         </div>
       )}
     </PluginSettingsCard>

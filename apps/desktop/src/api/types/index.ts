@@ -24,3 +24,4 @@ export * from "./connections.ts";
 export * from "./onboarding.ts";
 export * from "./goals.ts";
 export * from "./compute.ts";
+export * from "./wake.ts";

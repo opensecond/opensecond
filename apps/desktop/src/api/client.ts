@@ -13,6 +13,7 @@ import {
 import type {
   NewChannel,
   NewExternalConnection,
+  NewThreadGuest,
   RosterChange,
   ScopeView,
   AcpRegistryPage,
@@ -163,9 +164,29 @@ import type {
   LoopReport,
   MacStatus,
   MachinesPage,
+  MemoryConceptLinkView,
   MemoryConfigUpdateRequest,
   MemoryConfigView,
+  MemoryConflictResolveRequest,
+  MemoryCueActionRequest,
+  MemoryGraphLinkRequest,
+  MemoryGraphQuery,
+  MemoryGraphResponse,
+  MemoryGroundingQuery,
+  MemoryGroundingResponse,
+  MemoryObservationsQuery,
+  MemoryObservationsResponse,
+  MemoryProfileQuery,
   MemoryProfileResponse,
+  MemoryRecallSearchRequest,
+  MemoryRecallSearchResponse,
+  MemoryRetentionQuery,
+  MemoryRetentionResponse,
+  MemoryRetentionReviewRequest,
+  MemoryRetentionReviewResponse,
+  MemoryRevisionReceiptView,
+  MemoryRevisionsQuery,
+  MemoryRevisionsResponse,
   MemorySummaryResponse,
   MessageTrace,
   NewAgentRequest,
@@ -181,8 +202,18 @@ import type {
   NotesPage,
   PairRequest,
   PairingCode,
+  PerceiveAnalyzeRequest,
+  PerceiveAnalyzeResponse,
+  PerceiveCalibrationReloadRequest,
+  PerceiveCalibrationReloadResponse,
   PerceiveConfigUpdateRequest,
   PerceiveConfigView,
+  PerceiveDecisionsQuery,
+  PerceiveDecisionsResponse,
+  PerceiveFeedbackRequest,
+  PerceiveFeedbackResponse,
+  PerceiveGrammarResponse,
+  PerceiveProbeResponse,
   PerceiveSummaryResponse,
   PinMessageReply,
   PluginLiveEvent,
@@ -248,6 +279,14 @@ import type {
   TrustedRequestersPage,
   UpdateExternalPluginRequest,
   WaitlistEntry,
+  WakeConfigUpdate,
+  WakeConfigView,
+  WakeFitApplyRequest,
+  WakeFitApplyResponse,
+  WakeFitResponse,
+  WakeReceiptsResponse,
+  WakeSummaryResponse,
+  WakeWindowQuery,
   WhatsAppLink,
   WhatsAppRequest,
   WhatsAppState,
@@ -261,10 +300,16 @@ export class ApiError extends Error {
     public readonly status: number,
     message: string,
     public readonly body?: unknown,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** Machine-readable error code (`space_compute_denied`, `policy_in_use`, ...) returned by newer servers. */
+export function apiErrorCode(err: unknown): string | undefined {
+  return err instanceof ApiError ? err.code : undefined;
 }
 
 /** A route this server doesn't have yet (it is a phase behind the app). */
@@ -419,16 +464,23 @@ export class OpenSecondApiClient {
   private async readError(res: Response): Promise<ApiError> {
     let detail = `HTTP ${res.status}`;
     let parsed: unknown;
+    let code: string | undefined;
     try {
       parsed = await res.json();
-      if (parsed && typeof parsed === "object" && "error" in parsed && typeof (parsed as { error?: unknown }).error === "string") {
-        const msg = (parsed as { error: string }).error;
-        if (msg) detail = msg;
+      if (parsed && typeof parsed === "object") {
+        if ("error" in parsed && typeof (parsed as { error?: unknown }).error === "string") {
+          const msg = (parsed as { error: string }).error;
+          if (msg) detail = msg;
+        }
+        if ("code" in parsed && typeof (parsed as { code?: unknown }).code === "string") {
+          const rawCode = (parsed as { code: string }).code;
+          if (rawCode) code = rawCode;
+        }
       }
     } catch {
       // Keep status line when body is not JSON
     }
-    return new ApiError(res.status, detail, parsed);
+    return new ApiError(res.status, detail, parsed, code);
   }
 
   private async jsonRequest<T>(path: string, init: RequestInit & { query?: QueryParams; timeoutMs?: number } = {}): Promise<T> {
@@ -640,15 +692,52 @@ export class OpenSecondApiClient {
     return this.get<MemorySummaryResponse>("/api/plugins/memory/summary", undefined, signal ? { signal } : undefined);
   }
 
-  getMemoryProfile(params?: { project?: string; persistSnapshot?: boolean }, signal?: AbortSignal): Promise<MemoryProfileResponse> {
-    const query: Record<string, string | boolean> = {};
-    if (params?.project) query.project = params.project;
-    if (params?.persistSnapshot !== undefined) query.persistSnapshot = params.persistSnapshot;
-    return this.get<MemoryProfileResponse>("/api/plugins/memory/profile", query, signal ? { signal } : undefined);
+  getMemoryProfile(params?: MemoryProfileQuery, signal?: AbortSignal): Promise<MemoryProfileResponse> {
+    return this.get<MemoryProfileResponse>("/api/plugins/memory/profile", params && { ...params }, signal && { signal });
   }
 
   updateMemoryConfig(request: MemoryConfigUpdateRequest): Promise<MemoryConfigView> {
     return this.post<MemoryConfigView>("/api/plugins/memory/config", request);
+  }
+
+  searchMemoryRecall(request: MemoryRecallSearchRequest, signal?: AbortSignal): Promise<MemoryRecallSearchResponse> {
+    return this.post<MemoryRecallSearchResponse>("/api/plugins/memory/search", request, signal && { signal });
+  }
+
+  mutateMemoryCue(request: MemoryCueActionRequest): Promise<MemorySummaryResponse> {
+    return this.post<MemorySummaryResponse>("/api/plugins/memory/cues", request);
+  }
+
+  getMemoryObservations(query?: MemoryObservationsQuery, signal?: AbortSignal): Promise<MemoryObservationsResponse> {
+    return this.get<MemoryObservationsResponse>("/api/plugins/memory/observations", query && { ...query }, signal && { signal });
+  }
+
+  getMemoryGrounding(query?: MemoryGroundingQuery, signal?: AbortSignal): Promise<MemoryGroundingResponse> {
+    return this.get<MemoryGroundingResponse>("/api/plugins/memory/grounding", query && { ...query }, signal && { signal });
+  }
+
+  getMemoryRevisions(query?: MemoryRevisionsQuery, signal?: AbortSignal): Promise<MemoryRevisionsResponse> {
+    return this.get<MemoryRevisionsResponse>("/api/plugins/memory/revisions", query && { ...query }, signal && { signal });
+  }
+
+  resolveMemoryConflict(request: MemoryConflictResolveRequest): Promise<MemoryRevisionReceiptView> {
+    return this.post<MemoryRevisionReceiptView>("/api/plugins/memory/conflicts/resolve", request);
+  }
+
+  getMemoryGraph(query?: MemoryGraphQuery, signal?: AbortSignal): Promise<MemoryGraphResponse> {
+    return this.get<MemoryGraphResponse>("/api/plugins/memory/graph", query && { ...query }, signal && { signal });
+  }
+
+  upsertMemoryGraphLink(request: MemoryGraphLinkRequest): Promise<MemoryConceptLinkView> {
+    return this.post<MemoryConceptLinkView>("/api/plugins/memory/graph/links", request);
+  }
+
+  getMemoryRetention(query?: MemoryRetentionQuery, signal?: AbortSignal): Promise<MemoryRetentionResponse> {
+    return this.get<MemoryRetentionResponse>("/api/plugins/memory/retention", query && { ...query }, signal && { signal });
+  }
+
+  reviewMemoryRetention(itemId: string, request: MemoryRetentionReviewRequest): Promise<MemoryRetentionReviewResponse> {
+    return this.post<MemoryRetentionReviewResponse>(`/api/plugins/memory/retention/${encodeURIComponent(itemId)}/review`, request);
   }
 
   getHealthPluginSummary(signal?: AbortSignal): Promise<HealthPluginSummaryResponse> {
@@ -691,6 +780,50 @@ export class OpenSecondApiClient {
 
   updatePerceivePluginConfig(request: PerceiveConfigUpdateRequest): Promise<PerceiveConfigView> {
     return this.post<PerceiveConfigView>("/api/plugins/perceive/config", request);
+  }
+
+  probePerceivePlugin(signal?: AbortSignal): Promise<PerceiveProbeResponse> {
+    return this.get<PerceiveProbeResponse>("/api/plugins/perceive/probe", undefined, signal && { signal });
+  }
+
+  reloadPerceiveCalibration(request: PerceiveCalibrationReloadRequest = {}): Promise<PerceiveCalibrationReloadResponse> {
+    return this.post<PerceiveCalibrationReloadResponse>("/api/plugins/perceive/calibration/reload", request);
+  }
+
+  getPerceiveDecisions(query?: PerceiveDecisionsQuery, signal?: AbortSignal): Promise<PerceiveDecisionsResponse> {
+    return this.get<PerceiveDecisionsResponse>("/api/plugins/perceive/decisions", query && { ...query }, signal && { signal });
+  }
+
+  analyzePerceive(request: PerceiveAnalyzeRequest): Promise<PerceiveAnalyzeResponse> {
+    return this.post<PerceiveAnalyzeResponse>("/api/plugins/perceive/analyze", request);
+  }
+
+  submitPerceiveFeedback(request: PerceiveFeedbackRequest): Promise<PerceiveFeedbackResponse> {
+    return this.post<PerceiveFeedbackResponse>("/api/plugins/perceive/feedback", request);
+  }
+
+  getPerceiveGrammar(signal?: AbortSignal): Promise<PerceiveGrammarResponse> {
+    return this.get<PerceiveGrammarResponse>("/api/plugins/perceive/grammar", undefined, signal && { signal });
+  }
+
+  getWakeSummary(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeSummaryResponse> {
+    return this.get<WakeSummaryResponse>("/api/plugins/wake/summary", query && { ...query }, signal && { signal });
+  }
+
+  getWakeReceipts(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeReceiptsResponse> {
+    return this.get<WakeReceiptsResponse>("/api/plugins/wake/receipts", query && { ...query }, signal && { signal });
+  }
+
+  getWakeFit(query?: WakeWindowQuery, signal?: AbortSignal): Promise<WakeFitResponse> {
+    return this.get<WakeFitResponse>("/api/plugins/wake/fit", query && { ...query }, signal && { signal });
+  }
+
+  applyWakeFit(request: WakeFitApplyRequest = {}): Promise<WakeFitApplyResponse> {
+    return this.post<WakeFitApplyResponse>("/api/plugins/wake/fit/apply", request);
+  }
+
+  updateWakeConfig(request: WakeConfigUpdate): Promise<WakeConfigView> {
+    return this.post<WakeConfigView>("/api/plugins/wake/config", request);
   }
 
   getJisrPluginStatus(signal?: AbortSignal): Promise<JisrStatusResponse> {
@@ -954,6 +1087,11 @@ export class OpenSecondApiClient {
     return this.put<ScopeView>(`/api/rooms/${room}/roster`, change);
   }
 
+  /** Invites an Agent into a bounded Thread or Task as an isolated `thread_guest` (`POST /api/rooms/{id}/guests`). */
+  inviteRoomGuest(room: number, request: NewThreadGuest): Promise<ScopeView> {
+    return this.post<ScopeView>(`/api/rooms/${room}/guests`, request);
+  }
+
   /** Stars (or unstars) a Scope for the person. */
   starRoom(room: number, starred: boolean): Promise<ScopeView> {
     return starred ? this.put<ScopeView>(`/api/rooms/${room}/star`, {}) : this.del<ScopeView>(`/api/rooms/${room}/star`);
@@ -1069,8 +1207,14 @@ export class OpenSecondApiClient {
     return this.patch<RoomNotificationPage>(`/api/rooms/${room}/notifications`, patch);
   }
 
-  getFacts(signal?: AbortSignal): Promise<FactsPage> {
-    return this.get<FactsPage>("/api/facts", undefined, { signal });
+  getFacts(queryOrSignal?: { spaceId?: number } | AbortSignal, maybeSignal?: AbortSignal): Promise<FactsPage> {
+    const signal = queryOrSignal && "aborted" in queryOrSignal ? queryOrSignal : maybeSignal;
+    const query = queryOrSignal && !("aborted" in queryOrSignal) ? queryOrSignal : undefined;
+    return this.get<FactsPage>(
+      "/api/facts",
+      query?.spaceId !== undefined ? { spaceId: query.spaceId } : undefined,
+      signal ? { signal } : undefined,
+    );
   }
 
   getSwitches(signal?: AbortSignal): Promise<SwitchPage> {

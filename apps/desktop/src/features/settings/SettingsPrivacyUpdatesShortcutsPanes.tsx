@@ -52,10 +52,12 @@ export function SettingsAboutYouPane() {
   const bridge = useMemo(() => getDesktopBridge(), []);
   const { pushToast } = useToast();
   const connectionMode = useWorkspace((s) => s.connectionMode);
+  const spaces = useWorkspace((s) => s.spaces);
   const isPreview = connectionMode === "preview";
 
   const [factsPage, setFactsPage] = useState<FactsPage>(() => (isPreview ? PREVIEW_FACTS : EMPTY_FACTS_PAGE));
   const [query, setQuery] = useState("");
+  const [spaceFilter, setSpaceFilter] = useState("");
   const [nightlyEnabled, setNightlyEnabled] = useState(() => loadBoolPref(NIGHTLY_MEMORY_KEY, true));
   const [newFactOpen, setNewFactOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("preferences");
@@ -63,6 +65,7 @@ export function SettingsAboutYouPane() {
   const [newText, setNewText] = useState("");
   const [forgetPreview, setForgetPreview] = useState<ForgetPreview | null>(null);
   const [exporting, setExporting] = useState(false);
+  const nonAgentSpaces = useMemo(() => spaces.filter((s) => s.id !== 1 && s.kind !== "agent"), [spaces]);
 
   const loadFacts = useCallback(async () => {
     const client = store.getState().getClient();
@@ -70,9 +73,9 @@ export function SettingsAboutYouPane() {
       setFactsPage(isPreview ? PREVIEW_FACTS : EMPTY_FACTS_PAGE);
       return;
     }
-    const res = await client.getFacts();
+    const res = spaceFilter ? await client.getFacts({ spaceId: Number(spaceFilter) }) : await client.getFacts();
     setFactsPage(res);
-  }, [isPreview, store]);
+  }, [isPreview, spaceFilter, store]);
 
   useEffect(() => {
     loadFacts().catch(() => undefined);
@@ -306,7 +309,7 @@ export function SettingsAboutYouPane() {
       )}
 
       {/* Searchable facts */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="max-w-[320px] flex-1">
           <Input
             leading={<Icon name="search" className="h-3.5 w-3.5" />}
@@ -315,6 +318,19 @@ export function SettingsAboutYouPane() {
             placeholder="Filter facts & preferences..."
           />
         </div>
+        {nonAgentSpaces.length > 0 && (
+          <div data-testid="about-you-space-filter" className="w-40">
+            <Select
+              value={spaceFilter}
+              onChange={setSpaceFilter}
+              options={[
+                { value: "", label: "All Spaces" },
+                { value: "1", label: "Personal Space" },
+                ...nonAgentSpaces.map((s) => ({ value: String(s.id), label: s.name })),
+              ]}
+            />
+          </div>
+        )}
         <span className="text-caption text-[var(--eh-text-muted)]">{filteredFacts.length} facts</span>
       </div>
 
@@ -323,12 +339,23 @@ export function SettingsAboutYouPane() {
           <Card key={fact.id}>
             <CardBody className="flex flex-col gap-2 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-list font-semibold text-[var(--eh-text)]">{fact.title}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-list font-semibold text-[var(--eh-text)]${fact.supersededBy ? " line-through opacity-70" : ""}`}>
+                    {fact.title}
+                  </span>
                   <Badge tone="neutral">{fact.category}</Badge>
                   {fact.pending && <Badge tone="warn">Pending review</Badge>}
                   {fact.profile === "pin" && <Badge tone="accent">Pinned</Badge>}
                   {fact.profile === "hide" && <Badge tone="neutral">Hidden</Badge>}
+                  {fact.shared && <Badge tone="neutral">Shared</Badge>}
+                  {!fact.shared && fact.scopeId && <Badge tone="neutral">{fact.scopeId}</Badge>}
+                  {fact.authority && <Badge tone="neutral">{fact.authority}</Badge>}
+                  {fact.groundingStatus && (
+                    <Badge tone={fact.groundingStatus === "grounded" ? "success" : "warn"}>{fact.groundingStatus}</Badge>
+                  )}
+                  {fact.supersededBy && <Badge tone="warn">Superseded by {fact.supersededBy}</Badge>}
+                  {fact.retentionHealth && <Badge tone={fact.retentionHealth === "due" ? "warn" : "neutral"}>{fact.retentionHealth}</Badge>}
+                  {fact.belowThreshold && <Badge tone="warn">Below floor</Badge>}
                 </div>
                 <div className="flex items-center gap-1">
                   {fact.pending && (

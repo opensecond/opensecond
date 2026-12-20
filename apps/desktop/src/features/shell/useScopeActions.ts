@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { isMissingRoute, type OpenSecondApiClient } from "@/api/client.ts";
-import type { ChannelVisibility, NewChannel, NewExternalConnection, RosterAgent, ScopeView } from "@/api/types.ts";
+import { apiErrorCode, isMissingRoute, type OpenSecondApiClient } from "@/api/client.ts";
+import type { ChannelVisibility, NewChannel, NewExternalConnection, NewThreadGuest, RosterAgent, ScopeView } from "@/api/types.ts";
 import { useToast } from "@/design-system/index.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -42,7 +42,18 @@ export function useScopeActions() {
           pushToast({ tone: "warn", title, description: OLDER_SERVER });
           return apply(fallback());
         }
-        pushToast({ tone: "danger", title, description: err instanceof Error ? err.message : "Request failed" });
+        const code = apiErrorCode(err);
+        const description =
+          code === "cross_space_agent_forbidden"
+            ? "That agent belongs to another Space. Invite it as a guest inside a Thread or Task instead."
+            : code === "external_principal_channel_forbidden"
+              ? "External-principal agents cannot join this Channel outside their owning Space."
+              : code === "guest_in_channel"
+                ? "Guests can only be invited to bounded Threads or Tasks, not ongoing Channels."
+                : err instanceof Error
+                  ? err.message
+                  : "Request failed";
+        pushToast({ tone: "danger", title, description });
         return null;
       }
     }
@@ -60,7 +71,20 @@ export function useScopeActions() {
       setRoster: (roomId: number, agents: RosterAgent[], visibility?: ChannelVisibility) =>
         run(
           "Could not change the Agents",
-          (c) => c.setRoomAgents(roomId, { agents, ...(visibility ? { visibility } : {}) }),
+          async (c) => {
+            const payload = { agents, ...(visibility ? { visibility } : {}) };
+            if (typeof c.setRoomRoster === "function") {
+              try {
+                return await c.setRoomRoster(roomId, payload);
+              } catch (err) {
+                if (isMissingRoute(err) && typeof c.setRoomAgents === "function") {
+                  return c.setRoomAgents(roomId, payload);
+                }
+                throw err;
+              }
+            }
+            return c.setRoomAgents(roomId, payload);
+          },
           () =>
             local(roomId, (v) => ({
               ...v,
@@ -72,10 +96,38 @@ export function useScopeActions() {
                   name: was?.name ?? null,
                   mode: a.mode ?? "active",
                   lanePolicy: a.lanePolicy ?? "per_channel",
-                  role: was?.role ?? "member",
+                  role: a.role ?? was?.role ?? "member",
+                  homeSpace: was?.homeSpace ?? null,
+                  principalKind: was?.principalKind ?? null,
                 };
               }),
             })),
+        ),
+
+      inviteGuest: (roomId: number, request: NewThreadGuest) =>
+        run(
+          "Could not invite guest agent",
+          (c) => c.inviteRoomGuest(roomId, request),
+          () =>
+            local(roomId, (v) => {
+              if (v.agents.some((a) => a.agent === request.agent)) return v;
+              const known = store.getState().state?.agents?.find((a) => a.id === request.agent);
+              return {
+                ...v,
+                agents: [
+                  ...v.agents,
+                  {
+                    agent: request.agent,
+                    name: known?.name ?? null,
+                    mode: request.mode ?? "mention",
+                    lanePolicy: "per_channel",
+                    role: "thread_guest",
+                    homeSpace: known?.homeSpace ?? null,
+                    principalKind: known?.principalKind ?? null,
+                  },
+                ],
+              };
+            }),
         ),
 
       createChannel: (request: NewChannel) =>

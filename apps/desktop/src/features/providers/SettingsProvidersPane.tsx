@@ -20,13 +20,14 @@ import { loadProviders, patchProviderInstance, useProviders } from "./providersS
 
 const ProviderEditor = lazy(() => import("./ProviderEditor.tsx"));
 const PoolEditor = lazy(() => import("./PoolEditor.tsx"));
+const ComputePolicyPanel = lazy(() => import("./ComputePolicyPanel.tsx"));
 type Editing = { mode: "add" | "edit" | "remove" | "update"; instance?: ProviderInstance } | null;
-type SubView = "instances" | "pools" | "history";
+type SubView = "instances" | "policies" | "grants" | "pools" | "history";
 
 function initialSubView(): SubView {
   if (typeof window === "undefined") return "instances";
   const sub = new URLSearchParams(window.location.search).get("sub");
-  return sub === "pools" || sub === "history" ? sub : "instances";
+  return sub === "pools" || sub === "history" || sub === "policies" || sub === "grants" ? sub : "instances";
 }
 
 const deviceName = (d: string) => (d === "server" ? "Server" : d);
@@ -99,6 +100,8 @@ export function SettingsProvidersPane() {
           onChange={setSub}
           options={[
             { value: "instances", label: "Instances" },
+            { value: "policies", label: "Compute Policies" },
+            { value: "grants", label: "Space Grants" },
             { value: "pools", label: "Failover Pools" },
             { value: "history", label: "Failover History" },
           ]}
@@ -138,7 +141,11 @@ export function SettingsProvidersPane() {
         )}
       </div>
 
-      {sub !== "instances" ? (
+      {sub === "policies" || sub === "grants" ? (
+        <Suspense fallback={null}>
+          <ComputePolicyPanel view={sub} src={src} providersPage={page} />
+        </Suspense>
+      ) : sub !== "instances" ? (
         <Suspense fallback={null}>
           <PoolEditor view={sub} src={src} providersPage={page} />
         </Suspense>

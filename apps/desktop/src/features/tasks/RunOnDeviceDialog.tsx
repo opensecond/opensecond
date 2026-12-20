@@ -92,7 +92,7 @@ export function RunOnDeviceDialog({ open, onOpenChange, taskId, taskTitle }: Run
     }
     const ctrl = new AbortController();
     client
-      .previewCompute({ spaceId: effectiveSpaceId, actor: { kind: "task_worker", profile: "coding" } }, ctrl.signal)
+      .previewCompute({ spaceId: effectiveSpaceId, actor: { kind: "task_worker", profile: "coding", taskId: 1 } }, ctrl.signal)
       .then((res) => {
         if (!ctrl.signal.aborted && res?.selected && res?.directive) setComputePreview(res);
       })
