@@ -36,7 +36,7 @@ async function mount(root) {
     el,
     slug: el.dataset.teammate,
     category: el.dataset.category,
-    text: `${el.textContent} ${el.dataset.keywords}`,
+    text: `${el.textContent} ${el.querySelector("template").content.textContent} ${el.dataset.keywords}`,
   }));
   const pills = [...root.querySelectorAll("[data-filter]")];
   const search = $("[data-search]");
@@ -89,9 +89,12 @@ async function mount(root) {
   }
 
   function openDrawer(card) {
+    const tag = document.createElement("span");
+    tag.className = "uc-tag";
+    tag.textContent = $("h2", card.closest("[data-group]")).textContent;
+    const local = $(".uc-local", card);
+    slot(drawer, "tags").replaceChildren(tag, ...(local ? [local.cloneNode(true)] : []));
     slot(drawer, "name").textContent = $("h3", card).textContent;
-    slot(drawer, "out").textContent = $(".uc-out", card).textContent;
-    slot(drawer, "tags").replaceChildren(...[...$(".uc-tags", card).children].map((n) => n.cloneNode(true)));
     slot(drawer, "detail").replaceChildren($("template", card).content.cloneNode(true));
     face(drawer, card, $("[data-face]", card).dataset.state);
     const link = $("[data-import]", drawer);
@@ -106,7 +109,7 @@ async function mount(root) {
     const detail = $("template", card).content;
     slot(modal, "name").textContent = $("h3", card).textContent;
     slot(modal, "apps").replaceChildren($('[data-part="apps"]', detail).cloneNode(true));
-    slot(modal, "guard").replaceChildren(...[...$(".uc-chips li:last-child", card).cloneNode(true).childNodes]);
+    slot(modal, "guard").replaceChildren(...[...$('[data-part="guard"]', detail).cloneNode(true).childNodes]);
     const local = $(".uc-local", card);
     if (local) slot(modal, "guard").append(local.cloneNode(true));
     slot(modal, "code").textContent = importCode(slug);

@@ -54,10 +54,12 @@ sharing a room or an agent). OpenSecond is in alpha (MIT or Apache-2.0).
 
 ## Teammates
 
-A card on `/use-cases/` says what a teammate looks after, when it wakes up, which apps it uses, what it asks before, and
-one message it might send on a Tuesday. Its recipe stays in the app and never goes on the website, in the page, a script
-or a comment: an import link (`opensecond://import/teammate/<slug>`) and an import code (`opensecond:teammate/<slug>`)
-carry the teammate's name and nothing else. `website/test/use-cases.test.mjs` checks this.
+A card on `/use-cases/` is short: a name, the headache it takes off your plate, its apps and Import. Clicking the card
+opens "See how it works": when it wakes up, what it looks after, what it may do in each app, what it asks before, and a
+Tuesday chat with it. Keep each category at a multiple of four so the desktop rows stay full. A teammate's recipe stays
+in the app and never goes on the website, in the page, a script or a comment: an import link
+(`opensecond://import/teammate/<slug>`) and an import code (`opensecond:teammate/<slug>`) carry the teammate's name and
+nothing else. `website/test/use-cases.test.mjs` checks this.
 
 ## Caching
 

@@ -11,10 +11,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const SITE_DIR = path.join(ROOT, "site");
 const html = fs.readFileSync(path.join(SITE_DIR, "use-cases/index.html"), "utf8");
 const js = fs.readFileSync(path.join(SITE_DIR, "shared/use-cases.js"), "utf8");
-const COUNTS = { home: 3, engineering: 4, research: 3, work: 3, money: 3 };
+const COUNTS = { home: 4, engineering: 4, research: 4, work: 4, money: 4 };
 const CATEGORIES = Object.keys(COUNTS);
 const FACES = ["sun", "inbox", "calendar", "bills", "travel"];
-const LOCAL = ["family-home-calendar", "receipt-expense-tracker"];
+const LOCAL = ["medical-bill-fighter", "subscription-hike-catcher", "school-family-sorter", "tax-receipt-collector", "missing-refund-chaser"];
 
 const cards = [...html.matchAll(/<li class="uc-card" id="([^"]+)" data-teammate="([^"]+)" data-category="([^"]+)" data-keywords="([^"]+)">([\s\S]*?<\/template>)\n<\/li>/g)].map(
   ([, id, slug, category, keywords, body]) => ({ id, slug, category, text: `${body.replace(/<[^>]+>/g, " ")} ${keywords}`, body }),
@@ -27,16 +27,22 @@ const sitePages = () =>
     .map((rel) => [rel, fs.readFileSync(path.join(SITE_DIR, rel), "utf8")]);
 
 test("use cases: every card is complete, in a known category, and the counts are right", () => {
-  assert.ok(cards.length >= 15 && cards.length <= 18, `15 to 18 teammates, got ${cards.length}`);
+  assert.equal(cards.length, 20, "20 teammates");
   assert.equal(cards.length, html.match(/data-teammate=/g).length, "every card is well formed");
   assert.equal(new Set(cards.map((c) => c.slug)).size, cards.length, "slugs are unique");
   for (const { id, slug, category, body } of cards) {
     assert.equal(id, slug);
     assert.ok(CATEGORIES.includes(category), `${slug}: category ${category}`);
     assert.ok(FACES.includes(body.match(/data-face="([^"]+)"/)?.[1]), `${slug}: a character`);
-    for (const part of ['class="uc-out"', 'class="uc-say"', 'class="uc-chips"', "data-how", 'data-part="apps"', 'data-part="asks"', 'class="uc-chat"']) {
+    for (const part of ['class="uc-out"', 'class="uc-with"', 'class="uc-lead"', 'data-part="guard"', 'data-part="apps"', 'data-part="asks"', 'class="uc-chat"']) {
       assert.ok(body.includes(part), `${slug}: has ${part}`);
     }
+    // The card face stays short: who, one line, apps and Import. The rest waits in "See how it works".
+    const face = body.slice(0, body.indexOf("<template>"));
+    assert.match(face, /<h3><button type="button" class="uc-open" data-how aria-haspopup="dialog">[^<]+<\/button><\/h3>/, `${slug}: the name opens the details`);
+    assert.ok(body.match(/class="uc-out">([^<]+)</)[1].length <= 60, `${slug}: one short line`);
+    assert.equal(face.includes("uc-chat"), false, `${slug}: the chat lives in the details`);
+    assert.equal((face.match(/<(?:a|button)\b/g) ?? []).length, 2, `${slug}: two controls, neither inside the other`);
     assert.ok(body.includes(`data-import href="${importLink(slug)}"`), `${slug}: Import works without scripts too`);
     assert.equal(body.includes('class="uc-local"'), LOCAL.includes(slug), `${slug}: Local only badge`);
   }
@@ -50,18 +56,19 @@ test("use cases: filterTeammates narrows by category, by every word, and ignores
   const slugs = (opts) => filterTeammates(cards, opts).map((c) => c.slug);
   assert.equal(slugs().length, cards.length);
   for (const category of CATEGORIES) assert.equal(slugs({ category }).length, COUNTS[category], category);
-  assert.deepEqual(slugs({ query: "passport" }), ["passport-renewals"]);
-  assert.ok(slugs({ query: "GITHUB" }).includes("pr-release-keeper"));
-  assert.ok(slugs({ query: "taxes  receipts" }).includes("receipt-expense-tracker"));
+  assert.deepEqual(slugs({ query: "medical" }), ["medical-bill-fighter"]);
+  assert.ok(slugs({ query: "GITHUB" }).includes("oncall-alert-triage"));
+  assert.ok(slugs({ query: "taxes  receipts" }).includes("tax-receipt-collector"));
   assert.deepEqual(slugs({ query: "mockup" }), ["product-friend"]);
-  assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-fare-watcher"]);
+  assert.deepEqual(slugs({ query: "stripe" }), ["dependency-breaking-guard"]);
+  assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-delay-rescue"]);
   assert.deepEqual(slugs({ category: "home", query: "airline" }), []);
   assert.deepEqual(slugs({ query: "no-such-teammate" }), []);
 });
 
 test("use cases: an import carries a name and nothing else", () => {
-  assert.equal(importLink("pr-release-keeper"), "opensecond://import/teammate/pr-release-keeper");
-  assert.equal(importCode("pr-release-keeper"), "opensecond:teammate/pr-release-keeper");
+  assert.equal(importLink("unpaid-invoice-chaser"), "opensecond://import/teammate/unpaid-invoice-chaser");
+  assert.equal(importCode("unpaid-invoice-chaser"), "opensecond:teammate/unpaid-invoice-chaser");
   for (const bad of ["", "A", "a b", "a/b", "a?text=hi", "-a", "a--b", "../x"]) {
     assert.throws(() => importLink(bad), TypeError);
     assert.throws(() => importCode(bad), TypeError);
@@ -190,33 +197,51 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   await page.evaluate(() => { window.sameLoad = true; });
   assert.equal((await shown()).length, cards.length);
   await page.click('[data-filter="engineering"]');
-  assert.deepEqual(await shown(), ["pr-release-keeper", "ci-bug-watcher", "docs-changelog-keeper", "product-friend"]);
+  assert.deepEqual(await shown(), ["oncall-alert-triage", "stale-pr-ci-unblocker", "product-friend", "dependency-breaking-guard"]);
   assert.equal(await page.getAttribute('[data-filter="engineering"]', "aria-pressed"), "true");
   assert.equal(await page.getAttribute('[data-filter="all"]', "aria-pressed"), "false");
   assert.equal(await page.locator("[data-group]:visible").count(), 1);
-  await page.fill("[data-search]", "passport");
+  await page.fill("[data-search]", "medical");
   assert.deepEqual(await shown(), []);
   assert.ok(await page.locator("[data-none]").isVisible());
   assert.equal(await count("home"), "1");
   await page.click('[data-filter="all"]');
-  assert.deepEqual(await shown(), ["passport-renewals"]);
+  assert.deepEqual(await shown(), ["medical-bill-fighter"]);
   await page.fill("[data-search]", "zzzz");
   await page.click("[data-reset]");
   assert.equal((await shown()).length, cards.length);
   assert.equal(await page.evaluate(() => window.sameLoad), true);
 
-  // See how it works, then import from there.
-  await page.click("#flight-fare-watcher [data-how]");
+  // Four across on a desktop, every card short.
+  assert.equal(await page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), 4);
+  for (const box of await page.locator(".uc-card").evaluateAll((els) => els.map((el) => [el.id, el.getBoundingClientRect().height]))) {
+    assert.ok(box[1] <= 180, `${box[0]}: ${box[1]}px tall`);
+  }
+  assert.deepEqual(await page.locator(".uc-out").evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.closest("li").id)), [], "no line is cut off");
+
+  // A click anywhere on a card opens See how it works, then import from there.
   const drawer = page.locator("[data-drawer]");
-  assert.ok(await drawer.isVisible());
-  assert.match(await drawer.innerText(), /Flight & Fare Watcher[\s\S]*When it wakes up[\s\S]*It always asks before[\s\S]*A Tuesday with it/);
-  await drawer.locator("[data-import]").click();
   const modal = page.locator("[data-modal]");
+  await page.locator("#flight-delay-rescue .uc-out").click({ force: true });
+  assert.ok(await drawer.isVisible());
+  assert.equal(await modal.isVisible(), false);
+  assert.match(await drawer.innerText(), /Finance & Travel[\s\S]*Flight Delay & Credit Rescue[\s\S]*A Tuesday with it[\s\S]*When it wakes up[\s\S]*It always asks before[\s\S]*Import teammate/);
+  await drawer.locator("[data-import]").click();
   assert.ok(await modal.isVisible());
   assert.equal(await drawer.isVisible(), false);
-  assert.equal(await modal.locator("[data-open]").getAttribute("href"), importLink("flight-fare-watcher"));
+  assert.equal(await modal.locator("[data-open]").getAttribute("href"), importLink("flight-delay-rescue"));
   await page.keyboard.press("Escape");
   assert.equal(await modal.isVisible(), false);
+  // The name is a real button: the keyboard gets there too.
+  await page.focus("#medical-bill-fighter .uc-open");
+  await page.keyboard.press("Enter");
+  assert.match(await drawer.innerText(), /Medical Bill Fighter[\s\S]*Local only/);
+  await page.keyboard.press("Escape");
+  // Import on the card goes straight to the import window.
+  await page.click("#product-friend [data-import]");
+  assert.ok(await modal.isVisible());
+  assert.equal(await drawer.isVisible(), false);
+  await page.keyboard.press("Escape");
 
   // Every card opens its own import window, with an opaque link and code.
   for (const { slug } of cards) {
@@ -240,13 +265,15 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
   assert.deepEqual(errors, []);
 
-  // Nothing runs off the side of a phone, with or without a window open.
-  for (const width of [320, 390]) {
-    const phone = await open({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+  // Nothing runs off the side, on a phone, a tablet or a desktop, with or without a window open.
+  for (const [width, columns] of [[320, 1], [390, 1], [768, 2], [1440, 4]]) {
+    const phone = await open(width < 700 ? { viewport: { width, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width, height: 900 } });
+    assert.equal(await phone.page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), columns, `${width}px: ${columns} across`);
+    assert.deepEqual(await phone.page.locator(".uc-card, .uc-foot, .uc-with").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.closest("li").id)), [], `${width}px: inside every card`);
     // Against the phone's own width: innerWidth grows with a page that is too wide.
     const wide = async () => (await phone.page.evaluate(() => document.documentElement.scrollWidth)) - width;
     assert.equal(await wide(), 0, `${width}px`);
-    await phone.page.click("#competitor-feature-scout [data-import]");
+    await phone.page.click("#competitor-pricing-radar [data-import]");
     assert.equal(await phone.page.locator("[data-modal]").evaluate((el) => el.scrollWidth - el.clientWidth), 0, `${width}px import window`);
     assert.equal(await wide(), 0, `${width}px with the import window`);
     assert.deepEqual(phone.errors, []);
