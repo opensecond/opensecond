@@ -26,25 +26,27 @@ export function ThemeTile({ appearance, name, active, onSelect, testId, classNam
       aria-pressed={active}
       onClick={onSelect}
       className={cn(
-        "group flex flex-col gap-2 rounded-[var(--eh-radius-card)] border p-1.5 text-left transition-colors",
+        "group block rounded-[16px] border p-1.5 text-left transition-colors",
         className,
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
-        active ? "border-[var(--eh-text)] shadow-[var(--eh-shadow-xs)]" : "border-[var(--eh-border)] hover:border-[var(--eh-border-heavy)]",
+        active
+          ? "border-[var(--eh-text)] shadow-[inset_0_0_0_1px_var(--eh-text)]"
+          : "border-[var(--eh-border)] hover:border-[var(--eh-border-heavy)]",
       )}
     >
-      <div aria-hidden="true" className="flex h-[112px] overflow-hidden rounded-[calc(var(--eh-radius-card)-4px)]">
+      <div aria-hidden="true" className="flex h-[88px] overflow-hidden rounded-[11px]">
         {appearance === "system" ? (
           <>
-            <CottageVignette mode="morning" className="min-w-0 flex-1" />
-            <CottageVignette mode="evening" className="min-w-0 flex-1" />
+            <CottageVignette mode="morning" crop="middle" className="min-w-0 flex-1" />
+            <CottageVignette mode="evening" crop="middle" className="min-w-0 flex-1" />
           </>
         ) : (
-          <CottageVignette mode={appearance === "dark" ? "evening" : "morning"} />
+          <CottageVignette mode={appearance === "dark" ? "evening" : "morning"} crop="middle" />
         )}
       </div>
-      <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
-        <span className="truncate text-list font-medium text-[var(--eh-text)]">{name}</span>
-        {active && <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />}
+      <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-1">
+        <span className="truncate text-body font-medium text-[var(--eh-text)]">{name}</span>
+        {active && <Icon name="check" className="h-4 w-4 shrink-0 text-[var(--eh-text)]" aria-hidden="true" />}
       </div>
     </button>
   );

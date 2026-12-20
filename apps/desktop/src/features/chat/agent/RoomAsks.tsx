@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { Approval, ApprovalDecision } from "@/api/types.ts";
+import type { AccountPickerBlock, Approval, ApprovalDecision } from "@/api/types.ts";
 import { useToast } from "@/design-system/index.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
@@ -33,6 +33,14 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
   const agents = useWorkspace((s) => s.state?.agents);
   const rooms = useWorkspace((s) => s.state?.rooms);
   const working = useWorkspace((s) => s.state?.working);
+  const asksInline = useWorkspace((s) => {
+    const latest = s.roomMessages[roomId]?.at(-1);
+    return Boolean(
+      latest &&
+      !latest.mine &&
+      latest.blocks?.some((b) => b.kind === "account_picker" && !(b.payload as AccountPickerBlock).resolvedConnectionId),
+    );
+  });
 
   const [done, setDone] = useState<Record<string, true>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -91,6 +99,8 @@ export function RoomAsks({ roomId, onPrefill }: RoomAsksProps) {
 
   const approval = pendingApprovals[0];
   const question = approval ? undefined : questions[0];
+  // One ask at a time: while the latest reply asks inline (which account to use), the room's other asks wait behind it.
+  if (asksInline) return null;
   if (!approval && !question && !resolved) return null;
 
   return (

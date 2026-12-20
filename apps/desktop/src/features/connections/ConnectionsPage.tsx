@@ -56,6 +56,8 @@ import {
 } from "./previewMultiAccount.ts";
 import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
+import { AppsW1Page } from "./AppsW1Page.tsx";
+import { isW1Demo } from "@/state/w1Fixtures.ts";
 
 const LazyCreateSpaceDialog = lazy(() => import("@/features/shell/CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
 const MULTI_ACCOUNT_CONNECTORS = new Set(["gmail", "outlook", "google-calendar", "google-drive", "imap", "slack"]);
@@ -551,7 +553,19 @@ const ANYTHING_ELSE = {
 type Tab = "yours" | "browse";
 type ViewMode = "all" | "space" | "app";
 
+/**
+ * The Apps page. In the browser preview's W1 demo (`?demo=1`) it opens on the W1 board (Spaces, Gmail's accounts,
+ * memory sharing); Browse, By app and Add lead on to the full page.
+ */
 export function ConnectionsPage() {
+  const isPreview = useWorkspace((s) => s.connectionMode === "preview");
+  const [classic, setClassic] = useState<{ tab: Tab; view: ViewMode } | null>(null);
+  const w1 = isPreview && typeof window !== "undefined" && isW1Demo(new URLSearchParams(window.location.search).get("demo"));
+  if (w1 && !classic) return <AppsW1Page onOpenClassic={(tab, view) => setClassic({ tab, view })} />;
+  return <ConnectionsPageClassic initialTab={classic?.tab} initialView={classic?.view} />;
+}
+
+function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab; initialView?: ViewMode }) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const client = useWorkspace((s) => s.getClient());
@@ -562,6 +576,7 @@ export function ConnectionsPage() {
   const previewMulti = usePreviewMultiAccount();
 
   const initialViewMode: ViewMode = (() => {
+    if (initialView) return initialView;
     if (typeof window === "undefined") return "all";
     const demo = new URLSearchParams(window.location.search).get("demo");
     if (demo === "apps-by-space") return "space";
@@ -569,7 +584,7 @@ export function ConnectionsPage() {
     return "all";
   })();
 
-  const [tab, setTab] = useState<Tab>("yours");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "yours");
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(() => (activeSpaceId > 1 ? activeSpaceId : null));
   const prevActiveSpaceRef = useRef(activeSpaceId);

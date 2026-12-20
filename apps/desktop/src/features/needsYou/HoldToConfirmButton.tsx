@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { cn } from "@/design-system/index.ts";
 
 export const HOLD_DURATION_MS = 1200;
@@ -11,6 +11,10 @@ export interface HoldToConfirmButtonProps {
   onConfirm: () => Promise<void> | void;
   onEarlyRelease?: (heldMs: number) => void;
   className?: string;
+  /** `danger` (the default) for a risky action; `sun` for saying yes to a payment that waits on you, as a sun pill. */
+  tone?: "danger" | "sun";
+  /** Drawn before the label in the `sun` tone (a timer). */
+  icon?: ReactNode;
   "data-testid"?: string;
 }
 
@@ -26,6 +30,8 @@ export function HoldToConfirmButton({
   onConfirm,
   onEarlyRelease,
   className,
+  tone = "danger",
+  icon,
   "data-testid": testId = "tier3-hold-btn",
 }: HoldToConfirmButtonProps) {
   const [holding, setHolding] = useState(false);
@@ -111,6 +117,52 @@ export function HoldToConfirmButton({
 
   const dashOffset = 44 - (44 * progressPct) / 100;
 
+  const handlers = {
+    onClick: (e: { preventDefault: () => void }) => {
+      // Deliberate Tier 3 guardrail: single click never triggers action
+      e.preventDefault();
+    },
+    onPointerDown: handlePointerDown,
+    onPointerUp: () => stopHold(false),
+    onPointerCancel: () => stopHold(false),
+    onPointerLeave: () => stopHold(false),
+    onKeyDown: handleKeyDown,
+    onKeyUp: handleKeyUp,
+    onBlur: () => stopHold(false),
+  };
+
+  if (tone === "sun") {
+    return (
+      <button
+        type="button"
+        data-testid={testId}
+        data-tone="sun"
+        aria-label={`${label} (hold for ${(durationMs / 1000).toFixed(1)}s)`}
+        aria-busy={loading || undefined}
+        disabled={disabled || loading}
+        {...handlers}
+        className={cn(
+          "relative inline-flex h-10 select-none items-center justify-center overflow-hidden rounded-[var(--eh-radius-pill)] border border-transparent px-[18px] text-body font-semibold tracking-[-0.01em]",
+          "bg-[var(--eh-sun)] text-[var(--eh-sun-ink)] transition-[background-color,transform] duration-120 hover:bg-[var(--eh-sun-hover)] active:scale-[0.99]",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
+          "disabled:pointer-events-none disabled:opacity-45",
+          className,
+        )}
+        style={{ touchAction: "none" }}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--eh-sun-ink)]/12 transition-none"
+          style={{ width: `${progressPct.toFixed(1)}%` }}
+        />
+        <span className="relative z-10 inline-flex items-center gap-2">
+          {icon}
+          <span className="truncate">{loading ? "Holding\u2026" : label}</span>
+        </span>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
@@ -118,17 +170,7 @@ export function HoldToConfirmButton({
       aria-label={`${label} (hold for ${(durationMs / 1000).toFixed(1)}s)`}
       aria-busy={loading || undefined}
       disabled={disabled || loading}
-      onClick={(e) => {
-        // Deliberate Tier 3 guardrail: single click never triggers action
-        e.preventDefault();
-      }}
-      onPointerDown={handlePointerDown}
-      onPointerUp={() => stopHold(false)}
-      onPointerCancel={() => stopHold(false)}
-      onPointerLeave={() => stopHold(false)}
-      onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
-      onBlur={() => stopHold(false)}
+      {...handlers}
       className={cn(
         "relative inline-flex h-9 select-none items-center justify-between gap-3 overflow-hidden rounded-[var(--eh-radius-md)] border px-3.5 text-caption font-semibold",
         "border-[var(--eh-danger)]/55 bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)] shadow-[var(--eh-shadow-xs)]",

@@ -234,7 +234,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
     );
 
     const plan = await screen.findByTestId("inline-plan-expanded");
-    expect(plan).toHaveTextContent("5 of 9 steps");
+    expect(plan).toHaveTextContent("4 of 9 steps");
     expect(plan).toHaveTextContent("1 earlier step done");
     expect(plan).toHaveTextContent("4 upcoming steps");
 
@@ -263,7 +263,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
       store,
     );
 
-    expect(screen.getByTestId("inline-plan-expanded")).toHaveTextContent("5 of 9 steps");
+    expect(screen.getByTestId("inline-plan-expanded")).toHaveTextContent("4 of 9 steps");
     expect(screen.getByTestId("thread-stop-btn")).toBeInTheDocument();
 
     const milestone = screen.getByTestId("thread-milestone-ms-1");
@@ -552,9 +552,9 @@ describe("Center channel inline thread anchor", () => {
 
     const anchor = await screen.findByTestId("anchor-thread-401");
     expect(anchor).toHaveTextContent("Multi-account Apps");
-    expect(anchor).toHaveTextContent("Working");
-    expect(anchor).toHaveTextContent("5 of 9 steps");
-    expect(anchor).toHaveTextContent("Open thread →");
+    // The W1 chip: "Multi-account Apps · 5/9 · Open →".
+    expect(anchor).toHaveTextContent("5/9");
+    expect(anchor).toHaveTextContent("Open →");
 
     fireEvent.click(anchor);
     await waitFor(() => {

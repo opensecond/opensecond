@@ -435,7 +435,7 @@ export function Composer({
   const canSubmit = (draft.trim().length > 0 || hasReadyUpload || hasQuoteComment(replies)) && !sending && !uploadingAny;
   const submitLabel = !isWorking ? "Send" : busySendMode === "interrupt" ? "Interrupt & send" : "Queue";
   const stacked = variant === "stacked";
-  const resolvedPlaceholder = placeholder ?? (isWorking ? "Add a follow-up…" : stacked ? "Work on anything" : `Reply to ${roomName}…`);
+  const resolvedPlaceholder = placeholder ?? (isWorking ? "Add a follow-up…" : stacked ? "Work on anything" : `Message ${roomName}`);
   // A target without a way to stop keeps Send while its work runs.
   const canStop = isWorking && (!target || Boolean(target.onStop));
 
@@ -659,7 +659,7 @@ export function Composer({
         }
       }}
       data-composer-variant={variant}
-      className={cn("shrink-0", stacked ? "relative z-[1] w-full" : "bg-[var(--eh-bg)] px-[16px] pt-[8px] pb-[24px]")}
+      className={cn("shrink-0", stacked ? "relative z-[1] w-full" : "bg-[var(--eh-bg)] px-4 pt-0 pb-[18px]")}
     >
       <input
         ref={fileInputRef}
@@ -680,7 +680,7 @@ export function Composer({
       */}
       <div
         data-testid="composer-shell"
-        className="eh-composer-plane relative mx-auto flex w-full max-w-column flex-col rounded-[var(--eh-radius-composer)] bg-[var(--eh-composer-bg)]"
+        className="eh-composer-plane group/composer relative mx-auto flex w-full max-w-column flex-col rounded-[var(--eh-radius-composer)] bg-[var(--eh-composer-bg)]"
       >
         {mentions.popup}
         {mentions.chips}
@@ -776,10 +776,14 @@ export function Composer({
               {!target && templatesButton}
               <span className="flex-1" />
               {roomId !== null && (
-                <>
+                // At rest the toolbar is as quiet as W1 draws it; the model and context show while you write or point at it.
+                <span
+                  data-testid="composer-runtime"
+                  className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within/composer:opacity-100 group-hover/composer:opacity-100 focus-within:opacity-100"
+                >
                   <RuntimeCapsule roomId={roomId} isMac={isMac} variant="inline" popoverSide="top" />
                   <ContextIndicator roomId={roomId} />
-                </>
+                </span>
               )}
               {busyToggle}
               {dictateButton}

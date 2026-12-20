@@ -14,7 +14,7 @@ import {
   usePhase3Client,
 } from "@/features/phase3Data.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
-import { roomAgent } from "@/features/shell/sidebarRooms.ts";
+import { listSidebarRooms, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { DecisionCard } from "./DecisionCard.tsx";
 import {
@@ -31,6 +31,8 @@ import {
   type SessionHandledDecision,
 } from "./needsModel.ts";
 import { ProjectClosureCard } from "./ProjectClosureCard.tsx";
+import { WaitingForYes } from "./WaitingForYes.tsx";
+import { buildWaitingCards, fitsEditorial, type WaitingAsker } from "./waitingCards.ts";
 
 const EMPTY_WORKING: readonly WorkRow[] = [];
 const EMPTY_ISSUES: readonly Issue[] = [];
@@ -132,6 +134,8 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
   const [selectedChoiceByItem, setSelectedChoiceByItem] = useState<Record<string, number>>({});
   const [postedXByArtifact, setPostedXByArtifact] = useState<Record<number, number>>({});
   const [holdNotice, setHoldNotice] = useState<string | null>(null);
+  // The calm cards can open onto the full queue (Later, Focus, filters) when you want it.
+  const [fullQueue, setFullQueue] = useState(false);
 
   const parkedPopoverRef = useRef<HTMLDivElement | null>(null);
 
@@ -957,6 +961,36 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
   const showLeftQueueAside =
     Boolean(activeSingleProjectKey) || splitSections.orderedActiveItems.length > 0 || splitSections.laterItems.length > 0;
 
+  // A handful of asks, none parked or broken: answer them as calm cards instead of the full queue.
+  const leadRoomId = useMemo(() => listSidebarRooms(storeRooms, agents).mainRoom?.id ?? null, [agents, storeRooms]);
+  const waitingCards = useMemo(() => {
+    // An agent's own Space keeps its scoped queue; the cards are the whole "Waiting for your yes".
+    if (agentId || fullQueue || isFocused || focusSweepOpen || projectFilter !== "all" || weightFilter !== "all") return null;
+    const active = allItems.filter((it) => it.horizon !== "later");
+    if (!fitsEditorial(active, totalLaterCount)) return null;
+    return buildWaitingCards(active, { agents: agents ?? [], leadName: emberName, leadRoomId });
+  }, [
+    agentId,
+    agents,
+    allItems,
+    emberName,
+    focusSweepOpen,
+    fullQueue,
+    isFocused,
+    leadRoomId,
+    projectFilter,
+    totalLaterCount,
+    weightFilter,
+  ]);
+
+  const openAsker = useCallback(
+    (asker: WaitingAsker, item: NeedsItem) => {
+      if (asker.roomId != null) store.getState().navigate({ kind: "room", roomId: asker.roomId });
+      else if (item.taskId) store.getState().navigate({ kind: "task", taskId: item.taskId });
+    },
+    [store],
+  );
+
   const closeSweep = useCallback(() => {
     setFocusSweepOpen(false);
     setHoldNotice(null);
@@ -1001,6 +1035,25 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         onDoneForNow={exitProjectFocus}
       />
     ) : null;
+
+  if (waitingCards) {
+    return (
+      <div
+        data-testid="needs-you-page"
+        data-layout="cards"
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
+      >
+        <WaitingForYes
+          cards={waitingCards}
+          submitting={submittingIds}
+          onChoose={(item, choice) => fireAndForget(handleResolveTask(item, choice))}
+          onApproval={(item, decision) => fireAndForget(handleDecideApproval(item, decision))}
+          onOpenAsker={openAsker}
+          onShowQueue={() => setFullQueue(true)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-testid="needs-you-page" className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]">

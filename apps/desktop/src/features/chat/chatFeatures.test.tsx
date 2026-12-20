@@ -816,9 +816,9 @@ describe("QueuedMessagesTray standalone", () => {
 
     const pill = screen.getByTestId("anchor-thread-204");
     expect(pill).toHaveTextContent("Verify SSE handoff");
-    expect(pill).toHaveTextContent("Working");
-    expect(pill).toHaveTextContent("2 of 5 steps");
-    expect(pill).toHaveTextContent("Open thread →");
+    expect(pill).toHaveTextContent("2/5");
+    expect(pill).toHaveTextContent("Open →");
+    expect(pill).toHaveAccessibleName("Verify SSE handoff: Working, 2 of 5 steps. Open thread");
     expect(pill).not.toHaveTextContent("E-204");
     fireEvent.click(pill);
     expect(onNavigate).toHaveBeenCalledWith({ kind: "task", taskId: 204 });

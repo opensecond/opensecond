@@ -544,6 +544,8 @@ describe("HoldToConfirmButton, DecisionCard & NeedsYouPage interactions", () => 
     });
 
     renderWithProviders(<NeedsYouPage onOpenExternal={() => undefined} />, store);
+    // Two asks open as calm cards; the full queue (with Later) is one tap away.
+    fireEvent.click(await screen.findByTestId("waiting-show-queue"));
     await screen.findByTestId("queue-item-approval-601");
 
     // 1. Live Tier 1 Later + Undo -> todoPark with until, then todoPark: null

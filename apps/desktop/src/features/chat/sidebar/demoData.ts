@@ -1,10 +1,12 @@
 import type { Fact, NodeCard, NodeLink, Note } from "@/api/types.ts";
-import type { RoomPreviewEdits } from "./roomSidebarStore.ts";
+import { w1ContextForRoom, w1SidebarThreads } from "@/state/w1Fixtures.sidebar.ts";
+import { isW1SidebarDemo, type RoomPreviewEdits } from "./roomSidebarStore.ts";
 import type { ChannelOutputItem, ChannelThreadItem } from "./threadModel.ts";
 
 export { isRightSidebarDemo } from "./roomSidebarStore.ts";
 
 export function demoThreadsForRoom(roomId: number, demoVariant: string | null, edits?: RoomPreviewEdits): ChannelThreadItem[] {
+  if (isW1SidebarDemo(demoVariant)) return applyPreviewEdits(roomId, w1SidebarThreads(roomId), edits);
   const isWaitingVariant = demoVariant === "rc3" || demoVariant === "thread-waiting";
 
   const multiAccount: ChannelThreadItem = isWaitingVariant
@@ -384,7 +386,11 @@ export function demoThreadsForRoom(roomId: number, demoVariant: string | null, e
     },
   ];
 
-  // Apply optimistic preview edits (created threads, replies, stopped, decisions, resolved).
+  return applyPreviewEdits(roomId, base, edits);
+}
+
+/** Applies optimistic preview edits (created threads, replies, stopped, decisions, resolved). */
+function applyPreviewEdits(roomId: number, base: readonly ChannelThreadItem[], edits?: RoomPreviewEdits): ChannelThreadItem[] {
   const created: ChannelThreadItem[] = (edits?.createdThreads ?? []).map((c) => ({
     id: c.id,
     kind: "discussion",
@@ -438,9 +444,16 @@ export interface DemoContextData {
   outputs: ChannelOutputItem[];
   agents: { id: string; name: string; mode: "active" | "listen" | "mention" }[];
   links: NodeLink[];
+  /** Connector keys of the apps, shown as their marks. */
+  appMarks?: string[];
+  /** Pinned files shown before anything is pinned in the preview. */
+  pinned?: { id: string; name: string; meta?: string }[];
+  /** How many files there are in all, when only the latest are listed. */
+  filesTotal?: number;
 }
 
-export function demoContextForRoom(roomId: number): DemoContextData {
+export function demoContextForRoom(roomId: number, demoVariant?: string | null): DemoContextData {
+  if (isW1SidebarDemo(demoVariant)) return w1ContextForRoom(roomId);
   return {
     card: {
       room: roomId,

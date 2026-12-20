@@ -1,7 +1,20 @@
 import { Suspense, lazy, useCallback, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
-import { Badge, ContextMenu, IconButton, LivingEmberMark, Markdown, cn, useToast, type MenuEntry, Icon } from "@/design-system/index.ts";
+import {
+  Badge,
+  CastTile,
+  ContextMenu,
+  IconButton,
+  Markdown,
+  cn,
+  useToast,
+  type MenuEntry,
+  type TeammateRole,
+  Icon,
+} from "@/design-system/index.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
+import { roomAgent } from "@/features/shell/sidebarRooms.ts";
 import type { ReplyTarget } from "@/state/workspaceStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
@@ -13,6 +26,7 @@ import { EventBatch } from "./EventBatch.tsx";
 import { isRollup } from "./eventRows.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
+import { ThreadChip } from "./ThreadChip.tsx";
 import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
 
@@ -49,6 +63,9 @@ export interface MessageBubbleProps {
   mentions?: readonly string[];
   /** `replying to @<person>`: an Agent's answer to a message that mentioned it. */
   replyingTo?: string | null;
+  /** Which of the cast wrote it (the Lead when left out), and the role written after its name ("Lead"). */
+  authorRole?: TeammateRole;
+  authorTitle?: string | null;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -72,12 +89,21 @@ export function MessageBubble({
   onQuickReply,
   mentions,
   replyingTo,
+  authorRole = "lead",
+  authorTitle,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
+  const rooms = useWorkspace((s) => s.state?.rooms);
+  const agents = useWorkspace((s) => s.state?.agents);
+  // A thread is drawn as whoever works it: the teammate whose room it runs in, else the one writing.
+  const threadRole = (t: AnchorThread): TeammateRole => {
+    const agent = roomAgent(t.room, rooms ?? [], agents);
+    return agent ? castRoleFor(agent) : authorRole;
+  };
 
   if (message.event && !isRollup(message)) {
     return <EventBatch text={message.text} noticer={authorLabel} ids={[message.id]} isHighlighted={isHighlighted} />;
@@ -283,113 +309,22 @@ export function MessageBubble({
   );
 
   const sharedThreads = message.threads && message.threads.length > 0 && (
-    <div className="flex flex-col items-start gap-1.5 pt-0.5">
-      {message.threads.map((t) => {
-        const hasPlan = typeof t.planTotal === "number" && t.planTotal > 0;
-        const stepLabel = hasPlan ? `${t.planDone ?? 0} of ${t.planTotal} steps` : null;
-        const replyLabel = t.replies > 0 ? `${t.replies} ${t.replies === 1 ? "reply" : "replies"}` : null;
-        const testIdKey = t.task > 0 ? t.task : t.room;
-        return (
-          <button
-            key={`${t.task}-${t.room}`}
-            type="button"
-            data-testid={`anchor-thread-${testIdKey}`}
-            onClick={() => {
-              if (onOpenThread) {
-                onOpenThread(t);
-                return;
-              }
-              if (t.task > 0) onNavigate({ kind: "task", taskId: t.task });
-              else onNavigate({ kind: "room", roomId: t.room });
-            }}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--eh-radius-row)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-2.5 py-1 text-caption text-[var(--eh-text-muted)] transition-colors duration-150 hover:border-[var(--eh-border)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
-          >
-            <span aria-hidden="true" className="shrink-0 text-[var(--eh-text-faint)]">
-              ↳
-            </span>
-            <span className="max-w-[200px] truncate font-medium text-[var(--eh-text)]">{t.title}</span>
-            {t.status === "working" ? (
-              <>
-                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                  ·
-                </span>
-                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-success)]" />
-                <span>Working</span>
-                {stepLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span className="tabular-nums">{stepLabel}</span>
-                  </>
-                )}
-                {!stepLabel && replyLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span>{replyLabel}</span>
-                  </>
-                )}
-              </>
-            ) : t.status === "waiting" ? (
-              <>
-                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                  ·
-                </span>
-                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-warn)]" />
-                <span className="text-[var(--eh-warn-text)]">Waiting on you</span>
-                {stepLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span className="tabular-nums">{stepLabel}</span>
-                  </>
-                )}
-              </>
-            ) : t.status === "done" ? (
-              <>
-                <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                  ·
-                </span>
-                <span>Resolved</span>
-                {replyLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span>{replyLabel}</span>
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                {replyLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span>{replyLabel}</span>
-                  </>
-                )}
-                {t.live && (
-                  <>
-                    <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                      ·
-                    </span>
-                    <span className="truncate">{t.live}</span>
-                  </>
-                )}
-              </>
-            )}
-            <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-              ·
-            </span>
-            <span className="shrink-0 whitespace-nowrap text-[var(--eh-text-muted)]">Open thread →</span>
-          </button>
-        );
-      })}
+    <div className="mt-[3px] flex flex-wrap items-start gap-2">
+      {message.threads.map((t) => (
+        <ThreadChip
+          key={`${t.task}-${t.room}`}
+          thread={t}
+          role={threadRole(t)}
+          onOpen={() => {
+            if (onOpenThread) {
+              onOpenThread(t);
+              return;
+            }
+            if (t.task > 0) onNavigate({ kind: "task", taskId: t.task });
+            else onNavigate({ kind: "room", roomId: t.room });
+          }}
+        />
+      ))}
     </div>
   );
 
@@ -424,7 +359,7 @@ export function MessageBubble({
   const quietActions = (
     <div
       data-testid={`message-footer-${message.id}`}
-      className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100"
+      className="absolute top-full z-10 flex h-7 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100"
     >
       <span className="mr-1.5 text-micro text-[var(--eh-text-faint)] tabular-nums">{message.time}</span>
       <IconButton
@@ -454,13 +389,13 @@ export function MessageBubble({
           data-chat-role="user"
           data-testid={`chat-message-${message.id}`}
           className={cn(
-            "group flex flex-col items-end gap-1 rounded-[var(--eh-radius-md)] transition-all duration-200",
+            "group relative flex flex-col items-end gap-1 rounded-[var(--eh-radius-md)] transition-all duration-200 [&>[data-testid^=message-footer]]:right-0",
             isHighlighted && "bg-[var(--eh-selected-bg)] px-2 ring-2 ring-[var(--eh-text)]",
           )}
         >
           <div
             data-testid={`user-bubble-${message.id}`}
-            className="flex max-w-[70%] min-w-0 flex-col gap-2 rounded-[var(--eh-radius-bubble)] border border-[var(--eh-bubble-mine-edge)] bg-[var(--eh-bubble-mine)] px-3.5 py-2 shadow-[var(--eh-shadow-xs)] text-[var(--eh-text)]"
+            className="flex max-w-[500px] min-w-0 flex-col gap-2 rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-[var(--eh-text)]"
           >
             {sharedQuoteBlock}
             {message.text && (
@@ -485,12 +420,12 @@ export function MessageBubble({
     );
   }
 
-  // Every assistant turn starts on a quiet landmark: the ember mark, its name and the time.
+  // Every assistant turn starts on a quiet landmark: its name, its role and the time (its face sits beside the turn).
+  const turnMeta = [authorTitle, message.time].filter(Boolean).join(" · ");
   const turnHead = (
-    <div data-testid={`assistant-turn-head-${message.id}`} className="flex min-w-0 items-center gap-2">
-      <LivingEmberMark size={16} state="idle" />
-      <span className="text-caption font-semibold text-[var(--eh-text)]">{authorLabel}</span>
-      {message.time && <span className="text-micro tabular-nums text-[var(--eh-text-faint)]">{message.time}</span>}
+    <div data-testid={`assistant-turn-head-${message.id}`} className="flex min-w-0 items-baseline gap-2">
+      <span className="text-chat leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">{authorLabel}</span>
+      {turnMeta && <span className="text-list tabular-nums text-[var(--eh-text-faint)]">{turnMeta}</span>}
     </div>
   );
 
@@ -501,76 +436,79 @@ export function MessageBubble({
         data-chat-role="assistant"
         data-testid={`chat-message-${message.id}`}
         className={cn(
-          "group flex w-full flex-col items-start gap-1.5 rounded-[var(--eh-radius-md)] transition-all duration-200",
+          "group flex w-full items-start gap-[13px] rounded-[var(--eh-radius-md)] transition-all duration-200",
           isHighlighted && "bg-[var(--eh-selected-bg)] px-2.5 ring-2 ring-[var(--eh-text)]",
         )}
       >
-        {message.trace ? (
-          <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
-            <RecapLine icon="list-checks">
-              {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
-            </RecapLine>
-            {message.trace.files > 0 && (
-              <RecapLine icon="file-text">
-                Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
-                {message.trace.removed})
+        <CastTile role={authorRole} size={34} radius={10} data-testid={`assistant-turn-face-${message.id}`} />
+        <div className="relative flex min-w-0 flex-1 flex-col items-start gap-0.5">
+          {message.trace ? (
+            <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
+              <RecapLine icon="list-checks">
+                {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
               </RecapLine>
-            )}
-            {message.trace.commands > 0 && (
-              <RecapLine icon="terminal">
-                Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
-              </RecapLine>
-            )}
-            <button
-              type="button"
-              data-testid={`message-trace-${message.id}`}
-              onClick={() => onOpenTrace(message.id)}
-              className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-            >
-              <Icon name="activity" className="h-3.5 w-3.5" />
-              Inspect the trace
-            </button>
-          </WorkedRecap>
-        ) : (
-          turnHead
-        )}
+              {message.trace.files > 0 && (
+                <RecapLine icon="file-text">
+                  Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
+                  {message.trace.removed})
+                </RecapLine>
+              )}
+              {message.trace.commands > 0 && (
+                <RecapLine icon="terminal">
+                  Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
+                </RecapLine>
+              )}
+              <button
+                type="button"
+                data-testid={`message-trace-${message.id}`}
+                onClick={() => onOpenTrace(message.id)}
+                className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+              >
+                <Icon name="activity" className="h-3.5 w-3.5" />
+                Inspect the trace
+              </button>
+            </WorkedRecap>
+          ) : (
+            turnHead
+          )}
 
-        {statusBadges}
+          {statusBadges}
 
-        {replyingTo && (
-          <span data-testid="replying-to" className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-faint)]">
-            <Icon name="reply" className="h-3 w-3" aria-hidden="true" />
-            {replyingTo}
-          </span>
-        )}
+          {replyingTo && (
+            <span data-testid="replying-to" className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-faint)]">
+              <Icon name="reply" className="h-3 w-3" aria-hidden="true" />
+              {replyingTo}
+            </span>
+          )}
 
-        <div className="flex w-full min-w-0 flex-col gap-2 text-[var(--eh-text)]">
-          {sharedQuoteBlock}
-          <Markdown
-            source={message.text}
-            onOpenLink={handleLink}
-            taskRefs
-            resolveTaskTitle={resolveTaskTitle}
-            mentions={mentions}
-            className={CHAT_PROSE}
-          />
-          {sharedAttachments}
-          {sharedRefs}
-          {sharedThreads}
-          {roomId !== undefined && message.proposals?.length ? (
-            <ProposalCards message={message} roomId={roomId} onNavigate={onNavigate} />
-          ) : null}
-          {message.blocks?.length ? (
-            <Suspense fallback={null}>
-              <LazyMessageBlocks blocks={message.blocks} roomId={roomId ?? 1} onNavigate={onNavigate} onOpenExternal={onOpenExternal} />
-            </Suspense>
-          ) : null}
-          {onQuickReply && message.suggestedReplies?.length ? (
-            <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
-          ) : null}
+          <div className="flex w-full min-w-0 flex-col gap-2 text-[var(--eh-text)]">
+            {sharedQuoteBlock}
+            <Markdown
+              source={message.text}
+              onOpenLink={handleLink}
+              taskRefs
+              resolveTaskTitle={resolveTaskTitle}
+              mentions={mentions}
+              className={CHAT_PROSE}
+            />
+            {sharedAttachments}
+            {sharedRefs}
+            {sharedThreads}
+            {roomId !== undefined && message.proposals?.length ? (
+              <ProposalCards message={message} roomId={roomId} onNavigate={onNavigate} />
+            ) : null}
+            {message.blocks?.length ? (
+              <Suspense fallback={null}>
+                <LazyMessageBlocks blocks={message.blocks} roomId={roomId ?? 1} onNavigate={onNavigate} onOpenExternal={onOpenExternal} />
+              </Suspense>
+            ) : null}
+            {onQuickReply && message.suggestedReplies?.length ? (
+              <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
+            ) : null}
+          </div>
+
+          <div className="-ml-1.5 contents">{quietActions}</div>
         </div>
-
-        <div className="-ml-1.5">{quietActions}</div>
       </div>
     </ContextMenu>
   );

@@ -2,7 +2,7 @@ import { Icon } from "./Icon.tsx";
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { cn } from "../utils/cn.ts";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger" | "danger-outline" | "subtle" | "link";
+export type ButtonVariant = "primary" | "yes" | "secondary" | "outline" | "ghost" | "danger" | "danger-outline" | "subtle" | "link";
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -17,11 +17,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 /**
- * Pill buttons from the canvas Button. `primary` is the one loud action per view, in the ink; `secondary` is a hairline
+ * Pill buttons from the canvas Button. `primary` is the one loud action per view, in the ink; `yes` is the sun, kept for
+ * saying yes to something that waits on you (send, pay, approve); `secondary` is a hairline
  * outline; `outline` and `ghost` stay quiet; `danger` is reserved for destruction.
  */
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary: "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent hover:opacity-88",
+  yes: "bg-[var(--eh-sun)] text-[var(--eh-sun-ink)] border border-transparent hover:bg-[var(--eh-sun-hover)] active:brightness-95",
   secondary:
     "bg-transparent text-[var(--eh-text)] border border-[var(--eh-border)] hover:border-[var(--eh-border-heavy)] active:bg-[var(--eh-control-fill)]",
   outline:
@@ -39,7 +41,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 const SIZE_CLASSES: Record<ButtonSize, string> = {
   sm: "h-[var(--eh-control-h-sm)] px-3 text-caption gap-1.5",
   md: "h-[var(--eh-control-h-md)] px-3.5 text-list gap-2",
-  lg: "h-10 px-[18px] text-list gap-2",
+  lg: "h-10 px-[18px] text-row gap-2",
 };
 
 /** Accessible button primitive synced to theme tokens with optional keyboard shortcut badge. */
@@ -85,7 +87,7 @@ export function Button({
           aria-hidden="true"
           className={cn(
             "ml-0.5 inline-flex h-5 items-center rounded-[4px] px-1.5 text-micro font-medium leading-none",
-            variant === "primary" || variant === "danger"
+            variant === "primary" || variant === "yes" || variant === "danger"
               ? "border border-current/20 bg-current/10 text-current"
               : "border border-[var(--eh-border)] bg-[var(--eh-card-bg)] text-[var(--eh-text-faint)]",
           )}

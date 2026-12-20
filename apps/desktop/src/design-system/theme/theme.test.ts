@@ -10,21 +10,21 @@ import { PALETTES } from "./palette.ts";
 const CANVAS = {
   dark: {
     paper: "#121110",
-    card: "#1C1A18",
+    card: "#1A1917",
     sidebar: "#181715",
-    ink: "#F7F4EE",
-    muted: "#A8A29E",
+    ink: "#F5F2EC",
+    muted: "#B2ABA1",
     ctaFg: "#121110",
-    border: "rgba(255, 248, 235, 0.08)",
+    border: "rgba(255, 248, 238, 0.1)",
   },
   light: {
     paper: "#FFFFFF",
     card: "#FFFFFF",
     sidebar: "#FBF8F2",
-    ink: "#1C1917",
-    muted: "#78716C",
+    ink: "#1B1712",
+    muted: "#5F564B",
     ctaFg: "#FFFFFF",
-    border: "rgba(28, 25, 23, 0.08)",
+    border: "rgba(40, 28, 12, 0.11)",
   },
 } as const;
 

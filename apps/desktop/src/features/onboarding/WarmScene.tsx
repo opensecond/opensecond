@@ -2,7 +2,8 @@ import { useId } from "react";
 import { scenePalette, type ScenePalette } from "@/design-system/index.ts";
 import { cn, useTheme } from "@/design-system/index.ts";
 
-export type SceneMode = "morning" | "evening";
+export type { SceneMode } from "@/design-system/index.ts";
+import type { SceneMode } from "@/design-system/index.ts";
 
 interface SceneProps {
   mode: SceneMode;
@@ -227,12 +228,20 @@ export function VillageScene({ mode, className, fit = "slice" }: SceneProps) {
   );
 }
 
-/** One cottage close up, a window left open for a small teammate (Where should OpenSecond live? · this computer). */
-export function CottageVignette({ mode, className }: { mode: SceneMode; className?: string }) {
+/**
+ * One cottage close up, a window left open for a small teammate (Where should OpenSecond live? · this computer). A wide,
+ * short box crops it on the `middle` (the Look tiles) so its roof stays in view.
+ */
+export function CottageVignette({ mode, className, crop = "ground" }: { mode: SceneMode; className?: string; crop?: "ground" | "middle" }) {
   const p = scenePalette(mode);
   const id = useId().replace(/:/g, "");
   return (
-    <svg viewBox="0 0 600 360" preserveAspectRatio="xMidYMax slice" aria-hidden="true" className={cn("block h-full w-full", className)}>
+    <svg
+      viewBox="0 0 600 360"
+      preserveAspectRatio={crop === "middle" ? "xMidYMid slice" : "xMidYMax slice"}
+      aria-hidden="true"
+      className={cn("block h-full w-full", className)}
+    >
       <defs>
         <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor={p.skyTop} />

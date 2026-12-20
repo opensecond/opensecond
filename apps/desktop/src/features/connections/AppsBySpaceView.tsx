@@ -29,7 +29,7 @@ export interface AppsBySpaceViewProps {
 }
 
 /**
- * Approved F1 view: 3-column grid grouping connected accounts and projects under each Space card.
+ * Apps by Space: one W1 card per Space, its letter tile, the accounts its teammates can reach and its projects.
  */
 export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
   const privacy = useIntakePrivacy();
@@ -45,20 +45,22 @@ export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
   }
 
   return (
-    <div data-testid="apps-by-space-grid" className="mt-[18px] grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+    <div data-testid="apps-by-space-grid" className="mt-[18px] grid grid-cols-1 gap-3.5 xl:grid-cols-2">
       {cards.map((card) => (
         <section
           key={card.id}
           data-testid={`space-card-${card.id}`}
-          className="rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] p-[18px]"
+          className="rounded-[18px] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] px-5 py-[18px]"
         >
           <div className="flex items-center gap-3">
-            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[10px] bg-[var(--eh-surface-raised)] text-lead font-bold text-[var(--eh-text)]">
+            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[11px] bg-[var(--eh-selected-bg)] text-list font-semibold text-[var(--eh-text-muted)]">
               {card.name.trim().charAt(0).toUpperCase() || "S"}
             </span>
             <div className="min-w-0 flex-1">
-              <h2 className="truncate text-card-title font-semibold text-[var(--eh-text)]">{card.name}</h2>
-              <p className="truncate text-caption text-[var(--eh-text-faint)]">{card.subtitle}</p>
+              <h2 className="truncate text-section-title leading-[1.35] font-semibold tracking-[-0.015em] text-[var(--eh-text)]">
+                {card.name}
+              </h2>
+              <p className="truncate text-list leading-[1.4] text-[var(--eh-text-faint)]">{card.subtitle}</p>
             </div>
             <Button variant="ghost" size="sm" data-testid={`space-card-edit-${card.id}`} onClick={card.onEdit}>
               Edit
@@ -74,12 +76,17 @@ export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
                 const mark = markForConnector(acc.connector);
                 const content = (
                   <>
-                    <LogoTile src={mark.logo} mono={mark.mono} size="xs" className="h-7 w-7 rounded-[8px]">
+                    <LogoTile
+                      src={mark.logo}
+                      mono={mark.mono}
+                      size="md"
+                      className="rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)]"
+                    >
                       <Icon name={mark.icon ?? "plug"} className="h-4 w-4" />
                     </LogoTile>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-list text-[var(--eh-text)]">{acc.title}</span>
-                      <span className="block truncate text-caption text-[var(--eh-text-faint)]">{acc.detail}</span>
+                      <span className="block truncate text-body leading-[1.35] font-medium text-[var(--eh-text)]">{acc.title}</span>
+                      <span className="block truncate text-caption leading-[1.35] text-[var(--eh-text-faint)]">{acc.detail}</span>
                     </span>
                     {privacy.isLocalOnly(connectionSourceKeys(acc.connector, acc.account)) ? (
                       <LocalOnlyBadge className="shrink-0" />
@@ -94,12 +101,12 @@ export function AppsBySpaceView({ cards }: AppsBySpaceViewProps) {
                     type="button"
                     data-testid={`space-account-${card.id}-${acc.key}`}
                     onClick={acc.onClick}
-                    className="flex w-full items-center gap-2.5 rounded-[var(--eh-radius-sm)] py-[7px] text-left transition-colors hover:bg-[var(--eh-surface-raised)]"
+                    className="flex h-[50px] w-full items-center gap-3 rounded-[12px] text-left transition-colors hover:bg-[var(--eh-nav-hover)]"
                   >
                     {content}
                   </button>
                 ) : (
-                  <div key={acc.key} data-testid={`space-account-${card.id}-${acc.key}`} className="flex items-center gap-2.5 py-[7px]">
+                  <div key={acc.key} data-testid={`space-account-${card.id}-${acc.key}`} className="flex h-[50px] items-center gap-3">
                     {content}
                   </div>
                 );

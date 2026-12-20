@@ -1,0 +1,12 @@
+/* The W1 lift under the thread composer: warm in the Morning, deep in the Evening. */
+.eh-w1-lift {
+  box-shadow:
+    0 1px 2px rgba(60, 40, 10, 0.05),
+    0 14px 34px -22px rgba(60, 40, 10, 0.32);
+}
+
+[data-scheme="dark"] .eh-w1-lift {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 18px 40px -20px rgba(0, 0, 0, 0.7);
+}

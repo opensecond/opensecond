@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsPrivacyPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
@@ -39,7 +39,7 @@ describe("Per-room notification UI & Settings overview", () => {
     const { store } = renderWithStore(<WorkspaceHeader isMac={false} />);
 
     openNotificationsFromHeader();
-    expect(screen.getByTestId("room-notification-modal")).toBeInTheDocument();
+    expect(await screen.findByTestId("room-notification-modal")).toBeInTheDocument();
     expect(screen.getByTestId("room-notif-preview-title")).toHaveTextContent("OpenSecond");
     expect(screen.getByTestId("room-notif-preview-body")).toHaveTextContent("Build finished and ready for your review.");
 
@@ -121,12 +121,12 @@ describe("Per-room notification UI & Settings overview", () => {
     });
   });
 
-  it("opens RoomNotificationModal outside the header's window drag region with working options and Cancel", () => {
+  it("opens RoomNotificationModal outside the header's window drag region with working options and Cancel", async () => {
     const { container } = renderWithStore(<WorkspaceHeader isMac />);
     const header = container.querySelector("header.eh-drag-region")!;
     openNotificationsFromHeader();
 
-    const modal = screen.getByTestId("room-notification-modal");
+    const modal = await screen.findByTestId("room-notification-modal");
     expect(header).not.toContainElement(modal);
     expect(modal.closest(".eh-drag-region")).toBeNull();
     expect(modal.closest(".eh-no-drag")?.parentElement).toBe(document.body);
@@ -227,12 +227,13 @@ describe("Per-room notification UI & Settings overview", () => {
   it("picks a geometry and tint in the modal, previews it live, and saves it; automatic geometry stores no icon", async () => {
     const { store } = renderWithStore(<WorkspaceHeader isMac={false} />, (s) => s.getState().selectRoom(6));
 
-    // Room 6 has no icon: the header shows its private-channel lock and opens the picker.
-    expect(within(screen.getByTestId("room-header-icon")).getByTestId("room-header-visibility")).toHaveAttribute(
-      "aria-label",
-      "Private channel",
-    );
-    fireEvent.click(screen.getByTestId("room-header-icon"));
+    // Room 6 has no icon: the channel's actions menu opens the picker.
+    const openPicker = () => {
+      fireEvent.click(screen.getByTestId("room-actions-trigger"));
+      fireEvent.click(screen.getByRole("menuitem", { name: /Notifications/ }));
+    };
+    openPicker();
+    await screen.findByTestId("room-notification-modal");
     expect(screen.getByTestId("room-geometry-picker")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Geometry" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getAllByRole("button", { name: /^Geometry / })).toHaveLength(16);
@@ -250,10 +251,9 @@ describe("Per-room notification UI & Settings overview", () => {
       expect(store.getState().roomNotificationsByRoom[6]?.icon).toEqual({ kind: "geometry", shape: "arch", color: "#2563EB" });
       expect(screen.queryByTestId("room-notification-modal")).not.toBeInTheDocument();
     });
-    expect(screen.getByTestId("room-header-icon").querySelector("[data-shape]")).toHaveAttribute("data-shape", "arch");
 
     // Back to the automatic geometry in its automatic hue clears the stored icon.
-    fireEvent.click(screen.getByTestId("room-header-icon"));
+    openPicker();
     fireEvent.click(screen.getByTestId("room-geometry-auto"));
     fireEvent.click(screen.getByTestId("room-geometry-color-auto"));
     fireEvent.click(screen.getByTestId("room-notif-save-btn"));

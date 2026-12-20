@@ -284,7 +284,14 @@ function AppearanceSection({ label, detail, children }: { label: string; detail?
 }
 
 /** Settings pane: Light or dark, how dense, and how it moves. */
-export function SettingsAppearancePane({ onSyncServerTheme }: { onSyncServerTheme: (page: ThemePage) => void }) {
+export function SettingsAppearancePane({
+  onSyncServerTheme,
+  showLook = true,
+}: {
+  onSyncServerTheme: (page: ThemePage) => void;
+  /** Off where the W1 Look page already draws the three looks above it. */
+  showLook?: boolean;
+}) {
   const store = useWorkspaceStoreApi();
   const {
     choice,
@@ -308,22 +315,24 @@ export function SettingsAppearancePane({ onSyncServerTheme }: { onSyncServerThem
 
   return (
     <div className="flex flex-col gap-7" data-testid="settings-pane-appearance">
-      <AppearanceSection label="Look" detail="Morning is bright and airy. Evening is a warm charcoal that’s easy on the eyes.">
-        <div className="grid grid-cols-3 gap-3" data-testid="theme-picker">
-          {THEME_OPTIONS.map((option) => (
-            <ThemeTile
-              key={option.appearance}
-              appearance={option.appearance}
-              name={option.name}
-              active={choice.appearance === option.appearance}
-              onSelect={() => {
-                setAppearance(option.appearance);
-                persistTheme({ appearance: option.appearance }).catch(() => undefined);
-              }}
-            />
-          ))}
-        </div>
-      </AppearanceSection>
+      {showLook && (
+        <AppearanceSection label="Look" detail="Morning is bright and airy. Evening is a warm charcoal that’s easy on the eyes.">
+          <div className="grid grid-cols-3 gap-3" data-testid="theme-picker">
+            {THEME_OPTIONS.map((option) => (
+              <ThemeTile
+                key={option.appearance}
+                appearance={option.appearance}
+                name={option.name}
+                active={choice.appearance === option.appearance}
+                onSelect={() => {
+                  setAppearance(option.appearance);
+                  persistTheme({ appearance: option.appearance }).catch(() => undefined);
+                }}
+              />
+            ))}
+          </div>
+        </AppearanceSection>
+      )}
 
       <AppearanceSection label="Layout">
         <AppearanceRow title="Density" detail="Compact fits more rows in lists and chat">

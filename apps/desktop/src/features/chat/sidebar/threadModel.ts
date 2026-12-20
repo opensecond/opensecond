@@ -93,6 +93,8 @@ export interface ChannelThreadItem {
   consensusSummary?: string | null;
   workerName?: string | null;
   workerPlace?: string | null;
+  /** The teammate it belongs to (an Agent id or name), drawn as its character of the cast. */
+  teammate?: string | null;
   planSteps?: ThreadPlanStepView[];
   planSummaryNote?: string | null;
   planDurationLabel?: string | null;

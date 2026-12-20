@@ -46,8 +46,8 @@ function renderShell(store = createWorkspaceStore({ demoMode: null })) {
   return store;
 }
 
-describe("Live Spaces rail & space-scoped channels", () => {
-  it("shows shared Spaces on the rail, filters channels by activeSpaceId, and creates space-scoped channels", async () => {
+describe("Live Spaces pills & space-scoped channels", () => {
+  it("shows shared Spaces as pills, filters channels by activeSpaceId, and creates space-scoped channels", async () => {
     const channelBodies: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -115,22 +115,24 @@ describe("Live Spaces rail & space-scoped channels", () => {
     // test rail rendering, switching, and create-space dialog flow cleanly.
     renderShell(store);
 
-    expect(screen.getByTestId("spaces-rail")).toBeInTheDocument();
-    expect(screen.getByTestId("space-id-2")).toBeInTheDocument();
+    const sidebar = screen.getByTestId("workspace-sidebar");
+    expect(within(sidebar).getByRole("tablist", { name: "Spaces" })).toBeInTheDocument();
+    expect(screen.getByTestId("space-pill-2")).toBeInTheDocument();
 
     // Personal Space hides Engineering channel
-    expect(within(screen.getByTestId("sidebar-channels-section")).getByText("personal-notes")).toBeInTheDocument();
-    expect(within(screen.getByTestId("sidebar-channels-section")).queryByText("eng-general")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-row-10")).toHaveTextContent("personal-notes");
+    expect(screen.queryByTestId("sidebar-row-20")).not.toBeInTheDocument();
 
     // Switch to Engineering Space
-    fireEvent.click(screen.getByTestId("space-id-2"));
+    fireEvent.click(screen.getByTestId("space-pill-2"));
     await waitFor(() => expect(store.getState().activeSpaceId).toBe(2));
     expect(screen.getByTestId("workspace-shell")).toHaveAttribute("data-space", "space-2");
-    expect(within(screen.getByTestId("sidebar-channels-section")).getByText("eng-general")).toBeInTheDocument();
-    expect(within(screen.getByTestId("sidebar-channels-section")).queryByText("personal-notes")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-row-20")).toHaveTextContent("eng-general");
+    expect(screen.queryByTestId("sidebar-row-10")).not.toBeInTheDocument();
 
     // Create channel inside Engineering Space — checks Eng Helper (homeSpace: 2) is listed
-    fireEvent.click(screen.getByTestId("sidebar-channel-create"));
+    fireEvent.click(screen.getByTestId("sidebar-new"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /New channel/ }));
     const dialog = await screen.findByTestId("create-channel-dialog");
     expect(dialog).toHaveTextContent("In Engineering");
     fireEvent.change(screen.getByLabelText("Channel name"), { target: { value: "deploys" } });
@@ -141,8 +143,9 @@ describe("Live Spaces rail & space-scoped channels", () => {
       expect(made?.space).toBe(2);
     });
 
-    // Open Create Space dialog via rail button and create a new Space
-    fireEvent.click(screen.getByTestId("space-create"));
+    // Open Create Space dialog from the sidebar's + menu and create a new Space
+    fireEvent.click(screen.getByTestId("sidebar-new"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /New space/ }));
     const spaceDlg = await screen.findByTestId("create-space-dialog");
     expect(spaceDlg).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Space name"), { target: { value: "Research" } });

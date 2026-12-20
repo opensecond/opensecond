@@ -97,7 +97,9 @@ export const SCENE_EVENING: ScenePalette = {
   star: "#FFF4D6",
 };
 
-export function scenePalette(mode: "morning" | "evening"): ScenePalette {
+export type SceneMode = "morning" | "evening";
+
+export function scenePalette(mode: SceneMode): ScenePalette {
   return mode === "evening" ? SCENE_EVENING : SCENE_MORNING;
 }
 
@@ -106,3 +108,95 @@ export const CAST_WASH = {
   morning: { lead: "#FFF1D6", everyday: "#FFE5E1", coder: "#E0F0FC", scout: "#ECE7FC", guard: "#DFF5EA" },
   evening: { lead: "#2A2418", everyday: "#2C1E1C", coder: "#18242E", scout: "#221E30", guard: "#182822" },
 } as const;
+
+/**
+ * The ridge village behind the Lead's greeting (`VillageStrip`), as the `--p-*` values its drawing reads: sunlit in the
+ * Morning; twilight, lit windows and stars in the Evening. The same values as the approved W1 frames.
+ */
+export const VILLAGE_STRIP: Readonly<Record<SceneMode, Readonly<Record<`--p-${string}`, string>>>> = {
+  morning: {
+    "--p-sun": "#FFF6D8",
+    "--p-moon": "#FFD88A",
+    "--p-halo": "#FFF5D6",
+    "--p-cloud": "#FFFFFF",
+    "--p-far": "#ABD3C8",
+    "--p-mid": "#86C198",
+    "--p-near": "#5FAB78",
+    "--p-front": "#4C9968",
+    "--p-tree": "#4A9A68",
+    "--p-treed": "#3B8557",
+    "--p-tree2": "#6DB583",
+    "--p-tree2d": "#58A171",
+    "--p-pine": "#5F9F88",
+    "--p-trunk": "#8A6A4C",
+    "--p-wall": "#FFF8EA",
+    "--p-walld": "#F1E4CB",
+    "--p-trim": "#FFFFFF",
+    "--p-win": "#8FC9EC",
+    "--p-glow": "rgba(255, 196, 102, 0)",
+    "--p-brick": "#C9826A",
+    "--p-roofa": "#E8705A",
+    "--p-roofad": "#CF5A45",
+    "--p-roofb": "#5A8FD0",
+    "--p-roofbd": "#4678B8",
+    "--p-roofc": "#E9A13B",
+    "--p-door1": "#3F7F9C",
+    "--p-door2": "#C65F4B",
+    "--p-door3": "#4A8A63",
+    "--p-post": "#5D5244",
+    "--p-lamp": "#FFF3D6",
+    "--p-flower": "#FFFFFF",
+    "--p-star": "rgba(255, 255, 255, 0)",
+  },
+  evening: {
+    "--p-sun": "#4A3C74",
+    "--p-moon": "#FFF0CF",
+    "--p-halo": "#9479B8",
+    "--p-cloud": "#8D6EA2",
+    "--p-far": "#554B82",
+    "--p-mid": "#3A3D72",
+    "--p-near": "#2A3159",
+    "--p-front": "#1F264B",
+    "--p-tree": "#2F4668",
+    "--p-treed": "#243655",
+    "--p-tree2": "#3D4A78",
+    "--p-tree2d": "#2F3A62",
+    "--p-pine": "#333A6A",
+    "--p-trunk": "#262244",
+    "--p-wall": "#5C5488",
+    "--p-walld": "#4B4476",
+    "--p-trim": "#8278AE",
+    "--p-win": "#FFD27A",
+    "--p-glow": "rgba(255, 196, 102, 0.22)",
+    "--p-brick": "#463D6B",
+    "--p-roofa": "#3B2F5E",
+    "--p-roofad": "#302650",
+    "--p-roofb": "#2E3465",
+    "--p-roofbd": "#252A55",
+    "--p-roofc": "#4A3560",
+    "--p-door1": "#2B2650",
+    "--p-door2": "#33285A",
+    "--p-door3": "#262C58",
+    "--p-post": "#1B1F3E",
+    "--p-lamp": "#FFDF9A",
+    "--p-flower": "#8F86C9",
+    "--p-star": "#FFFFFF",
+  },
+};
+
+/** The banner's wash behind the village, left to right: warm paper into sky by day, dusk into violet by night. */
+export const GREETING_WASH: Readonly<Record<SceneMode, string>> = {
+  morning: "linear-gradient(96deg, #FFF4DC 0%, #E9F3F6 44%, #A9DAFB 100%)",
+  evening: "linear-gradient(96deg, #232038 0%, #3A2F5E 42%, #6A4A82 100%)",
+};
+
+/** The greeting's ink on that wash: its line, and the quieter line under it. */
+export const GREETING_INK: Readonly<Record<SceneMode, { ink: string; sub: string }>> = {
+  morning: { ink: "#1B1712", sub: "#4D463C" },
+  evening: { ink: "#F5F2EC", sub: "rgba(245, 242, 236, 0.82)" },
+};
+
+/** The village's colours as inline CSS custom properties. */
+export function villageStripVars(mode: SceneMode): Record<string, string> {
+  return { ...VILLAGE_STRIP[mode] };
+}

@@ -26,16 +26,25 @@ function renderHeader(props: Partial<WorkspaceHeaderProps> = {}, customize?: (st
 }
 
 describe("WorkspaceHeader calm channel layout", () => {
-  it("shows channel title and roster on the left and only actions menu and right-sidebar toggle on the right", () => {
+  it("shows the channel title as its actions menu, the cast stack, and only Threads, Context and the look switch on the right", () => {
     renderHeader({}, (store) => store.getState().selectRoom(3));
 
     const header = screen.getByRole("banner");
     expect(within(header).getByRole("heading", { name: "Design System" })).toBeInTheDocument();
+    expect(within(header).getByTestId("room-actions-trigger")).toContainElement(
+      within(header).getByRole("heading", { name: "Design System" }),
+    );
     expect(within(header).getByTestId("room-roster-pill")).toBeInTheDocument();
+    expect(within(header).getByTestId("header-cast-stack")).toBeInTheDocument();
 
     const actions = screen.getByTestId("workspace-header-actions");
-    const buttons = within(actions).getAllByRole("button");
-    expect(buttons.map((b) => b.getAttribute("data-testid"))).toEqual(["room-actions-trigger", "room-right-sidebar-toggle"]);
+    expect(within(actions).queryAllByRole("button")).toHaveLength(0);
+    expect(
+      within(actions)
+        .getAllByRole("tab")
+        .map((b) => b.getAttribute("data-testid")),
+    ).toEqual(["room-right-sidebar-toggle", "room-context-tab"]);
+    expect(within(actions).getByRole("switch", { name: "Evening" })).toBeInTheDocument();
 
     expect(screen.queryByTestId("titlebar-spotlight-trigger")).not.toBeInTheDocument();
     expect(screen.queryByTestId("room-star-toggle")).not.toBeInTheDocument();
@@ -45,7 +54,7 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(screen.queryByRole("button", { name: /focus/i })).not.toBeInTheDocument();
   });
 
-  it("exposes Star / Unstar, Notifications, Run on device, and Node card & links in the actions menu", () => {
+  it("exposes Star / Unstar, Notifications, Run on device, and Node card & links in the actions menu", async () => {
     const { store } = renderHeader({}, (s) => s.getState().selectRoom(3));
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
@@ -58,7 +67,7 @@ describe("WorkspaceHeader calm channel layout", () => {
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Notifications/ }));
-    expect(screen.getByTestId("room-notification-modal")).toBeInTheDocument();
+    expect(await screen.findByTestId("room-notification-modal")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
@@ -80,15 +89,9 @@ describe("WorkspaceHeader calm channel layout", () => {
     const actions = screen.getByTestId("workspace-header-actions");
     const toggle = within(actions).getByRole("switch", { name: "Evening" });
     expect(toggle).toBe(screen.getByTestId("header-theme-toggle"));
-    // It sits first, before the actions menu and the sidebar toggle, and adds no other control.
-    expect(
-      within(actions)
-        .getAllByRole("button")
-        .map((b) => b.getAttribute("data-testid")),
-    ).toEqual(["room-actions-trigger", "room-right-sidebar-toggle"]);
-    expect(Boolean(toggle.compareDocumentPosition(screen.getByTestId("room-actions-trigger")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
-      true,
-    );
+    // It sits last, after the Threads and Context tabs, and adds no other control.
+    expect(within(actions).queryAllByRole("button")).toHaveLength(0);
+    expect(Boolean(toggle.compareDocumentPosition(screen.getByTestId("room-context-tab")) & Node.DOCUMENT_POSITION_PRECEDING)).toBe(true);
 
     // The test system prefers dark, so it opens in the Evening.
     expect(document.documentElement.getAttribute("data-scheme")).toBe("dark");
