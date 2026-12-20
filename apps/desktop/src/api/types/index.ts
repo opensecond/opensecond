@@ -20,3 +20,5 @@ export * from "./providers.ts";
 export * from "./workspace.ts";
 export * from "./state.ts";
 export * from "./scopes.ts";
+export * from "./connections.ts";
+export * from "./onboarding.ts";

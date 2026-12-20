@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { ClaudeCliStatus } from "@/api/types.ts";
@@ -50,12 +50,16 @@ export interface OnboardingFlowProps {
   windowChrome?: boolean;
 }
 
+const LazyEngineSignInPanel = lazy(() =>
+  import("@/features/connections/EngineSignInPanel.tsx").then((m) => ({ default: m.EngineSignInPanel })),
+);
+
 /**
  * `welcome`: one Get started button. `connect`: join an OpenSecond server on another computer. `think`: which AI the
- * person already uses. `other`: every other AI, by plan or by key. `claude`: guided Claude sign-in. `lite`: the free
- * starter AI.
+ * person already uses. `other`: every other AI, by plan or by key. `claude`: guided Claude sign-in. `codex`: guided
+ * Codex CLI sign-in. `antigravity`: guided Antigravity CLI sign-in. `lite`: the free starter AI.
  */
-type Stage = "welcome" | "connect" | "sign-in" | "servers" | "think" | "other" | "claude" | "lite";
+type Stage = "welcome" | "connect" | "sign-in" | "servers" | "think" | "other" | "claude" | "codex" | "antigravity" | "lite";
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
 /** AIs signed in with a plan that are set up from Connections for now (their sign-in lives there). */
@@ -375,9 +379,23 @@ export function OnboardingFlow({
     return () => ctrl.abort();
   }, [accountSignedIn, liteUrl]);
 
-  /** Step 3: straight into the main room, which opens on the First Chat welcome. */
+  /** Step 3: straight into the main room, seeding the onboarding First Steps greeting when supported. */
   const enterFirstChat = (brain: string) => {
     markFirstChat(brain);
+    const liveClient = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
+    if (liveClient) {
+      liveClient
+        .seedOnboarding()
+        .then((res) => {
+          if (res?.seeded && res.message) {
+            store.getState().appendRoomMessages(1, [res.message]);
+          }
+          if (res?.state && Array.isArray(res.state.steps)) {
+            store.getState().setOnboardingState(res.state);
+          }
+        })
+        .catch(() => undefined);
+    }
     store.getState().navigate({ kind: "room", roomId: 1 });
   };
 
@@ -756,6 +774,45 @@ export function OnboardingFlow({
     );
   }
 
+  // ── Codex & Antigravity: guided CLI setup and sign-in ──────────────────────────────────────────────────────────
+  if (stage === "codex" || stage === "antigravity") {
+    const isCodex = stage === "codex";
+    const engineTitle = isCodex ? "Use your ChatGPT plan" : "Use your Antigravity plan";
+    const engineText = isCodex
+      ? "Codex CLI on this computer signs in with your ChatGPT Plus, Pro, or Team plan."
+      : "Antigravity CLI (agy) on this computer signs in with your Google AI Pro or Ultra account.";
+    return thinkShell(
+      stage,
+      signInNote,
+      <div data-testid={`onboarding-${stage}-panel`} className="flex max-w-[640px] flex-col">
+        {backLine}
+        <SubTitle title={engineTitle} text={engineText} />
+        <div className="mt-6">
+          <Suspense
+            fallback={
+              <div className="flex items-center gap-2 py-4 text-list text-[var(--eh-text-muted)]">
+                <Icon name="loader" className="h-4 w-4 animate-spin" />
+                Loading sign-in panel…
+              </div>
+            }
+          >
+            <LazyEngineSignInPanel
+              engine={stage}
+              client={isPreview || localSetup !== "ready" ? null : store.getState().getClient()}
+              isPreview={isPreview}
+              onConnected={() => enterFirstChat(isCodex ? "Codex" : "Antigravity")}
+              onFallbackApiKey={() => {
+                setStage("other");
+                openKeyRow(isCodex ? "openai" : "gemini");
+              }}
+              onOpenDevices={openConnections}
+            />
+          </Suspense>
+        </div>
+      </div>,
+    );
+  }
+
   // ── Lite: the free starter AI ──────────────────────────────────────────────────────────────────────────────────
   if (stage === "lite") {
     const canStart = accountSignedIn || !accountAuth?.configured;
@@ -1022,7 +1079,15 @@ export function OnboardingFlow({
           plans="Plus, Pro or Team"
           note="Sign in on OpenAI's page. Works with Codex too."
           action={
-            <Button variant="secondary" size="lg" data-testid="onboarding-choice-chatgpt" onClick={openConnections}>
+            <Button
+              variant="secondary"
+              size="lg"
+              data-testid="onboarding-choice-chatgpt"
+              onClick={() => {
+                setStage("codex");
+                ensureLocal().catch(() => undefined);
+              }}
+            >
               Continue with ChatGPT
             </Button>
           }
@@ -1034,7 +1099,15 @@ export function OnboardingFlow({
           plans="Google AI Pro or Ultra"
           note="Google's agent. Sign in with your Google account."
           action={
-            <Button variant="secondary" size="lg" data-testid="onboarding-choice-antigravity" onClick={openConnections}>
+            <Button
+              variant="secondary"
+              size="lg"
+              data-testid="onboarding-choice-antigravity"
+              onClick={() => {
+                setStage("antigravity");
+                ensureLocal().catch(() => undefined);
+              }}
+            >
               Continue with Antigravity
             </Button>
           }

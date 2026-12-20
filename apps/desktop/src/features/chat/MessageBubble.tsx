@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { Suspense, lazy, useCallback, useState } from "react";
 import type { ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
 import { Badge, ContextMenu, IconButton, LivingEmberMark, Markdown, cn, useToast, type MenuEntry, Icon } from "@/design-system/index.ts";
@@ -15,6 +15,8 @@ import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraAc
 import { QuoteCard } from "./QuoteCard.tsx";
 import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
+
+const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 
 export function isHtmlReportTarget(href: string): boolean {
   const clean = href.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
@@ -473,6 +475,11 @@ export function MessageBubble({
           {sharedThreads}
           {roomId !== undefined && message.proposals?.length ? (
             <ProposalCards message={message} roomId={roomId} onNavigate={onNavigate} />
+          ) : null}
+          {message.blocks?.length ? (
+            <Suspense fallback={null}>
+              <LazyMessageBlocks blocks={message.blocks} roomId={roomId ?? 1} onNavigate={onNavigate} onOpenExternal={onOpenExternal} />
+            </Suspense>
           ) : null}
           {onQuickReply && message.suggestedReplies?.length ? (
             <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />

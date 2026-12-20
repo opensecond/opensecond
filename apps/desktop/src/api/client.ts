@@ -1,5 +1,7 @@
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import {
+  decodeConnectionEvent,
+  decodeOnboardingChangedEvent,
   decodePluginLiveEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
@@ -78,6 +80,45 @@ import type {
   FailoverHistoryPage,
   FailoverHistoryQuery,
   EngineSetupJob,
+  EngineSetupRequest,
+  SetupEngine,
+  CatalogPage,
+  CatalogQuery,
+  ConnectionActivityPage,
+  ConnectionActivityQuery,
+  ConnectionDependenciesPage,
+  ConnectionEvent,
+  ConnectionEventKind,
+  ConnectionFlow,
+  ConnectionPatch,
+  ConnectionsPage,
+  ConnectionsQuery,
+  ConnectionStart,
+  ConnectionView,
+  ConnectorRequestView,
+  ConnectorRequestWrite,
+  ConnectorRequestsPage,
+  DiscoveredChromeProfilesPage,
+  ImapConnectRequest,
+  InboundClientCreate,
+  InboundClientCreated,
+  InboundClientsPage,
+  McpAddRequest,
+  McpAddResult,
+  McpProbe,
+  McpProbeRequest,
+  OnboardingChangedEvent,
+  OnboardingOpenStepResponse,
+  OnboardingSeedResponse,
+  OnboardingStateResponse,
+  OnboardingStepAction,
+  OnboardingStepId,
+  SpacePatch,
+  SpacesPage,
+  SpaceView,
+  SpaceWrite,
+  SuggestionsPage,
+  SuggestionsQuery,
   FocusConfigUpdate,
   FocusConfigView,
   FocusFrameActionRequest,
@@ -232,7 +273,17 @@ export interface FollowRoomLiveOptions {
   onRoomContext?: (event: RoomContextEvent) => void;
   onRoomNotifications?: (event: RoomNotificationsEvent) => void;
   onTaskLive?: (event: TaskLiveEvent) => void;
+  onOnboardingChanged?: (event: OnboardingChangedEvent) => void;
   onPluginEvent?: (event: PluginLiveEvent) => void;
+}
+
+export interface FollowConnectionEventsOptions {
+  signal: AbortSignal;
+  idleMs?: number;
+  retryMs?: number;
+  maxRetryMs?: number;
+  onEvent: (kind: ConnectionEventKind, event: ConnectionEvent) => void;
+  onConnection?: (connected: boolean) => void;
 }
 
 export type QueryParams = Record<string, string | number | boolean | undefined | null>;
@@ -538,8 +589,9 @@ export class OpenSecondApiClient {
     return this.put<{ signedIn: boolean }>("/api/account/lite-token", { token });
   }
 
-  startEngineSetup(machine: string, engine: EngineSetupJob["engine"]): Promise<EngineSetupJob> {
-    return this.post<EngineSetupJob>(`/api/runners/${encodeURIComponent(machine)}/setup-engine`, { engine });
+  startEngineSetup(machine: string, input: SetupEngine | EngineSetupRequest): Promise<EngineSetupJob> {
+    const body = typeof input === "string" ? { engine: input } : input;
+    return this.post<EngineSetupJob>(`/api/runners/${encodeURIComponent(machine)}/setup-engine`, body);
   }
 
   getEngineSetup(machine: string, jobId: string, signal?: AbortSignal): Promise<EngineSetupJob> {
@@ -722,6 +774,11 @@ export class OpenSecondApiClient {
           if (msg.event === SSE_EVENTS.TASK_LIVE) {
             const evt = decodeTaskLiveEvent(msg.data);
             if (evt) options.onTaskLive?.(evt);
+            continue;
+          }
+          if (msg.event === SSE_EVENTS.ONBOARDING_CHANGED) {
+            const evt = decodeOnboardingChangedEvent(msg.data);
+            if (evt) options.onOnboardingChanged?.(evt);
             continue;
           }
           if (msg.event === SSE_EVENTS.PLUGIN_EVENT) {
@@ -1435,6 +1492,240 @@ export class OpenSecondApiClient {
 
   setAgentPermissions(request: AgentPermissionsRequest): Promise<AgentPermissions> {
     return this.put<AgentPermissions>("/api/agent/permissions", request);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Spaces (`/api/spaces`)
+  // ---------------------------------------------------------------------------
+
+  listSpaces(signal?: AbortSignal): Promise<SpacesPage> {
+    return this.get<SpacesPage>("/api/spaces", undefined, signal ? { signal } : undefined);
+  }
+
+  createSpace(request: SpaceWrite): Promise<SpaceView> {
+    return this.post<SpaceView>("/api/spaces", request);
+  }
+
+  patchSpace(id: number, patch: SpacePatch): Promise<SpaceView> {
+    return this.patch<SpaceView>(`/api/spaces/${encodeURIComponent(String(id))}`, patch);
+  }
+
+  deleteSpace(id: number): Promise<void> {
+    return this.del<void>(`/api/spaces/${encodeURIComponent(String(id))}`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Connections (`/api/connections`, catalog, inbound MCP, Chrome discovery)
+  // ---------------------------------------------------------------------------
+
+  listConnections(query?: ConnectionsQuery, signal?: AbortSignal): Promise<ConnectionsPage> {
+    return this.get<ConnectionsPage>(
+      "/api/connections",
+      query ? { space: query.space, kind: query.kind } : undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  getConnection(id: string, signal?: AbortSignal): Promise<ConnectionView> {
+    return this.get<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+  }
+
+  patchConnection(id: string, patch: ConnectionPatch): Promise<ConnectionView> {
+    return this.patch<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, patch);
+  }
+
+  deleteConnection(id: string): Promise<void> {
+    return this.del<void>(`/api/connections/${encodeURIComponent(id)}`);
+  }
+
+  getConnectionActivity(id: string, query?: ConnectionActivityQuery, signal?: AbortSignal): Promise<ConnectionActivityPage> {
+    return this.get<ConnectionActivityPage>(
+      `/api/connections/${encodeURIComponent(id)}/activity`,
+      query?.before !== undefined ? { before: query.before } : undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  getConnectionDependencies(id: string, signal?: AbortSignal): Promise<ConnectionDependenciesPage> {
+    return this.get<ConnectionDependenciesPage>(
+      `/api/connections/${encodeURIComponent(id)}/dependencies`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  reauthConnection(id: string): Promise<ConnectionFlow> {
+    return this.post<ConnectionFlow>(`/api/connections/${encodeURIComponent(id)}/reauth`);
+  }
+
+  startOAuthConnection(start: ConnectionStart): Promise<ConnectionFlow> {
+    return this.post<ConnectionFlow>("/api/connections/oauth/start", start);
+  }
+
+  getConnectionFlow(flowId: string, signal?: AbortSignal): Promise<ConnectionFlow> {
+    return this.get<ConnectionFlow>(`/api/connections/flows/${encodeURIComponent(flowId)}`, undefined, signal ? { signal } : undefined);
+  }
+
+  probeMcpServer(request: McpProbeRequest, signal?: AbortSignal): Promise<McpProbe> {
+    return this.post<McpProbe>("/api/connections/mcp/probe", request, { signal, timeoutMs: 30_000 });
+  }
+
+  async addMcpConnection(request: McpAddRequest): Promise<McpAddResult> {
+    const res = await this.request("/api/connections/mcp", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+      timeoutMs: 30_000,
+    });
+    if (!res.ok) {
+      throw await this.readError(res);
+    }
+    if (res.status === 202) {
+      return { kind: "sign_in", flow: (await res.json()) as ConnectionFlow };
+    }
+    return { kind: "ready", connection: (await res.json()) as ConnectionView };
+  }
+
+  connectImap(request: ImapConnectRequest): Promise<ConnectionView> {
+    return this.post<ConnectionView>("/api/connections/imap", request, { timeoutMs: 30_000 });
+  }
+
+  getConnectionsCatalog(query?: CatalogQuery, signal?: AbortSignal): Promise<CatalogPage> {
+    return this.get<CatalogPage>(
+      "/api/connections/catalog",
+      query ? { category: query.category, q: query.q, space: query.space } : undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  getConnectionsSuggestions(query?: SuggestionsQuery, signal?: AbortSignal): Promise<SuggestionsPage> {
+    return this.get<SuggestionsPage>(
+      "/api/connections/suggestions",
+      query?.space !== undefined ? { space: query.space } : undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  listConnectorRequests(signal?: AbortSignal): Promise<ConnectorRequestsPage> {
+    return this.get<ConnectorRequestsPage>("/api/connections/requests", undefined, signal ? { signal } : undefined);
+  }
+
+  createConnectorRequest(request: ConnectorRequestWrite): Promise<ConnectorRequestView> {
+    return this.post<ConnectorRequestView>("/api/connections/requests", request);
+  }
+
+  deleteConnectorRequest(id: number): Promise<void> {
+    return this.del<void>(`/api/connections/requests/${encodeURIComponent(String(id))}`);
+  }
+
+  listInboundClients(signal?: AbortSignal): Promise<InboundClientsPage> {
+    return this.get<InboundClientsPage>("/api/connections/inbound", undefined, signal ? { signal } : undefined);
+  }
+
+  createInboundClient(request: InboundClientCreate): Promise<InboundClientCreated> {
+    return this.post<InboundClientCreated>("/api/connections/inbound", request);
+  }
+
+  revokeInboundClient(id: number): Promise<void> {
+    return this.del<void>(`/api/connections/inbound/${encodeURIComponent(String(id))}`);
+  }
+
+  listDiscoveredChromeProfiles(signal?: AbortSignal): Promise<DiscoveredChromeProfilesPage> {
+    return this.get<DiscoveredChromeProfilesPage>("/api/chrome/discovered", undefined, signal ? { signal } : undefined);
+  }
+
+  async followConnectionEvents(options: FollowConnectionEventsOptions): Promise<void> {
+    const { signal, idleMs = 45_000, retryMs = 1_500, maxRetryMs = 30_000 } = options;
+    let failures = 0;
+
+    while (!signal.aborted) {
+      let connected = false;
+      const idleController = new AbortController();
+      const abortIdle = () => idleController.abort();
+      signal.addEventListener("abort", abortIdle, { once: true });
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const resetIdle = () => {
+        if (idleTimer !== undefined) clearTimeout(idleTimer);
+        idleTimer = setTimeout(abortIdle, idleMs);
+      };
+
+      try {
+        resetIdle();
+        const token = this.getAccessToken();
+        const res = await this.fetchFn(this.resolveUrl("/api/connections/events"), {
+          headers: this.headers({ Accept: "text/event-stream" }, token),
+          signal: idleController.signal,
+        });
+        if (res.status === 404 || res.status === 405) return;
+        const contentType = res.headers.get("content-type") ?? "";
+        if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
+          if (res.ok && !contentType.includes("text/event-stream")) return;
+          throw await this.readError(res);
+        }
+
+        for await (const msg of parseSse(res.body, { onChunk: resetIdle, signal: idleController.signal })) {
+          if (!connected) {
+            connected = true;
+            failures = 0;
+            options.onConnection?.(true);
+          }
+          const decoded = decodeConnectionEvent(msg.event, msg.data);
+          if (decoded) {
+            options.onEvent(decoded.kind, decoded.event);
+          }
+        }
+      } catch {
+        // Retry with backoff unless aborted or unsupported.
+      } finally {
+        if (idleTimer !== undefined) clearTimeout(idleTimer);
+        signal.removeEventListener("abort", abortIdle);
+        idleController.abort();
+      }
+
+      if (connected) options.onConnection?.(false);
+      if (signal.aborted || this.auth?.isSignedOut()) return;
+
+      const wait = Math.min(maxRetryMs, retryMs * 2 ** Math.min(failures, 5));
+      failures += 1;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, wait);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onboarding (`/api/onboarding`)
+  // ---------------------------------------------------------------------------
+
+  getOnboarding(signal?: AbortSignal): Promise<OnboardingStateResponse> {
+    return this.get<OnboardingStateResponse>("/api/onboarding", undefined, signal ? { signal } : undefined);
+  }
+
+  seedOnboarding(): Promise<OnboardingSeedResponse> {
+    return this.post<OnboardingSeedResponse>("/api/onboarding/seed");
+  }
+
+  openOnboardingStep(stepId: OnboardingStepId): Promise<OnboardingOpenStepResponse> {
+    return this.post<OnboardingOpenStepResponse>(`/api/onboarding/steps/${encodeURIComponent(stepId)}/open`);
+  }
+
+  applyOnboardingStepAction(stepId: OnboardingStepId, action: OnboardingStepAction): Promise<OnboardingStateResponse> {
+    return this.post<OnboardingStateResponse>(`/api/onboarding/steps/${encodeURIComponent(stepId)}`, { action });
+  }
+
+  dismissOnboarding(): Promise<OnboardingStateResponse> {
+    return this.post<OnboardingStateResponse>("/api/onboarding/dismiss");
   }
 }
 

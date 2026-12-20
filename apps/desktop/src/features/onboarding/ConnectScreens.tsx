@@ -222,6 +222,11 @@ export function ConnectSignIn({
             </button>
           ))}
         </div>
+        {auth?.error && (
+          <p role="status" data-testid="cloud-signin-error" className="mt-3 text-caption text-[var(--eh-danger-text)]">
+            {auth.error}
+          </p>
+        )}
         <div className="mt-5 border-t border-[var(--eh-border-subtle)] pt-4">
           {flow?.kind === "device_code" ? (
             <div data-testid="onboarding-device-code">
@@ -414,6 +419,20 @@ export function ConnectServers({
         </div>
         {machines === null ? (
           <div className="px-1 text-caption text-[var(--eh-text-faint)]">Finding your servers…</div>
+        ) : sorted.length === 0 ? (
+          <div className="flex flex-col items-start gap-2.5 rounded-[var(--eh-radius-lg)] border border-dashed border-[var(--eh-border)] px-4 py-5">
+            <span className="text-list text-[var(--eh-text-muted)]">No servers linked to this account yet.</span>
+            <Button
+              variant="secondary"
+              size="md"
+              data-testid="onboarding-refresh-servers"
+              onClick={() => {
+                cloudAccountApi.listMachines().catch(() => undefined);
+              }}
+            >
+              Refresh servers
+            </Button>
+          </div>
         ) : (
           sorted.map((g, i) => (
             <ServerCard

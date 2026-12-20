@@ -82,6 +82,7 @@ export function ClaudeSubscriptionCard({
   const [checking, setChecking] = useState(false);
   const [launchingSignIn, setLaunchingSignIn] = useState(false);
   const [launchingInstall, setLaunchingInstall] = useState(false);
+  const [launchingServerSetup, setLaunchingServerSetup] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(() => Boolean(binaryPath.trim() || configDir.trim()));
 
@@ -266,6 +267,37 @@ export function ClaudeSubscriptionCard({
     }
   };
 
+  const handleServerSetup = async () => {
+    if (!client || isPreview) return;
+    setLaunchingServerSetup(true);
+    try {
+      const page = await client.listRunners();
+      const target = page.runners?.find((r) => r.connected) ?? page.runners?.[0];
+      if (!target) {
+        pushToast({ title: "No runner computer is connected yet", tone: "warn" });
+        return;
+      }
+      const job = await client.startEngineSetup(target.name, { engine: "claude" });
+      if (job.state === "sign_in" && job.signInUrl) {
+        bridge.shell.openExternal(job.signInUrl).catch(() => undefined);
+      }
+      pushToast({
+        title: job.state === "ready" ? "Claude Code is ready" : "Claude setup started on server",
+        description: job.message ?? "Re-check once setup completes.",
+        tone: job.state === "failed" ? "danger" : "info",
+      });
+      await runProbe();
+    } catch (err) {
+      pushToast({
+        title: "Could not start automatic setup",
+        description: err instanceof Error ? err.message : "Run the command manually and click Re-check.",
+        tone: "danger",
+      });
+    } finally {
+      setLaunchingServerSetup(false);
+    }
+  };
+
   const installCommand = defaultInstallCommandForUi();
   const loginCommand = buildDisplayLoginCommand(binaryPath, configDir, status?.binaryPath);
 
@@ -442,6 +474,19 @@ export function ClaudeSubscriptionCard({
                   Sign in with Claude
                 </Button>
               )}
+              {!hasDesktopHelpers && client && !isPreview && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid="claude-server-setup-btn"
+                  loading={launchingServerSetup}
+                  onClick={() => {
+                    handleServerSetup().catch(() => undefined);
+                  }}
+                >
+                  Set up automatically on server
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -508,6 +553,19 @@ export function ClaudeSubscriptionCard({
                   }}
                 >
                   Install Claude Code
+                </Button>
+              )}
+              {!hasDesktopHelpers && client && !isPreview && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid="claude-server-setup-btn"
+                  loading={launchingServerSetup}
+                  onClick={() => {
+                    handleServerSetup().catch(() => undefined);
+                  }}
+                >
+                  Set up automatically on server
                 </Button>
               )}
               <Button

@@ -31,7 +31,16 @@ export const SSE_EVENTS = {
   ROOM_CONTEXT: "room_context",
   ROOM_NOTIFICATIONS: "room_notifications",
   TASK_LIVE: "task_live",
+  ONBOARDING_CHANGED: "onboarding_changed",
   PLUGIN_EVENT: "plugin_event",
+} as const;
+
+export const CONNECTION_SSE_EVENTS = {
+  CHANGED: "connection.changed",
+  REMOVED: "connection.removed",
+  FLOW: "connection.flow",
+  AUTH_EXPIRED: "connection.auth_expired",
+  RECOVERED: "connection.recovered",
 } as const;
 
 export const LIVE_STEP_KIND = {

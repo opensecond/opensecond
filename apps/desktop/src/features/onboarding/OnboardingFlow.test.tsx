@@ -400,12 +400,109 @@ describe("OnboardingFlow · Step 2 Think", () => {
     store.getState().dispose();
   });
 
-  it("ChatGPT and Antigravity finish their sign-in in Connections", async () => {
-    const fetchImpl = makeFetchForStatus({});
+  it("ChatGPT runs guided Codex CLI sign-in with device code, then seeds First Chat on ready", async () => {
+    let setupPolls = 0;
+    const setupBodies: unknown[] = [];
+    let seeded = 0;
+    const baseFetch = makeFetchForStatus({});
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/runners") {
+        return new Response(JSON.stringify({ runners: [{ name: "laptop", place: "This Mac", connected: true }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/runners/laptop/setup-engine" && method === "POST") {
+        setupBodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"));
+        return new Response(
+          JSON.stringify({
+            jobId: "job-codex",
+            machine: "laptop",
+            deviceLabel: "This Mac",
+            engine: "codex",
+            state: "sign_in",
+            steps: [{ id: "login", title: "Sign in to Codex", state: "doing" }],
+            signInUrl: "https://auth.openai.com/device",
+            signInCode: "WXYZ-1234",
+            startedAt: "2026-12-20T10:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/api/runners/laptop/setup-engine/job-codex") {
+        setupPolls += 1;
+        return new Response(
+          JSON.stringify({
+            jobId: "job-codex",
+            machine: "laptop",
+            deviceLabel: "This Mac",
+            engine: "codex",
+            state: setupPolls >= 1 ? "ready" : "sign_in",
+            steps: [{ id: "login", title: "Signed in to Codex", state: "done" }],
+            startedAt: "2026-12-20T10:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/api/onboarding/seed" && method === "POST") {
+        seeded += 1;
+        return new Response(
+          JSON.stringify({
+            seeded: false,
+            state: {
+              stage: "new",
+              doneCount: 1,
+              totalCount: 9,
+              requiredDoneCount: 1,
+              requiredTotalCount: 7,
+              dismissed: false,
+              completed: false,
+              steps: [],
+            },
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return baseFetch(input, init);
+    });
     vi.stubGlobal("fetch", fetchImpl);
     const { store } = await openThink(fetchImpl);
     fireEvent.click(screen.getByTestId("onboarding-choice-chatgpt"));
-    await waitFor(() => expect(store.getState().route).toEqual({ kind: "settings", pane: "account" }));
+    expect(await screen.findByTestId("onboarding-codex-panel")).toBeInTheDocument();
+    const startBtn = await screen.findByTestId("engine-signin-start");
+    fireEvent.click(startBtn);
+    expect(await screen.findByTestId("engine-signin-code")).toHaveTextContent("WXYZ-1234");
+    expect(setupBodies).toEqual([{ engine: "codex" }]);
+    expect(await screen.findByTestId("engine-signin-ready", undefined, { timeout: 3000 })).toBeInTheDocument();
+    await waitFor(() => expect(seeded).toBeGreaterThanOrEqual(1), { timeout: 3000 });
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    store.getState().dispose();
+  });
+
+  it("Antigravity opens guided sign-in and shows no-runner fallback with API key option", async () => {
+    const baseFetch = makeFetchForStatus({});
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      if (url.pathname === "/api/runners") {
+        return new Response(JSON.stringify({ runners: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await openThink(fetchImpl);
+    fireEvent.click(screen.getByTestId("onboarding-choice-antigravity"));
+    expect(await screen.findByTestId("onboarding-antigravity-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("engine-signin-no-runner")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use an API key instead" }));
+    expect(await screen.findByTestId("onboarding-step-other")).toBeInTheDocument();
     store.getState().dispose();
   });
 

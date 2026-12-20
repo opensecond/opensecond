@@ -1,26 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ChromeProfile, EnvironmentsPage, MacStatus, RunnerRow, SetupPage, SwitchPage, WhatsAppState } from "@/api/types.ts";
-import { Button, Icon, ItemRow, LogoTile, OsMark, cn, useToast } from "@/design-system/index.ts";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type {
+  CatalogEntry,
+  CatalogPage,
+  ChromeProfile,
+  ConnectionKpis,
+  ConnectionView,
+  ConnectorRequestView,
+  DiscoveredChromeProfile,
+  EnvironmentsPage,
+  InboundClientsPage,
+  MacStatus,
+  RunnerRow,
+  SetupPage,
+  SpaceView,
+  SuggestionsPage,
+  SwitchPage,
+  WhatsAppState,
+} from "@/api/types.ts";
+import { Badge, Button, Icon, Input, ItemRow, LogoTile, OsMark, cn, useToast } from "@/design-system/index.ts";
 import chromeLogo from "@/design-system/logos/chrome.svg";
 import claudeLogo from "@/design-system/logos/claude.svg";
 import cursorLogo from "@/design-system/logos/cursor.svg";
 import openaiLogo from "@/design-system/logos/openai.svg";
 import {
+  PREVIEW_CHROME,
   PREVIEW_ENVIRONMENTS,
   PREVIEW_RUNNERS,
   PREVIEW_SETUP,
   PREVIEW_SWITCHES,
   PREVIEW_WHATSAPP,
-  PREVIEW_CHROME,
 } from "@/features/phase4PreviewData.ts";
 import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
 import { buildConnectionsHubItems } from "@/features/settings/connectionsCatalog.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddMcpServerDialog } from "./AddMcpServerDialog.tsx";
 import { ConnectFlowDialog } from "./ConnectFlowDialog.tsx";
 import { ConnectionDetail } from "./ConnectionDetail.tsx";
-import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
+import { markForConnector } from "./connectorMarks.ts";
 import { CATEGORIES, buildDirectory, matchesEntry, yoursOf, type CategoryId, type DirectoryEntry, type Mark } from "./directory.ts";
+import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
+import { SpaceChips } from "./SpaceChips.tsx";
+
+const LazyInboundMcpDialog = lazy(() => import("./InboundMcpDialog.tsx").then((m) => ({ default: m.InboundMcpDialog })));
 
 const EMPTY_SWITCHES: SwitchPage = { at: "", account: null, live: false, mcp: [], skills: [], note: null };
 
@@ -46,17 +68,18 @@ const EMPTY_HUB: HubData = { setup: null, envs: null, switches: EMPTY_SWITCHES, 
 /** Things on your own machines, shown under "Your computer" instead of the Connected grid. */
 const COMPUTER = new Set(["chrome", "mac", "runners"]);
 
-/** The live directory: the hub's built-ins and MCP servers, plus the AI providers, refetched on focus. */
-function useDirectory(): { entries: DirectoryEntry[]; chrome: readonly ChromeProfile[]; loaded: boolean } {
+/** Preview/offline directory hook (never fakes numbers on a live server). */
+function useDirectory(enabled: boolean): { entries: DirectoryEntry[]; chrome: readonly ChromeProfile[]; loaded: boolean } {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
   const client = useWorkspace((s) => s.getClient());
   const [hub, setHub] = useState<HubData>(isPreview ? PREVIEW_HUB : EMPTY_HUB);
-  const [loaded, setLoaded] = useState(isPreview);
-  const providers = useProviders({ client, preview: isPreview });
+  const [loaded, setLoaded] = useState(isPreview || !enabled);
+  const providers = useProviders({ client: enabled ? client : null, preview: isPreview });
 
   const load = useCallback(async () => {
+    if (!enabled) return;
     loadProviders({ client, preview: isPreview });
     const c = store.getState().getClient();
     if (!c || isPreview) {
@@ -82,16 +105,17 @@ function useDirectory(): { entries: DirectoryEntry[]; chrome: readonly ChromePro
       mac: ok(mac),
     });
     setLoaded(true);
-  }, [client, isPreview, store]);
+  }, [client, enabled, isPreview, store]);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     load().catch(() => undefined);
     const onFocus = () => {
       load().catch(() => undefined);
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [load]);
+  }, [enabled, load]);
 
   const chrome = useMemo(() => state?.chrome ?? (isPreview ? PREVIEW_CHROME : []), [state?.chrome, isPreview]);
   const entries = useMemo(
@@ -117,6 +141,118 @@ function useDirectory(): { entries: DirectoryEntry[]; chrome: readonly ChromePro
   return { entries, chrome, loaded };
 }
 
+interface LiveConnectionsState {
+  spaces: SpaceView[];
+  connections: ConnectionView[];
+  kpis: ConnectionKpis | null;
+  catalog: CatalogPage | null;
+  suggestions: SuggestionsPage | null;
+  requests: ConnectorRequestView[];
+  discoveredChrome: DiscoveredChromeProfile[];
+  inbound: InboundClientsPage | null;
+  loaded: boolean;
+  refresh: () => Promise<void>;
+}
+
+/** Live backend hook calling `/api/spaces`, `/api/connections/*`, and `/api/chrome/discovered` with SSE updates. */
+function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuery: string): LiveConnectionsState {
+  const client = useWorkspace((s) => s.getClient());
+  const [spaces, setSpaces] = useState<SpaceView[]>([]);
+  const [connections, setConnections] = useState<ConnectionView[]>([]);
+  const [kpis, setKpis] = useState<ConnectionKpis | null>(null);
+  const [catalog, setCatalog] = useState<CatalogPage | null>(null);
+  const [suggestions, setSuggestions] = useState<SuggestionsPage | null>(null);
+  const [requests, setRequests] = useState<ConnectorRequestView[]>([]);
+  const [discoveredChrome, setDiscoveredChrome] = useState<DiscoveredChromeProfile[]>([]);
+  const [inbound, setInbound] = useState<InboundClientsPage | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    if (!enabled || !client) return;
+    const spaceOpt = spaceId !== null ? { space: spaceId } : undefined;
+    const q = searchQuery.trim() || undefined;
+    const [spacesRes, connsRes, catalogRes, sugRes, reqRes, chromeRes, inboundRes] = await Promise.allSettled([
+      client.listSpaces(),
+      client.listConnections(spaceOpt),
+      client.getConnectionsCatalog({ ...(spaceOpt ?? {}), ...(q ? { q } : {}) }),
+      client.getConnectionsSuggestions(spaceOpt),
+      client.listConnectorRequests(),
+      client.listDiscoveredChromeProfiles(),
+      client.listInboundClients(),
+    ]);
+    if (spacesRes.status === "fulfilled" && Array.isArray(spacesRes.value?.spaces)) {
+      setSpaces(spacesRes.value.spaces);
+    }
+    if (connsRes.status === "fulfilled" && Array.isArray(connsRes.value?.connections)) {
+      setConnections(connsRes.value.connections);
+      setKpis(connsRes.value.kpis ?? null);
+    }
+    if (catalogRes.status === "fulfilled" && Array.isArray(catalogRes.value?.entries)) {
+      setCatalog(catalogRes.value);
+    }
+    if (sugRes.status === "fulfilled" && Array.isArray(sugRes.value?.recommendedConnectors)) {
+      setSuggestions(sugRes.value);
+    }
+    if (reqRes.status === "fulfilled" && Array.isArray(reqRes.value?.requests)) {
+      setRequests(reqRes.value.requests);
+    }
+    if (chromeRes.status === "fulfilled" && Array.isArray(chromeRes.value?.profiles)) {
+      setDiscoveredChrome(chromeRes.value.profiles);
+    }
+    if (inboundRes.status === "fulfilled" && Array.isArray(inboundRes.value?.clients)) {
+      setInbound(inboundRes.value);
+    }
+    setLoaded(true);
+  }, [client, enabled, searchQuery, spaceId]);
+
+  // Initial load & Space change refresh.
+  useEffect(() => {
+    if (!enabled || !client) return undefined;
+    const timer = window.setTimeout(
+      () => {
+        loadAll().catch(() => undefined);
+      },
+      searchQuery.trim() ? 200 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [client, enabled, loadAll, searchQuery]);
+
+  // Refetch on window focus.
+  useEffect(() => {
+    if (!enabled || !client) return undefined;
+    const onFocus = () => {
+      loadAll().catch(() => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [client, enabled, loadAll]);
+
+  // Follow live `/api/connections/events` SSE stream.
+  useEffect(() => {
+    if (!enabled || !client) return undefined;
+    const ctrl = new AbortController();
+    client
+      .followConnectionEvents({
+        signal: ctrl.signal,
+        onEvent: (kind, evt) => {
+          if (
+            kind === "connection.changed" ||
+            kind === "connection.removed" ||
+            kind === "connection.auth_expired" ||
+            kind === "connection.recovered" ||
+            (kind === "connection.flow" && (evt.flow?.state === "completed" || evt.flow?.state === "failed"))
+          ) {
+            loadAll().catch(() => undefined);
+          }
+        },
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [client, enabled, loadAll]);
+
+  return { spaces, connections, kpis, catalog, suggestions, requests, discoveredChrome, inbound, loaded, refresh: loadAll };
+}
+
 function EntryMark({ mark, size, lifted }: { mark: Mark; size: "sm" | "xs" | "row"; lifted?: boolean }) {
   return (
     <LogoTile src={mark.logo} mono={mark.mono} size={size} {...(lifted ? { className: "bg-[var(--eh-surface-popover)]" } : {})}>
@@ -138,13 +274,27 @@ const STATUS_LABEL = { connected: "Connected", attention: "Needs you", paused: "
 const statusOf = (e: Pick<DirectoryEntry, "state" | "readOnly">) =>
   e.readOnly && e.state === "connected" ? "Read only" : STATUS_LABEL[e.state];
 
+function liveStatusToEntryState(state: ConnectionView["state"]): "connected" | "attention" | "paused" {
+  if (state === "needs_you") return "attention";
+  if (state === "paused" || state === "asleep") return "paused";
+  return "connected";
+}
+
+function spaceBadgeText(conn: Pick<ConnectionView, "allSpaces" | "spaces">, spaces: readonly SpaceView[]): string[] {
+  if (conn.allSpaces) return ["All spaces"];
+  if (spaces.length === 0) return [];
+  return conn.spaces.map((id) => spaces.find((s) => s.id === id)?.name).filter((n): n is string => Boolean(n));
+}
+
 /** Canvas Connection Tile: one service in the grid; the whole tile opens it. */
 function ConnectionTile({
   entry,
   onOpen,
+  meta,
 }: {
   entry: Pick<DirectoryEntry, "id" | "name" | "detail" | "state" | "mark" | "readOnly">;
   onOpen: () => void;
+  meta?: ReactNode;
 }) {
   const { state } = entry;
   return (
@@ -164,7 +314,7 @@ function ConnectionTile({
         state === "paused" && "opacity-55",
       )}
     >
-      <span className="mb-3 flex items-center justify-between">
+      <span className="mb-3 flex items-center justify-between gap-2">
         <EntryMark mark={entry.mark} size="sm" lifted={state === "attention"} />
         {state !== "available" && (
           <span
@@ -189,6 +339,7 @@ function ConnectionTile({
       </span>
       <span className="text-body-lg font-semibold">{entry.name}</span>
       <span className="line-clamp-2 text-caption leading-[1.45] text-[var(--eh-text-faint)]">{entry.detail}</span>
+      {meta && <span className="mt-1 flex flex-wrap items-center gap-1.5">{meta}</span>}
       {(state === "available" || state === "attention") && (
         <span
           className={cn(
@@ -243,20 +394,32 @@ const ANYTHING_ELSE = {
 } as const;
 
 type Tab = "yours" | "browse";
-type RailPick = "all" | "suggested" | "requested" | CategoryId;
 
 export function ConnectionsPage() {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
+  const client = useWorkspace((s) => s.getClient());
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
-  const { entries, chrome, loaded } = useDirectory();
+  const isLive = Boolean(!isPreview && client);
+
   const [tab, setTab] = useState<Tab>("yours");
+  const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const [connecting, setConnecting] = useState<DirectoryEntry | null>(null);
+  const [connectingCatalog, setConnectingCatalog] = useState<CatalogEntry | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [pick, setPick] = useState<RailPick>("all");
+  const [pick, setPick] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const [inboundOpen, setInboundOpen] = useState(false);
+  const [pairingProfile, setPairingProfile] = useState<string | null>(null);
+  const [reqName, setReqName] = useState("");
+  const [reqUrl, setReqUrl] = useState("");
+  const [reqNotes, setReqNotes] = useState("");
+  const [reqSaving, setReqSaving] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const live = useLiveConnections(isLive, selectedSpaceId, tab === "browse" ? query : "");
+  const fallback = useDirectory(!isLive);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -269,13 +432,753 @@ export function ConnectionsPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const open = (entry: DirectoryEntry) => {
+  const openFallback = (entry: DirectoryEntry) => {
     const { action } = entry;
     if (entry.state !== "available") return setDetailId(entry.id);
     if (action.kind === "ai") store.getState().navigate({ kind: "settings", pane: "account" });
     else if (action.kind === "plugin") store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId });
     else setConnecting(entry);
   };
+
+  const openCatalogEntry = (cat: CatalogEntry) => {
+    if (cat.connected && cat.connectionIds.length === 1) {
+      setDetailId(cat.connectionIds[0]!);
+      return;
+    }
+    if (cat.id === "openai-compatible") {
+      store.getState().navigate({ kind: "settings", pane: "account" });
+      return;
+    }
+    if (cat.id === "chrome") {
+      store.getState().navigate({ kind: "settings", pane: "chrome" });
+      return;
+    }
+    if (cat.id === "hands" || cat.id === "whatsapp") {
+      store.getState().navigate({ kind: "settings", pane: "connections", pluginId: cat.id === "hands" ? "mac" : "whatsapp" });
+      return;
+    }
+    if (cat.id === "mcp") {
+      setAddOpen(true);
+      return;
+    }
+    setConnectingCatalog(cat);
+  };
+
+  const pairDiscoveredChrome = async (profile: DiscoveredChromeProfile) => {
+    if (!client) return;
+    const key = `${profile.browser}:${profile.profileDir}`;
+    setPairingProfile(key);
+    try {
+      const reply = await client.chromeAction({ kind: "add", label: profile.name || profile.profileDir });
+      if (reply.pairing?.link) {
+        getDesktopBridge()
+          .shell.openExternal(reply.pairing.link)
+          .catch(() => undefined);
+        pushToast({ title: `Pairing link created for ${profile.name}`, description: `Code: ${reply.pairing.code}`, tone: "success" });
+      } else {
+        store.getState().navigate({ kind: "settings", pane: "chrome" });
+      }
+      await live.refresh();
+    } catch (err) {
+      pushToast({
+        title: "Could not start Chrome pairing",
+        description: err instanceof Error ? err.message : undefined,
+        tone: "danger",
+      });
+    } finally {
+      setPairingProfile(null);
+    }
+  };
+
+  const submitRequest = async () => {
+    if (!client || !reqName.trim()) return;
+    setReqSaving(true);
+    try {
+      await client.createConnectorRequest({
+        name: reqName.trim(),
+        ...(reqUrl.trim() ? { url: reqUrl.trim() } : {}),
+        ...(reqNotes.trim() ? { notes: reqNotes.trim() } : {}),
+      });
+      setReqName("");
+      setReqUrl("");
+      setReqNotes("");
+      pushToast({ title: "Request saved", tone: "success" });
+      await live.refresh();
+    } catch (err) {
+      pushToast({ title: "Could not submit request", description: err instanceof Error ? err.message : undefined, tone: "danger" });
+    } finally {
+      setReqSaving(false);
+    }
+  };
+
+  const withdrawRequest = async (id: number) => {
+    if (!client) return;
+    try {
+      await client.deleteConnectorRequest(id);
+      pushToast({ title: "Request withdrawn", tone: "success" });
+      await live.refresh();
+    } catch (err) {
+      pushToast({ title: "Could not withdraw request", description: err instanceof Error ? err.message : undefined, tone: "danger" });
+    }
+  };
+
+  const prefillStarterPrompt = (prompt: string) => {
+    store.getState().setDraft(1, prompt);
+    store.getState().navigate({ kind: "room", roomId: 1 });
+  };
+
+  const activeInboundCount = live.inbound?.clients.filter((c) => c.active).length ?? 0;
+
+  // Detail view (live or preview)
+  if (isLive && detailId) {
+    const initialConnection = live.connections.find((c) => c.id === detailId);
+    const settingsAction =
+      initialConnection?.kind === "ai"
+        ? () => store.getState().navigate({ kind: "settings", pane: "account" })
+        : initialConnection?.kind === "device"
+          ? () => store.getState().navigate({ kind: "settings", pane: initialConnection.id.startsWith("chrome:") ? "chrome" : "devices" })
+          : undefined;
+    return (
+      <ConnectionDetail
+        connectionId={detailId}
+        initialConnection={initialConnection}
+        spaces={live.spaces}
+        onBack={() => setDetailId(null)}
+        onSignIn={settingsAction ?? (() => setDetailId(null))}
+        {...(settingsAction ? { onSettings: settingsAction } : {})}
+        onUpdated={() => {
+          live.refresh().catch(() => undefined);
+        }}
+        onDeleted={() => {
+          live.refresh().catch(() => undefined);
+        }}
+      />
+    );
+  }
+
+  const fallbackDetail = !isLive ? fallback.entries.find((e) => e.id === detailId && e.state !== "available") : undefined;
+  if (fallbackDetail) {
+    const { action } = fallbackDetail;
+    const settings =
+      action.kind === "ai"
+        ? () => store.getState().navigate({ kind: "settings", pane: "account" })
+        : action.kind === "plugin"
+          ? () => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId })
+          : undefined;
+    return (
+      <ConnectionDetail
+        entry={fallbackDetail}
+        onBack={() => setDetailId(null)}
+        onSignIn={settings ?? (() => setConnecting(fallbackDetail))}
+        {...(settings ? { onSettings: settings } : {})}
+      />
+    );
+  }
+
+  // ── Live Mode Rendering ────────────────────────────────────────────────────
+  if (isLive) {
+    const q = query.trim().toLowerCase();
+    const matchesText = (text: string) => {
+      if (!q) return true;
+      const hay = text.toLowerCase();
+      return q
+        .split(/\s+/)
+        .filter(Boolean)
+        .every((w) => hay.includes(w));
+    };
+
+    const sortedConns = [...live.connections].sort((a, b) => {
+      const rank = { needs_you: 0, connected: 1, read_only: 2, paused: 3, asleep: 4 } as Record<string, number>;
+      return (rank[a.state] ?? 5) - (rank[b.state] ?? 5);
+    });
+    const appConns = sortedConns.filter((c) => c.kind !== "device");
+    const deviceConns = sortedConns.filter((c) => c.kind === "device");
+    const needsYouConns = sortedConns.filter((c) => c.state === "needs_you");
+    const filteredAppConns = appConns.filter((c) => matchesText(`${c.label} ${c.connector} ${c.account ?? ""}`));
+    const filteredDevices = deviceConns.filter((c) => matchesText(`${c.label} ${c.connector} ${c.account ?? ""}`));
+    const unpairedChrome = live.discoveredChrome.filter(
+      (p) => !p.paired && matchesText(`${p.name} ${p.browserLabel} ${p.gaiaEmail ?? ""}`),
+    );
+    const firstTime = live.loaded && !q && sortedConns.every((c) => c.kind === "ai");
+
+    const catalogEntries = live.catalog?.entries ?? [];
+    const catalogCategories = live.catalog?.categories ?? [];
+    const suggestedList = live.suggestions?.recommendedConnectors ?? [];
+    const starterPrompts = live.suggestions?.starterPrompts ?? [];
+    const addedMcpConns = live.connections.filter((c) => c.kind === "mcp");
+
+    const inLivePick = (entry: CatalogEntry) => {
+      if (pick === "all") return true;
+      if (pick === "suggested") return suggestedList.some((s) => s.entry.id === entry.id);
+      if (pick === "added") return entry.kind === "mcp" && entry.connected;
+      return entry.category === pick;
+    };
+
+    const pickLabel =
+      pick === "all"
+        ? "All apps"
+        : pick === "suggested"
+          ? "Suggested for you"
+          : pick === "requested"
+            ? "Requested by you"
+            : pick === "added"
+              ? "MCP servers you added"
+              : (catalogCategories.find((c) => c.id === pick)?.label ?? pick);
+
+    const kpis = live.kpis;
+    const isAiCategory = pick === "ai_models";
+
+    return (
+      <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
+        <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
+          <div>
+            <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Connections</h1>
+            <p className="mt-1 text-list text-[var(--eh-text-faint)]">
+              {tab === "yours" && firstTime
+                ? "Nothing connected yet"
+                : "Everything in your life your assistant can reach, and what it may do there"}
+            </p>
+          </div>
+          {tab === "browse" && !isAiCategory && (
+            <Button variant="secondary" size="lg" data-testid="connections-add-mcp" onClick={() => setAddOpen(true)}>
+              Add an MCP server
+            </Button>
+          )}
+        </header>
+
+        <div className="flex flex-wrap items-center gap-3 px-8 pb-4">
+          <div role="tablist" aria-label="Connections" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
+            {(
+              [
+                ["yours", "Yours", sortedConns.length],
+                ["browse", "Browse", catalogEntries.length],
+              ] as const
+            ).map(([id, label, n]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                data-testid={`connections-tab-${id}`}
+                onClick={() => {
+                  setTab(id);
+                  setPick("all");
+                }}
+                className={cn(
+                  "inline-flex h-[30px] items-center gap-1.5 rounded-full px-3.5 text-list transition-colors",
+                  tab === id
+                    ? "bg-[var(--eh-bg)] font-semibold text-[var(--eh-text)]"
+                    : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+                )}
+              >
+                {label}
+                <span className="text-caption font-normal text-[var(--eh-text-faint)]">{n}</span>
+              </button>
+            ))}
+          </div>
+
+          <label className="flex h-[38px] min-w-[220px] flex-1 items-center gap-2.5 rounded-full border border-[var(--eh-border)] px-3.5 text-list text-[var(--eh-text-faint)] focus-within:border-[var(--eh-border-heavy)]">
+            <Icon name="search" className="h-[15px] w-[15px]" />
+            <input
+              ref={searchRef}
+              data-testid="connections-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                tab === "yours"
+                  ? "Search your connections and apps, or describe what you want done"
+                  : `Search ${catalogEntries.length} apps, AI agents and MCP servers, or describe what you want done`
+              }
+              className="min-w-0 flex-1 bg-transparent text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
+            />
+            <kbd className="rounded-[5px] border border-[var(--eh-border)] px-1.5 py-0.5 font-sans text-caption">/</kbd>
+          </label>
+        </div>
+
+        {live.spaces.length > 0 && (
+          <SpaceChips
+            className="px-8 pb-3"
+            testId="connections-space-filter"
+            chipTestIdPrefix="connections-space"
+            spaces={live.spaces}
+            selected={selectedSpaceId !== null ? [selectedSpaceId] : []}
+            onToggle={setSelectedSpaceId}
+            allSpaces={{
+              active: selectedSpaceId === null,
+              testId: "connections-space-all",
+              onSelect: () => setSelectedSpaceId(null),
+            }}
+          />
+        )}
+
+        <div className="flex min-h-0 flex-1 border-t border-[var(--eh-border-subtle)]">
+          {tab === "yours" && firstTime ? (
+            <FirstTime
+              orbit={["gmail", "google-calendar", "whatsapp", "google-drive"]
+                .map((id) => catalogEntries.find((c) => c.id === id))
+                .filter((e): e is CatalogEntry => Boolean(e))
+                .map((e) => ({ id: e.id, mark: markForConnector(e.id, e.kind) }))}
+              tiles={[
+                { id: "gmail", name: "Email", detail: "Gmail, Outlook or IMAP · find bookings, draft replies" },
+                { id: "google-calendar", name: "Calendar", detail: "Plan your week and find free time" },
+                { id: "whatsapp", name: "WhatsApp", detail: "Get pinged when something needs you" },
+              ]
+                .map((t) => {
+                  const e = catalogEntries.find((c) => c.id === t.id);
+                  return e ? { ...t, mark: markForConnector(e.id, e.kind), onOpen: () => openCatalogEntry(e) } : null;
+                })
+                .filter((x): x is NonNullable<typeof x> => Boolean(x))}
+              footnote={
+                catalogEntries.length > 0
+                  ? `${catalogEntries.length} apps and connectors, plus anything with an MCP server`
+                  : "Plus anything with an MCP server"
+              }
+              onBrowse={() => setTab("browse")}
+            />
+          ) : tab === "yours" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-[18px] pb-6">
+              <div className="mt-1 mb-1.5 flex flex-wrap gap-7 text-list text-[var(--eh-text-muted)]">
+                <span data-testid="connections-stat-connected">
+                  <b className="mr-1 font-semibold text-[var(--eh-text)]">{kpis?.connected ?? "—"}</b>connected
+                </span>
+                <span data-testid="connections-stat-needs-you">
+                  <b className="mr-1 font-semibold text-[var(--eh-text)]">{kpis?.needsYou ?? "—"}</b>
+                  {kpis?.needsYou === 1 ? "needs you" : "need you"}
+                </span>
+                <span data-testid="connections-stat-actions">
+                  <b className="mr-1 font-semibold text-[var(--eh-text)]">{kpis?.actionsThisWeek ?? "—"}</b>actions this week
+                </span>
+                <span data-testid="connections-stat-unapproved">
+                  <b className="mr-1 font-semibold text-[var(--eh-text)]">{kpis?.sentWithoutOk ?? "—"}</b>sent without your OK
+                </span>
+              </div>
+
+              {needsYouConns[0] && (
+                <div
+                  data-testid="connections-needs-banner"
+                  className="mt-[18px] flex items-center gap-3.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] py-3 pr-3 pl-4 text-list"
+                >
+                  <b className="font-semibold">{needsYouConns[0].label}</b>
+                  <span className="min-w-0 flex-1 truncate text-[var(--eh-text-muted)]">
+                    {needsYouConns[0].alert?.title ?? needsYouConns[0].health?.lastError ?? "Needs attention"}
+                  </span>
+                  <Button variant="primary" size="lg" onClick={() => setDetailId(needsYouConns[0]!.id)}>
+                    Fix
+                  </Button>
+                </div>
+              )}
+
+              <SectionLabel label="Connected" />
+              <TileGrid>
+                {filteredAppConns.map((conn) => {
+                  const badges = spaceBadgeText(conn, live.spaces);
+                  return (
+                    <ConnectionTile
+                      key={conn.id}
+                      entry={{
+                        id: conn.id,
+                        name: conn.label,
+                        detail: conn.account || conn.health?.lastError || conn.connector,
+                        state: liveStatusToEntryState(conn.state),
+                        readOnly: conn.state === "read_only",
+                        mark: markForConnector(conn.connector, conn.kind),
+                      }}
+                      meta={
+                        <>
+                          {badges.map((b) => (
+                            <span
+                              key={b}
+                              className="rounded-full border border-[var(--eh-border-heavy)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
+                            >
+                              {b}
+                            </span>
+                          ))}
+                          {conn.actionsThisWeek > 0 && (
+                            <span className="text-micro text-[var(--eh-text-faint)] tabular-nums">{conn.actionsThisWeek}/wk</span>
+                          )}
+                        </>
+                      }
+                      onOpen={() => setDetailId(conn.id)}
+                    />
+                  );
+                })}
+              </TileGrid>
+
+              <SectionLabel label="Your computer" note="What your assistant can use on your own machines" />
+              <div
+                data-testid="connections-computer"
+                className="overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)]"
+              >
+                {filteredDevices.map((conn) => {
+                  const badges = spaceBadgeText(conn, live.spaces);
+                  const online = conn.state === "connected" || conn.state === "read_only";
+                  return (
+                    <button
+                      key={conn.id}
+                      type="button"
+                      data-testid={`connection-device-${conn.id}`}
+                      onClick={() => setDetailId(conn.id)}
+                      className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left last:border-b-0"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center">
+                        <EntryMark mark={markForConnector(conn.connector, conn.kind)} size="xs" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-body-lg text-[var(--eh-text)]">{conn.label}</span>
+                        <span className="truncate text-caption text-[var(--eh-text-faint)]">{conn.account || conn.connector}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2.5 text-caption text-[var(--eh-text-faint)]">
+                        {badges.map((b) => (
+                          <span
+                            key={b}
+                            className="rounded-full border border-[var(--eh-border-heavy)] px-2 py-0.5 text-micro font-semibold text-[var(--eh-text-muted)]"
+                          >
+                            {b}
+                          </span>
+                        ))}
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "h-[7px] w-[7px] rounded-full",
+                              online ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]",
+                            )}
+                          />
+                          {conn.state === "needs_you" ? "Needs you" : conn.state === "paused" ? "Paused" : online ? "Online" : "Asleep"}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {unpairedChrome.map((p) => {
+                  const key = `${p.browser}:${p.profileDir}`;
+                  return (
+                    <div
+                      key={key}
+                      data-testid={`discovered-chrome-profile-${p.browser}-${p.profileDir}`}
+                      className="flex items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center">
+                        <img src={chromeLogo} alt="" className="h-[22px] w-[22px]" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-body-lg text-[var(--eh-text)]">
+                          {p.browserLabel} · {p.name}
+                        </span>
+                        <span className="truncate text-caption text-[var(--eh-text-faint)]">
+                          {[p.gaiaEmail, p.machine].filter(Boolean).join(" · ") || "Detected on this computer"}
+                        </span>
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={pairingProfile === key}
+                        onClick={() => {
+                          pairDiscoveredChrome(p).catch(() => undefined);
+                        }}
+                      >
+                        Pair
+                      </Button>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center gap-3 px-4 py-3.5">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-faint)]">
+                    <Icon name="plus" className="h-4 w-4" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="text-body-lg">Add a browser or computer</span>
+                    <span className="text-caption text-[var(--eh-text-faint)]">
+                      Install the OpenSecond extension in another Chrome profile, or pair another computer
+                    </span>
+                  </span>
+                  <Button variant="secondary" size="lg" onClick={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}>
+                    Add
+                  </Button>
+                </div>
+              </div>
+
+              <SectionLabel
+                label="Suggested for you"
+                note={
+                  <button type="button" className="hover:text-[var(--eh-text)]" onClick={() => setTab("browse")}>
+                    Ranked from your activity · Browse all {catalogEntries.length}
+                  </button>
+                }
+              />
+              <TileGrid>
+                {suggestedList.slice(0, 3).map((sug) => (
+                  <ConnectionTile
+                    key={sug.entry.id}
+                    entry={{
+                      id: sug.entry.id,
+                      name: sug.entry.title,
+                      detail: sug.reason || sug.entry.description,
+                      state: "available",
+                      mark: markForConnector(sug.entry.id, sug.entry.kind),
+                    }}
+                    onOpen={() => openCatalogEntry(sug.entry)}
+                  />
+                ))}
+                <ConnectionTile entry={{ ...ANYTHING_ELSE, mark: { icon: "plus" } }} onOpen={() => setAddOpen(true)} />
+              </TileGrid>
+
+              {starterPrompts.length > 0 && (
+                <>
+                  <SectionLabel label="Try asking" />
+                  <div data-testid="connections-starter-prompts" className="mt-2 flex flex-wrap gap-2">
+                    {starterPrompts.slice(0, 6).map((sp) => (
+                      <button
+                        key={`${sp.connectionId}-${sp.prompt}`}
+                        type="button"
+                        onClick={() => prefillStarterPrompt(sp.prompt)}
+                        className="rounded-full border border-[var(--eh-border)] bg-[var(--eh-card-bg)] px-3.5 py-1.5 text-caption text-[var(--eh-text)] transition-colors hover:border-[var(--eh-border-heavy)]"
+                      >
+                        “{sp.prompt}”
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <nav
+                aria-label="Categories"
+                className="w-[232px] shrink-0 overflow-y-auto border-r border-[var(--eh-border-subtle)] px-3 py-4"
+              >
+                <RailItem on={pick === "all"} label="All" n={catalogEntries.length} onClick={() => setPick("all")} />
+                <RailItem
+                  testId="connections-cat-suggested"
+                  on={pick === "suggested"}
+                  label="Suggested for you"
+                  n={suggestedList.length}
+                  onClick={() => setPick("suggested")}
+                />
+                <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
+                  Categories
+                </p>
+                {catalogCategories.map((c) => (
+                  <RailItem
+                    key={c.id}
+                    testId={`connections-cat-${c.id}`}
+                    on={pick === c.id}
+                    label={c.label}
+                    n={c.count}
+                    onClick={() => setPick(c.id)}
+                  />
+                ))}
+                <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Other</p>
+                <RailItem on={pick === "added"} label="MCP servers you added" n={addedMcpConns.length} onClick={() => setPick("added")} />
+                <RailItem
+                  testId="connections-cat-requested"
+                  on={pick === "requested"}
+                  label="Requested by you"
+                  n={live.requests.length}
+                  onClick={() => setPick("requested")}
+                />
+              </nav>
+
+              {pick === "requested" ? (
+                <div data-testid="connections-requests" className="min-h-0 flex-1 overflow-y-auto px-10 py-6">
+                  <div className="max-w-[720px]">
+                    <h2 className="text-card-title font-semibold tracking-[-0.01em]">Requested by you</h2>
+                    <p className="mt-1 text-list text-[var(--eh-text-muted)]">
+                      Ask for an app or MCP server that is not in the catalog yet.
+                    </p>
+                    <form
+                      data-testid="connector-request-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        submitRequest().catch(() => undefined);
+                      }}
+                      className="mt-5 flex flex-col gap-3 rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] p-4"
+                    >
+                      <Input
+                        label="App or server name"
+                        data-testid="connector-request-name"
+                        value={reqName}
+                        onChange={(e) => setReqName(e.target.value)}
+                        placeholder="e.g. Linear Enterprise"
+                      />
+                      <Input
+                        label="URL (optional)"
+                        data-testid="connector-request-url"
+                        value={reqUrl}
+                        onChange={(e) => setReqUrl(e.target.value)}
+                        placeholder="https://..."
+                      />
+                      <Input
+                        label="Notes (optional)"
+                        value={reqNotes}
+                        onChange={(e) => setReqNotes(e.target.value)}
+                        placeholder="What you want to do with it"
+                      />
+                      <div className="flex justify-end">
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="md"
+                          data-testid="connector-request-submit"
+                          disabled={!reqName.trim() || reqSaving}
+                          loading={reqSaving}
+                        >
+                          Request connector
+                        </Button>
+                      </div>
+                    </form>
+
+                    <SectionLabel label="Your requests" note={live.requests.length} />
+                    {live.requests.length === 0 ? (
+                      <p className="border-t border-[var(--eh-border-subtle)] py-4 text-caption text-[var(--eh-text-faint)]">
+                        No requests yet.
+                      </p>
+                    ) : (
+                      live.requests.map((req) => (
+                        <div
+                          key={req.id}
+                          data-testid={`connector-request-row-${req.id}`}
+                          className="flex items-center gap-3 border-t border-[var(--eh-border-subtle)] py-3.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-body-lg font-medium">{req.name}</span>
+                              <Badge tone="neutral">{req.status}</Badge>
+                            </div>
+                            {(req.url || req.notes) && (
+                              <div className="truncate text-caption text-[var(--eh-text-faint)]">
+                                {[req.url, req.notes].filter(Boolean).join(" · ")}
+                              </div>
+                            )}
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`connector-request-withdraw-${req.id}`}
+                            onClick={() => {
+                              withdrawRequest(req.id).catch(() => undefined);
+                            }}
+                          >
+                            Withdraw
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : isAiCategory ? (
+                <AiCategory
+                  items={catalogEntries
+                    .filter((e) => e.category === "ai_models")
+                    .map((e) => ({
+                      id: e.id,
+                      title: e.title,
+                      detail: e.description,
+                      connected: e.connected,
+                      mark: markForConnector(e.id, e.kind),
+                      onOpen: () => openCatalogEntry(e),
+                    }))}
+                  activeInboundCount={activeInboundCount}
+                  onUseElsewhere={() => setInboundOpen(true)}
+                />
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-6">
+                  {pick === "all" && catalogEntries.some((e) => e.category === "ai_models") && (
+                    <>
+                      <SectionLabel label="AI assistants & agents" note="Hand work to them, or let them reach your assistant" />
+                      <TileGrid>
+                        {catalogEntries
+                          .filter((e) => e.category === "ai_models")
+                          .sort((a, b) => Number(b.connected) - Number(a.connected))
+                          .slice(0, 4)
+                          .map((cat) => (
+                            <ConnectionTile
+                              key={cat.id}
+                              entry={{
+                                id: cat.id,
+                                name: cat.title,
+                                detail: cat.description,
+                                state: cat.connected ? "connected" : "available",
+                                mark: markForConnector(cat.id, cat.kind),
+                              }}
+                              onOpen={() => openCatalogEntry(cat)}
+                            />
+                          ))}
+                      </TileGrid>
+                    </>
+                  )}
+                  <SectionLabel
+                    label={pickLabel}
+                    note={`${catalogEntries.filter((e) => e.category !== "ai_models" && inLivePick(e)).length}`}
+                  />
+                  <div className="grid grid-cols-1 gap-x-7 md:grid-cols-2 lg:grid-cols-3">
+                    {catalogEntries
+                      .filter((e) => e.category !== "ai_models" && inLivePick(e))
+                      .map((cat) => (
+                        <AppRow
+                          key={cat.id}
+                          entry={{
+                            id: cat.id,
+                            name: cat.title,
+                            detail: cat.description,
+                            state: cat.connected ? "connected" : "available",
+                            mark: markForConnector(cat.id, cat.kind),
+                          }}
+                          onOpen={() => openCatalogEntry(cat)}
+                        />
+                      ))}
+                    <AppRow
+                      entry={{
+                        id: "add-mcp",
+                        name: "Can't find it?",
+                        detail: "Add any MCP server by URL",
+                        state: "available",
+                        mark: { icon: "plus" },
+                      }}
+                      onOpen={() => setAddOpen(true)}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <AddMcpServerDialog
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          spaces={live.spaces}
+          defaultSpaceId={selectedSpaceId ?? 1}
+          onAdded={() => {
+            live.refresh().catch(() => undefined);
+          }}
+        />
+        <ConnectFlowDialog
+          entry={null}
+          catalogEntry={connectingCatalog}
+          spaces={live.spaces}
+          defaultSpaceId={selectedSpaceId ?? 1}
+          onConnected={() => {
+            live.refresh().catch(() => undefined);
+          }}
+          onClose={() => setConnectingCatalog(null)}
+        />
+        {inboundOpen && (
+          <Suspense fallback={null}>
+            <LazyInboundMcpDialog
+              open={inboundOpen}
+              onOpenChange={setInboundOpen}
+              spaces={live.spaces}
+              onChanged={() => {
+                live.refresh().catch(() => undefined);
+              }}
+            />
+          </Suspense>
+        )}
+      </div>
+    );
+  }
+
+  // ── Preview / Offline Fallback Rendering ───────────────────────────────────
   const inPick = (e: DirectoryEntry) =>
     pick === "all" ? true : pick === "suggested" ? !!e.suggested : pick === "requested" ? !!e.requested : e.category === pick;
   const pickLabel =
@@ -288,42 +1191,20 @@ export function ConnectionsPage() {
           : (CATEGORIES.find((c) => c.id === pick)?.label ?? "");
   const stats = weeklyStats(isPreview);
 
-  const yours = useMemo(() => yoursOf(entries), [entries]);
-  const shown = useMemo(() => entries.filter((e) => matchesEntry(e, query)), [entries, query]);
+  const yours = yoursOf(fallback.entries);
+  const shown = fallback.entries.filter((e) => matchesEntry(e, query));
   const needsYou = yours.filter((e) => e.state === "attention");
   const apps = yours.filter((e) => !COMPUTER.has(e.id));
-  const firstTime = loaded && !query && apps.every((e) => e.category === "ai");
-  const counts = useMemo(() => {
-    const m = new Map<CategoryId, number>();
-    for (const e of entries) m.set(e.category, (m.get(e.category) ?? 0) + 1);
-    return m;
-  }, [entries]);
+  const firstTime = fallback.loaded && !query && apps.every((e) => e.category === "ai");
+  const counts = new Map<CategoryId, number>();
+  for (const e of fallback.entries) counts.set(e.category, (counts.get(e.category) ?? 0) + 1);
 
   const placeholder =
     tab === "yours"
-      ? `Search your connections and ${entries.length - yours.length} more, or describe what you want done`
+      ? `Search your connections and ${fallback.entries.length - yours.length} more, or describe what you want done`
       : pick === "all"
-        ? `Search ${entries.length} apps, AI agents and MCP servers, or describe what you want done`
+        ? `Search ${fallback.entries.length} apps, AI agents and MCP servers, or describe what you want done`
         : `Search ${pickLabel.replace("&", "and")}`;
-
-  const detail = entries.find((e) => e.id === detailId && e.state !== "available");
-  if (detail) {
-    const { action } = detail;
-    const settings =
-      action.kind === "ai"
-        ? () => store.getState().navigate({ kind: "settings", pane: "account" })
-        : action.kind === "plugin"
-          ? () => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: action.pluginId })
-          : undefined;
-    return (
-      <ConnectionDetail
-        entry={detail}
-        onBack={() => setDetailId(null)}
-        onSignIn={settings ?? (() => setConnecting(detail))}
-        {...(settings ? { onSettings: settings } : {})}
-      />
-    );
-  }
 
   return (
     <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
@@ -348,7 +1229,7 @@ export function ConnectionsPage() {
           {(
             [
               ["yours", "Yours", yours.length],
-              ["browse", "Browse", entries.length],
+              ["browse", "Browse", fallback.entries.length],
             ] as const
           ).map(([id, label, n]) => (
             <button
@@ -390,11 +1271,21 @@ export function ConnectionsPage() {
       <div className="flex min-h-0 flex-1 border-t border-[var(--eh-border-subtle)]">
         {tab === "yours" && firstTime ? (
           <FirstTime
-            entries={entries}
-            onOpen={(id) => {
-              const e = entries.find((x) => x.id === id);
-              if (e) open(e);
-            }}
+            orbit={["gmail", "calendar", "whatsapp", "googledrive"]
+              .map((id) => fallback.entries.find((e) => e.id === id))
+              .filter((e): e is DirectoryEntry => Boolean(e))
+              .map((e) => ({ id: e.id, mark: e.mark }))}
+            tiles={[
+              { id: "gmail", name: "Email", detail: "Gmail, Outlook or iCloud · find bookings, draft replies" },
+              { id: "calendar", name: "Calendar", detail: "Plan your week and find free time" },
+              { id: "whatsapp", name: "WhatsApp", detail: "Get pinged when something needs you" },
+            ]
+              .map((t) => {
+                const e = fallback.entries.find((x) => x.id === t.id);
+                return e ? { ...t, mark: e.mark, onOpen: () => openFallback(e) } : null;
+              })
+              .filter((x): x is NonNullable<typeof x> => Boolean(x))}
+            footnote={`Over ${Math.floor(fallback.entries.length / 10) * 10} apps, plus anything with an MCP server`}
             onBrowse={() => setTab("browse")}
           />
         ) : tab === "yours" ? (
@@ -421,7 +1312,7 @@ export function ConnectionsPage() {
               >
                 <b className="font-semibold">{needsYou[0].name}</b>
                 <span className="min-w-0 flex-1 truncate text-[var(--eh-text-muted)]">{needsYou[0].problem}</span>
-                <Button variant="primary" size="lg" onClick={() => open(needsYou[0]!)}>
+                <Button variant="primary" size="lg" onClick={() => openFallback(needsYou[0]!)}>
                   Fix
                 </Button>
               </div>
@@ -431,15 +1322,15 @@ export function ConnectionsPage() {
               {apps
                 .filter((e) => matchesEntry(e, query))
                 .map((e) => (
-                  <ConnectionTile key={e.id} entry={e} onOpen={() => open(e)} />
+                  <ConnectionTile key={e.id} entry={e} onOpen={() => openFallback(e)} />
                 ))}
             </TileGrid>
             <YourComputer
-              chrome={chrome}
+              chrome={fallback.chrome}
               devices={yours.filter((e) => COMPUTER.has(e.id) && e.id !== "chrome" && matchesEntry(e, query))}
-              showChrome={!query || matchesEntry(entries.find((e) => e.id === "chrome") ?? apps[0]!, query)}
+              showChrome={!query || matchesEntry(fallback.entries.find((e) => e.id === "chrome") ?? apps[0]!, query)}
               preview={isPreview}
-              onOpen={open}
+              onOpen={openFallback}
               onOpenChrome={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: "chrome" })}
               onAdd={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}
             />
@@ -447,7 +1338,7 @@ export function ConnectionsPage() {
               label="Suggested for you"
               note={
                 <button type="button" className="hover:text-[var(--eh-text)]" onClick={() => setTab("browse")}>
-                  Based on what you ask for most · Browse all {entries.length}
+                  Based on what you ask for most · Browse all {fallback.entries.length}
                 </button>
               }
             />
@@ -456,7 +1347,7 @@ export function ConnectionsPage() {
                 .filter((e) => e.state === "available" && e.category !== "ai" && (query ? true : e.suggested))
                 .slice(0, query ? undefined : 3)
                 .map((e) => (
-                  <ConnectionTile key={e.id} entry={e} onOpen={() => open(e)} />
+                  <ConnectionTile key={e.id} entry={e} onOpen={() => openFallback(e)} />
                 ))}
               <ConnectionTile entry={{ ...ANYTHING_ELSE, mark: { icon: "plus" } }} onOpen={() => setAddOpen(true)} />
             </TileGrid>
@@ -464,12 +1355,12 @@ export function ConnectionsPage() {
         ) : (
           <>
             <nav aria-label="Categories" className="w-[232px] shrink-0 overflow-y-auto border-r border-[var(--eh-border-subtle)] px-3 py-4">
-              <RailItem on={pick === "all"} label="All" n={entries.length} onClick={() => setPick("all")} />
+              <RailItem on={pick === "all"} label="All" n={fallback.entries.length} onClick={() => setPick("all")} />
               <RailItem
                 testId="connections-cat-suggested"
                 on={pick === "suggested"}
                 label="Suggested for you"
-                n={entries.filter((e) => e.suggested).length}
+                n={fallback.entries.filter((e) => e.suggested).length}
                 onClick={() => setPick("suggested")}
               />
               <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
@@ -490,20 +1381,29 @@ export function ConnectionsPage() {
               <RailItem
                 on={pick === "requested"}
                 label="Requested by you"
-                n={entries.filter((e) => e.requested).length}
+                n={fallback.entries.filter((e) => e.requested).length}
                 onClick={() => setPick("requested")}
               />
             </nav>
             {pick === "ai" ? (
               <AiCategory
-                entries={shown.filter((e) => e.category === "ai")}
-                onOpen={open}
-                onUseElsewhere={() =>
-                  pushToast({
-                    title: "Not available yet",
-                    description: "Using your assistant from other AI apps needs a server update. It's on the build list.",
-                  })
-                }
+                items={shown
+                  .filter((e) => e.category === "ai")
+                  .map((e) => ({
+                    id: e.id,
+                    title: e.name,
+                    detail: e.plan
+                      ? `${e.detail
+                          .split(" · ")
+                          .slice(1)
+                          .join(" · ")
+                          .replace(/^./, (c) => c.toUpperCase())}. Uses your ${e.name} ${e.plan} plan.`
+                      : `${e.detail}.`,
+                    connected: e.state === "connected",
+                    mark: e.mark,
+                    onOpen: () => openFallback(e),
+                  }))}
+                onUseElsewhere={() => setInboundOpen(true)}
               />
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-6">
@@ -516,7 +1416,7 @@ export function ConnectionsPage() {
                         .sort((a, b) => Number(b.state === "connected") - Number(a.state === "connected"))
                         .slice(0, 4)
                         .map((e) => (
-                          <ConnectionTile key={e.id} entry={e} onOpen={() => open(e)} />
+                          <ConnectionTile key={e.id} entry={e} onOpen={() => openFallback(e)} />
                         ))}
                     </TileGrid>
                   </>
@@ -527,7 +1427,7 @@ export function ConnectionsPage() {
                     .filter((e) => e.category !== "ai" && inPick(e))
                     .sort((a, b) => a.name.localeCompare(b.name))
                     .map((e) => (
-                      <AppRow key={e.id} entry={e} onOpen={() => open(e)} />
+                      <AppRow key={e.id} entry={e} onOpen={() => openFallback(e)} />
                     ))}
                   <AppRow
                     entry={{
@@ -548,6 +1448,11 @@ export function ConnectionsPage() {
 
       <AddMcpServerDialog open={addOpen} onOpenChange={setAddOpen} />
       <ConnectFlowDialog entry={connecting} onClose={() => setConnecting(null)} />
+      {inboundOpen && (
+        <Suspense fallback={null}>
+          <LazyInboundMcpDialog open={inboundOpen} onOpenChange={setInboundOpen} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -576,26 +1481,63 @@ function RailItem({ on, label, n, onClick, testId }: { on: boolean; label: strin
   );
 }
 
-/** A3: the AIs your assistant can hand work to, connected first. */
+function UseElsewhereCard({ activeCount, onUseElsewhere }: { activeCount?: number; onUseElsewhere: () => void }) {
+  return (
+    <div
+      data-testid="connections-use-elsewhere"
+      className="mt-7 flex items-center gap-4 rounded-[var(--eh-radius-lg)] border border-dashed border-[var(--eh-border)] px-5 py-[18px]"
+    >
+      <span className="flex">
+        {[claudeLogo, openaiLogo, cursorLogo].map((logo, i) => (
+          <span
+            key={logo}
+            className={cn(
+              "grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-[var(--eh-bg)] bg-[var(--eh-surface-raised)]",
+              i > 0 && "-ml-2",
+            )}
+          >
+            {i === 0 ? (
+              <img src={logo} alt="" className="h-[15px] w-[15px]" />
+            ) : (
+              <span className="h-[15px] w-[15px] bg-[var(--eh-text)]" style={{ mask: `url("${logo}") center / contain no-repeat` }} />
+            )}
+          </span>
+        ))}
+      </span>
+      <span className="flex-1">
+        <b className="text-body-lg font-semibold">Use your assistant from inside other AI apps</b>
+        <p className="mt-[3px] text-caption text-[var(--eh-text-faint)]">
+          Ask Claude, ChatGPT or Cursor about your tasks and notes, with the same rules and approvals.
+          {activeCount ? ` · ${activeCount} active` : ""}
+        </p>
+      </span>
+      <Button variant="secondary" size="lg" data-testid="connections-use-elsewhere-btn" onClick={onUseElsewhere}>
+        {activeCount ? "Manage" : "Set up"}
+      </Button>
+    </div>
+  );
+}
+
+interface AiItem {
+  id: string;
+  title: string;
+  detail: string;
+  connected: boolean;
+  mark: Mark;
+  onOpen: () => void;
+}
+
 function AiCategory({
-  entries,
-  onOpen,
+  items,
+  activeInboundCount,
   onUseElsewhere,
 }: {
-  entries: readonly DirectoryEntry[];
-  onOpen: (e: DirectoryEntry) => void;
+  items: readonly AiItem[];
+  activeInboundCount?: number;
   onUseElsewhere: () => void;
 }) {
-  const sentence = (e: DirectoryEntry) =>
-    e.plan
-      ? `${e.detail
-          .split(" · ")
-          .slice(1)
-          .join(" · ")
-          .replace(/^./, (c) => c.toUpperCase())}. Uses your ${e.name} ${e.plan} plan.`
-      : `${e.detail}.`;
-  const connected = entries.filter((e) => e.state === "connected");
-  const rest = entries.filter((e) => e.state !== "connected");
+  const connected = items.filter((e) => e.connected);
+  const rest = items.filter((e) => !e.connected);
   return (
     <div data-testid="connections-ai" className="min-h-0 flex-1 overflow-y-auto">
       <div className="max-w-[960px] px-10 py-6">
@@ -612,15 +1554,15 @@ function AiCategory({
                 key={e.id}
                 testId={`connection-ai-${e.id}`}
                 icon={<EntryMark mark={e.mark} size="row" />}
-                title={e.name}
-                detail={sentence(e)}
+                title={e.title}
+                detail={e.detail}
                 action={
                   <>
                     <span className="flex items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
                       <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />
                       Connected
                     </span>
-                    <Button variant="ghost" size="lg" onClick={() => onOpen(e)}>
+                    <Button variant="ghost" size="lg" onClick={e.onOpen}>
                       Manage
                     </Button>
                   </>
@@ -635,68 +1577,33 @@ function AiCategory({
             key={e.id}
             testId={`connection-ai-${e.id}`}
             icon={<EntryMark mark={e.mark} size="row" />}
-            title={e.name}
-            detail={sentence(e)}
+            title={e.title}
+            detail={e.detail}
             action={
-              <Button variant="secondary" size="lg" onClick={() => onOpen(e)}>
+              <Button variant="secondary" size="lg" onClick={e.onOpen}>
                 Connect
               </Button>
             }
           />
         ))}
-        <div
-          data-testid="connections-use-elsewhere"
-          className="mt-7 flex items-center gap-4 rounded-[var(--eh-radius-lg)] border border-dashed border-[var(--eh-border)] px-5 py-[18px]"
-        >
-          <span className="flex">
-            {[claudeLogo, openaiLogo, cursorLogo].map((logo, i) => (
-              <span
-                key={logo}
-                className={cn(
-                  "grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-[var(--eh-bg)] bg-[var(--eh-surface-raised)]",
-                  i > 0 && "-ml-2",
-                )}
-              >
-                {i === 0 ? (
-                  <img src={logo} alt="" className="h-[15px] w-[15px]" />
-                ) : (
-                  <span className="h-[15px] w-[15px] bg-[var(--eh-text)]" style={{ mask: `url("${logo}") center / contain no-repeat` }} />
-                )}
-              </span>
-            ))}
-          </span>
-          <span className="flex-1">
-            <b className="text-body-lg font-semibold">Use your assistant from inside other AI apps</b>
-            <p className="mt-[3px] text-caption text-[var(--eh-text-faint)]">
-              Ask Claude, ChatGPT or Cursor about your tasks and notes, with the same rules and approvals.
-            </p>
-          </span>
-          <Button variant="secondary" size="lg" onClick={onUseElsewhere}>
-            Set up
-          </Button>
-        </div>
+        <UseElsewhereCard activeCount={activeInboundCount} onUseElsewhere={onUseElsewhere} />
       </div>
     </div>
   );
 }
 
-/** D1 · nothing connected yet: the three everyday apps, then Browse. */
+/** D1 · nothing connected yet (shared by live and preview/offline modes). */
 function FirstTime({
-  entries,
-  onOpen,
+  orbit,
+  tiles,
+  footnote,
   onBrowse,
 }: {
-  entries: readonly DirectoryEntry[];
-  onOpen: (id: string) => void;
+  orbit: readonly { id: string; mark: Mark }[];
+  tiles: readonly { id: string; name: string; detail: string; mark: Mark; onOpen: () => void }[];
+  footnote: string;
   onBrowse: () => void;
 }) {
-  const pick = (id: string) => entries.find((e) => e.id === id);
-  const orbit = ["gmail", "calendar", "whatsapp", "googledrive"].map(pick).filter((e): e is DirectoryEntry => !!e);
-  const tiles = [
-    { id: "gmail", name: "Email", detail: "Gmail, Outlook or iCloud · find bookings, draft replies" },
-    { id: "calendar", name: "Calendar", detail: "Plan your week and find free time" },
-    { id: "whatsapp", name: "WhatsApp", detail: "Get pinged when something needs you" },
-  ];
   return (
     <div data-testid="connections-first-time" className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 pt-10 pb-6">
       <div className="flex items-center gap-2.5">
@@ -716,26 +1623,25 @@ function FirstTime({
         you first.
       </p>
       <div className="mt-[34px] grid w-full max-w-[960px] grid-cols-3 gap-3">
-        {tiles.map((t) => {
-          const e = pick(t.id);
-          return e ? (
-            <ConnectionTile key={t.id} entry={{ ...e, name: t.name, detail: t.detail, state: "available" }} onOpen={() => onOpen(t.id)} />
-          ) : null;
-        })}
+        {tiles.map((t) => (
+          <ConnectionTile
+            key={t.id}
+            entry={{ id: t.id, name: t.name, detail: t.detail, state: "available", mark: t.mark }}
+            onOpen={t.onOpen}
+          />
+        ))}
       </div>
       <div className="mt-[22px]">
         <Button variant="primary" size="lg" data-testid="connections-browse-all" onClick={onBrowse}>
           Browse all connections
         </Button>
       </div>
-      <p className="mt-[22px] text-caption text-[var(--eh-text-faint)]">
-        Over {Math.floor(entries.length / 10) * 10} apps, plus anything with an MCP server
-      </p>
+      <p className="mt-[22px] text-caption text-[var(--eh-text-faint)]">{footnote}</p>
     </div>
   );
 }
 
-/** J1 · Yours › Your computer: Chrome profiles and Hands, and the other computers that take on work. */
+/** J1 · Yours › Your computer (preview / offline). */
 function YourComputer({
   chrome,
   devices,
@@ -846,8 +1752,8 @@ function YourComputer({
       </div>
       {preview && (
         <p className="mt-3.5 text-caption leading-[1.5] text-[var(--eh-text-faint)]">
-          Each Chrome profile belongs to one space, like an account. When your assistant works for a space, it uses that space's profile and
-          its logins, never another one.
+          Each Chrome profile belongs to one space, like an account. When your assistant works for a space, it uses that space&apos;s
+          profile and its logins, never another one.
         </p>
       )}
     </>

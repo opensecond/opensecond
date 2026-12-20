@@ -1,4 +1,5 @@
 import type { Day, Instant } from "./common.ts";
+import type { MessageBlock } from "./onboarding.ts";
 import type { RoomTarget } from "./runtime.ts";
 import type { TaskArtifact } from "./tasks.ts";
 
@@ -142,6 +143,8 @@ export interface ChatMsg {
   proposals?: TaskProposal[] | null;
   /** One-tap answers offered with this answer; shown only while it is the room's latest message. */
   suggestedReplies?: SuggestedReply[] | null;
+  /** Structured interactive cards attached to this message. */
+  blocks?: MessageBlock[] | null;
 }
 
 /** A one-tap answer under the assistant's reply: tapping it sends `message ?? label`. */
