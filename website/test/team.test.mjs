@@ -1,5 +1,6 @@
 // The home page's team, in a real browser: picking someone in the village brings them, and what they're working on, to
-// the card. Skipped where Chromium isn't installed (pnpm exec playwright install chromium); CI installs it first.
+// the card. Skipped where Chromium isn't installed (pnpm exec playwright install chromium). website.yml installs it and
+// sets BROWSER_TESTS=required, so there a missing browser fails instead.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +13,7 @@ const HOME = "http://site.test/";
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
 const browser = await chromium.launch().catch((error) => {
-  if (process.env.CI) throw error;
+  if (process.env.BROWSER_TESTS === "required") throw error;
   return null;
 });
 test.after(() => browser?.close());

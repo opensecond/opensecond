@@ -65,6 +65,8 @@ jobs:
       - name: Chromium, for the home page's tests and the Mermaid diagrams
         run: pnpm --dir website exec playwright install --with-deps chromium
       - name: Tests
+        env:
+          BROWSER_TESTS: required
         run: pnpm --dir website test
       - name: Build (fails on a broken link)
         env:
