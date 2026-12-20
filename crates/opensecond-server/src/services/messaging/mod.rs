@@ -24,6 +24,7 @@ pub mod hooks;
 pub mod mac;
 pub mod messages;
 pub mod news;
+pub mod router;
 pub mod secrets;
 pub mod slack;
 pub mod voice_notes;
@@ -37,6 +38,7 @@ use self::hooks::{CardOnly, SendOks, Tasks};
 use self::mac::{MacMessages, NoMacMessages};
 use self::messages::Messages;
 use self::news::{News, NewsParts};
+use self::router::IntakeRouter;
 use self::secrets::Secrets;
 use self::slack::{NoSlackApi, SlackApi, SlackParts, SlackService};
 use self::voice_notes::{NoTranscriber, Transcriber, VoiceNotes, VoiceParts};
@@ -224,6 +226,7 @@ impl Messaging {
             },
         );
         let whatsapp_send = WhatsAppSend::new(ctx.clone(), Arc::clone(&deps.mac), deps.wa_web);
+        let router = IntakeRouter::new(db);
         let news = News::new(NewsParts {
             ctx: ctx.clone(),
             mac: Arc::clone(&deps.mac),
@@ -232,6 +235,7 @@ impl Messaging {
             voice: voice.clone(),
             facts: parts.facts,
             owner: deps.owner_name,
+            router,
         });
         let messages = Messages::new(
             deps.mac,

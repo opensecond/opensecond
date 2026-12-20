@@ -1,7 +1,10 @@
 //! News from the owner's chats: after each round of collecting, the chats with new messages
-//! (iMessage, SMS and WhatsApp from the Mac's `/changes`, Slack, email) go to Main as one
-//! event, with the assistant's card on each person and the open loops each chat may answer.
-//! The rules (what can't wait, how long the rest gather, the event's text) are
+//! (iMessage, SMS and WhatsApp from the Mac's `/changes`, Slack, email) pass through
+//! [`super::router::IntakeRouter`] (`opensecond-route`) before content is read or dispatched:
+//! local-only chats stay strictly local (`SilentIndex`), Space/Channel/project-bound chats go
+//! straight to their owning rooms, and unassigned cloud-allowed chats fall back to Main, each
+//! room receiving one event with the assistant's card on each person and the open loops each
+//! chat may answer. The rules (what can't wait, how long the rest gather, the event's text) are
 //! [`opensecond_core::messaging::news`].
 //!
 //! Two marks say how far the chats were read: `context.at` for the Mac's chats and Slack's
@@ -10,13 +13,12 @@
 //! passed on, so messages that gather for the batch are read again, with what came since, at
 //! the next look. The `newsWakes` setting (on unless set to `false`) turns it all off.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use opensecond_core::RoomId;
 use opensecond_core::messaging::OWNER;
 use opensecond_core::messaging::mail::is_mail;
 use opensecond_core::messaging::news::{
@@ -24,12 +26,14 @@ use opensecond_core::messaging::news::{
 };
 use opensecond_core::messaging::slack::{CHAT_PREFIX, chat_id};
 use opensecond_core::messaging::text::first_chars;
+use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::SettingKey;
 use serde_json::Value;
 
 use super::context::Context;
 use super::gmail::{GmailService, line};
 use super::mac::{MacMessages, encode};
+use super::router::{IntakeEvent, IntakeRouteEngine, IntakeRouter, resolved_action};
 use super::slack::SlackService;
 use super::voice_notes::{VoiceNotes, truthy};
 use crate::convert::timestamp_to_api;
@@ -62,15 +66,22 @@ struct Line {
     text: String,
 }
 
+/// Routed chats gathered for one destination room.
+#[derive(Debug, Default)]
+struct RoomBatch {
+    /// Each chat's formatted part.
+    parts: Vec<String>,
+    /// Why this room's batch can't wait, one per chat that can't.
+    why: Vec<String>,
+}
+
 /// What one look found.
 #[derive(Debug, Default)]
 struct Found {
-    /// Each chat's part, together.
-    text: String,
-    /// How many chats.
-    chats: usize,
-    /// Why they can't wait, one per chat that can't.
-    why: Vec<String>,
+    /// Chats grouped by their routed destination room.
+    routed: BTreeMap<RoomId, RoomBatch>,
+    /// Chats kept strictly local via `SilentIndex` (zero room events emitted).
+    silent_indexed: usize,
     /// Why the Mac didn't answer; none: it did, or there is none.
     mac_down: Option<String>,
 }
@@ -88,6 +99,7 @@ pub struct News {
     voice: VoiceNotes,
     facts: Option<FactService>,
     owner: Option<String>,
+    router: IntakeRouter,
 }
 
 /// What [`News`] is made of.
@@ -100,6 +112,7 @@ pub(super) struct NewsParts {
     pub(super) voice: VoiceNotes,
     pub(super) facts: Option<FactService>,
     pub(super) owner: Option<String>,
+    pub(super) router: IntakeRouter,
 }
 
 impl News {
@@ -113,6 +126,7 @@ impl News {
             voice,
             facts,
             owner,
+            router,
         } = parts;
         Self {
             ctx,
@@ -122,12 +136,15 @@ impl News {
             voice,
             facts,
             owner: owner.filter(|owner| !owner.trim().is_empty()),
+            router,
         }
     }
 
-    /// One look: the chats with messages since the marks go to Main as one event, `important`
-    /// at once when one can't wait, `messages` once the oldest mark is [`BATCH`] old. Nothing
-    /// when `newsWakes` is off. A failure is logged, never thrown, and the marks then stay.
+    /// One look: the chats with messages since the marks are classified by `opensecond-route`.
+    /// Local-only chats stay local with zero room events emitted; routed chats go per destination
+    /// room (`important` at once when one can't wait, `messages` once the oldest mark is [`BATCH`]
+    /// old). Nothing when `newsWakes` is off. A failure is logged, never thrown, and the marks
+    /// then stay.
     pub async fn tick(&self) {
         match self.ctx.settings.get_or(&NEWS_WAKES, true).await {
             Ok(true) => {}
@@ -148,42 +165,22 @@ impl News {
                 return;
             }
         };
-        let found = match self.look(since, mail_since).await {
+        let engine = match self.router.load_engine().await {
+            Ok(engine) => engine,
+            Err(error) => {
+                tracing::warn!(%error, "news: intake routing policy couldn't be read");
+                return;
+            }
+        };
+        let found = match self.look(since, mail_since, now, &engine).await {
             Ok(found) => found,
             Err(why) => {
                 self.down(since, now, &why).await;
                 return;
             }
         };
-        if found.chats > 0 {
-            let oldest = if found.mac_down.is_none() {
-                since.min(mail_since)
-            } else {
-                mail_since
-            };
-            // They gather for the batch, unless one can't wait.
-            if found.why.is_empty() && now.duration_since(oldest) < BATCH {
-                return;
-            }
-            let label = if found.mac_down.is_none() {
-                since
-            } else {
-                mail_since
-            };
-            let (kind, text) = news::event(
-                &found.why,
-                timestamp_to_api(label).as_str(),
-                &news::cut(found.text),
-            );
-            self.ctx.event(RoomId::MAIN, kind, text, None).await;
-            let plural = if found.chats == 1 { "" } else { "s" };
-            let soon = if found.why.is_empty() { "" } else { " at once" };
-            self.ctx
-                .activity(format!(
-                    "New messages in {} chat{plural}: passed to the assistant{soon}",
-                    found.chats
-                ))
-                .await;
+        if !self.dispatch(&found, since, mail_since, now).await {
+            return;
         }
         match &found.mac_down {
             None => self.seen(now).await,
@@ -197,6 +194,62 @@ impl News {
         {
             tracing::warn!(%error, "news: the mail mark wasn't kept");
         }
+    }
+
+    /// Dispatches routed batches per room (or logs local-only counts). Returns `false` when
+    /// routed chats are still gathering for [`BATCH`] so marks must stay.
+    async fn dispatch(
+        &self,
+        found: &Found,
+        since: Timestamp,
+        mail_since: Timestamp,
+        now: Timestamp,
+    ) -> bool {
+        let total_routed: usize = found.routed.values().map(|batch| batch.parts.len()).sum();
+        let any_urgent = found.routed.values().any(|batch| !batch.why.is_empty());
+        if total_routed > 0 {
+            let oldest = if found.mac_down.is_none() {
+                since.min(mail_since)
+            } else {
+                mail_since
+            };
+            // They gather for the batch, unless one can't wait.
+            if !any_urgent && now.duration_since(oldest) < BATCH {
+                return false;
+            }
+            let label = if found.mac_down.is_none() {
+                since
+            } else {
+                mail_since
+            };
+            let label_str = timestamp_to_api(label);
+            for (room_id, batch) in &found.routed {
+                let (kind, text) = news::event(
+                    &batch.why,
+                    label_str.as_str(),
+                    &news::cut(batch.parts.join("\n\n")),
+                );
+                self.ctx.event(*room_id, kind, text, None).await;
+            }
+            self.ctx
+                .activity(activity_summary(
+                    total_routed,
+                    found.routed.len(),
+                    found.routed.contains_key(&RoomId::MAIN),
+                    found.silent_indexed,
+                    any_urgent,
+                ))
+                .await;
+        } else if found.silent_indexed > 0 {
+            let plural = if found.silent_indexed == 1 { "" } else { "s" };
+            self.ctx
+                .activity(format!(
+                    "New messages in {} local-only chat{plural}: kept local",
+                    found.silent_indexed
+                ))
+                .await;
+        }
+        true
     }
 
     /// How far the Mac's chats and Slack's were read: the mark, or [`FIRST_LOOK`] ago.
@@ -277,9 +330,16 @@ impl News {
         Ok(changes)
     }
 
-    /// The chats with messages after the marks, each with its new messages. An error (in
-    /// words) when a chat that was listed couldn't be read.
-    async fn look(&self, since: Timestamp, mail_since: Timestamp) -> Result<Found, String> {
+    /// The chats with messages after the marks, routed via `engine` before message bodies are
+    /// fetched or transcribed. An error (in words) when a routed chat that was listed couldn't be
+    /// read.
+    async fn look(
+        &self,
+        since: Timestamp,
+        mail_since: Timestamp,
+        now_ts: Timestamp,
+        engine: &IntakeRouteEngine,
+    ) -> Result<Found, String> {
         let mut found = Found::default();
         let changes = self.changes(since, mail_since, &mut found).await?;
         // Voice notes being transcribed now get a little time, all together.
@@ -293,15 +353,8 @@ impl News {
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
         let mut touched: HashMap<i64, Touch> = HashMap::new();
-        let now = timestamp_to_api(self.ctx.now()).as_str().to_owned();
-        let mut parts = Vec::new();
+        let now = timestamp_to_api(now_ts).as_str().to_owned();
         for change in changes.into_iter().take(MAX_CHATS) {
-            let limit = (change.messages + 3).min(MAX_MESSAGES);
-            let left = until.saturating_duration_since(tokio::time::Instant::now());
-            let lines = self.lines(&change, since, mail_since, limit, left).await?;
-            if lines.is_empty() {
-                continue;
-            }
             let card = match &self.facts {
                 Some(facts) => facts.person_for(&change.id).await.unwrap_or_else(|error| {
                     tracing::warn!(%error, "news: a person's card couldn't be read");
@@ -309,6 +362,37 @@ impl News {
                 }),
                 None => None,
             };
+            let event = IntakeEvent::from_chat(
+                &change.id,
+                &change.name,
+                &change.source,
+                change.group,
+                card.as_ref().and_then(|c| c.project.as_deref()),
+                card.as_ref().and_then(|c| c.space_id.map(SpaceId::new)),
+            );
+            let trace = engine.decide(&event, now_ts.as_millisecond());
+            let action = resolved_action(&trace.outcome);
+            let target_room = action.target_room();
+            tracing::debug!(
+                stage = ?trace.stage_decided,
+                pruned = trace.pruned_by_privacy.len(),
+                blocked = trace.blocked_rules.len(),
+                target_room = ?target_room.map(RoomId::get),
+                "news: routed chat"
+            );
+            let Some(room_id) = target_room else {
+                if change.messages > 0 {
+                    found.silent_indexed += 1;
+                }
+                continue;
+            };
+            let limit = (change.messages + 3).min(MAX_MESSAGES);
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            let lines = self.lines(&change, since, mail_since, limit, left).await?;
+            if lines.is_empty() {
+                continue;
+            }
+            let batch = found.routed.entry(room_id).or_default();
             let theirs: Vec<&str> = lines
                 .iter()
                 .filter(|l| !l.from_me)
@@ -322,48 +406,16 @@ impl News {
                 change.group,
                 self.owner.as_deref(),
             ) {
-                found.why.push(why);
+                batch.why.push(why);
             }
             let mine = lines.iter().find(|l| l.from_me).map(|l| l.at);
             let answered = touch_loops(&mut awareness.loops, &change, mine, &now, &mut touched);
-            let group = if change.group { ", group" } else { "" };
-            let mut part = format!(
-                "{} ({}{group}, chat {})\n",
-                change.name, change.source, change.id
-            );
-            if !answered.is_empty() {
-                let _written = writeln!(
-                    part,
-                    "The owner wrote here after {} opened: maybe answered. Read their reply; \
-                     close_loop if it's done.",
-                    answered.join(", ")
-                );
-            }
-            match &card {
-                Some(card) => {
-                    let now = card
-                        .now
-                        .as_deref()
-                        .filter(|now| !now.is_empty())
-                        .map_or_else(String::new, |now| format!(" Now: {now}"));
-                    let _written = writeln!(part, "Your card {}: {}{now}", card.id, card.text);
-                }
-                None => part.push_str("No card yet.\n"),
-            }
-            part.push_str(
-                &lines
-                    .iter()
-                    .map(|l| format!("[{}] {}", timestamp_to_api(l.at).as_str(), l.text))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-            parts.push(part);
+            let part = format_chat_part(&change, &lines, card.as_ref(), &answered);
+            batch.parts.push(part);
         }
         if !touched.is_empty() {
             self.touch(&touched).await;
         }
-        found.chats = parts.len();
-        found.text = parts.join("\n\n");
         Ok(found)
     }
 
@@ -514,6 +566,73 @@ impl News {
             tracing::warn!(%error, "news: the loops weren't kept");
         }
     }
+}
+
+/// Formats one non-leaky activity log line summarizing a dispatched news batch.
+fn activity_summary(
+    total_routed: usize,
+    room_count: usize,
+    has_main: bool,
+    silent_indexed: usize,
+    any_urgent: bool,
+) -> String {
+    let chat_plural = if total_routed == 1 { "" } else { "s" };
+    let soon = if any_urgent { " at once" } else { "" };
+    if room_count == 1 && has_main && silent_indexed == 0 {
+        return format!(
+            "New messages in {total_routed} chat{chat_plural}: passed to the assistant{soon}"
+        );
+    }
+    let room_plural = if room_count == 1 { "" } else { "s" };
+    let local_note = if silent_indexed > 0 {
+        format!("; {silent_indexed} local-only kept local")
+    } else {
+        String::new()
+    };
+    format!(
+        "New messages in {total_routed} chat{chat_plural}: routed to {room_count} room{room_plural}{soon}{local_note}"
+    )
+}
+
+/// Renders one routed chat's header, optional loop/card lines, and message transcript.
+fn format_chat_part(
+    change: &Change,
+    lines: &[Line],
+    card: Option<&opensecond_core::memory::facts::Fact>,
+    answered: &[String],
+) -> String {
+    let group = if change.group { ", group" } else { "" };
+    let mut part = format!(
+        "{} ({}{group}, chat {})\n",
+        change.name, change.source, change.id
+    );
+    if !answered.is_empty() {
+        let _written = writeln!(
+            part,
+            "The owner wrote here after {} opened: maybe answered. Read their reply; \
+             close_loop if it's done.",
+            answered.join(", ")
+        );
+    }
+    match card {
+        Some(card) => {
+            let now = card
+                .now
+                .as_deref()
+                .filter(|now| !now.is_empty())
+                .map_or_else(String::new, |now| format!(" Now: {now}"));
+            let _written = writeln!(part, "Your card {}: {}{now}", card.id, card.text);
+        }
+        None => part.push_str("No card yet.\n"),
+    }
+    part.push_str(
+        &lines
+            .iter()
+            .map(|l| format!("[{}] {}", timestamp_to_api(l.at).as_str(), l.text))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    part
 }
 
 /// Marks the loops in `change`'s chat touched at `now`, and maybe answered when the owner wrote

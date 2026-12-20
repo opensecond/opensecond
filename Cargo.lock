@@ -3316,7 +3316,7 @@ dependencies = [
 [[package]]
 name = "opensecond-compact"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -3583,7 +3583,7 @@ dependencies = [
 [[package]]
 name = "opensecond-focus"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -3592,7 +3592,7 @@ dependencies = [
 [[package]]
 name = "opensecond-ground"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -3661,7 +3661,7 @@ dependencies = [
 [[package]]
 name = "opensecond-mnemonic"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -3670,7 +3670,7 @@ dependencies = [
 [[package]]
 name = "opensecond-perceive"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "serde_json",
@@ -3997,7 +3997,16 @@ dependencies = [
 [[package]]
 name = "opensecond-revision"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-route"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -4071,7 +4080,7 @@ dependencies = [
 [[package]]
 name = "opensecond-scope"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
@@ -4145,6 +4154,7 @@ dependencies = [
  "opensecond-provisioner",
  "opensecond-rebac",
  "opensecond-relay",
+ "opensecond-route",
  "opensecond-runner",
  "opensecond-sealed",
  "opensecond-vault",
@@ -4200,7 +4210,7 @@ dependencies = [
 [[package]]
 name = "opensecond-wake"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/cognition?rev=c413011b26eee3c047ee22f193fcd40ec9ec2d2a#c413011b26eee3c047ee22f193fcd40ec9ec2d2a"
+source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
