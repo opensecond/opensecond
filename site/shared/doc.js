@@ -1,4 +1,4 @@
 // Inner pages: the characters, copy buttons, and dynamic download buttons.
-import "./cast.js?v=b566484e15";
-import "./copy.js?v=b566484e15";
-import "./download.js?v=b566484e15";
+import "./cast.js?v=69b9488c6c";
+import "./copy.js?v=69b9488c6c";
+import "./download.js?v=69b9488c6c";

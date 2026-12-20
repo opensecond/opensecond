@@ -11,10 +11,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const SITE_DIR = path.join(ROOT, "site");
 const html = fs.readFileSync(path.join(SITE_DIR, "use-cases/index.html"), "utf8");
 const js = fs.readFileSync(path.join(SITE_DIR, "shared/use-cases.js"), "utf8");
-const COUNTS = { home: 4, engineering: 4, research: 4, work: 4, money: 4 };
+const COUNTS = { home: 6, engineering: 6, research: 6, work: 6, money: 6 };
 const CATEGORIES = Object.keys(COUNTS);
 const FACES = ["sun", "inbox", "calendar", "bills", "travel"];
-const LOCAL = ["medical-bill-fighter", "subscription-hike-catcher", "school-family-sorter", "tax-receipt-collector", "missing-refund-chaser"];
+const LOCAL = [
+  "medical-bill-fighter", "subscription-hike-catcher", "school-family-sorter", "return-warranty-catcher",
+  "tax-receipt-collector", "missing-refund-chaser", "duplicate-charge-spotter",
+];
 
 const cards = [...html.matchAll(/<li class="uc-card" id="([^"]+)" data-teammate="([^"]+)" data-category="([^"]+)" data-keywords="([^"]+)">([\s\S]*?<\/template>)\n<\/li>/g)].map(
   ([, id, slug, category, keywords, body]) => ({ id, slug, category, text: `${body.replace(/<[^>]+>/g, " ")} ${keywords}`, body }),
@@ -27,20 +30,23 @@ const sitePages = () =>
     .map((rel) => [rel, fs.readFileSync(path.join(SITE_DIR, rel), "utf8")]);
 
 test("use cases: every card is complete, in a known category, and the counts are right", () => {
-  assert.equal(cards.length, 20, "20 teammates");
+  assert.equal(cards.length, 30, "30 teammates");
   assert.equal(cards.length, html.match(/data-teammate=/g).length, "every card is well formed");
   assert.equal(new Set(cards.map((c) => c.slug)).size, cards.length, "slugs are unique");
   for (const { id, slug, category, body } of cards) {
     assert.equal(id, slug);
     assert.ok(CATEGORIES.includes(category), `${slug}: category ${category}`);
     assert.ok(FACES.includes(body.match(/data-face="([^"]+)"/)?.[1]), `${slug}: a character`);
-    for (const part of ['class="uc-out"', 'class="uc-with"', 'class="uc-lead"', 'data-part="guard"', 'data-part="apps"', 'data-part="asks"', 'class="uc-chat"']) {
+    for (const part of ['class="uc-out"', 'class="uc-hi"', 'class="uc-when"', 'class="uc-with"', 'class="uc-lead"', 'data-part="guard"', 'data-part="apps"', 'data-part="asks"', 'class="uc-chat"']) {
       assert.ok(body.includes(part), `${slug}: has ${part}`);
     }
-    // The card face stays short: who, one line, apps and Import. The rest waits in "See how it works".
+    // The card face: who, when, the headache in a sentence, one Tuesday result, apps and Import.
+    // The chat and the rest wait in "See how it works".
     const face = body.slice(0, body.indexOf("<template>"));
     assert.match(face, /<h3><button type="button" class="uc-open" data-how aria-haspopup="dialog">[^<]+<\/button><\/h3>/, `${slug}: the name opens the details`);
-    assert.ok(body.match(/class="uc-out">([^<]+)</)[1].length <= 60, `${slug}: one short line`);
+    assert.ok(body.match(/class="uc-out">([^<]+)</)[1].length <= 96, `${slug}: a sentence of two lines at most`);
+    assert.ok(face.match(/class="uc-hi">[\s\S]*?<span>([^<]+)<\/span><\/p>/)[1].length <= 46, `${slug}: a one-line Tuesday result`);
+    assert.match(face, /<span class="uc-how" aria-hidden="true">How it works<\/span>/, `${slug}: the hint is not a second control`);
     assert.equal(face.includes("uc-chat"), false, `${slug}: the chat lives in the details`);
     assert.equal((face.match(/<(?:a|button)\b/g) ?? []).length, 2, `${slug}: two controls, neither inside the other`);
     assert.ok(body.includes(`data-import href="${importLink(slug)}"`), `${slug}: Import works without scripts too`);
@@ -60,7 +66,11 @@ test("use cases: filterTeammates narrows by category, by every word, and ignores
   assert.ok(slugs({ query: "GITHUB" }).includes("oncall-alert-triage"));
   assert.ok(slugs({ query: "taxes  receipts" }).includes("tax-receipt-collector"));
   assert.deepEqual(slugs({ query: "mockup" }), ["product-friend"]);
-  assert.deepEqual(slugs({ query: "stripe" }), ["dependency-breaking-guard"]);
+  assert.deepEqual(slugs({ query: "stripe webhook" }), ["dependency-breaking-guard"]);
+  assert.deepEqual(slugs({ query: "api key" }).includes("secret-leak-guard"), true);
+  assert.deepEqual(slugs({ query: "warranty claim" }), ["return-warranty-catcher"]);
+  assert.deepEqual(slugs({ query: "SOW" }), ["scope-creep-catcher"]);
+  assert.deepEqual(slugs({ category: "money", query: "double charge" }), ["duplicate-charge-spotter"]);
   assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-delay-rescue"]);
   assert.deepEqual(slugs({ category: "home", query: "airline" }), []);
   assert.deepEqual(slugs({ query: "no-such-teammate" }), []);
@@ -197,7 +207,9 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   await page.evaluate(() => { window.sameLoad = true; });
   assert.equal((await shown()).length, cards.length);
   await page.click('[data-filter="engineering"]');
-  assert.deepEqual(await shown(), ["oncall-alert-triage", "stale-pr-ci-unblocker", "product-friend", "dependency-breaking-guard"]);
+  assert.deepEqual(await shown(), [
+    "oncall-alert-triage", "stale-pr-ci-unblocker", "product-friend", "dependency-breaking-guard", "secret-leak-guard", "cloud-bill-watcher",
+  ]);
   assert.equal(await page.getAttribute('[data-filter="engineering"]', "aria-pressed"), "true");
   assert.equal(await page.getAttribute('[data-filter="all"]', "aria-pressed"), "false");
   assert.equal(await page.locator("[data-group]:visible").count(), 1);
@@ -212,12 +224,16 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   assert.equal((await shown()).length, cards.length);
   assert.equal(await page.evaluate(() => window.sameLoad), true);
 
-  // Four across on a desktop, every card short.
-  assert.equal(await page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), 4);
-  for (const box of await page.locator(".uc-card").evaluateAll((els) => els.map((el) => [el.id, el.getBoundingClientRect().height]))) {
-    assert.ok(box[1] <= 180, `${box[0]}: ${box[1]}px tall`);
+  // Three across on a desktop: every card the same middle size, its name on one line, its sentence in two,
+  // its Tuesday result in one, so two full rows fit on a 900px screen.
+  assert.equal(await page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), 3);
+  for (const [id, height, name, sentence, result] of await page.locator(".uc-card").evaluateAll((els) =>
+    els.map((el) => [el.id, ...[el, el.querySelector("h3"), el.querySelector(".uc-out"), el.querySelector(".uc-hi")].map((x) => x.getBoundingClientRect().height)]),
+  )) {
+    assert.ok(height >= 210 && height <= 235, `${id}: ${height}px tall`);
+    assert.ok(name <= 24 && sentence <= 40 && result <= 28, `${id}: name ${name}px, sentence ${sentence}px, result ${result}px`);
   }
-  assert.deepEqual(await page.locator(".uc-out").evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.closest("li").id)), [], "no line is cut off");
+  assert.equal(await page.locator(".uc-card").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().bottom <= innerHeight).length), 6);
 
   // A click anywhere on a card opens See how it works, then import from there.
   const drawer = page.locator("[data-drawer]");
@@ -266,12 +282,12 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
   assert.deepEqual(errors, []);
 
   // Nothing runs off the side, on a phone, a tablet or a desktop, with or without a window open.
-  for (const [width, columns] of [[320, 1], [390, 1], [768, 2], [1440, 4]]) {
+  for (const [width, columns] of [[320, 1], [390, 1], [768, 2], [1440, 3]]) {
     const phone = await open(width < 700 ? { viewport: { width, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width, height: 900 } });
     assert.equal(await phone.page.locator(".uc-grid").first().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), columns, `${width}px: ${columns} across`);
     const [bar, find] = await phone.page.locator(".uc-bar, .uc-search").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()));
     assert.ok(find.right <= bar.right - 19 && find.width >= 180, `${width}px: search fits beside or above the pills (${find.width}px wide)`);
-    assert.deepEqual(await phone.page.locator(".uc-card, .uc-foot, .uc-with").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.closest("li").id)), [], `${width}px: inside every card`);
+    assert.deepEqual(await phone.page.locator(".uc-card, .uc-top, .uc-foot, .uc-with, .uc-out, .uc-hi").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1).map((el) => el.closest("li").id)), [], `${width}px: nothing cut off inside a card`);
     // Against the phone's own width: innerWidth grows with a page that is too wide.
     const wide = async () => (await phone.page.evaluate(() => document.documentElement.scrollWidth)) - width;
     assert.equal(await wide(), 0, `${width}px`);
