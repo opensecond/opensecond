@@ -3,6 +3,7 @@ import "./state/legacyStorageStartup.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./design-system/theme/inter.css";
+import "./design-system/theme/serif.css";
 import "./design-system/theme/tokens.css";
 import { App } from "./app/App.tsx";
 

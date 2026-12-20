@@ -5,6 +5,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { CLAUDE_INSTALL_DOCS_URL } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { ONBOARDING_API_PROVIDERS } from "@/features/onboarding/providerCatalog.ts";
+import { resetIntakePrivacyStores } from "@/features/privacy/useIntakePrivacy.ts";
 import { SettingsCredentialsPane } from "@/features/settings/SettingsCredentialsAndAgentsPanes.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { AccountAuthState, HutStatusSnapshot } from "@/shared/ipc.ts";
@@ -21,6 +22,7 @@ afterEach(() => {
   window.localStorage.clear();
   delete window.opensecond;
   vi.unstubAllGlobals();
+  resetIntakePrivacyStores();
 });
 
 const NOOP_HUT: HutStatusSnapshot = {
@@ -174,10 +176,25 @@ async function renderOnboarding(fetchImpl: typeof fetch, opts: RenderOptions = {
   return { store, onStartHut, onMintLocalPairCode, onSaveSession, ...utils };
 }
 
-/** Step 1 → "Get started" → "Which AI do you already use?", once the Claude check has settled. */
+/** Welcome → Get started → Where it lives (this computer, the default) → Continue. */
+function getStarted() {
+  fireEvent.click(screen.getByTestId("onboarding-get-started"));
+  fireEvent.click(screen.getByTestId("onboarding-continue"));
+}
+
+/** After the AI is set: keep the picked teammates, then finish on the apps step. */
+async function finishSetupSteps() {
+  await screen.findByTestId("onboarding-step-teammates");
+  fireEvent.click(screen.getByTestId("onboarding-continue"));
+  await screen.findByTestId("onboarding-step-apps");
+  fireEvent.click(screen.getByTestId("onboarding-continue"));
+  await waitFor(() => expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1"));
+}
+
+/** Get started → this computer → "Use an AI plan you already pay for", once the Claude check has settled. */
 async function openThink(fetchImpl: typeof fetch) {
   const rendered = await renderOnboarding(fetchImpl);
-  fireEvent.click(screen.getByTestId("onboarding-get-started"));
+  getStarted();
   await screen.findByTestId("onboarding-step-ai");
   await waitFor(() => expect(screen.queryByTestId("onboarding-probing")).toBeNull());
   return rendered;
@@ -211,27 +228,22 @@ const SIGNED_OUT: AccountAuthState = {
 };
 
 describe("OnboardingFlow · Step 1 Welcome", () => {
-  it("starts nothing on mount: one Get started button, one quiet Connect link, the setup header and the privacy line", async () => {
+  it("starts nothing on mount: one Get started button, one quiet Sign in link, the village and the look toggle", async () => {
     const fetchImpl = makeFetchForStatus({});
     vi.stubGlobal("fetch", fetchImpl);
     const { store, onStartHut, onMintLocalPairCode, onSaveSession } = await renderOnboarding(fetchImpl, { connected: false });
 
-    expect(screen.getByRole("heading", { name: "Welcome to OpenSecond by Calico" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Good (morning|evening)\. Let’s get you settled in\./ })).toBeInTheDocument();
     const welcome = screen.getByTestId("onboarding-step-welcome");
-    expect(welcome).toHaveTextContent("Step 1 · Welcome");
-    expect(welcome).toHaveTextContent("Private AI that lives on your computer. Your chats, memory and keys stay here.");
+    expect(welcome).toHaveTextContent("OpenSecond lives on your computer. Your chats, memory, and keys stay right here with you.");
+    expect(welcome).toHaveTextContent("by Calico");
     expect(welcome.querySelectorAll("button")).toHaveLength(2);
     expect(screen.getByTestId("onboarding-get-started")).toHaveTextContent("Get started");
-    expect(welcome).toHaveTextContent("Sets up this computer. Nothing starts until you press it.");
-    expect(welcome).toHaveTextContent("Already use OpenSecond on another computer? Connect to it");
-    expect(screen.getByTestId("onboarding-welcome-orbit")).toBeInTheDocument();
-
-    const stages = screen.getByTestId("onboarding-stages");
-    expect(stages).toHaveAttribute("aria-label", "Step 1 of 3");
-    expect(stages).toHaveTextContent("1Welcome2Think3First chat");
-    expect(screen.getByText("Set up OpenSecond")).toBeInTheDocument();
-    expect(screen.getByText("About 2 minutes")).toBeInTheDocument();
-    expect(screen.getByText("Nothing leaves this computer until you choose")).toBeInTheDocument();
+    expect(welcome).toHaveTextContent("Takes about 2 minutes");
+    expect(welcome).toHaveTextContent("Already on another computer? Sign in");
+    expect(screen.getByTestId("onboarding-welcome-scene")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Look" })).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 1 of 5");
     expect(screen.queryByTestId("onboarding-back")).toBeNull();
 
     // Give any mount effects (platform info, account status, a stray auto-start) every chance to run.
@@ -244,27 +256,62 @@ describe("OnboardingFlow · Step 1 Welcome", () => {
     store.getState().dispose();
   });
 
+  it("Morning and Evening switch the whole app's look", async () => {
+    const fetchImpl = makeFetchForStatus({});
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await renderOnboarding(fetchImpl, { connected: false });
+    fireEvent.click(screen.getByRole("radio", { name: "Evening" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Evening" })).toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByRole("heading", { name: /Good evening\./ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Morning" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Good morning\./ })).toBeInTheDocument());
+    store.getState().dispose();
+  });
+
+  it("asks where OpenSecond lives before starting anything, this computer first", async () => {
+    const fetchImpl = makeFetchForStatus({});
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store, onStartHut } = await renderOnboarding(fetchImpl, { connected: false });
+
+    fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    const home = await screen.findByTestId("onboarding-step-home");
+    expect(home).toHaveTextContent("Where should OpenSecond live?");
+    expect(screen.getByTestId("onboarding-home-local")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("onboarding-home-local")).toHaveTextContent("Recommended");
+    expect(home).toHaveTextContent("You can move between them anytime — your memory comes with you.");
+    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 2 of 5");
+    expect(onStartHut).not.toHaveBeenCalled();
+
+    // Cloud goes to signing in, and starts nothing on this computer.
+    fireEvent.click(screen.getByTestId("onboarding-home-cloud"));
+    expect(screen.getByTestId("onboarding-home-cloud")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    expect(await screen.findByTestId("onboarding-back")).toBeInTheDocument();
+    expect(onStartHut).not.toHaveBeenCalled();
+    store.getState().dispose();
+  });
+
   it("Get started starts and pairs the local server once, then asks which AI the person already uses", async () => {
     const fetchImpl = makeFetchForStatus({});
     vi.stubGlobal("fetch", fetchImpl);
     const { store, onStartHut, onMintLocalPairCode, onSaveSession } = await renderOnboarding(fetchImpl, { connected: false });
 
-    fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    getStarted();
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId("onboarding-local-status")).toBeNull());
     expect(onStartHut).toHaveBeenCalledTimes(1);
     expect(onMintLocalPairCode).toHaveBeenCalledTimes(1);
     expect(onSaveSession).toHaveBeenCalledWith(expect.objectContaining({ serverUrl: "http://127.0.0.1:18990", accessToken: "tok-auto" }));
     expect(store.getState().connectionMode).toBe("live");
-    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 2 of 3");
+    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 3 of 5");
 
-    // Back returns to the welcome; going forward again does not start a second server.
+    // Back returns to Where it lives, then the welcome; going forward again does not start a second server.
     fireEvent.click(screen.getByTestId("onboarding-back"));
-    fireEvent.click(screen.getByTestId("onboarding-get-started"));
-    await screen.findByTestId("onboarding-step-ai");
-    // The done Welcome pill goes back too.
-    fireEvent.click(screen.getByRole("button", { name: /Welcome/ }));
+    expect(screen.getByTestId("onboarding-step-home")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-back"));
     expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
+    getStarted();
+    await screen.findByTestId("onboarding-step-ai");
     expect(onStartHut).toHaveBeenCalledTimes(1);
     store.getState().dispose();
   });
@@ -280,7 +327,7 @@ describe("OnboardingFlow · Step 1 Welcome", () => {
         return Promise.resolve(attempt === 1 ? { ...NOOP_HUT, running: false, url: null, error: "Port 18990 is busy" } : NOOP_HUT);
       },
     });
-    fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    getStarted();
     expect(await screen.findByTestId("onboarding-local-error")).toHaveTextContent("Port 18990 is busy");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(store.getState().connectionMode).toBe("live"));
@@ -450,17 +497,16 @@ describe("OnboardingFlow · Connect to an OpenSecond server on another computer"
 });
 
 describe("OnboardingFlow · Step 2 Think", () => {
-  it("shows Claude, ChatGPT and Antigravity, and the three quiet ways to something else", async () => {
+  it("shows Claude, ChatGPT and Gemini, and the three quiet ways to something else", async () => {
     const fetchImpl = makeFetchForStatus({});
     vi.stubGlobal("fetch", fetchImpl);
     const { store } = await openThink(fetchImpl);
     const step = screen.getByTestId("onboarding-step-ai");
-    expect(step).toHaveTextContent("Step 2 · Think");
-    expect(screen.getByRole("heading", { name: "Which AI do you already use?" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Use an AI plan you already pay for." })).toBeInTheDocument();
     expect(screen.getByTestId("onboarding-plan-claude")).toHaveTextContent("ClaudePro or Max");
     expect(screen.getByTestId("onboarding-plan-claude")).toHaveAttribute("data-state", "idle");
     expect(screen.getByTestId("onboarding-plan-chatgpt")).toHaveTextContent("ChatGPTPlus, Pro or Team");
-    expect(screen.getByTestId("onboarding-plan-antigravity")).toHaveTextContent("AntigravityGoogle AI Pro or Ultra");
+    expect(screen.getByTestId("onboarding-plan-antigravity")).toHaveTextContent("GeminiGoogle AI Pro or Ultra");
     expect(step).toHaveTextContent(
       "Something else?Start free with OpenSecond Lite·Run it on this computer with Ollama·Use another AI or an API key",
     );
@@ -485,6 +531,7 @@ describe("OnboardingFlow · Step 2 Think", () => {
     );
 
     fireEvent.click(screen.getByTestId("onboarding-use-claude-code"));
+    await finishSetupSteps();
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
     expect(savedPayloads).toEqual([{ provider: "claude" }]);
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
@@ -570,7 +617,9 @@ describe("OnboardingFlow · Step 2 Think", () => {
     fireEvent.click(startBtn);
     expect(await screen.findByTestId("engine-signin-code")).toHaveTextContent("WXYZ-1234");
     expect(setupBodies).toEqual([{ engine: "codex" }]);
-    expect(await screen.findByTestId("engine-signin-ready", undefined, { timeout: 3000 })).toBeInTheDocument();
+    // Signed in: setup carries on to the first teammates.
+    expect(await screen.findByTestId("onboarding-step-teammates", undefined, { timeout: 3000 })).toBeInTheDocument();
+    await finishSetupSteps();
     await waitFor(() => expect(seeded).toBeGreaterThanOrEqual(1), { timeout: 3000 });
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
     store.getState().dispose();
@@ -671,6 +720,7 @@ describe("OnboardingFlow · Step 2 Think", () => {
         { provider: "openai-compatible", baseUrl: "https://lite.example.test/v1", model: "ember-lite", apiKey: "clerk-jwt-abc" },
       ]);
     });
+    await finishSetupSteps();
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
     store.getState().dispose();
@@ -704,6 +754,7 @@ describe("OnboardingFlow · Claude sign-in", () => {
     expect(seenQueries.at(-1)?.get("configDir")).toBe("/opt/claude-alt");
 
     fireEvent.click(screen.getByRole("button", { name: /^Continue with Claude$/ }));
+    await finishSetupSteps();
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
     expect(savedPayloads).toEqual([{ provider: "claude", binaryPath: "/opt/bin/claude", configDir: "/opt/claude-alt" }]);
     store.getState().dispose();
@@ -829,6 +880,7 @@ describe("OnboardingFlow · Use another AI", () => {
         { provider: "openai-compatible", apiKey: "mis-test-key", baseUrl: "https://api.mistral.ai/v1", model: "mistral-medium-latest" },
       ]);
     });
+    await finishSetupSteps();
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
     store.getState().dispose();
@@ -889,6 +941,124 @@ describe("SettingsCredentialsPane", () => {
     selectProviderOption("OpenAI API");
     expect(screen.getByLabelText("API Key")).toBeInTheDocument();
     expect(screen.getByLabelText(/Base URL/i)).toBeInTheDocument();
+    store.getState().dispose();
+  });
+});
+
+/** Records the writes the last two steps make: teammate imports, the morning brief, and what stays local. */
+function recordingFetch(opts: { importStatus?: number; privacy?: Record<string, unknown> } = {}) {
+  const base = makeFetchForStatus({ claudeStatus: () => CLAUDE_READY });
+  const imports: string[] = [];
+  const briefings: Record<string, unknown>[] = [];
+  const privacyPuts: Record<string, unknown>[] = [];
+  const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    const json = (value: unknown, status = 200) =>
+      new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+    if (url.pathname === "/api/teammates/import" && method === "POST") {
+      imports.push(String(body.slug));
+      return opts.importStatus && opts.importStatus !== 200
+        ? json({ error: "Not here yet" }, opts.importStatus)
+        : json({ teammate: { name: String(body.slug) } });
+    }
+    if (url.pathname === "/api/plugins/briefings/config" && method === "POST") {
+      briefings.push(body);
+      return json({ meetingPrepEnabled: true, nightlyReviewEnabled: false, reportDigestEnabled: true, contextTokenBudget: 4000 });
+    }
+    if (url.pathname === "/api/privacy/intake") {
+      if (method === "PUT") {
+        privacyPuts.push(body);
+        return json({ ...opts.privacy, ...body });
+      }
+      return json(opts.privacy ?? {});
+    }
+    return base(input, init);
+  });
+  return { fetchImpl, imports, briefings, privacyPuts };
+}
+
+/** Get started → this computer → Claude found → the first teammates. */
+async function openTeammates(fetchImpl: typeof fetch) {
+  const rendered = await openThink(fetchImpl);
+  await waitFor(() => expect(screen.getByTestId("onboarding-plan-claude")).toHaveAttribute("data-state", "detected"));
+  fireEvent.click(screen.getByTestId("onboarding-use-claude-code"));
+  await screen.findByTestId("onboarding-step-teammates");
+  return rendered;
+}
+
+describe("OnboardingFlow · First teammates and apps", () => {
+  it("offers four teammates with three picked, and brings in the picked ones", async () => {
+    const { fetchImpl, imports, briefings } = recordingFetch();
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await openTeammates(fetchImpl);
+
+    expect(screen.getByRole("heading", { name: "Who should take things off your plate first?" })).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 4 of 5");
+    expect(screen.getByTestId("onboarding-teammate-brief")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("onboarding-teammate-renewals")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("onboarding-teammate-releases")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("onboarding-teammate-scout")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("onboarding-step-teammates")).toHaveTextContent("We picked three to start.");
+    expect(screen.getByText("They always ask before anything important.")).toBeInTheDocument();
+
+    // Swap Coding for Research.
+    fireEvent.click(screen.getByTestId("onboarding-teammate-releases"));
+    fireEvent.click(screen.getByTestId("onboarding-teammate-scout"));
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    await screen.findByTestId("onboarding-step-apps");
+    expect(imports.sort()).toEqual(["auto-renewal-watcher", "competitor-pricing-radar"]);
+    expect(briefings).toEqual([{ reportDigestEnabled: true, meetingPrepEnabled: true }]);
+    store.getState().dispose();
+  });
+
+  it("carries on quietly when the server has no ready-made teammates yet", async () => {
+    const { fetchImpl, imports } = recordingFetch({ importStatus: 404 });
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await openTeammates(fetchImpl);
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    expect(await screen.findByTestId("onboarding-step-apps")).toBeInTheDocument();
+    expect(imports).toHaveLength(2);
+    expect(screen.queryByText(/Couldn't add/)).toBeNull();
+    store.getState().dispose();
+  });
+
+  it("keeps personal messages on this computer by default and saves only that list", async () => {
+    const { fetchImpl, privacyPuts } = recordingFetch({ privacy: { localOnlyRooms: [7] } });
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await openTeammates(fetchImpl);
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    const apps = await screen.findByTestId("onboarding-step-apps");
+
+    expect(screen.getByRole("heading", { name: "Let them see only what you pick." })).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-stages")).toHaveAttribute("aria-label", "Step 5 of 5");
+    for (const name of ["Gmail", "Google Calendar", "Slack", "GitHub"]) expect(apps).toHaveTextContent(name);
+    const personal = screen.getByTestId("onboarding-app-personal");
+    expect(personal).toHaveTextContent("Personal messages");
+    expect(personal).toHaveTextContent("Local only · stays on your computer");
+    expect(screen.getByRole("switch", { name: "Keep personal messages on this computer" })).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
+    expect(privacyPuts).toEqual([{ localOnlySources: ["imessage", "whatsapp"] }]);
+    expect(window.localStorage.getItem("opensecond.firstChat.brain")).toBe("Claude Code");
+    store.getState().dispose();
+  });
+
+  it("lets personal messages use cloud AI when the person turns Local only off", async () => {
+    const { fetchImpl, privacyPuts } = recordingFetch({ privacy: { localOnlySources: ["whatsapp", "slack"] } });
+    vi.stubGlobal("fetch", fetchImpl);
+    const { store } = await openTeammates(fetchImpl);
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    await screen.findByTestId("onboarding-step-apps");
+    const toggle = screen.getByRole("switch", { name: "Keep personal messages on this computer" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("onboarding-app-personal")).toHaveTextContent("Your teammates may use them with any AI you've connected.");
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
+    await waitFor(() => expect(privacyPuts).toEqual([{ localOnlySources: ["slack"] }]));
     store.getState().dispose();
   });
 });

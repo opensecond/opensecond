@@ -1,8 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { cloudAccountApi } from "@/api/account.ts";
 import { OpenSecondApiClient } from "@/api/client.ts";
-import type { ClaudeCliStatus } from "@/api/types.ts";
-import { Badge, Button, Icon, Input, ItemRow, LogoTile, OsMark, ProgressBar, cn, useToast } from "@/design-system/index.ts";
+import type { CatalogEntry, ClaudeCliStatus } from "@/api/types.ts";
+import { Badge, Button, Icon, Input, ItemRow, LogoTile, ProgressBar, cn, useToast } from "@/design-system/index.ts";
 import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
 import {
   BrowserWaitNote,
@@ -21,7 +21,6 @@ import {
   type EmberLiteQuota,
 } from "@/features/onboarding/emberLiteClient.ts";
 import { markFirstChat } from "@/features/onboarding/firstChat.ts";
-import antigravityLogo from "@/design-system/logos/antigravity.svg";
 import claudeLogo from "@/design-system/logos/claude.svg";
 import cursorLogo from "@/design-system/logos/cursor.svg";
 import geminiLogo from "@/design-system/logos/gemini.svg";
@@ -29,14 +28,30 @@ import mistralLogo from "@/design-system/logos/mistral.svg";
 import ollamaLogo from "@/design-system/logos/ollama.svg";
 import openaiLogo from "@/design-system/logos/openai.svg";
 import openrouterLogo from "@/design-system/logos/openrouter.svg";
-import { WelcomeOrbit } from "@/features/onboarding/onboardingArt.tsx";
-import { BackLine, Eyebrow, PlanCard, SetupShell, SubTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
+import { Accent, BackLine, PlanCard, SetupShell, SubTitle, type StepDirection } from "@/features/onboarding/onboardingParts.tsx";
 import {
   buildOnboardingProviderRequest,
   buildProviderRequest,
   getOnboardingApiProviderMeta,
   type OnboardingApiProviderId,
 } from "@/features/onboarding/providerCatalog.ts";
+import { PERSONAL_MESSAGE_SOURCES, withSourceLocalOnly } from "@/features/privacy/intakePrivacy.ts";
+import { useIntakePrivacy } from "@/features/privacy/useIntakePrivacy.ts";
+import {
+  DEFAULT_STARTER_PICKS,
+  STARTER_TEAMMATES,
+  importStarterTeammates,
+  type StarterId,
+} from "@/features/onboarding/starterTeammates.ts";
+import {
+  AppsStep,
+  HomeStep,
+  TeammatesStep,
+  WelcomeStep,
+  type AppConnectState,
+  type HomeChoice,
+  type StarterApp,
+} from "@/features/onboarding/warmSteps.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { AccountAuthState, AccountSignInProvider, HutKeepLit, HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -50,6 +65,10 @@ export interface OnboardingFlowProps {
   windowChrome?: boolean;
 }
 
+const LazyConnectFlowDialog = lazy(() =>
+  import("@/features/connections/ConnectFlowDialog.tsx").then((m) => ({ default: m.ConnectFlowDialog })),
+);
+
 const LazyEngineSignInPanel = lazy(() =>
   import("@/features/connections/EngineSignInPanel.tsx").then((m) => ({ default: m.EngineSignInPanel })),
 );
@@ -57,9 +76,23 @@ const LazyEngineSignInPanel = lazy(() =>
 /**
  * `welcome`: one Get started button. `connect`: join an OpenSecond server on another computer. `think`: which AI the
  * person already uses. `other`: every other AI, by plan or by key. `claude`: guided Claude sign-in. `codex`: guided
- * Codex CLI sign-in. `antigravity`: guided Antigravity CLI sign-in. `lite`: the free starter AI.
+ * Codex CLI sign-in. `antigravity`: guided Antigravity CLI sign-in. `lite`: the free starter AI. `home`: this computer
+ * or OpenSecond Cloud. `teammates`: the first teammates. `apps`: the first apps, personal messages kept local.
  */
-type Stage = "welcome" | "connect" | "sign-in" | "servers" | "think" | "other" | "claude" | "codex" | "antigravity" | "lite";
+type Stage =
+  | "welcome"
+  | "home"
+  | "connect"
+  | "sign-in"
+  | "servers"
+  | "think"
+  | "other"
+  | "claude"
+  | "codex"
+  | "antigravity"
+  | "lite"
+  | "teammates"
+  | "apps";
 type LocalSetupState = "idle" | "starting" | "ready" | "error";
 
 /** AIs signed in with a plan that are set up from Connections for now (their sign-in lives there). */
@@ -198,6 +231,16 @@ export function OnboardingFlow({
     setDirection(dir);
     setStageRaw(next);
   };
+  // OB3–OB6: where it lives, the AI it thinks with, the first teammates and the first apps.
+  const [home, setHome] = useState<HomeChoice>("local");
+  const [brain, setBrain] = useState<string | null>(null);
+  const [picks, setPicks] = useState<StarterId[]>(() => [...DEFAULT_STARTER_PICKS]);
+  const [addingTeammates, setAddingTeammates] = useState(false);
+  const [appStates, setAppStates] = useState<Record<string, AppConnectState>>({});
+  const [connectingApp, setConnectingApp] = useState<CatalogEntry | null>(null);
+  const [personalLocal, setPersonalLocal] = useState(true);
+  const [finishing, setFinishing] = useState(false);
+  const privacy = useIntakePrivacy();
   const [localSetup, setLocalSetup] = useState<LocalSetupState>(() => (isConnected || isPreview ? "ready" : "idle"));
   const [localError, setLocalError] = useState<string | null>(null);
   const startRef = useRef<Promise<boolean> | null>(null);
@@ -379,9 +422,35 @@ export function OnboardingFlow({
     return () => ctrl.abort();
   }, [accountSignedIn, liteUrl]);
 
-  /** Step 3: straight into the main room, seeding the onboarding First Steps greeting when supported. */
-  const enterFirstChat = (brain: string) => {
-    markFirstChat(brain);
+  /** Your AI is set: on to the first teammates. */
+  const enterFirstChat = (chosen: string) => {
+    setBrain(chosen);
+    setStage("teammates");
+  };
+
+  /** The last step: keep personal messages where the person said, then into the main room with its greeting. */
+  const finishSetup = async () => {
+    setFinishing(true);
+    try {
+      if (privacy.canSave) {
+        const sources = PERSONAL_MESSAGE_SOURCES.reduce(
+          (config, key) => withSourceLocalOnly(config, key, personalLocal),
+          privacy.config,
+        ).localOnlySources;
+        const same =
+          sources.length === privacy.config.localOnlySources.length && sources.every((s) => privacy.config.localOnlySources.includes(s));
+        if (!same && !(await privacy.save({ localOnlySources: sources }))) {
+          pushToast({
+            title: "Couldn't save your privacy choice",
+            description: "Personal messages stay as they were. Change it any time in Settings, Privacy.",
+            tone: "warn",
+          });
+        }
+      }
+    } finally {
+      setFinishing(false);
+    }
+    markFirstChat(brain ?? undefined);
     const liveClient = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
     if (liveClient) {
       liveClient
@@ -397,6 +466,46 @@ export function OnboardingFlow({
         .catch(() => undefined);
     }
     store.getState().navigate({ kind: "room", roomId: 1 });
+  };
+
+  /** OB5 → OB6: brings the picked teammates in. A server without ready-made teammates just carries on. */
+  const addTeammates = async () => {
+    const liveClient = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
+    if (liveClient && picks.length > 0) {
+      setAddingTeammates(true);
+      try {
+        const outcome = await importStarterTeammates(liveClient, picks);
+        if (outcome.failed.length > 0) {
+          const names = outcome.failed.map((f) => STARTER_TEAMMATES.find((t) => t.id === f.id)?.name ?? f.id).join(", ");
+          pushToast({ title: `Couldn't add ${names} yet`, description: "Add it any time from Teammates.", tone: "warn" });
+        }
+      } finally {
+        setAddingTeammates(false);
+      }
+    }
+    setStage("apps");
+  };
+
+  /** OB6: Connect opens the same connect window as Apps; the browser demo just shows it connected. */
+  const connectStarterApp = async (app: StarterApp) => {
+    const liveClient = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
+    if (!liveClient) {
+      setAppStates((prev) => ({ ...prev, [app.id]: "connected" }));
+      return;
+    }
+    setAppStates((prev) => ({ ...prev, [app.id]: "connecting" }));
+    try {
+      const page = await liveClient.getConnectionsCatalog({ q: app.name });
+      const entry = page.entries.find((e) => e.id === app.id) ?? page.entries.find((e) => e.title.toLowerCase() === app.name.toLowerCase());
+      if (!entry) {
+        setAppStates((prev) => ({ ...prev, [app.id]: "later" }));
+        return;
+      }
+      setAppStates((prev) => ({ ...prev, [app.id]: entry.connected ? "connected" : "idle" }));
+      if (!entry.connected) setConnectingApp(entry);
+    } catch {
+      setAppStates((prev) => ({ ...prev, [app.id]: "later" }));
+    }
   };
 
   /** The live client once this computer is up; null in preview. Throws when the local start failed. */
@@ -557,50 +666,110 @@ export function OnboardingFlow({
   const quotaSummary = liteQuota ? summarizeEmberLiteQuota(liteQuota) : null;
   const quotaPct = liteQuota && liteQuota.limit > 0 ? Math.min(100, (liteQuota.used / liteQuota.limit) * 100) : 0;
 
-  // ── Step 1: Welcome · one button, one quiet link ───────────────────────────────────────────────────────────────
+  // ── OB1 / OB2 · Welcome: Morning or Evening, one golden button, one quiet link ────────────────────────────────
   if (stage === "welcome") {
+    return <WelcomeStep windowChrome={windowChrome} onGetStarted={() => setStage("home")} onSignIn={() => setStage("connect")} />;
+  }
+
+  // ── OB3 · Where should OpenSecond live? ─────────────────────────────────────────────────────────────────────
+  if (stage === "home") {
+    const cloudSignedIn = connectAuth?.phase === "signed_in" && connectAuth.activeAccount != null;
     return (
-      <SetupShell windowChrome={windowChrome} step={1} view="welcome" direction={direction} align="center">
-        <div data-testid="onboarding-step-welcome" className="grid items-center gap-12 lg:grid-cols-[1fr_420px]">
-          <section>
-            <Eyebrow>Step 1 · Welcome</Eyebrow>
-            <h1 className="text-display font-semibold tracking-[-0.035em]">
-              Welcome to
-              <br />
-              OpenSecond{" "}
-              <span className="mt-1 block text-card-title font-normal tracking-[-0.02em] text-[var(--eh-text-faint)]">by Calico</span>
-            </h1>
-            <p className="mt-[18px] max-w-[440px] text-lead text-[var(--eh-text-muted)]">
-              Private AI that lives on your computer. Your chats, memory and keys stay here.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center gap-3.5">
-              <Button
-                variant="primary"
-                size="lg"
-                data-testid="onboarding-get-started"
-                iconRight={<Icon name="arrow-right" className="ob-arrow h-[15px] w-[15px]" />}
-                onClick={getStarted}
-              >
-                Get started
-              </Button>
-              <span className="text-caption text-[var(--eh-text-faint)]">Sets up this computer. Nothing starts until you press it.</span>
-            </div>
-            <p className="mt-14 max-w-[440px] border-t border-[var(--eh-border-subtle)] pt-5 text-list text-[var(--eh-text-faint)]">
-              Already use OpenSecond on another computer?{" "}
-              <button
-                type="button"
-                data-testid="onboarding-connect-link"
-                className={cn(MORE_LINK, "text-[var(--eh-text)]")}
-                onClick={() => setStage("connect")}
-              >
-                Connect to it
-              </button>
-            </p>
-          </section>
-          <WelcomeOrbit>
-            <OsMark size={96} />
-          </WelcomeOrbit>
-        </div>
+      <SetupShell
+        windowChrome={windowChrome}
+        step={2}
+        view="home"
+        direction={direction}
+        onBack={backToWelcome}
+        onContinue={() => {
+          if (home === "local") getStarted();
+          else setStage(cloudSignedIn ? "servers" : "sign-in");
+        }}
+        note={
+          home === "local" ? (
+            <>
+              <Icon name="lock" className="h-3.5 w-3.5" />
+              Nothing leaves this computer until you choose
+            </>
+          ) : (
+            <>
+              <Icon name="lock" className="h-3.5 w-3.5" />
+              Sealed end to end between your devices
+            </>
+          )
+        }
+      >
+        <HomeStep choice={home} onChoose={setHome} />
+      </SetupShell>
+    );
+  }
+
+  // ── OB5 · Pick your first teammates ────────────────────────────────────────────────────────────────────────
+  if (stage === "teammates") {
+    return (
+      <SetupShell
+        windowChrome={windowChrome}
+        step={4}
+        view="teammates"
+        direction={direction}
+        onBack={backToThink}
+        onContinue={() => {
+          addTeammates().catch(() => undefined);
+        }}
+        continueLoading={addingTeammates}
+        note="They always ask before anything important."
+      >
+        <TeammatesStep
+          picks={picks}
+          onToggle={(id) => setPicks((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]))}
+        />
+      </SetupShell>
+    );
+  }
+
+  // ── OB6 · Plug in your first apps, private by default ──────────────────────────────────────────────────────
+  if (stage === "apps") {
+    const privacyNote =
+      privacy.status === "unsupported"
+        ? "Your server will keep them local once it's updated."
+        : privacy.status === "offline"
+          ? "We'll save this when your server answers."
+          : null;
+    return (
+      <SetupShell
+        windowChrome={windowChrome}
+        step={5}
+        view="apps"
+        direction={direction}
+        onBack={() => setStage("teammates", "back")}
+        onContinue={() => {
+          finishSetup().catch(() => undefined);
+        }}
+        continueLabel="Finish"
+        continueLoading={finishing}
+        note="You can add more apps, or turn any of them local, in Apps."
+      >
+        <AppsStep
+          states={appStates}
+          onConnect={(app) => {
+            connectStarterApp(app).catch(() => undefined);
+          }}
+          personalLocal={personalLocal}
+          onPersonalLocal={setPersonalLocal}
+          privacyNote={privacyNote}
+        />
+        {connectingApp && (
+          <Suspense fallback={null}>
+            <LazyConnectFlowDialog
+              entry={null}
+              catalogEntry={connectingApp}
+              onConnected={() => {
+                setAppStates((prev) => ({ ...prev, [connectingApp.id]: "connected" }));
+              }}
+              onClose={() => setConnectingApp(null)}
+            />
+          </Suspense>
+        )}
       </SetupShell>
     );
   }
@@ -736,11 +905,11 @@ export function OnboardingFlow({
   const thinkShell = (view: Stage, note: ReactNode, children: ReactNode) => (
     <SetupShell
       windowChrome={windowChrome}
-      step={2}
+      step={3}
       view={view}
       direction={direction}
       note={note}
-      onBack={view === "think" ? backToWelcome : backToThink}
+      onBack={view === "think" ? () => setStage("home", "back") : backToThink}
       onWelcome={backToWelcome}
       align={view === "think" ? "top" : "tight"}
     >
@@ -1051,10 +1220,11 @@ export function OnboardingFlow({
     "think",
     signInNote,
     <div data-testid="onboarding-step-ai" className="flex flex-col">
-      <Eyebrow>Step 2 · Think</Eyebrow>
-      <h1 className="text-hero font-semibold tracking-[-0.03em]">Which AI do you already use?</h1>
+      <h1 className="text-hero font-semibold tracking-[-0.035em]">
+        Use an AI plan you <Accent>already pay for.</Accent>
+      </h1>
       <p className="mt-2.5 max-w-[760px] text-body-lg text-[var(--eh-text-faint)]">
-        Sign in with the plan you pay for and OpenSecond thinks with it. No API keys, nothing extra to pay.
+        No second bill. Sign in with the plan you have and OpenSecond thinks with it. No API keys needed.
       </p>
       <section className="mt-7 grid gap-4 md:grid-cols-3">
         <PlanCard
@@ -1108,10 +1278,10 @@ export function OnboardingFlow({
         />
         <PlanCard
           testId="onboarding-plan-antigravity"
-          logo={<LogoTile src={antigravityLogo} />}
-          name="Antigravity"
+          logo={<LogoTile src={geminiLogo} />}
+          name="Gemini"
           plans="Google AI Pro or Ultra"
-          note="Google's agent. Sign in with your Google account."
+          note="Signs in through Antigravity, Google's agent, with your Google account."
           action={
             <Button
               variant="secondary"
@@ -1122,7 +1292,7 @@ export function OnboardingFlow({
                 ensureLocal().catch(() => undefined);
               }}
             >
-              Continue with Antigravity
+              Continue with Gemini
             </Button>
           }
         />

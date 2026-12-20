@@ -144,10 +144,15 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
 
     expect(screen.getByTestId("onboarding-step-welcome")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("onboarding-get-started"));
+    fireEvent.click(await screen.findByTestId("onboarding-continue"));
     expect(await screen.findByTestId("onboarding-step-ai")).toBeInTheDocument();
     expect(screen.queryByTestId("onboarding-step-ready")).toBeNull();
     fireEvent.click(screen.getByTestId("onboarding-choice-ollama"));
     fireEvent.click(screen.getByRole("button", { name: /Save & start chatting/i }));
+    await screen.findByTestId("onboarding-step-teammates");
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    await screen.findByTestId("onboarding-step-apps");
+    fireEvent.click(screen.getByTestId("onboarding-continue"));
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
     expect(window.localStorage.getItem("opensecond.firstChat")).toBe("1");
     window.localStorage.removeItem("opensecond.firstChat");

@@ -1,0 +1,18 @@
+/*
+ * Instrument Serif italic (Latin), the warm display accent: one italic word in a headline ("settled in", "live?").
+ * The same file as opensecond.ai. SIL Open Font License, see fonts/OFL-instrumentserif.txt.
+ */
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/instrument-serif-italic-latin.woff2") format("woff2");
+}
+
+.eh-serif-accent {
+  font-family: "Instrument Serif", ui-serif, Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
