@@ -34,6 +34,7 @@ pub(crate) mod connection_outage;
 pub(crate) mod connection_policy;
 pub(crate) mod connection_state;
 pub(crate) mod connector_request;
+pub(crate) mod connector_routing_rule;
 pub(crate) mod correction;
 pub(crate) mod dark_message;
 pub(crate) mod dependency_link;

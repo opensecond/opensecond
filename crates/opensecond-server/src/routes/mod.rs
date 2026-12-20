@@ -206,6 +206,11 @@ fn connection_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState>
         .routes(routes!(connections::mcp_probe))
         .routes(routes!(connections::mcp_add))
         .routes(routes!(connections::imap_connect))
+        .routes(routes!(
+            connections::get_routing,
+            connections::put_routing,
+            connections::patch_routing
+        ))
         .routes(routes!(connections_browse::catalog))
         .routes(routes!(connections_browse::suggestions))
         .routes(routes!(

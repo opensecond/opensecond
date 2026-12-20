@@ -283,6 +283,9 @@ pub const CONNECTION_MCP_PROBE: &str = "/api/connections/mcp/probe";
 pub const CONNECTION_MCP: &str = "/api/connections/mcp";
 /// `POST`: connect an app-password `IMAP`/`SMTP` mailbox ([`crate::connections::ImapConnectRequest`]).
 pub const CONNECTION_IMAP: &str = "/api/connections/imap";
+/// `GET`/`PUT`/`PATCH`: a connector's multi-account routing rules
+/// ([`crate::connections::ConnectorRoutingView`]).
+pub const CONNECTOR_ROUTING: &str = "/api/connections/connectors/{connector}/routing";
 
 /// The Space `id` ([`SPACE`]).
 #[must_use]
@@ -318,6 +321,12 @@ pub fn connection_dependencies(id: &str) -> String {
 #[must_use]
 pub fn connection_activity(id: &str) -> String {
     format!("{CONNECTIONS}/{id}/activity")
+}
+
+/// The connector `connector`'s multi-account routing rules ([`CONNECTOR_ROUTING`]).
+#[must_use]
+pub fn connector_routing(connector: &str) -> String {
+    format!("{CONNECTIONS}/connectors/{connector}/routing")
 }
 
 /// The pool `id` ([`POOL`]).

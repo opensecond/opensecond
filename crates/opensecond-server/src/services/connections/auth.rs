@@ -468,6 +468,7 @@ impl AuthBroker {
             connection: None,
             flow: Some(flow.clone()),
             lifecycle: None,
+            routing: None,
         }));
     }
 

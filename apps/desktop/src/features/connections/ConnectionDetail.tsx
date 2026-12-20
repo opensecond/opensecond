@@ -44,17 +44,38 @@ function tonightIso(): string {
 export interface ConnectionDetailProps {
   /** Preview / legacy entry. */
   entry?: DirectoryEntry;
+  /** Multi-account preview drill-down entry (C2). */
+  previewAccount?: {
+    id: string;
+    label: string;
+    email: string;
+    tag?: string;
+    paused: boolean;
+    readOnly: boolean;
+    connectedSince: string;
+    lastCheck: string;
+    actionsThisWeek: number;
+    sentWithoutAsking: number;
+    usedBy: readonly string[];
+    rules: readonly { id: string; title: string; detail?: string; policy: GroupPolicy; fixedCore?: boolean }[];
+    recentActivity: readonly { id: number; title: string; detail: string; when: string }[];
+  };
+  /** Parent multi-account connector breadcrumb (`Apps · <App> · <Account> account`). */
+  parentConnector?: { connector: string; title: string };
   /** Live connection id (`gmail:work`, `mcp:linear`, `chrome:1`, `hands`). */
   connectionId?: string;
   /** Initial snapshot from the composite connections list while detail loads. */
   initialConnection?: ConnectionView;
   spaces?: readonly SpaceView[];
   onBack: () => void;
+  onBackToApps?: () => void;
   onSignIn: () => void;
   /** Opens this connection's full setup, when it has one. */
   onSettings?: () => void;
   onUpdated?: () => void;
   onDeleted?: () => void;
+  onPreviewUpdate?: (update: { paused?: boolean; rule?: { id: string; policy: GroupPolicy } }) => void;
+  onPreviewDisconnect?: () => void;
 }
 
 /**
@@ -64,14 +85,19 @@ export interface ConnectionDetailProps {
  */
 export function ConnectionDetail({
   entry,
+  previewAccount,
+  parentConnector,
   connectionId,
   initialConnection,
   spaces = [],
   onBack,
+  onBackToApps,
   onSignIn,
   onSettings,
   onUpdated,
   onDeleted,
+  onPreviewUpdate,
+  onPreviewDisconnect,
 }: ConnectionDetailProps) {
   const store = useWorkspaceStoreApi();
   const client = useWorkspace((s) => s.getClient());
@@ -250,11 +276,21 @@ export function ConnectionDetail({
       .catch(() => undefined);
 
   // Resolve display fields across live and preview modes.
-  const title = isLive ? (conn?.label ?? connectionId ?? "Connection") : (entry?.name ?? "Connection");
-  const mark = isLive && conn ? markForConnector(conn.connector, conn.kind) : (entry?.mark ?? { icon: "plug" as const });
-  const broken = isLive ? conn?.state === "needs_you" : entry?.state === "attention";
-  const paused = isLive ? conn?.state === "paused" : entry?.state === "paused";
-  const readOnly = isLive ? conn?.state === "read_only" : Boolean(entry?.readOnly);
+  const isMail =
+    (isLive && (conn?.connector === "gmail" || conn?.connector === "outlook" || conn?.connector === "imap")) ||
+    parentConnector?.connector === "gmail" ||
+    parentConnector?.connector === "outlook" ||
+    parentConnector?.connector === "imap";
+  const title = isLive ? (conn?.label ?? connectionId ?? "Connection") : (previewAccount?.label ?? entry?.name ?? "Connection");
+  const mark =
+    isLive && conn
+      ? markForConnector(conn.connector, conn.kind)
+      : parentConnector
+        ? markForConnector(parentConnector.connector, "app")
+        : (entry?.mark ?? { icon: "plug" as const });
+  const broken = isLive ? conn?.state === "needs_you" : previewAccount ? false : entry?.state === "attention";
+  const paused = isLive ? conn?.state === "paused" : previewAccount ? previewAccount.paused : entry?.state === "paused";
+  const readOnly = isLive ? conn?.state === "read_only" : previewAccount ? previewAccount.readOnly : Boolean(entry?.readOnly);
   const signInIssue = isLive
     ? conn?.auth === "expired" || conn?.auth === "needs_setup" || /auth|sign|token|expired|login/i.test(conn?.health?.lastError ?? "")
     : /auth|sign|token|expired|login/i.test(entry?.problem ?? "");
@@ -262,12 +298,15 @@ export function ConnectionDetail({
     ? broken
       ? (conn?.alert?.title ?? conn?.health?.lastError ?? "Needs attention")
       : conn?.account || conn?.connector || ""
-    : broken
-      ? entry?.problem
-      : entry?.detail;
+    : previewAccount
+      ? `${previewAccount.email} · ${previewAccount.connectedSince} · checked ${previewAccount.lastCheck}`
+      : broken
+        ? entry?.problem
+        : entry?.detail;
   const category = isLive ? conn?.kind : CATEGORIES.find((c) => c.id === entry?.category)?.label;
-  const canDisconnect = Boolean(isLive && conn && !conn.legacy && conn.kind !== "ai" && conn.id !== "hands");
-  const morePreview = !isLive ? attentionDetails(isPreview) : null;
+  const canDisconnect =
+    Boolean(previewAccount && onPreviewDisconnect) || Boolean(isLive && conn && !conn.legacy && conn.kind !== "ai" && conn.id !== "hands");
+  const morePreview = !isLive && !previewAccount ? attentionDetails(isPreview) : null;
 
   const statusPill = broken ? (
     <span className="rounded-full bg-[var(--eh-text)] px-2.5 py-0.5 text-caption font-semibold tracking-normal text-[var(--eh-bg)]">
@@ -303,9 +342,26 @@ export function ConnectionDetail({
               ]
             : []),
         ]
-      : broken
-        ? [["Health", signInIssue ? "Sign-in expired" : "Not working"] as const, ...(morePreview?.status ?? [])]
-        : [["Health", paused ? "Paused by you" : "Working"] as const];
+      : previewAccount
+        ? [
+            ["Health", previewAccount.paused ? "Paused by you" : "Working"] as const,
+            ["Last check", previewAccount.lastCheck] as const,
+            ["Actions this week", String(previewAccount.actionsThisWeek)] as const,
+            ["Sent without asking", String(previewAccount.sentWithoutAsking)] as const,
+          ]
+        : broken
+          ? [["Health", signInIssue ? "Sign-in expired" : "Not working"] as const, ...(morePreview?.status ?? [])]
+          : [["Health", paused ? "Paused by you" : "Working"] as const];
+
+  const usedByChips = isLive
+    ? Array.from(
+        new Set([
+          ...(conn?.impact?.tasks.map((t) => t.title) ?? []),
+          ...(conn?.impact?.routines.map((r) => r.label) ?? []),
+          ...(conn?.spaces.map((sid) => spaces.find((s) => s.id === sid)?.name).filter((n): n is string => Boolean(n)) ?? []),
+        ]),
+      )
+    : (previewAccount?.usedBy ?? []);
 
   const impact = isLive ? conn?.impact : null;
   const hasImpact = Boolean(impact && (impact.tasks.length > 0 || impact.steps.length > 0 || impact.routines.length > 0));
@@ -318,10 +374,30 @@ export function ConnectionDetail({
         </LogoTile>
         <div className="min-w-0 flex-1">
           <p className="mb-1.5 text-caption text-[var(--eh-text-faint)]">
-            <button type="button" data-testid="connection-detail-back" className="hover:text-[var(--eh-text)]" onClick={onBack}>
+            <button
+              type="button"
+              data-testid="connection-detail-back"
+              className="hover:text-[var(--eh-text)]"
+              onClick={parentConnector && onBackToApps ? onBackToApps : onBack}
+            >
               Apps
             </button>
-            {category && ` · ${category}`}
+            {parentConnector ? (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  data-testid="connection-detail-back-connector"
+                  className="hover:text-[var(--eh-text)]"
+                  onClick={onBack}
+                >
+                  {parentConnector.title}
+                </button>
+                {` · ${title} account`}
+              </>
+            ) : (
+              category && ` · ${category}`
+            )}
           </p>
           <h1 className="flex flex-wrap items-center gap-3 text-screen-title font-semibold tracking-[-0.02em]">
             {title}
@@ -330,19 +406,24 @@ export function ConnectionDetail({
           {subtitle && <p className="mt-1 truncate text-list text-[var(--eh-text-muted)]">{subtitle}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {isLive && conn && (
+          {(isLive && conn) || (previewAccount && onPreviewUpdate) ? (
             <Button
               variant="secondary"
               size="lg"
               data-testid="connection-detail-pause-toggle"
               loading={savingKey === "pause"}
               onClick={() => {
-                applyPatch("pause", { paused: !paused }, paused ? "Connection resumed" : "Connection paused").catch(() => undefined);
+                if (previewAccount && onPreviewUpdate) {
+                  onPreviewUpdate({ paused: !paused });
+                  pushToast({ title: paused ? "Connection resumed" : "Connection paused", tone: "success" });
+                } else {
+                  applyPatch("pause", { paused: !paused }, paused ? "Connection resumed" : "Connection paused").catch(() => undefined);
+                }
               }}
             >
               {paused ? "Resume" : "Pause"}
             </Button>
-          )}
+          ) : null}
           {broken && !isLive ? (
             <Button variant="ghost" size="lg" onClick={onSignIn}>
               Disconnect
@@ -367,7 +448,13 @@ export function ConnectionDetail({
                     data-testid="connection-detail-disconnect-confirm"
                     loading={savingKey === "disconnect"}
                     onClick={() => {
-                      handleDisconnect().catch(() => undefined);
+                      if (previewAccount && onPreviewDisconnect) {
+                        onPreviewDisconnect();
+                        pushToast({ title: `${previewAccount.label} disconnected`, tone: "success" });
+                        onBack();
+                      } else {
+                        handleDisconnect().catch(() => undefined);
+                      }
                     }}
                   >
                     Confirm
@@ -559,7 +646,7 @@ export function ConnectionDetail({
                 </>
               )}
 
-              <Label>What your assistant may do</Label>
+              <Label note="Ask me sends it to Needs you first">What your assistant may do</Label>
               {conn.groups.length === 0 ? (
                 <p className="border-t border-[var(--eh-border-subtle)] py-3 text-caption text-[var(--eh-text-faint)]">
                   No separate action groups are declared for this connection.
@@ -674,6 +761,43 @@ export function ConnectionDetail({
             </>
           )}
 
+          {previewAccount && (
+            <>
+              <Label note="Ask me sends it to Needs you first">What your assistant may do</Label>
+              {previewAccount.rules.map((rule, i) => (
+                <PermissionRow
+                  key={rule.id}
+                  testId={`permission-group-${rule.id}`}
+                  first={i === 0}
+                  title={rule.title}
+                  detail={rule.detail}
+                  fixedCore={rule.fixedCore}
+                  value={toToolPerm(rule.policy)}
+                  onChange={(policy) => onPreviewUpdate?.({ rule: { id: rule.id, policy } })}
+                />
+              ))}
+
+              <Label note="This week">Recently used for</Label>
+              <div data-testid="connection-detail-activity" className="border-t border-[var(--eh-border-subtle)]">
+                {previewAccount.recentActivity.length === 0 ? (
+                  <p className="py-3 text-caption text-[var(--eh-text-faint)]">No recent activity for this account yet.</p>
+                ) : (
+                  <div className="divide-y divide-[var(--eh-border-subtle)]">
+                    {previewAccount.recentActivity.map((item) => (
+                      <div key={item.id} className="flex items-start justify-between gap-3 py-3.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-body-lg text-[var(--eh-text)]">{item.title}</div>
+                          <div className="text-caption text-[var(--eh-text-faint)]">{item.detail}</div>
+                        </div>
+                        <span className="shrink-0 text-caption text-[var(--eh-text-faint)]">{item.when}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
           {morePreview && (
             <>
               {broken && (
@@ -690,7 +814,7 @@ export function ConnectionDetail({
                   ))}
                 </>
               )}
-              <Label>What your assistant may do</Label>
+              <Label note="Ask me sends it to Needs you first">What your assistant may do</Label>
               {morePreview.abilities.map((a, i) => (
                 <PermissionRow
                   key={a.title}
@@ -711,6 +835,27 @@ export function ConnectionDetail({
               <span className="text-right">{v}</span>
             </div>
           ))}
+          {usedByChips.length > 0 && (
+            <>
+              <p className="mt-[26px] mb-2.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Used by</p>
+              <div className="flex flex-wrap gap-1.5">
+                {usedByChips.map((chip) => (
+                  <span
+                    key={chip}
+                    className="inline-flex h-[26px] items-center rounded-full bg-[var(--eh-surface-raised)] px-2.5 text-caption text-[var(--eh-text-muted)]"
+                  >
+                    {chip}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+          <p className="mt-[26px] mb-2.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Your data</p>
+          <p className="text-caption leading-[1.6] text-[var(--eh-text-muted)]">
+            {isMail
+              ? "Email is read on your server and never stored anywhere else. The sign-in token is kept encrypted on this computer."
+              : "Data is read on your server and never stored anywhere else. Sign-in credentials stay encrypted on this computer."}
+          </p>
         </aside>
       </div>
     </div>

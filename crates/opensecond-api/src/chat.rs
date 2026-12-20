@@ -216,6 +216,8 @@ pub enum MessageBlock {
     PhonePairQr(crate::onboarding::PhonePairQrBlock),
     /// One-time guide explaining how task threads, plans, and asks work.
     HowTasksWork(crate::onboarding::HowTasksWorkBlock),
+    /// Inline `Needs you` card asking which connected account to use.
+    AccountPicker(Box<crate::connections::AccountPickerBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -237,6 +239,7 @@ impl MessageBlock {
             Self::HostingChoices(_) => "hosting_choices",
             Self::PhonePairQr(_) => "phone_pair_qr",
             Self::HowTasksWork(_) => "how_tasks_work",
+            Self::AccountPicker(_) => "account_picker",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -255,6 +258,7 @@ impl MessageBlock {
             Self::HostingChoices(payload) => serde_json::to_string(payload),
             Self::PhonePairQr(payload) => serde_json::to_string(payload),
             Self::HowTasksWork(payload) => serde_json::to_string(payload),
+            Self::AccountPicker(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -289,6 +293,7 @@ impl MessageBlock {
             "hosting_choices" => Ok(Self::HostingChoices(serde_json::from_value(payload)?)),
             "phone_pair_qr" => Ok(Self::PhonePairQr(serde_json::from_value(payload)?)),
             "how_tasks_work" => Ok(Self::HowTasksWork(serde_json::from_value(payload)?)),
+            "account_picker" => Ok(Self::AccountPicker(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -335,6 +340,11 @@ impl Serialize for MessageBlock {
             .serialize(serializer),
             Self::HowTasksWork(payload) => Envelope {
                 kind: "how_tasks_work",
+                payload,
+            }
+            .serialize(serializer),
+            Self::AccountPicker(payload) => Envelope {
+                kind: "account_picker",
                 payload,
             }
             .serialize(serializer),
@@ -398,6 +408,7 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("hosting_choices", "HostingChoicesBlock"))
                 .item(typed_variant("phone_pair_qr", "PhonePairQrBlock"))
                 .item(typed_variant("how_tasks_work", "HowTasksWorkBlock"))
+                .item(typed_variant("account_picker", "AccountPickerBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -432,6 +443,7 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::onboarding::HostingChoicesBlock>(schemas);
         push::<crate::onboarding::PhonePairQrBlock>(schemas);
         push::<crate::onboarding::HowTasksWorkBlock>(schemas);
+        push::<crate::connections::AccountPickerBlock>(schemas);
     }
 }
 

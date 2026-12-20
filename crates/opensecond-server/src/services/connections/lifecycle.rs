@@ -246,6 +246,7 @@ impl ConnectionService {
                 resumed_steps: 0,
                 alert: alert_of(&outage),
             }),
+            routing: None,
         };
         self.tell(event);
         Ok(match reason {
@@ -295,6 +296,7 @@ impl ConnectionService {
                 resumed_steps: resumed,
                 alert,
             }),
+            routing: None,
         });
         Ok(match outage.reason.as_str() {
             "paused" => LifecycleEvent::Resumed(view.id.clone()),
@@ -324,6 +326,7 @@ impl ConnectionService {
                     connection: Some(joined(view, &kept)),
                     flow: None,
                     lifecycle: None,
+                    routing: None,
                 });
             }
         }

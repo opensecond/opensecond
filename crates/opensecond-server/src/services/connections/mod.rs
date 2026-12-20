@@ -37,6 +37,7 @@ pub mod library;
 pub mod lifecycle;
 pub mod mcp;
 mod migrate;
+pub mod routing;
 pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -751,6 +752,7 @@ impl ConnectionService {
             connection: Some(view.clone()),
             flow: None,
             lifecycle: None,
+            routing: None,
         }));
         // A pause, a resume, a snooze or a Space binding: what waits on it follows at once.
         if let Err(error) = Box::pin(self.reconcile(app)).await {
@@ -845,6 +847,7 @@ impl ConnectionService {
                 connection: Some(view),
                 flow: None,
                 lifecycle: None,
+                routing: None,
             }));
         }
         Ok(())
@@ -953,6 +956,8 @@ impl ConnectionService {
             .store
             .forget(&current.id, &source.object())
             .await?;
+        self.prune_from_routing(&current.connector, &current.id)
+            .await;
         self.forget_dependencies(app, &current.id, &current.label)
             .await;
         drop(self.inner.events.send(ConnectionEvent {
@@ -960,6 +965,7 @@ impl ConnectionService {
             connection: None,
             flow: None,
             lifecycle: None,
+            routing: None,
         }));
         Ok(())
     }

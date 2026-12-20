@@ -16,6 +16,10 @@ use opensecond_api::compute::{
     SpaceComputeWrite, SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto, SwarmModeDto,
     WorkerProfileDto,
 };
+use opensecond_api::connections::{
+    AccountPickerBlock, AccountPickerOption, ConnectorRoutingPatch, ConnectorRoutingView,
+    ConnectorRoutingWrite, StarterRulePreset, WhenUnsurePolicy,
+};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::facts::FactsPage;
 use opensecond_api::health::{Health, LoopReport};
@@ -77,6 +81,23 @@ use serde_json::Value;
 use utoipa::openapi::path::ParameterIn;
 use utoipa::openapi::{ComponentsBuilder, OpenApiBuilder};
 use utoipa::{IntoParams, PartialSchema, ToSchema};
+
+fn add_connector_routing_schemas(components: ComponentsBuilder) -> ComponentsBuilder {
+    fn with<T: ToSchema>(components: ComponentsBuilder) -> ComponentsBuilder {
+        let mut used = Vec::new();
+        T::schemas(&mut used);
+        components
+            .schema(T::name(), T::schema())
+            .schemas_from_iter(used)
+    }
+    let components = with::<WhenUnsurePolicy>(components);
+    let components = with::<StarterRulePreset>(components);
+    let components = with::<ConnectorRoutingView>(components);
+    let components = with::<ConnectorRoutingWrite>(components);
+    let components = with::<ConnectorRoutingPatch>(components);
+    let components = with::<AccountPickerOption>(components);
+    with::<AccountPickerBlock>(components)
+}
 
 /// A document with these types' schemas and every schema they use.
 fn document() -> Value {
@@ -158,6 +179,7 @@ fn document() -> Value {
     components = with::<UpdateExternalPluginRequest>(components);
     components = with::<ProbeExternalPluginResponse>(components);
     components = with::<DeleteExternalPluginResponse>(components);
+    components = add_connector_routing_schemas(components);
     components = with::<ExternalPluginProxyRequest>(components);
     components = with::<ExternalSlotPayload>(components);
     components = with::<ExternalPluginProxyResponse>(components);
@@ -605,7 +627,7 @@ fn onboarding_and_message_block_schemas_use_the_wire_names() {
     let block_any_of = document["components"]["schemas"]["MessageBlock"]["anyOf"]
         .as_array()
         .unwrap();
-    assert_eq!(block_any_of.len(), 8);
+    assert_eq!(block_any_of.len(), 9);
     for key in [
         "stage",
         "doneCount",
@@ -798,5 +820,82 @@ fn space_scoped_agent_and_roster_schemas_use_the_wire_names() {
     let param_names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
     for expected in ["space", "principalKind", "includeGuests", "includeDisabled"] {
         assert!(param_names.contains(&expected), "{param_names:?}");
+    }
+}
+
+#[test]
+fn multi_account_routing_and_account_picker_schemas_use_the_wire_names() {
+    let document = document();
+    for key in [
+        "connector",
+        "priorityOrder",
+        "replyUsesOriginal",
+        "projectDefaults",
+        "whenUnsure",
+        "updatedAt",
+    ] {
+        assert!(
+            properties(&document, "ConnectorRoutingView").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "priorityOrder",
+        "replyUsesOriginal",
+        "projectDefaults",
+        "whenUnsure",
+    ] {
+        assert!(
+            properties(&document, "ConnectorRoutingWrite").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "priorityOrder",
+        "replyUsesOriginal",
+        "setProjectDefaults",
+        "clearProjectDefaults",
+        "whenUnsure",
+    ] {
+        assert!(
+            properties(&document, "ConnectorRoutingPatch").contains_key(key),
+            "{key}"
+        );
+    }
+    assert_eq!(
+        document["components"]["schemas"]["WhenUnsurePolicy"]["enum"],
+        serde_json::json!(["ask", "default"])
+    );
+    assert_eq!(
+        document["components"]["schemas"]["StarterRulePreset"]["enum"],
+        serde_json::json!(["read_only", "copy_from"])
+    );
+    for key in ["connectionId", "label", "account", "reason", "recommended"] {
+        assert!(
+            properties(&document, "AccountPickerOption").contains_key(key),
+            "{key}"
+        );
+    }
+    for key in [
+        "requestId",
+        "connector",
+        "connectorLabel",
+        "question",
+        "summary",
+        "actionVerb",
+        "previewLabel",
+        "previewBody",
+        "projectKey",
+        "projectLabel",
+        "approvalId",
+        "approvalPayloadHash",
+        "taskId",
+        "options",
+        "resolvedConnectionId",
+    ] {
+        assert!(
+            properties(&document, "AccountPickerBlock").contains_key(key),
+            "{key}"
+        );
     }
 }

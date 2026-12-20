@@ -589,11 +589,13 @@ export function App() {
   const bridge = useMemo(() => getDesktopBridge(), []);
   const initialRoute: DesktopRoute =
     startup.routeOverride ??
-    (startup.view === "gallery"
-      ? { kind: "gallery" }
-      : startup.view === "connect"
-        ? { kind: "connect" }
-        : { kind: "room", roomId: startup.roomId });
+    (startup.demoMode === "apps-by-space" || startup.demoMode === "apps-by-app" || startup.demoMode === "multi-account"
+      ? { kind: "connections" }
+      : startup.view === "gallery"
+        ? { kind: "gallery" }
+        : startup.view === "connect"
+          ? { kind: "connect" }
+          : { kind: "room", roomId: startup.roomId });
 
   const store = useMemo(
     () => createWorkspaceStore({ initialRoute, demoMode: startup.demoMode }),

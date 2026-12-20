@@ -29,6 +29,7 @@ mod connections_ecosystem;
 mod connections_gdrive;
 mod connections_imap;
 mod connections_mcp;
+mod connections_routing;
 mod ember_name_route;
 mod engine_setup_route;
 mod events_route;

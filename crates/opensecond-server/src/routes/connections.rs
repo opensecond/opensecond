@@ -14,9 +14,10 @@ use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use opensecond_api::connections::{
     CONNECTION_AUTH_EXPIRED_EVENT, CONNECTION_CHANGED_EVENT, CONNECTION_FLOW_EVENT,
-    CONNECTION_RECOVERED_EVENT, CONNECTION_REMOVED_EVENT, ConnectionActivityPage,
-    ConnectionActivityQuery, ConnectionDependenciesPage, ConnectionEvent, ConnectionFlow,
-    ConnectionPatch, ConnectionStart, ConnectionView, ConnectionsPage, ConnectionsQuery,
+    CONNECTION_RECOVERED_EVENT, CONNECTION_REMOVED_EVENT, CONNECTION_ROUTING_CHANGED_EVENT,
+    ConnectionActivityPage, ConnectionActivityQuery, ConnectionDependenciesPage, ConnectionEvent,
+    ConnectionFlow, ConnectionPatch, ConnectionStart, ConnectionView, ConnectionsPage,
+    ConnectionsQuery, ConnectorRoutingPatch, ConnectorRoutingView, ConnectorRoutingWrite,
     ImapConnectRequest, McpAddRequest, McpProbe, McpProbeRequest, OAuthCallbackQuery,
 };
 use opensecond_api::error::ErrorBody;
@@ -290,6 +291,8 @@ fn changes(
                                 }
                             } else if event.flow.is_some() {
                                 CONNECTION_FLOW_EVENT
+                            } else if event.routing.is_some() {
+                                CONNECTION_ROUTING_CHANGED_EVENT
                             } else if event.connection.is_some() {
                                 CONNECTION_CHANGED_EVENT
                             } else {
@@ -560,6 +563,117 @@ pub(super) async fn imap_connect(
             app.notify_onboarding_changed().await;
             (StatusCode::CREATED, Json(view)).into_response()
         }
+        Err(error) => failure(&error),
+    }
+}
+
+/// Reads the multi-account routing rules for `connector`, hydrated with live accounts.
+#[utoipa::path(
+    get,
+    path = "/api/connections/connectors/{connector}/routing",
+    tag = "connections",
+    security(("bearer" = [])),
+    params(("connector" = String, Path, description = "Connector slug (`gmail`, `outlook`, `slack`)")),
+    responses(
+        (status = 200, description = "The connector's multi-account routing rules", body = ConnectorRoutingView),
+        (status = 400, description = "Malformed connector slug", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn get_routing(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path(connector)) = path else {
+        return refusal(StatusCode::BAD_REQUEST, "Invalid connector slug.");
+    };
+    match app.connections().get_routing(&app, &connector).await {
+        Ok(view) => Json(view).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+/// Replaces the multi-account routing rules for `connector`.
+#[utoipa::path(
+    put,
+    path = "/api/connections/connectors/{connector}/routing",
+    tag = "connections",
+    security(("bearer" = [])),
+    params(("connector" = String, Path, description = "Connector slug (`gmail`, `outlook`, `slack`)")),
+    request_body = ConnectorRoutingWrite,
+    responses(
+        (status = 200, description = "The updated routing rules", body = ConnectorRoutingView),
+        (status = 400, description = "Malformed connector slug or invalid connection/project mapping", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn put_routing(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<Valid<ConnectorRoutingWrite>, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path(connector)) = path else {
+        return refusal(StatusCode::BAD_REQUEST, "Invalid connector slug.");
+    };
+    let request = match body {
+        Ok(Valid(request)) => request,
+        Err(error) => return error.into_response(),
+    };
+    match app
+        .connections()
+        .put_routing(&app, &connector, &request)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+/// Partially updates the multi-account routing rules for `connector` (e.g. setting a project
+/// default from an inline chat account picker).
+#[utoipa::path(
+    patch,
+    path = "/api/connections/connectors/{connector}/routing",
+    tag = "connections",
+    security(("bearer" = [])),
+    params(("connector" = String, Path, description = "Connector slug (`gmail`, `outlook`, `slack`)")),
+    request_body = ConnectorRoutingPatch,
+    responses(
+        (status = 200, description = "The updated routing rules", body = ConnectorRoutingView),
+        (status = 400, description = "Malformed connector slug or invalid connection/project mapping", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn patch_routing(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<Valid<ConnectorRoutingPatch>, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Ok(Path(connector)) = path else {
+        return refusal(StatusCode::BAD_REQUEST, "Invalid connector slug.");
+    };
+    let request = match body {
+        Ok(Valid(request)) => request,
+        Err(error) => return error.into_response(),
+    };
+    match app
+        .connections()
+        .patch_routing(&app, &connector, &request)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
         Err(error) => failure(&error),
     }
 }

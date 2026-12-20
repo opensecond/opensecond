@@ -6,6 +6,7 @@ import type {
   ConnectionKpis,
   ConnectionView,
   ConnectorRequestView,
+  ConnectorRoutingView,
   DiscoveredChromeProfile,
   EnvironmentsPage,
   InboundClientsPage,
@@ -37,12 +38,115 @@ import { buildConnectionsHubItems } from "@/features/settings/connectionsCatalog
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddMcpServerDialog } from "./AddMcpServerDialog.tsx";
+import { AddSecondAccountDialog } from "./AddSecondAccountDialog.tsx";
+import { AppsByAppView, type AppGroupCardModel } from "./AppsByAppView.tsx";
+import { AppsBySpaceView, type SpaceCardModel } from "./AppsBySpaceView.tsx";
 import { ConnectFlowDialog } from "./ConnectFlowDialog.tsx";
 import { ConnectionDetail } from "./ConnectionDetail.tsx";
+import { ConnectorMultiAccountView, type MultiAccountCardModel } from "./ConnectorMultiAccountView.tsx";
 import { markForConnector } from "./connectorMarks.ts";
 import { CATEGORIES, buildDirectory, matchesEntry, yoursOf, type CategoryId, type DirectoryEntry, type Mark } from "./directory.ts";
+import { EditSpaceDialog } from "./EditSpaceDialog.tsx";
+import {
+  disconnectPreviewAccount,
+  reorderPreviewAccounts,
+  updatePreviewAccount,
+  updatePreviewRouting,
+  usePreviewMultiAccount,
+} from "./previewMultiAccount.ts";
 import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
+
+const LazyCreateSpaceDialog = lazy(() => import("@/features/shell/CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
+const MULTI_ACCOUNT_CONNECTORS = new Set(["gmail", "outlook", "google-calendar", "google-drive", "imap", "slack"]);
+
+function connectorDisplayTitle(connector: string, fallback?: string): string {
+  switch (connector) {
+    case "gmail":
+      return "Gmail";
+    case "outlook":
+      return "Outlook";
+    case "google-calendar":
+      return "Google Calendar";
+    case "google-drive":
+      return "Google Drive";
+    case "imap":
+      return "IMAP Mail";
+    case "slack":
+      return "Slack";
+    case "github":
+      return "GitHub";
+    case "linear":
+      return "Linear";
+    case "claude":
+      return "Claude";
+    case "chatgpt":
+    case "codex":
+      return "ChatGPT";
+    case "whatsapp":
+      return "WhatsApp";
+    default:
+      return fallback || connector.charAt(0).toUpperCase() + connector.slice(1);
+  }
+}
+
+function summarizeLiveGroups(conn: ConnectionView): string {
+  if (conn.state === "read_only") return "reads only · never sends";
+  const allow = conn.groups.filter((g) => g.policy === "allow").map((g) => g.id);
+  const ask = conn.groups.filter((g) => g.policy === "ask").map((g) => g.id);
+  if (allow.length === 0 && ask.length === 0) return "no actions allowed";
+  const parts: string[] = [];
+  if (allow.length > 0) parts.push(allow.join(", "));
+  if (ask.length > 0) parts.push(`${ask.join(", ")} asks you`);
+  return parts.join(" · ");
+}
+
+function AppsViewSwitcher({
+  view,
+  onChange,
+  onNewSpace,
+}: {
+  view: "all" | "space" | "app";
+  onChange: (next: "all" | "space" | "app") => void;
+  onNewSpace: () => void;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      {(
+        [
+          ["all", "All"],
+          ["space", "By space"],
+          ["app", "By app"],
+        ] as const
+      ).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          data-testid={`apps-view-${id}`}
+          aria-pressed={view === id}
+          onClick={() => onChange(id)}
+          className={cn(
+            "inline-flex h-8 items-center rounded-full border px-3.5 text-list transition-colors",
+            view === id
+              ? "border-[var(--eh-text)] bg-[var(--eh-text)] font-semibold text-[var(--eh-bg)]"
+              : "border-[var(--eh-border)] text-[var(--eh-text-muted)] hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)]",
+          )}
+        >
+          {label}
+        </button>
+      ))}
+      <button
+        type="button"
+        data-testid="apps-new-space"
+        onClick={onNewSpace}
+        className="inline-flex h-8 items-center rounded-full border border-dashed border-[var(--eh-border)] px-3.5 text-list text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)]"
+      >
+        + New space
+      </button>
+      <p className="ml-auto text-caption text-[var(--eh-text-faint)]">A space is one part of your life: home, or each job you have</p>
+    </div>
+  );
+}
 
 const LazyInboundMcpDialog = lazy(() => import("./InboundMcpDialog.tsx").then((m) => ({ default: m.InboundMcpDialog })));
 const LazyMoveServerDialog = lazy(() => import("@/features/huts/MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
@@ -445,6 +549,7 @@ const ANYTHING_ELSE = {
 } as const;
 
 type Tab = "yours" | "browse";
+type ViewMode = "all" | "space" | "app";
 
 export function ConnectionsPage() {
   const store = useWorkspaceStoreApi();
@@ -454,8 +559,18 @@ export function ConnectionsPage() {
   const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const pairedChromeState = useWorkspace((s) => s.state?.chrome);
   const isLive = Boolean(!isPreview && client);
+  const previewMulti = usePreviewMultiAccount();
+
+  const initialViewMode: ViewMode = (() => {
+    if (typeof window === "undefined") return "all";
+    const demo = new URLSearchParams(window.location.search).get("demo");
+    if (demo === "apps-by-space") return "space";
+    if (demo === "apps-by-app") return "app";
+    return "all";
+  })();
 
   const [tab, setTab] = useState<Tab>("yours");
+  const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(() => (activeSpaceId > 1 ? activeSpaceId : null));
   const prevActiveSpaceRef = useRef(activeSpaceId);
   useEffect(() => {
@@ -466,7 +581,17 @@ export function ConnectionsPage() {
   }, [activeSpaceId]);
   const [connecting, setConnecting] = useState<DirectoryEntry | null>(null);
   const [connectingCatalog, setConnectingCatalog] = useState<CatalogEntry | null>(null);
+  const [multiConnector, setMultiConnector] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("demo") === "multi-account" ? "gmail" : null;
+  });
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailParentConnector, setDetailParentConnector] = useState<string | null>(null);
+  const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
+  const [editingSpace, setEditingSpace] = useState<SpaceView | null>(null);
+  const [addAccountConnector, setAddAccountConnector] = useState<string | null>(null);
+  const [routingByConnector, setRoutingByConnector] = useState<Record<string, ConnectorRoutingView>>({});
+  const [savingRouting, setSavingRouting] = useState(false);
   const [pick, setPick] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -591,9 +716,51 @@ export function ConnectionsPage() {
 
   const activeInboundCount = live.inbound?.clients.filter((c) => c.active).length ?? 0;
 
+  // Fetch persisted multi-account routing whenever a connector view opens in live mode.
+  useEffect(() => {
+    if (!isLive || !client || !multiConnector) return undefined;
+    let active = true;
+    client
+      .getConnectorRouting(multiConnector)
+      .then((routing) => {
+        if (!active) return;
+        setRoutingByConnector((prev) => ({ ...prev, [multiConnector]: routing }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client, isLive, multiConnector]);
+
+  const saveLiveRouting = async (connector: string, next: ConnectorRoutingView) => {
+    if (!client) return;
+    setRoutingByConnector((prev) => ({ ...prev, [connector]: next }));
+    setSavingRouting(true);
+    try {
+      const saved = await client.putConnectorRouting(connector, {
+        priorityOrder: next.priorityOrder,
+        replyUsesOriginal: next.replyUsesOriginal,
+        projectDefaults: next.projectDefaults,
+        whenUnsure: next.whenUnsure,
+      });
+      setRoutingByConnector((prev) => ({ ...prev, [connector]: saved }));
+    } catch (err) {
+      pushToast({
+        title: "Could not save account routing",
+        description: err instanceof Error ? err.message : undefined,
+        tone: "danger",
+      });
+    } finally {
+      setSavingRouting(false);
+    }
+  };
+
   // Detail view (live or preview)
   if (isLive && detailId) {
     const initialConnection = live.connections.find((c) => c.id === detailId);
+    const parentConn = detailParentConnector
+      ? { connector: detailParentConnector, title: connectorDisplayTitle(detailParentConnector) }
+      : undefined;
     const settingsAction =
       initialConnection?.kind === "ai"
         ? () => store.getState().navigate({ kind: "settings", pane: "account" })
@@ -605,7 +772,19 @@ export function ConnectionsPage() {
         connectionId={detailId}
         initialConnection={initialConnection}
         spaces={live.spaces}
-        onBack={() => setDetailId(null)}
+        {...(parentConn ? { parentConnector: parentConn } : {})}
+        onBack={() => {
+          setDetailId(null);
+          if (parentConn) {
+            setMultiConnector(parentConn.connector);
+            setDetailParentConnector(null);
+          }
+        }}
+        onBackToApps={() => {
+          setDetailId(null);
+          setDetailParentConnector(null);
+          setMultiConnector(null);
+        }}
         onSignIn={settingsAction ?? (() => setDetailId(null))}
         {...(settingsAction ? { onSettings: settingsAction } : {})}
         onUpdated={() => {
@@ -615,6 +794,160 @@ export function ConnectionsPage() {
           live.refresh().catch(() => undefined);
         }}
       />
+    );
+  }
+
+  // Live multi-account connector view (C1)
+  if (isLive && multiConnector) {
+    const groupConns = live.connections.filter((c) => c.connector === multiConnector);
+    const routing: ConnectorRoutingView = routingByConnector[multiConnector] ?? {
+      connector: multiConnector,
+      priorityOrder: groupConns.map((c) => c.id),
+      replyUsesOriginal: true,
+      projectDefaults: {},
+      whenUnsure: "ask",
+    };
+    const accountCards: MultiAccountCardModel[] = groupConns.map((c) => ({
+      id: c.id,
+      label: c.label,
+      detail: c.account || c.id,
+      summary: summarizeLiveGroups(c),
+      projectsLine: spaceBadgeText(c, live.spaces).join(", "),
+      actionsThisWeek: c.actionsThisWeek,
+      paused: c.state === "paused",
+      readOnly: c.state === "read_only",
+    }));
+    const existingForAdd = groupConns.map((c) => ({
+      id: c.id,
+      label: c.label,
+      summary: summarizeLiveGroups(c),
+    }));
+    return (
+      <>
+        <ConnectorMultiAccountView
+          connector={multiConnector}
+          title={connectorDisplayTitle(multiConnector)}
+          categoryLabel={multiConnector === "gmail" || multiConnector === "outlook" || multiConnector === "imap" ? "Mail & chat" : "Apps"}
+          accounts={accountCards}
+          routing={routing}
+          availableProjects={live.spaces.map((s) => s.name)}
+          saving={savingRouting}
+          onBack={() => setMultiConnector(null)}
+          onOpenAccount={(id) => {
+            setDetailParentConnector(multiConnector);
+            setDetailId(id);
+          }}
+          onAddAccount={() => setAddAccountConnector(multiConnector)}
+          onSaveRouting={(next) => {
+            saveLiveRouting(multiConnector, next).catch(() => undefined);
+          }}
+        />
+        <AddSecondAccountDialog
+          open={Boolean(addAccountConnector)}
+          connector={addAccountConnector ?? multiConnector}
+          connectorTitle={connectorDisplayTitle(addAccountConnector ?? multiConnector)}
+          existingAccounts={existingForAdd}
+          spaces={live.spaces}
+          projectSuggestions={live.spaces.map((s) => s.name)}
+          onClose={() => setAddAccountConnector(null)}
+          onAdded={() => {
+            live.refresh().catch(() => undefined);
+          }}
+        />
+      </>
+    );
+  }
+
+  // Preview multi-account per-account drill-down (C2)
+  const previewDrillAccount = !isLive && detailId ? previewMulti.accounts.find((a) => a.id === detailId) : undefined;
+  if (previewDrillAccount) {
+    return (
+      <ConnectionDetail
+        previewAccount={previewDrillAccount}
+        parentConnector={{ connector: previewDrillAccount.connector, title: previewDrillAccount.connectorTitle }}
+        onBack={() => {
+          setDetailId(null);
+          setMultiConnector(detailParentConnector ?? previewDrillAccount.connector);
+          setDetailParentConnector(null);
+        }}
+        onBackToApps={() => {
+          setDetailId(null);
+          setDetailParentConnector(null);
+          setMultiConnector(null);
+        }}
+        onSignIn={() => setDetailId(null)}
+        onSettings={() => store.getState().navigate({ kind: "settings", pane: "connections", pluginId: previewDrillAccount.connector })}
+        onPreviewUpdate={(update) => updatePreviewAccount(previewDrillAccount.id, update)}
+        onPreviewDisconnect={() => disconnectPreviewAccount(previewDrillAccount.id)}
+      />
+    );
+  }
+
+  // Preview multi-account connector view (C1)
+  if (!isLive && multiConnector) {
+    const groupAccounts = previewMulti.accounts.filter((a) => a.connector === multiConnector);
+    const routing: ConnectorRoutingView = previewMulti.routingByConnector[multiConnector] ?? {
+      connector: multiConnector,
+      priorityOrder: groupAccounts.map((a) => a.id),
+      replyUsesOriginal: true,
+      projectDefaults: {},
+      whenUnsure: "ask",
+    };
+    const accountCards: MultiAccountCardModel[] = groupAccounts.map((a) => ({
+      id: a.id,
+      label: a.label,
+      detail: a.email,
+      ...(a.tag ? { tag: a.tag } : {}),
+      summary: a.summary,
+      projectsLine: a.projects.join(", "),
+      actionsThisWeek: a.actionsThisWeek,
+      paused: a.paused,
+      readOnly: a.readOnly,
+    }));
+    const existingForAdd = groupAccounts.map((a) => ({
+      id: a.id,
+      label: a.label,
+      summary: a.summary,
+    }));
+    const projectPool = Array.from(new Set(previewMulti.spaces.flatMap((s) => s.projects)));
+    return (
+      <>
+        <ConnectorMultiAccountView
+          connector={multiConnector}
+          title={connectorDisplayTitle(multiConnector)}
+          categoryLabel={multiConnector === "gmail" ? "Mail & chat" : "Apps"}
+          accounts={accountCards}
+          routing={routing}
+          availableProjects={projectPool}
+          onBack={() => setMultiConnector(null)}
+          onOpenAccount={(id) => {
+            setDetailParentConnector(multiConnector);
+            setDetailId(id);
+          }}
+          onAddAccount={() => setAddAccountConnector(multiConnector)}
+          onSaveRouting={(next) => {
+            const prevIds = routing.priorityOrder;
+            if (prevIds.join("|") !== next.priorityOrder.join("|")) {
+              reorderPreviewAccounts(multiConnector, next.priorityOrder);
+            }
+            updatePreviewRouting(multiConnector, {
+              priorityOrder: next.priorityOrder,
+              replyUsesOriginal: next.replyUsesOriginal,
+              projectDefaults: next.projectDefaults,
+              whenUnsure: next.whenUnsure,
+            });
+          }}
+        />
+        <AddSecondAccountDialog
+          open={Boolean(addAccountConnector)}
+          connector={addAccountConnector ?? multiConnector}
+          connectorTitle={connectorDisplayTitle(addAccountConnector ?? multiConnector)}
+          existingAccounts={existingForAdd}
+          spaces={previewMulti.spaces}
+          projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Lisbon trip"]}
+          onClose={() => setAddAccountConnector(null)}
+        />
+      </>
     );
   }
 
@@ -839,41 +1172,145 @@ export function ConnectionsPage() {
                 </div>
               )}
 
-              <SectionLabel label="Connected" />
-              <TileGrid>
-                {filteredAppConns.map((conn) => {
-                  const badges = spaceBadgeText(conn, live.spaces);
-                  return (
-                    <ConnectionTile
-                      key={conn.id}
-                      entry={{
-                        id: conn.id,
-                        name: conn.label,
-                        detail: conn.account || conn.health?.lastError || conn.connector,
-                        state: liveStatusToEntryState(conn.state),
-                        readOnly: conn.state === "read_only",
-                        mark: markForConnector(conn.connector, conn.kind),
-                      }}
-                      meta={
-                        <>
-                          {badges.map((b) => (
-                            <span
-                              key={b}
-                              className="rounded-full border border-[var(--eh-border-heavy)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
-                            >
-                              {b}
-                            </span>
-                          ))}
-                          {conn.actionsThisWeek > 0 && (
-                            <span className="text-micro text-[var(--eh-text-faint)] tabular-nums">{conn.actionsThisWeek}/wk</span>
-                          )}
-                        </>
+              <AppsViewSwitcher view={viewMode} onChange={setViewMode} onNewSpace={() => setCreateSpaceOpen(true)} />
+
+              {viewMode === "space" ? (
+                <AppsBySpaceView
+                  cards={live.spaces.map((space): SpaceCardModel => {
+                    const spaceConns = filteredAppConns.filter((c) => c.allSpaces || c.spaces.includes(space.id));
+                    const spaceConnIds = new Set(spaceConns.map((c) => c.id));
+                    const projectSet = new Set<string>();
+                    for (const routing of Object.values(routingByConnector)) {
+                      for (const [projectName, connId] of Object.entries(routing.projectDefaults ?? {})) {
+                        if (spaceConnIds.has(connId)) projectSet.add(projectName);
                       }
-                      onOpen={() => setDetailId(conn.id)}
-                    />
-                  );
-                })}
-              </TileGrid>
+                    }
+                    return {
+                      id: space.id,
+                      name: space.name,
+                      subtitle: `${space.personal ? "Default" : space.description || "Space"} · ${spaceConns.length} ${spaceConns.length === 1 ? "account" : "accounts"}`,
+                      accounts: spaceConns.map((c) => ({
+                        key: c.id,
+                        connector: c.connector,
+                        title: connectorDisplayTitle(c.connector, c.label),
+                        detail: c.account || c.label,
+                        statusLabel:
+                          c.state === "paused"
+                            ? "Paused"
+                            : c.state === "needs_you"
+                              ? "Needs you"
+                              : c.state === "read_only"
+                                ? "Read only"
+                                : "Connected",
+                        onClick: () => {
+                          const siblings = live.connections.filter((x) => x.connector === c.connector);
+                          if (siblings.length > 1) setMultiConnector(c.connector);
+                          else setDetailId(c.id);
+                        },
+                      })),
+                      projects: Array.from(projectSet).sort((a, b) => a.localeCompare(b)),
+                      onEdit: () => setEditingSpace(space),
+                    };
+                  })}
+                />
+              ) : viewMode === "app" ? (
+                <AppsByAppView
+                  groups={Array.from(
+                    filteredAppConns.reduce((map, conn) => {
+                      const list = map.get(conn.connector) ?? [];
+                      list.push(conn);
+                      map.set(conn.connector, list);
+                      return map;
+                    }, new Map<string, ConnectionView[]>()),
+                  ).map(([connector, list]): AppGroupCardModel => {
+                    const order = routingByConnector[connector]?.priorityOrder ?? [];
+                    const sorted = [...list].sort((a, b) => {
+                      const ia = order.indexOf(a.id);
+                      const ib = order.indexOf(b.id);
+                      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+                    });
+                    return {
+                      connector,
+                      title: connectorDisplayTitle(connector, sorted[0]?.label),
+                      subtitle:
+                        sorted.length > 1
+                          ? `${sorted.length} connected accounts · click to manage rules`
+                          : sorted[0]?.account || sorted[0]?.connector || "",
+                      kind: sorted[0]?.kind,
+                      canAddAccount: MULTI_ACCOUNT_CONNECTORS.has(connector),
+                      onOpenGroup: () => {
+                        if (sorted.length > 1) setMultiConnector(connector);
+                        else if (sorted[0]) setDetailId(sorted[0].id);
+                      },
+                      onAddAccount: () => setAddAccountConnector(connector),
+                      accounts: sorted.map((c, idx) => ({
+                        id: c.id,
+                        label: c.label,
+                        detail: c.account || c.id,
+                        isDefault: idx === 0 && sorted.length > 1,
+                        spaceTags: spaceBadgeText(c, live.spaces),
+                        statusLabel:
+                          c.state === "paused"
+                            ? "Paused"
+                            : c.state === "needs_you"
+                              ? "Needs you"
+                              : c.state === "read_only"
+                                ? "Read only"
+                                : "Connected",
+                        onOpen: () => {
+                          if (sorted.length > 1) setDetailParentConnector(connector);
+                          setDetailId(c.id);
+                        },
+                      })),
+                    };
+                  })}
+                />
+              ) : (
+                <>
+                  <SectionLabel label="Connected" />
+                  <TileGrid>
+                    {filteredAppConns.map((conn) => {
+                      const badges = spaceBadgeText(conn, live.spaces);
+                      const siblings = live.connections.filter((x) => x.connector === conn.connector);
+                      return (
+                        <ConnectionTile
+                          key={conn.id}
+                          entry={{
+                            id: conn.id,
+                            name: conn.label,
+                            detail: conn.account || conn.health?.lastError || conn.connector,
+                            state: liveStatusToEntryState(conn.state),
+                            readOnly: conn.state === "read_only",
+                            mark: markForConnector(conn.connector, conn.kind),
+                          }}
+                          meta={
+                            <>
+                              {badges.map((b) => (
+                                <span
+                                  key={b}
+                                  className="rounded-full border border-[var(--eh-border-heavy)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
+                                >
+                                  {b}
+                                </span>
+                              ))}
+                              {siblings.length > 1 && (
+                                <span className="text-micro text-[var(--eh-text-faint)]">{siblings.length} accounts</span>
+                              )}
+                              {conn.actionsThisWeek > 0 && (
+                                <span className="text-micro text-[var(--eh-text-faint)] tabular-nums">{conn.actionsThisWeek}/wk</span>
+                              )}
+                            </>
+                          }
+                          onOpen={() => {
+                            if (siblings.length > 1) setMultiConnector(conn.connector);
+                            else setDetailId(conn.id);
+                          }}
+                        />
+                      );
+                    })}
+                  </TileGrid>
+                </>
+              )}
 
               <SectionLabel label="Your computer" note="What your assistant can use on your own machines" />
               <div
@@ -1437,6 +1874,38 @@ export function ConnectionsPage() {
             />
           </Suspense>
         )}
+        {createSpaceOpen && (
+          <Suspense fallback={null}>
+            <LazyCreateSpaceDialog
+              open={createSpaceOpen}
+              onOpenChange={setCreateSpaceOpen}
+              onCreated={() => {
+                live.refresh().catch(() => undefined);
+              }}
+            />
+          </Suspense>
+        )}
+        <EditSpaceDialog
+          space={editingSpace}
+          onClose={() => setEditingSpace(null)}
+          onSaved={() => {
+            live.refresh().catch(() => undefined);
+          }}
+        />
+        <AddSecondAccountDialog
+          open={Boolean(addAccountConnector)}
+          connector={addAccountConnector ?? "gmail"}
+          connectorTitle={connectorDisplayTitle(addAccountConnector ?? "gmail")}
+          existingAccounts={live.connections
+            .filter((c) => c.connector === (addAccountConnector ?? "gmail"))
+            .map((c) => ({ id: c.id, label: c.label, summary: summarizeLiveGroups(c) }))}
+          spaces={live.spaces}
+          projectSuggestions={live.spaces.map((s) => s.name)}
+          onClose={() => setAddAccountConnector(null)}
+          onAdded={() => {
+            live.refresh().catch(() => undefined);
+          }}
+        />
       </div>
     );
   }
@@ -1580,14 +2049,122 @@ export function ConnectionsPage() {
                 </Button>
               </div>
             )}
-            <SectionLabel label="Connected" />
-            <TileGrid>
-              {apps
-                .filter((e) => matchesEntry(e, query))
-                .map((e) => (
-                  <ConnectionTile key={e.id} entry={e} onOpen={() => openFallback(e)} />
-                ))}
-            </TileGrid>
+            <AppsViewSwitcher view={viewMode} onChange={setViewMode} onNewSpace={() => setCreateSpaceOpen(true)} />
+            {viewMode === "space" ? (
+              <AppsBySpaceView
+                cards={previewMulti.spaces.map((space): SpaceCardModel => {
+                  const spaceAccounts = previewMulti.spaceAccounts.filter((sa) => sa.spaceId === space.id);
+                  return {
+                    id: space.id,
+                    name: space.name,
+                    subtitle: `${space.personal ? "Default" : space.description || "Job"} · ${space.projects.length} ${space.projects.length === 1 ? "project" : "projects"}`,
+                    accounts: spaceAccounts.map((sa) => ({
+                      key: sa.id,
+                      connector: sa.connector,
+                      title: sa.appTitle,
+                      detail: sa.detail,
+                      statusLabel: sa.statusLabel,
+                      onClick: () => {
+                        if (sa.connector === "gmail") setMultiConnector("gmail");
+                        else if (sa.connectionId) setDetailId(sa.connectionId);
+                      },
+                    })),
+                    projects: space.projects,
+                    onEdit: () => setEditingSpace(space),
+                  };
+                })}
+              />
+            ) : viewMode === "app" ? (
+              <AppsByAppView
+                groups={[
+                  {
+                    connector: "gmail",
+                    title: "Gmail",
+                    subtitle: `${previewMulti.accounts.filter((a) => a.connector === "gmail").length} accounts · One connection, one set of rules for each account`,
+                    kind: "app",
+                    canAddAccount: true,
+                    onOpenGroup: () => setMultiConnector("gmail"),
+                    onAddAccount: () => setAddAccountConnector("gmail"),
+                    accounts: (() => {
+                      const gmailAccounts = previewMulti.accounts.filter((a) => a.connector === "gmail");
+                      const order = previewMulti.routingByConnector.gmail?.priorityOrder ?? [];
+                      return [...gmailAccounts]
+                        .sort((a, b) => {
+                          const ia = order.indexOf(a.id);
+                          const ib = order.indexOf(b.id);
+                          return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+                        })
+                        .map((a, idx) => ({
+                          id: a.id,
+                          label: a.label,
+                          detail: a.email,
+                          isDefault: idx === 0,
+                          spaceTags: a.projects,
+                          statusLabel: a.paused ? "Paused" : a.readOnly ? "Read only" : "Connected",
+                          onOpen: () => {
+                            setDetailParentConnector("gmail");
+                            setDetailId(a.id);
+                          },
+                        }));
+                    })(),
+                  },
+                  ...apps
+                    .filter((e) => e.id !== "gmail" && matchesEntry(e, query))
+                    .map((e): AppGroupCardModel => ({
+                      connector: e.id,
+                      title: e.name,
+                      subtitle: e.detail,
+                      canAddAccount: MULTI_ACCOUNT_CONNECTORS.has(e.id),
+                      onOpenGroup: () => openFallback(e),
+                      onAddAccount: () => setAddAccountConnector(e.id),
+                      accounts: [
+                        {
+                          id: e.id,
+                          label: e.name,
+                          detail: e.detail,
+                          statusLabel: statusOf(e) || "Connected",
+                          onOpen: () => openFallback(e),
+                        },
+                      ],
+                    })),
+                ]}
+              />
+            ) : (
+              <>
+                <SectionLabel label="Connected" />
+                <TileGrid>
+                  {apps
+                    .filter((e) => matchesEntry(e, query))
+                    .map((e) => {
+                      const gmailCount = e.id === "gmail" ? previewMulti.accounts.filter((a) => a.connector === "gmail").length : 0;
+                      const isMultiGmail = e.id === "gmail" && gmailCount > 1;
+                      return (
+                        <ConnectionTile
+                          key={e.id}
+                          entry={
+                            isMultiGmail
+                              ? {
+                                  ...e,
+                                  detail: `${gmailCount} accounts · ${previewMulti.accounts
+                                    .filter((a) => a.connector === "gmail")
+                                    .map((a) => a.label)
+                                    .join(", ")}`,
+                                }
+                              : e
+                          }
+                          meta={
+                            isMultiGmail ? <span className="text-micro text-[var(--eh-text-faint)]">{gmailCount} accounts</span> : undefined
+                          }
+                          onOpen={() => {
+                            if (isMultiGmail) setMultiConnector("gmail");
+                            else openFallback(e);
+                          }}
+                        />
+                      );
+                    })}
+                </TileGrid>
+              </>
+            )}
             <YourComputer
               chrome={fallback.chrome}
               devices={yours.filter((e) => COMPUTER.has(e.id) && e.id !== "chrome" && matchesEntry(e, query))}
@@ -1716,6 +2293,23 @@ export function ConnectionsPage() {
           <LazyInboundMcpDialog open={inboundOpen} onOpenChange={setInboundOpen} />
         </Suspense>
       )}
+      {createSpaceOpen && (
+        <Suspense fallback={null}>
+          <LazyCreateSpaceDialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} />
+        </Suspense>
+      )}
+      <EditSpaceDialog space={editingSpace} onClose={() => setEditingSpace(null)} />
+      <AddSecondAccountDialog
+        open={Boolean(addAccountConnector)}
+        connector={addAccountConnector ?? "gmail"}
+        connectorTitle={connectorDisplayTitle(addAccountConnector ?? "gmail")}
+        existingAccounts={previewMulti.accounts
+          .filter((a) => a.connector === (addAccountConnector ?? "gmail"))
+          .map((a) => ({ id: a.id, label: a.label, summary: a.summary }))}
+        spaces={previewMulti.spaces}
+        projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Lisbon trip"]}
+        onClose={() => setAddAccountConnector(null)}
+      />
     </div>
   );
 }

@@ -218,13 +218,73 @@ export interface ConnectionLifecycle {
 }
 
 export type ConnectionEventKind =
-  "connection.changed" | "connection.removed" | "connection.flow" | "connection.auth_expired" | "connection.recovered";
+  | "connection.changed"
+  | "connection.removed"
+  | "connection.flow"
+  | "connection.auth_expired"
+  | "connection.recovered"
+  | "connection.routing_changed";
+
+export type WhenUnsurePolicy = "ask" | "default";
+
+export type StarterRulePreset = "read_only" | "copy_from";
+
+export interface ConnectorRoutingView {
+  connector: string;
+  priorityOrder: string[];
+  replyUsesOriginal: boolean;
+  projectDefaults: Record<string, string>;
+  whenUnsure: WhenUnsurePolicy;
+  updatedAt?: Instant | null;
+}
+
+export interface ConnectorRoutingWrite {
+  priorityOrder: string[];
+  replyUsesOriginal: boolean;
+  projectDefaults: Record<string, string>;
+  whenUnsure: WhenUnsurePolicy;
+}
+
+export interface ConnectorRoutingPatch {
+  priorityOrder?: string[] | null;
+  replyUsesOriginal?: boolean | null;
+  setProjectDefaults?: Record<string, string> | null;
+  clearProjectDefaults?: string[] | null;
+  whenUnsure?: WhenUnsurePolicy | null;
+}
+
+export interface AccountPickerOption {
+  connectionId: string;
+  label: string;
+  account?: string | null;
+  reason?: string | null;
+  recommended?: boolean;
+}
+
+export interface AccountPickerBlock {
+  requestId: string;
+  connector: string;
+  connectorLabel: string;
+  question: string;
+  summary?: string | null;
+  actionVerb?: string | null;
+  previewLabel?: string | null;
+  previewBody?: string | null;
+  projectKey?: string | null;
+  projectLabel?: string | null;
+  approvalId?: number | null;
+  approvalPayloadHash?: string | null;
+  taskId?: number | null;
+  options: AccountPickerOption[];
+  resolvedConnectionId?: string | null;
+}
 
 export interface ConnectionEvent {
   id: string;
   connection?: ConnectionView | null;
   flow?: ConnectionFlow | null;
   lifecycle?: ConnectionLifecycle | null;
+  routing?: ConnectorRoutingView | null;
 }
 
 // ── Sign-in flows (Auth Broker) ──────────────────────────────────────────────
@@ -255,6 +315,9 @@ export interface ConnectionStart {
   write?: boolean | null;
   scope?: unknown;
   client?: OAuthClientCredentials | null;
+  starterRules?: StarterRulePreset | null;
+  copyRulesFrom?: string | null;
+  projects?: string[] | null;
 }
 
 // ── Native IMAP / SMTP ───────────────────────────────────────────────────────
@@ -281,6 +344,9 @@ export interface ImapConnectRequest {
   draftsFolder?: string | null;
   spaces?: number[] | null;
   scope?: unknown;
+  starterRules?: StarterRulePreset | null;
+  copyRulesFrom?: string | null;
+  projects?: string[] | null;
 }
 
 // ── Outbound MCP servers ─────────────────────────────────────────────────────
