@@ -13,12 +13,14 @@ import type {
   LiveTurnEnd,
   OnboardingChangedEvent,
   PluginLiveEvent,
+  ProvisionProgressEvent,
   RoomContextEvent,
   RoomContextUsage,
   RoomNotificationsEvent,
   RoomStreamEvent,
   TaskIdle,
   TaskLiveEvent,
+  WorkspaceMigrationEvent,
 } from "./types.ts";
 import { CONNECTION_SSE_EVENTS, SSE_EVENTS } from "./wire.ts";
 
@@ -280,4 +282,46 @@ export function decodeConnectionEvent(event: string, data: string): { kind: Conn
   const p = parsed as Partial<ConnectionEvent>;
   if (typeof p.id !== "string") return undefined;
   return { kind: event as ConnectionEventKind, event: p as ConnectionEvent };
+}
+
+/** Decodes a `migration` SSE event payload from `GET /api/workspace/migrations/{id}/events`. */
+export function decodeWorkspaceMigrationEvent(data: string): WorkspaceMigrationEvent | undefined {
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<WorkspaceMigrationEvent>;
+  if (
+    typeof p.id !== "string" ||
+    typeof p.seq !== "number" ||
+    !Number.isFinite(p.seq) ||
+    typeof p.phase !== "string" ||
+    typeof p.bytesTransferred !== "number" ||
+    !Number.isFinite(p.bytesTransferred) ||
+    typeof p.message !== "string" ||
+    typeof p.timestamp !== "string"
+  ) {
+    return undefined;
+  }
+  return p as WorkspaceMigrationEvent;
+}
+
+/** Decodes a `provision` SSE event payload from `GET /api/provisioning/runs/{id}/events` or `/api/live`. */
+export function decodeProvisionProgressEvent(data: string): ProvisionProgressEvent | undefined {
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<ProvisionProgressEvent>;
+  if (
+    typeof p.runId !== "string" ||
+    typeof p.sequence !== "number" ||
+    !Number.isFinite(p.sequence) ||
+    typeof p.stage !== "string" ||
+    typeof p.elapsedMs !== "number" ||
+    !Number.isFinite(p.elapsedMs) ||
+    typeof p.timestamp !== "string" ||
+    !p.event ||
+    typeof p.event !== "object" ||
+    typeof (p.event as { kind?: unknown }).kind !== "string"
+  ) {
+    return undefined;
+  }
+  return p as ProvisionProgressEvent;
 }

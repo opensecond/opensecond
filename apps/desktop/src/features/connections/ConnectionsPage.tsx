@@ -10,6 +10,7 @@ import type {
   EnvironmentsPage,
   InboundClientsPage,
   MacStatus,
+  Machine,
   RunnerRow,
   SetupPage,
   SpaceView,
@@ -43,6 +44,10 @@ import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
 
 const LazyInboundMcpDialog = lazy(() => import("./InboundMcpDialog.tsx").then((m) => ({ default: m.InboundMcpDialog })));
+const LazyMoveServerDialog = lazy(() => import("@/features/huts/MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
+const LazyCloudProvisionerDialog = lazy(() =>
+  import("@/features/huts/CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })),
+);
 
 const EMPTY_SWITCHES: SwitchPage = { at: "", account: null, live: false, mcp: [], skills: [], note: null };
 
@@ -150,11 +155,14 @@ interface LiveConnectionsState {
   requests: ConnectorRequestView[];
   discoveredChrome: DiscoveredChromeProfile[];
   inbound: InboundClientsPage | null;
+  mac: MacStatus | null;
+  machines: Machine[];
+  runners: RunnerRow[];
   loaded: boolean;
   refresh: () => Promise<void>;
 }
 
-/** Live backend hook calling `/api/spaces`, `/api/connections/*`, and `/api/chrome/discovered` with SSE updates. */
+/** Live backend hook calling `/api/spaces`, `/api/connections/*`, `/api/chrome/discovered`, and device health with SSE updates. */
 function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuery: string): LiveConnectionsState {
   const store = useWorkspaceStoreApi();
   const client = useWorkspace((s) => s.getClient());
@@ -166,21 +174,28 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
   const [requests, setRequests] = useState<ConnectorRequestView[]>([]);
   const [discoveredChrome, setDiscoveredChrome] = useState<DiscoveredChromeProfile[]>([]);
   const [inbound, setInbound] = useState<InboundClientsPage | null>(null);
+  const [mac, setMac] = useState<MacStatus | null>(null);
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [runners, setRunners] = useState<RunnerRow[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!enabled || !client) return;
     const spaceOpt = spaceId !== null ? { space: spaceId } : undefined;
     const q = searchQuery.trim() || undefined;
-    const [spacesRes, connsRes, catalogRes, sugRes, reqRes, chromeRes, inboundRes] = await Promise.allSettled([
-      client.listSpaces(),
-      client.listConnections(spaceOpt),
-      client.getConnectionsCatalog({ ...(spaceOpt ?? {}), ...(q ? { q } : {}) }),
-      client.getConnectionsSuggestions(spaceOpt),
-      client.listConnectorRequests(),
-      client.listDiscoveredChromeProfiles(),
-      client.listInboundClients(),
-    ]);
+    const [spacesRes, connsRes, catalogRes, sugRes, reqRes, chromeRes, inboundRes, macRes, machinesRes, runnersRes] =
+      await Promise.allSettled([
+        client.listSpaces(),
+        client.listConnections(spaceOpt),
+        client.getConnectionsCatalog({ ...(spaceOpt ?? {}), ...(q ? { q } : {}) }),
+        client.getConnectionsSuggestions(spaceOpt),
+        client.listConnectorRequests(),
+        client.listDiscoveredChromeProfiles(),
+        client.listInboundClients(),
+        client.getMacStatus(),
+        client.listMachines(undefined, { history: false }),
+        client.listRunners(),
+      ]);
     if (spacesRes.status === "fulfilled" && Array.isArray(spacesRes.value?.spaces)) {
       setSpaces(spacesRes.value.spaces);
       store.getState().setSpaces(spacesRes.value.spaces);
@@ -203,6 +218,15 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     }
     if (inboundRes.status === "fulfilled" && Array.isArray(inboundRes.value?.clients)) {
       setInbound(inboundRes.value);
+    }
+    if (macRes.status === "fulfilled" && typeof macRes.value?.online === "boolean") {
+      setMac(macRes.value);
+    }
+    if (machinesRes.status === "fulfilled" && Array.isArray(machinesRes.value?.machines)) {
+      setMachines(machinesRes.value.machines);
+    }
+    if (runnersRes.status === "fulfilled" && Array.isArray(runnersRes.value?.runners)) {
+      setRunners(runnersRes.value.runners);
     }
     setLoaded(true);
   }, [client, enabled, searchQuery, spaceId, store]);
@@ -252,7 +276,21 @@ function useLiveConnections(enabled: boolean, spaceId: number | null, searchQuer
     return () => ctrl.abort();
   }, [client, enabled, loadAll]);
 
-  return { spaces, connections, kpis, catalog, suggestions, requests, discoveredChrome, inbound, loaded, refresh: loadAll };
+  return {
+    spaces,
+    connections,
+    kpis,
+    catalog,
+    suggestions,
+    requests,
+    discoveredChrome,
+    inbound,
+    mac,
+    machines,
+    runners,
+    loaded,
+    refresh: loadAll,
+  };
 }
 
 function EntryMark({ mark, size, lifted }: { mark: Mark; size: "sm" | "xs" | "row"; lifted?: boolean }) {
@@ -403,6 +441,7 @@ export function ConnectionsPage() {
   const client = useWorkspace((s) => s.getClient());
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
   const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
+  const pairedChromeState = useWorkspace((s) => s.state?.chrome);
   const isLive = Boolean(!isPreview && client);
 
   const [tab, setTab] = useState<Tab>("yours");
@@ -421,6 +460,8 @@ export function ConnectionsPage() {
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [inboundOpen, setInboundOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [provisionOpen, setProvisionOpen] = useState(false);
   const [pairingProfile, setPairingProfile] = useState<string | null>(null);
   const [reqName, setReqName] = useState("");
   const [reqUrl, setReqUrl] = useState("");
@@ -608,6 +649,15 @@ export function ConnectionsPage() {
     const filteredDevices = deviceConns.filter((c) => matchesText(`${c.label} ${c.connector} ${c.account ?? ""}`));
     const unpairedChrome = live.discoveredChrome.filter(
       (p) => !p.paired && matchesText(`${p.name} ${p.browserLabel} ${p.gaiaEmail ?? ""}`),
+    );
+    const livePairedChrome = (Array.isArray(pairedChromeState) ? pairedChromeState : []).filter((p) =>
+      matchesText(`${p.name} ${p.label} ${p.email ?? ""} ${p.machine ?? ""} chrome`),
+    );
+    const showLiveHands = Boolean(live.mac && matchesText("OpenSecond Hands mac desktop computer"));
+    const liveMachines = live.machines.filter((m) => matchesText(`${m.name} ${m.id} ${m.host ?? ""} ${m.platform ?? ""}`));
+    const machineKeys = new Set(live.machines.flatMap((m) => [m.id.toLowerCase(), m.name.toLowerCase()]));
+    const extraRunners = live.runners.filter(
+      (r) => !machineKeys.has(r.name.toLowerCase()) && matchesText(`${r.name} ${r.place ?? ""} ${r.platform ?? ""}`),
     );
     const firstTime = live.loaded && !q && sortedConns.every((c) => c.kind === "ai");
 
@@ -859,6 +909,42 @@ export function ConnectionsPage() {
                     </button>
                   );
                 })}
+                {livePairedChrome.map((p) => {
+                  const detailParts = [
+                    p.machine ? `On ${p.machine}` : null,
+                    p.email || null,
+                    p.paused ? "Paused" : null,
+                    p.outdated ? "Update available" : null,
+                  ].filter(Boolean);
+                  return (
+                    <button
+                      key={`chrome-${p.id}`}
+                      type="button"
+                      data-testid={`live-chrome-profile-${p.id}`}
+                      onClick={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}
+                      className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center">
+                        <img src={chromeLogo} alt="" className="h-[22px] w-[22px]" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-body-lg text-[var(--eh-text)]">Chrome · {p.label || p.name}</span>
+                        <span className="truncate text-caption text-[var(--eh-text-faint)]">
+                          {detailParts.join(" · ") || "Paired Chrome profile"}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+                        <span
+                          className={cn(
+                            "h-[7px] w-[7px] rounded-full",
+                            p.connected ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]",
+                          )}
+                        />
+                        {p.connected ? "Online" : "Asleep"}
+                      </span>
+                    </button>
+                  );
+                })}
                 {unpairedChrome.map((p) => {
                   const key = `${p.browser}:${p.profileDir}`;
                   return (
@@ -891,7 +977,113 @@ export function ConnectionsPage() {
                     </div>
                   );
                 })}
-                <div className="flex items-center gap-3 px-4 py-3.5">
+                {showLiveHands && live.mac && (
+                  <button
+                    type="button"
+                    data-testid="live-hands-row"
+                    onClick={() => store.getState().navigate({ kind: "settings", pane: "devices" })}
+                    className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left"
+                  >
+                    <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-muted)]">
+                      <Icon name="laptop" className="h-[20px] w-[20px]" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate text-body-lg text-[var(--eh-text)]">OpenSecond Hands</span>
+                      <span className="truncate text-caption text-[var(--eh-text-faint)]">
+                        {!live.mac.online
+                          ? "Offline"
+                          : live.mac.locked
+                            ? "Locked"
+                            : typeof live.mac.idle === "number"
+                              ? `Idle ${live.mac.idle}s`
+                              : "Desktop control active"}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+                      <span
+                        className={cn(
+                          "h-[7px] w-[7px] rounded-full",
+                          live.mac.online ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]",
+                        )}
+                      />
+                      {live.mac.online ? "Online" : "Asleep"}
+                    </span>
+                  </button>
+                )}
+                {liveMachines.map((m) => {
+                  const online = m.state !== "offline" && m.state !== "stale";
+                  const label =
+                    m.state === "warn"
+                      ? "Warn"
+                      : m.state === "low"
+                        ? "Low"
+                        : m.state === "offline" || m.state === "stale"
+                          ? "Asleep"
+                          : "Online";
+                  const summary = [
+                    m.platform || null,
+                    typeof m.cpu?.usage === "number" ? `CPU ${Math.round(m.cpu.usage)}%` : null,
+                    m.sessions?.length ? `${m.sessions.length} ${m.sessions.length === 1 ? "session" : "sessions"}` : null,
+                    m.warnings?.[0]?.text || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      key={`machine-${m.id}`}
+                      type="button"
+                      data-testid={`live-machine-row-${m.id}`}
+                      onClick={() => store.getState().navigate({ kind: "machines" })}
+                      className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-muted)]">
+                        <Icon name="server" className="h-[20px] w-[20px]" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-body-lg text-[var(--eh-text)]">{m.name}</span>
+                        <span className="truncate text-caption text-[var(--eh-text-faint)]">{summary || m.status}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+                        <span
+                          className={cn("h-[7px] w-[7px] rounded-full", online ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]")}
+                        />
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+                {extraRunners.map((r) => {
+                  const summary = [r.platform || null, r.version || null, r.engines?.length ? `${r.engines.length} engines` : null]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      key={`runner-${r.name}`}
+                      type="button"
+                      data-testid={`live-runner-row-${r.name}`}
+                      onClick={() => store.getState().navigate({ kind: "machines" })}
+                      className="flex w-full items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5 text-left"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-muted)]">
+                        <Icon name="terminal" className="h-[20px] w-[20px]" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-body-lg text-[var(--eh-text)]">{r.place || r.name}</span>
+                        <span className="truncate text-caption text-[var(--eh-text-faint)]">{summary || "Paired runner"}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+                        <span
+                          className={cn(
+                            "h-[7px] w-[7px] rounded-full",
+                            r.connected ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]",
+                          )}
+                        />
+                        {r.connected ? "Online" : "Asleep"}
+                      </span>
+                    </button>
+                  );
+                })}
+                <div className="flex flex-wrap items-center gap-3 border-b border-[var(--eh-border-subtle)] px-4 py-3.5">
                   <span className="grid h-7 w-7 shrink-0 place-items-center text-[var(--eh-text-faint)]">
                     <Icon name="plus" className="h-4 w-4" />
                   </span>
@@ -904,6 +1096,29 @@ export function ConnectionsPage() {
                   <Button variant="secondary" size="lg" onClick={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}>
                     Add
                   </Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <span className="text-caption text-[var(--eh-text-faint)]">Move this server or set up a self-hosted cloud host</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="connections-provision-cloud-btn"
+                      iconLeft={<Icon name="cloud" className="h-3.5 w-3.5" />}
+                      onClick={() => setProvisionOpen(true)}
+                    >
+                      Set up cloud server
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="connections-move-server-btn"
+                      iconLeft={<Icon name="arrow-left-right" className="h-3.5 w-3.5" />}
+                      onClick={() => setMoveOpen(true)}
+                    >
+                      Move server
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -1179,6 +1394,32 @@ export function ConnectionsPage() {
               onOpenChange={setInboundOpen}
               spaces={live.spaces}
               onChanged={() => {
+                live.refresh().catch(() => undefined);
+              }}
+            />
+          </Suspense>
+        )}
+        {moveOpen && (
+          <Suspense fallback={null}>
+            <LazyMoveServerDialog
+              open={moveOpen}
+              onOpenChange={setMoveOpen}
+              onCompleted={() => {
+                live.refresh().catch(() => undefined);
+                store
+                  .getState()
+                  .refreshRoomState()
+                  .catch(() => undefined);
+              }}
+            />
+          </Suspense>
+        )}
+        {provisionOpen && (
+          <Suspense fallback={null}>
+            <LazyCloudProvisionerDialog
+              open={provisionOpen}
+              onOpenChange={setProvisionOpen}
+              onProvisioned={() => {
                 live.refresh().catch(() => undefined);
               }}
             />

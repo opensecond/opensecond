@@ -4,10 +4,12 @@ import {
   decodeGoalsEvent,
   decodeOnboardingChangedEvent,
   decodePluginLiveEvent,
+  decodeProvisionProgressEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
   decodeRoomStreamEvent,
   decodeTaskLiveEvent,
+  decodeWorkspaceMigrationEvent,
   parseSse,
 } from "./sse.ts";
 import type {
@@ -237,6 +239,26 @@ import type {
   RegistryInstallReply,
   RegistryInstallRequest,
   RegistryUpdateRequest,
+  CreateProvisionRunRequest,
+  DeleteProvisionRunResponse,
+  DestroyProvisionRunRequest,
+  DestroyProvisionRunResponse,
+  ProvisionProgressEvent,
+  ProvisionProvidersResponse,
+  ProvisionRunSnapshot,
+  ProvisionRunsPage,
+  RenderProvisionRequest,
+  RenderProvisionResponse,
+  StartMigrationRequest,
+  TransferCodeRequest,
+  TransferCodeResponse,
+  WorkspaceExportRequest,
+  WorkspaceExportResult,
+  WorkspaceHandoverRequest,
+  WorkspaceHandoverResponse,
+  WorkspaceMigrationEvent,
+  WorkspaceMigrationJob,
+  WorkspaceRestoreResponse,
   Reply,
   RoomContextEvent,
   RoomNotificationPage,
@@ -292,8 +314,21 @@ import type {
   WhatsAppState,
   WhatsAppSwitched,
 } from "./types.ts";
+import { isProvisionEventClosing } from "./types/provisioning.ts";
+import { isTerminalMigrationPhase } from "./types/workspaceTransfer.ts";
 import { needsSignIn, type AuthHandler } from "./sessionKeeper.ts";
-import { LIVE_STREAM_V4, LOOKING_HEADER, SESSION_TASK_ROUTE, SSE_EVENTS, TASK_PATH } from "./wire.ts";
+import {
+  LIVE_STREAM_V4,
+  LOOKING_HEADER,
+  PROVIDER_API_TOKEN_HEADER,
+  SESSION_TASK_ROUTE,
+  SSE_EVENTS,
+  TASK_PATH,
+  WORKSPACE_FINGERPRINT_HEADER,
+  WORKSPACE_MIGRATION_SSE_EVENT,
+  WORKSPACE_RESTORE_MACHINE_KEY_HEADER,
+  WORKSPACE_TRANSFER_KEY_HEADER,
+} from "./wire.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -342,6 +377,27 @@ export interface FollowRoomLiveOptions {
   onGoals?: (event: GoalsEvent) => void;
   onOnboardingChanged?: (event: OnboardingChangedEvent) => void;
   onPluginEvent?: (event: PluginLiveEvent) => void;
+  onProvision?: (event: ProvisionProgressEvent) => void;
+}
+
+export interface FollowWorkspaceMigrationOptions {
+  signal: AbortSignal;
+  idleMs?: number;
+  retryMs?: number;
+  maxRetryMs?: number;
+  onEvent: (event: WorkspaceMigrationEvent) => void;
+  onConnection?: (connected: boolean) => void;
+  onError?: (err: unknown) => void;
+}
+
+export interface FollowProvisionRunOptions {
+  signal: AbortSignal;
+  idleMs?: number;
+  retryMs?: number;
+  maxRetryMs?: number;
+  onEvent: (event: ProvisionProgressEvent) => void;
+  onConnection?: (connected: boolean) => void;
+  onError?: (err: unknown) => void;
 }
 
 export interface FollowConnectionEventsOptions {
@@ -944,6 +1000,11 @@ export class OpenSecondApiClient {
           if (msg.event === SSE_EVENTS.PLUGIN_EVENT) {
             const evt = decodePluginLiveEvent(msg.data);
             if (evt) options.onPluginEvent?.(evt);
+            continue;
+          }
+          if (msg.event === SSE_EVENTS.PROVISION) {
+            const evt = decodeProvisionProgressEvent(msg.data);
+            if (evt) options.onProvision?.(evt);
             continue;
           }
           const decoded = decodeRoomStreamEvent(msg.event, msg.data);
@@ -2001,6 +2062,250 @@ export class OpenSecondApiClient {
 
   dismissOnboarding(): Promise<OnboardingStateResponse> {
     return this.post<OnboardingStateResponse>("/api/onboarding/dismiss");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sealed Workspace Transfer & Primary Promotion (`/api/workspace/*`)
+  // ---------------------------------------------------------------------------
+
+  createWorkspaceTransferCode(request: TransferCodeRequest = {}): Promise<TransferCodeResponse> {
+    return this.post<TransferCodeResponse>("/api/workspace/transfer-code", request);
+  }
+
+  async exportWorkspaceBundle(request: WorkspaceExportRequest, signal?: AbortSignal): Promise<WorkspaceExportResult> {
+    const res = await this.request("/api/workspace/export", {
+      method: "POST",
+      headers: {
+        Accept: "application/octet-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+      timeoutMs: 0,
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok) {
+      throw await this.readError(res);
+    }
+    return {
+      blob: await res.blob(),
+      fingerprint: res.headers.get(WORKSPACE_FINGERPRINT_HEADER),
+    };
+  }
+
+  async restoreWorkspaceBundle(
+    bundle: Blob | ArrayBuffer | Uint8Array,
+    options: { transferKey: string; restoreMachineKey?: boolean; signal?: AbortSignal },
+  ): Promise<WorkspaceRestoreResponse> {
+    const body = bundle instanceof Blob ? bundle : bundle instanceof ArrayBuffer ? new Blob([bundle]) : new Blob([new Uint8Array(bundle)]);
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Content-Type": "application/octet-stream",
+      [WORKSPACE_TRANSFER_KEY_HEADER]: options.transferKey,
+    };
+    if (options.restoreMachineKey) {
+      headers[WORKSPACE_RESTORE_MACHINE_KEY_HEADER] = "true";
+    }
+    const res = await this.request("/api/workspace/restore", {
+      method: "POST",
+      headers,
+      body,
+      timeoutMs: 0,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (!res.ok) {
+      throw await this.readError(res);
+    }
+    return (await res.json()) as WorkspaceRestoreResponse;
+  }
+
+  workspaceHandover(request: WorkspaceHandoverRequest): Promise<WorkspaceHandoverResponse> {
+    return this.post<WorkspaceHandoverResponse>("/api/workspace/handover", request);
+  }
+
+  startWorkspaceMigration(request: StartMigrationRequest): Promise<WorkspaceMigrationJob> {
+    return this.post<WorkspaceMigrationJob>("/api/workspace/migrations", request, { timeoutMs: 30_000 });
+  }
+
+  getWorkspaceMigration(id: string, signal?: AbortSignal): Promise<WorkspaceMigrationJob> {
+    return this.get<WorkspaceMigrationJob>(
+      `/api/workspace/migrations/${encodeURIComponent(id)}`,
+      undefined,
+      signal ? { signal } : undefined,
+    );
+  }
+
+  followWorkspaceMigration(id: string, options: FollowWorkspaceMigrationOptions): Promise<void> {
+    return this.followTerminalSse<WorkspaceMigrationEvent>(`/api/workspace/migrations/${encodeURIComponent(id)}/events`, options, {
+      eventName: WORKSPACE_MIGRATION_SSE_EVENT,
+      decode: decodeWorkspaceMigrationEvent,
+      seqOf: (ev) => ev.seq,
+      isTerminal: (ev) => isTerminalMigrationPhase(ev.phase),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Self-Hosted Cloud Provisioner (`/api/provisioning/*`)
+  // ---------------------------------------------------------------------------
+
+  getProvisionProviders(signal?: AbortSignal): Promise<ProvisionProvidersResponse> {
+    return this.get<ProvisionProvidersResponse>("/api/provisioning/providers", undefined, signal ? { signal } : undefined);
+  }
+
+  renderProvisionTemplate(request: RenderProvisionRequest): Promise<RenderProvisionResponse> {
+    return this.post<RenderProvisionResponse>("/api/provisioning/render", request, { timeoutMs: 30_000 });
+  }
+
+  startProvisionRun(request: CreateProvisionRunRequest): Promise<ProvisionRunSnapshot> {
+    return this.post<ProvisionRunSnapshot>("/api/provisioning/runs", request, { timeoutMs: 30_000 });
+  }
+
+  listProvisionRuns(signal?: AbortSignal): Promise<ProvisionRunsPage> {
+    return this.get<ProvisionRunsPage>("/api/provisioning/runs", undefined, signal ? { signal } : undefined);
+  }
+
+  getProvisionRun(id: string, signal?: AbortSignal): Promise<ProvisionRunSnapshot> {
+    return this.get<ProvisionRunSnapshot>(`/api/provisioning/runs/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+  }
+
+  followProvisionRun(id: string, options: FollowProvisionRunOptions): Promise<void> {
+    return this.followTerminalSse<ProvisionProgressEvent>(`/api/provisioning/runs/${encodeURIComponent(id)}/events`, options, {
+      eventName: SSE_EVENTS.PROVISION,
+      decode: decodeProvisionProgressEvent,
+      seqOf: (ev) => ev.sequence,
+      isTerminal: isProvisionEventClosing,
+    });
+  }
+
+  destroyProvisionRun(id: string, request: DestroyProvisionRunRequest = {}): Promise<DestroyProvisionRunResponse> {
+    return this.post<DestroyProvisionRunResponse>(`/api/provisioning/runs/${encodeURIComponent(id)}/destroy`, request, {
+      timeoutMs: 60_000,
+    });
+  }
+
+  async deleteProvisionRun(id: string, options?: { apiToken?: string }): Promise<DeleteProvisionRunResponse> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (options?.apiToken?.trim()) {
+      headers[PROVIDER_API_TOKEN_HEADER] = options.apiToken.trim();
+    }
+    const res = await this.request(`/api/provisioning/runs/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers,
+      timeoutMs: 60_000,
+    });
+    if (!res.ok) {
+      throw await this.readError(res);
+    }
+    return (await res.json()) as DeleteProvisionRunResponse;
+  }
+
+  private async followTerminalSse<T>(
+    path: string,
+    options: {
+      signal: AbortSignal;
+      idleMs?: number;
+      retryMs?: number;
+      maxRetryMs?: number;
+      onEvent: (event: T) => void;
+      onConnection?: (connected: boolean) => void;
+      onError?: (err: unknown) => void;
+    },
+    spec: {
+      eventName: string;
+      decode: (data: string) => T | undefined;
+      seqOf: (event: T) => number;
+      isTerminal: (event: T) => boolean;
+    },
+  ): Promise<void> {
+    const { signal, idleMs = 45_000, retryMs = 1_500, maxRetryMs = 30_000 } = options;
+    let failures = 0;
+    let lastSeq = -1;
+    let retriedRenewal = false;
+
+    while (!signal.aborted) {
+      let connected = false;
+      let renewed = false;
+      const idleController = new AbortController();
+      const abortIdle = () => idleController.abort();
+      signal.addEventListener("abort", abortIdle, { once: true });
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const resetIdle = () => {
+        if (idleTimer !== undefined) clearTimeout(idleTimer);
+        idleTimer = setTimeout(abortIdle, idleMs);
+      };
+
+      try {
+        resetIdle();
+        const token = this.getAccessToken();
+        const res = await this.fetchFn(this.resolveUrl(path), {
+          headers: this.headers({ Accept: "text/event-stream" }, token),
+          signal: idleController.signal,
+        });
+        if (!res.ok || !res.body) {
+          if (idleTimer !== undefined) clearTimeout(idleTimer);
+          renewed = await this.renewAfter(res, token);
+          const apiErr = await this.readError(res);
+          if (!renewed && (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405)) {
+            options.onError?.(apiErr);
+            return;
+          }
+          throw apiErr;
+        }
+        const contentType = res.headers.get("content-type") ?? "";
+        if (!contentType.includes("text/event-stream")) {
+          options.onError?.(new ApiError(res.status, "Expected text/event-stream response"));
+          return;
+        }
+
+        for await (const msg of parseSse(res.body, { onChunk: resetIdle, signal: idleController.signal })) {
+          if (!connected) {
+            connected = true;
+            failures = 0;
+            retriedRenewal = false;
+            options.onConnection?.(true);
+          }
+          if (msg.event !== spec.eventName && msg.event !== "message") continue;
+          const decoded = spec.decode(msg.data);
+          if (!decoded) continue;
+          const seq = spec.seqOf(decoded);
+          if (seq <= lastSeq) continue;
+          lastSeq = seq;
+          options.onEvent(decoded);
+          if (spec.isTerminal(decoded)) {
+            options.onConnection?.(false);
+            return;
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted && !renewed && failures >= 3) {
+          options.onError?.(err);
+        }
+      } finally {
+        if (idleTimer !== undefined) clearTimeout(idleTimer);
+        signal.removeEventListener("abort", abortIdle);
+        idleController.abort();
+      }
+
+      if (connected) options.onConnection?.(false);
+      if (signal.aborted || this.auth?.isSignedOut()) return;
+      if (renewed && !retriedRenewal) {
+        retriedRenewal = true;
+        continue;
+      }
+      retriedRenewal = false;
+      const wait = Math.min(maxRetryMs, retryMs * 2 ** Math.min(failures, 5));
+      failures += 1;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, wait);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
   }
 }
 

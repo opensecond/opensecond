@@ -34,7 +34,14 @@ export const SSE_EVENTS = {
   ONBOARDING_CHANGED: "onboarding_changed",
   PLUGIN_EVENT: "plugin_event",
   GOALS: "goals",
+  PROVISION: "provision",
 } as const;
+
+export const WORKSPACE_MIGRATION_SSE_EVENT = "migration";
+export const WORKSPACE_TRANSFER_KEY_HEADER = "x-workspace-transfer-key";
+export const WORKSPACE_RESTORE_MACHINE_KEY_HEADER = "x-workspace-restore-machine-key";
+export const WORKSPACE_FINGERPRINT_HEADER = "x-workspace-fingerprint";
+export const PROVIDER_API_TOKEN_HEADER = "x-provider-api-token";
 
 export const CONNECTION_SSE_EVENTS = {
   CHANGED: "connection.changed",

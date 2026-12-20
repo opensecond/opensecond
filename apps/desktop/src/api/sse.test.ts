@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   decodeGoalsEvent,
   decodePluginLiveEvent,
+  decodeProvisionProgressEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
   decodeRoomStreamEvent,
   decodeTaskLiveEvent,
+  decodeWorkspaceMigrationEvent,
   parseSse,
 } from "./sse.ts";
 
@@ -217,5 +219,40 @@ describe("goals event", () => {
     expect(decodeGoalsEvent("{bad")).toBeUndefined();
     expect(decodeGoalsEvent(JSON.stringify({ goalId: "3", change: "set" }))).toBeUndefined();
     expect(decodeGoalsEvent(JSON.stringify({ goalId: 3 }))).toBeUndefined();
+  });
+});
+
+describe("Wave 4 migration and provisioning events", () => {
+  it("decodes valid migration SSE frames and rejects malformed payloads", () => {
+    const valid = decodeWorkspaceMigrationEvent(
+      JSON.stringify({
+        id: "mig_1",
+        seq: 2,
+        phase: "transferring",
+        bytesTransferred: 1024,
+        totalBytes: 2048,
+        message: "Streaming bundle",
+        timestamp: "2026-12-20T12:00:00Z",
+      }),
+    );
+    expect(valid).toMatchObject({ id: "mig_1", seq: 2, phase: "transferring", bytesTransferred: 1024, totalBytes: 2048 });
+    expect(decodeWorkspaceMigrationEvent("{bad")).toBeUndefined();
+    expect(decodeWorkspaceMigrationEvent(JSON.stringify({ id: "mig_1", seq: "2" }))).toBeUndefined();
+  });
+
+  it("decodes valid provision SSE frames and rejects malformed payloads", () => {
+    const valid = decodeProvisionProgressEvent(
+      JSON.stringify({
+        runId: "prov_1",
+        sequence: 0,
+        stage: "validating",
+        elapsedMs: 120,
+        event: { kind: "entered" },
+        timestamp: "2026-12-20T12:00:00Z",
+      }),
+    );
+    expect(valid).toMatchObject({ runId: "prov_1", sequence: 0, stage: "validating", event: { kind: "entered" } });
+    expect(decodeProvisionProgressEvent("{bad")).toBeUndefined();
+    expect(decodeProvisionProgressEvent(JSON.stringify({ runId: "prov_1", sequence: 0, stage: "validating" }))).toBeUndefined();
   });
 });

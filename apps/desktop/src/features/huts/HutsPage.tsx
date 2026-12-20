@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { MachinesPage, RunnerRow } from "@/api/types.ts";
-import { Badge, Button, Card, CardBody, EmptyState, Icon } from "@/design-system/index.ts";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import type { MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
+import { Badge, Button, Card, CardBody, EmptyState, Icon, cn } from "@/design-system/index.ts";
 import { PREVIEW_MACHINES, PREVIEW_RUNNERS } from "@/features/phase4PreviewData.ts";
 import { isSingleLocalDevice, resolveHomeDeviceId, resolveMachineRole } from "@/features/settings/hutRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddHutDialog } from "./AddHutDialog.tsx";
 import { HutCard } from "./HutCard.tsx";
+
+const LazyMoveServerDialog = lazy(() => import("./MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
+const LazyCloudProvisionerDialog = lazy(() => import("./CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })));
 
 /** Compute plane (Machines): this computer's role, paired hosts, hardware telemetry, and runner pairing. */
 export function HutsPage() {
@@ -19,18 +22,32 @@ export function HutsPage() {
 
   const [page, setPage] = useState<MachinesPage | null>(() => (connectionMode === "preview" ? PREVIEW_MACHINES : null));
   const [runners, setRunners] = useState<readonly RunnerRow[]>(() => (connectionMode === "preview" ? PREVIEW_RUNNERS : []));
+  const [macStatus, setMacStatus] = useState<MacStatus | null>(() =>
+    connectionMode === "preview" ? { online: true, locked: false, idle: 12 } : null,
+  );
+  const [provisionRuns, setProvisionRuns] = useState<readonly ProvisionRunSnapshot[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [provisionOpen, setProvisionOpen] = useState(false);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   const loadMachines = useCallback(async () => {
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") {
       setPage(connectionMode === "preview" ? PREVIEW_MACHINES : null);
       setRunners(connectionMode === "preview" ? PREVIEW_RUNNERS : []);
+      setMacStatus(connectionMode === "preview" ? { online: true, locked: false, idle: 12 } : null);
+      setProvisionRuns([]);
       setProblem(null);
       return;
     }
-    const [machinesRes, runnersRes] = await Promise.allSettled([client.listMachines(undefined, { history: true }), client.listRunners()]);
+    const [machinesRes, runnersRes, macRes, runsRes] = await Promise.allSettled([
+      client.listMachines(undefined, { history: true }),
+      client.listRunners(),
+      client.getMacStatus(),
+      client.listProvisionRuns(),
+    ]);
     if (machinesRes.status === "fulfilled") {
       setPage(machinesRes.value);
       setProblem(null);
@@ -40,6 +57,12 @@ export function HutsPage() {
     }
     if (runnersRes.status === "fulfilled") {
       setRunners(Array.isArray(runnersRes.value?.runners) ? runnersRes.value.runners : []);
+    }
+    if (macRes.status === "fulfilled" && typeof macRes.value?.online === "boolean") {
+      setMacStatus(macRes.value);
+    }
+    if (runsRes.status === "fulfilled" && Array.isArray(runsRes.value?.runs)) {
+      setProvisionRuns(runsRes.value.runs);
     }
   }, [connectionMode, store]);
 
@@ -53,6 +76,7 @@ export function HutsPage() {
   }, [loadMachines, connectionMode]);
 
   const accounts = useMemo(() => (Array.isArray(state?.accounts) ? state.accounts : []), [state?.accounts]);
+  const chromeProfiles = useMemo(() => (Array.isArray(state?.chrome) ? state.chrome : []), [state?.chrome]);
   const machines = useMemo(() => (Array.isArray(page?.machines) ? page.machines : []), [page?.machines]);
   const asleepCount = machines.filter((m) => m.state === "offline").length;
 
@@ -100,7 +124,7 @@ export function HutsPage() {
               {connectionMode !== "preview" ? " · live telemetry every 10s" : " · preview telemetry"}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="secondary"
@@ -110,6 +134,27 @@ export function HutsPage() {
               }}
             >
               Refresh
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="huts-provision-cloud-btn"
+              iconLeft={<Icon name="cloud" className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setSelectedRunId(null);
+                setProvisionOpen(true);
+              }}
+            >
+              Set up cloud server
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="huts-move-server-btn"
+              iconLeft={<Icon name="arrow-left-right" className="h-3.5 w-3.5" />}
+              onClick={() => setMoveOpen(true)}
+            >
+              Move server
             </Button>
             <Button size="sm" variant="primary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={() => setAddOpen(true)}>
               Add device
@@ -186,6 +231,120 @@ export function HutsPage() {
           </div>
         )}
 
+        {(chromeProfiles.length > 0 || macStatus !== null || runners.length > 0) && (
+          <Card data-testid="huts-companion-health" className="border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
+            <CardBody className="flex flex-col gap-3 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">
+                  Browsers, Hands &amp; Runners
+                </span>
+                <span className="text-caption text-[var(--eh-text-muted)]">
+                  {chromeProfiles.filter((c) => c.connected).length}/{chromeProfiles.length} Chrome online ·{" "}
+                  {runners.filter((r) => r.connected).length}/{runners.length} runners online
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {macStatus !== null && (
+                  <button
+                    type="button"
+                    data-testid="huts-hands-status"
+                    onClick={() => store.getState().navigate({ kind: "settings", pane: "devices" })}
+                    className="inline-flex items-center gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-1.5 text-caption text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
+                  >
+                    <span
+                      className={cn("h-2 w-2 rounded-full", macStatus.online ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]")}
+                    />
+                    <span className="font-medium">OpenSecond Hands</span>
+                    <span className="text-[var(--eh-text-muted)]">
+                      {!macStatus.online
+                        ? "Offline"
+                        : macStatus.locked
+                          ? "Locked"
+                          : typeof macStatus.idle === "number"
+                            ? `Idle ${macStatus.idle}s`
+                            : "Online"}
+                    </span>
+                  </button>
+                )}
+
+                {chromeProfiles.map((profile) => (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    data-testid={`huts-chrome-profile-${profile.id}`}
+                    onClick={() => store.getState().navigate({ kind: "settings", pane: "chrome" })}
+                    className="inline-flex items-center gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-1.5 text-caption text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
+                  >
+                    <span
+                      className={cn("h-2 w-2 rounded-full", profile.connected ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]")}
+                    />
+                    <span className="font-medium">Chrome · {profile.label || profile.name}</span>
+                    {profile.machine && <span className="text-[var(--eh-text-muted)]">{profile.machine}</span>}
+                  </button>
+                ))}
+
+                {runners.map((runner) => (
+                  <div
+                    key={runner.name}
+                    data-testid={`huts-runner-health-${runner.name}`}
+                    className="inline-flex items-center gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-1.5 text-caption text-[var(--eh-text)]"
+                  >
+                    <span
+                      className={cn("h-2 w-2 rounded-full", runner.connected ? "bg-[var(--eh-success)]" : "bg-[var(--eh-border-heavy)]")}
+                    />
+                    <span className="font-medium">{runner.place || runner.name}</span>
+                    <span className="text-[var(--eh-text-muted)]">
+                      {[runner.platform, runner.version, runner.engines?.length ? `${runner.engines.length} engines` : null]
+                        .filter(Boolean)
+                        .join(" · ") || (runner.connected ? "Connected" : "Offline")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </CardBody>
+          </Card>
+        )}
+
+        {provisionRuns.length > 0 && (
+          <Card data-testid="huts-provision-runs" className="border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
+            <CardBody className="flex flex-col gap-2.5 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Cloud servers</span>
+                <span className="text-caption text-[var(--eh-text-muted)]">{provisionRuns.length} tracked</span>
+              </div>
+              <div className="flex flex-col divide-y divide-[var(--eh-border-subtle)]">
+                {provisionRuns.map((run) => (
+                  <div key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-list font-medium text-[var(--eh-text)]">{run.spec.hostname}</span>
+                        <Badge tone={run.stage === "ready" ? "success" : run.stage === "failed" ? "danger" : "neutral"} dot>
+                          {run.destroyed ? "destroyed" : run.stage.replace(/_/g, " ")}
+                        </Badge>
+                      </div>
+                      <div className="text-caption text-[var(--eh-text-muted)]">
+                        {run.spec.provider.replace(/_/g, " ")} · {run.spec.region} · {run.spec.size}
+                        {run.ipv4 ? ` · ${run.ipv4}` : ""}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setSelectedRunId(run.id);
+                        setProvisionOpen(true);
+                      }}
+                    >
+                      Manage
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </CardBody>
+          </Card>
+        )}
+
         <button
           type="button"
           onClick={() => store.getState().navigate({ kind: "jobs" })}
@@ -206,6 +365,36 @@ export function HutsPage() {
           loadMachines().catch(() => undefined);
         }}
       />
+      {moveOpen && (
+        <Suspense fallback={null}>
+          <LazyMoveServerDialog
+            open={moveOpen}
+            onOpenChange={setMoveOpen}
+            onCompleted={() => {
+              loadMachines().catch(() => undefined);
+              store
+                .getState()
+                .refreshRoomState()
+                .catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
+      {provisionOpen && (
+        <Suspense fallback={null}>
+          <LazyCloudProvisionerDialog
+            open={provisionOpen}
+            initialRunId={selectedRunId}
+            onOpenChange={(next) => {
+              setProvisionOpen(next);
+              if (!next) setSelectedRunId(null);
+            }}
+            onProvisioned={() => {
+              loadMachines().catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

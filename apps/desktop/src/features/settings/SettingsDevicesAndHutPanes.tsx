@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { AuthDevice, Machine, PairingCode, RunnerRow } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Switch, useToast, Icon } from "@/design-system/index.ts";
 import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
@@ -9,6 +9,11 @@ import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { isSingleLocalDevice, resolveMachineRole } from "./hutRole.ts";
 import { QrMatrixSvg } from "./QrMatrixSvg.tsx";
+
+const LazyMoveServerDialog = lazy(() => import("@/features/huts/MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
+const LazyCloudProvisionerDialog = lazy(() =>
+  import("@/features/huts/CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })),
+);
 
 export interface SettingsDevicesPaneProps {
   onStartHut: () => Promise<HutStatusSnapshot>;
@@ -43,6 +48,8 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
   const [runners, setRunners] = useState<readonly RunnerRow[]>(() => (connectionMode === "preview" ? PREVIEW_RUNNERS : []));
   const [machines, setMachines] = useState<readonly Machine[]>(() => (connectionMode === "preview" ? PREVIEW_MACHINES.machines : []));
   const [addRunnerOpen, setAddRunnerOpen] = useState(false);
+  const [moveServerOpen, setMoveServerOpen] = useState(false);
+  const [provisionOpen, setProvisionOpen] = useState(false);
 
   const loadRoleTelemetry = useCallback(async () => {
     const client = store.getState().getClient();
@@ -240,6 +247,53 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
                 Add device
               </Button>
             </div>
+          </div>
+        </CardBody>
+      </Card>
+
+      {/* Server Migration & Cloud Hosting */}
+      <Card data-testid="settings-migration-provisioning-card">
+        <CardBody className="flex flex-col gap-3 py-3.5">
+          <div>
+            <div className="text-list font-semibold text-[var(--eh-text)]">Server Migration &amp; Cloud Hosting</div>
+            <div className="text-caption text-[var(--eh-text-muted)]">
+              Move this workspace to another server with encrypted export/restore and primary promotion, or deploy a self-hosted cloud
+              server.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3.5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-list font-medium text-[var(--eh-text)]">Move Server / Primary Promotion</div>
+              <div className="text-caption text-[var(--eh-text-muted)]">
+                Mint a single-use transfer code, download an encrypted archive, or promote this server with --join-primary.
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="settings-move-server-btn"
+              iconLeft={<Icon name="arrow-left-right" className="h-3.5 w-3.5" />}
+              onClick={() => setMoveServerOpen(true)}
+            >
+              Move server
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3.5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-list font-medium text-[var(--eh-text)]">Set Up Cloud Server</div>
+              <div className="text-caption text-[var(--eh-text-muted)]">
+                Provision Hetzner Cloud or DigitalOcean with live progress, or generate a one-line Linux VPS install command.
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="settings-provision-cloud-btn"
+              iconLeft={<Icon name="cloud" className="h-3.5 w-3.5" />}
+              onClick={() => setProvisionOpen(true)}
+            >
+              Set up cloud server
+            </Button>
           </div>
         </CardBody>
       </Card>
@@ -527,6 +581,36 @@ export function SettingsDevicesPane({ onStartHut, onStopHut, onMintLocalPairCode
           loadRoleTelemetry().catch(() => undefined);
         }}
       />
+      {moveServerOpen && (
+        <Suspense fallback={null}>
+          <LazyMoveServerDialog
+            open={moveServerOpen}
+            onOpenChange={setMoveServerOpen}
+            onCompleted={() => {
+              loadRoleTelemetry().catch(() => undefined);
+              store
+                .getState()
+                .refreshRoomState()
+                .catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
+      {provisionOpen && (
+        <Suspense fallback={null}>
+          <LazyCloudProvisionerDialog
+            open={provisionOpen}
+            onOpenChange={setProvisionOpen}
+            onProvisioned={() => {
+              loadRoleTelemetry().catch(() => undefined);
+              store
+                .getState()
+                .refreshRoomState()
+                .catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
