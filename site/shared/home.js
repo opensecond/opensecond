@@ -1,6 +1,6 @@
 // Home: the team in the hero. Pick someone in the village and they come to the card to tell you what they're on;
 // whoever was there goes back to their spot. Every question is a real one: answer it, and they answer back.
-import { become, hop, setState } from "./cast.js?v=69b9488c6c";
+import { become, hop, setState } from "./cast.js?v=0da3dec1d1";
 
 const visit = document.querySelector("[data-talk]");
 if (visit) {

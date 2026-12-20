@@ -39,7 +39,7 @@
 
 /* a card: who, when it works, the headache it takes, one Tuesday result, its apps and Import.
    The name is a button whose hit area covers the card; Import sits above it. */
-.uc-card{position:relative;container-type:inline-size;display:flex;flex-direction:column;padding:16px 20px 14px;border:1px solid var(--line-2);border-radius:18px;background:var(--color-card);scroll-margin-top:24px;transition:border-color .2s,box-shadow .2s}
+.uc-card{position:relative;container-type:inline-size;display:flex;flex-direction:column;padding:16px 18px 14px;border:1px solid var(--line-2);border-radius:18px;background:var(--color-card);scroll-margin-top:24px;transition:border-color .2s,box-shadow .2s}
 .uc-card:hover,.uc-card:target{border-color:var(--line-3)}
 .uc-card:hover{box-shadow:0 8px 24px -14px rgba(40,24,8,.38)}
 .uc-card:has(.uc-open:focus-visible){outline:2px solid var(--ink);outline-offset:2px}
@@ -48,7 +48,7 @@
 .uc-when{display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:13px;line-height:18px;color:var(--faint);white-space:nowrap}
 .uc-when svg{flex:none;width:13px;height:13px}
 .uc-top .uc-local{margin-left:auto}
-.uc-card h3{margin-top:8px;font-size:16px;font-weight:600;letter-spacing:-.015em;line-height:22px}
+.uc-card h3{margin-top:8px;font-size:15.5px;font-weight:600;letter-spacing:-.015em;line-height:22px}
 .uc-open{padding:0;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-align:left;cursor:pointer}
 .uc-open::after{content:"";position:absolute;inset:0;border-radius:inherit}
 .uc-open:focus-visible{outline:none}

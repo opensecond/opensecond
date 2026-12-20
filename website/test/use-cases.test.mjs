@@ -196,6 +196,7 @@ test("use cases in a browser: filter, search, details and import", async (t) => 
     page.on("response", (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.url()}`));
     await page.goto(`${site.base}/use-cases/`);
     await page.waitForSelector(".uc-card .face svg");
+    await page.evaluate(() => document.fonts.ready);
     return { page, errors };
   };
 
