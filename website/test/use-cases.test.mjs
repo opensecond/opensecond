@@ -1,0 +1,251 @@
+// The teammates directory, site/use-cases/: what is in the page, and how it behaves in a real browser.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { filterTeammates, importCode, importLink } from "../../site/shared/use-cases.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const SITE_DIR = path.join(ROOT, "site");
+const html = fs.readFileSync(path.join(SITE_DIR, "use-cases/index.html"), "utf8");
+const js = fs.readFileSync(path.join(SITE_DIR, "shared/use-cases.js"), "utf8");
+const CATEGORIES = ["home", "engineering", "research", "work", "money"];
+const FACES = ["sun", "inbox", "calendar", "bills", "travel"];
+const LOCAL = ["family-home-calendar", "receipt-expense-tracker"];
+
+const cards = [...html.matchAll(/<li class="uc-card" id="([^"]+)" data-teammate="([^"]+)" data-category="([^"]+)" data-keywords="([^"]+)">([\s\S]*?<\/template>)\n<\/li>/g)].map(
+  ([, id, slug, category, keywords, body]) => ({ id, slug, category, text: `${body.replace(/<[^>]+>/g, " ")} ${keywords}`, body }),
+);
+
+const sitePages = () =>
+  fs
+    .readdirSync(SITE_DIR, { recursive: true })
+    .filter((f) => f.endsWith(".html"))
+    .map((rel) => [rel, fs.readFileSync(path.join(SITE_DIR, rel), "utf8")]);
+
+test("use cases: every card is complete, in a known category, and the counts are right", () => {
+  assert.ok(cards.length >= 15 && cards.length <= 18, `15 to 18 teammates, got ${cards.length}`);
+  assert.equal(cards.length, html.match(/data-teammate=/g).length, "every card is well formed");
+  assert.equal(new Set(cards.map((c) => c.slug)).size, cards.length, "slugs are unique");
+  for (const { id, slug, category, body } of cards) {
+    assert.equal(id, slug);
+    assert.ok(CATEGORIES.includes(category), `${slug}: category ${category}`);
+    assert.ok(FACES.includes(body.match(/data-face="([^"]+)"/)?.[1]), `${slug}: a character`);
+    for (const part of ['class="uc-out"', 'class="uc-say"', 'class="uc-chips"', "data-how", 'data-part="apps"', 'data-part="asks"', 'class="uc-chat"']) {
+      assert.ok(body.includes(part), `${slug}: has ${part}`);
+    }
+    assert.ok(body.includes(`data-import href="${importLink(slug)}"`), `${slug}: Import works without scripts too`);
+    assert.equal(body.includes('class="uc-local"'), LOCAL.includes(slug), `${slug}: Local only badge`);
+  }
+  for (const id of ["all", ...CATEGORIES]) {
+    const count = Number(html.match(new RegExp(`data-filter="${id}">[^<]* <span data-count>(\\d+)<`))?.[1]);
+    assert.equal(count, filterTeammates(cards, { category: id }).length, `${id}: count`);
+  }
+});
+
+test("use cases: filterTeammates narrows by category, by every word, and ignores case and accents", () => {
+  const slugs = (opts) => filterTeammates(cards, opts).map((c) => c.slug);
+  assert.equal(slugs().length, cards.length);
+  for (const category of CATEGORIES) assert.equal(slugs({ category }).length, 3, category);
+  assert.deepEqual(slugs({ query: "passport" }), ["passport-renewals"]);
+  assert.ok(slugs({ query: "GITHUB" }).includes("pr-release-keeper"));
+  assert.ok(slugs({ query: "taxes  receipts" }).includes("receipt-expense-tracker"));
+  assert.deepEqual(slugs({ query: "fáre toronto" }), ["flight-fare-watcher"]);
+  assert.deepEqual(slugs({ category: "home", query: "airline" }), []);
+  assert.deepEqual(slugs({ query: "no-such-teammate" }), []);
+});
+
+test("use cases: an import carries a name and nothing else", () => {
+  assert.equal(importLink("pr-release-keeper"), "opensecond://import/teammate/pr-release-keeper");
+  assert.equal(importCode("pr-release-keeper"), "opensecond:teammate/pr-release-keeper");
+  for (const bad of ["", "A", "a b", "a/b", "a?text=hi", "-a", "a--b", "../x"]) {
+    assert.throws(() => importLink(bad), TypeError);
+    assert.throws(() => importCode(bad), TypeError);
+  }
+  for (const [link] of html.matchAll(/opensecond:[^"<\s]*/g)) {
+    assert.match(link, /^opensecond:\/\/import\/teammate\/[a-z0-9-]+$/);
+  }
+});
+
+test("use cases: no teammate's prompt or instructions are anywhere in the page or its script", () => {
+  // The one sentence that says the word, because it says there is nothing to tinker with.
+  const said = "Recipes stay inside OpenSecond — no prompt tinkering needed.";
+  assert.equal(html.split(said).length, 2);
+  const rest = `${html.replace(said, "")}\n${js}`;
+  for (const trace of [/prompt/i, /\binstructions?\b/i, /\byou are (?:an?|the)\b/i, /\bact as\b/i, /\byour (?:role|task|goal) is\b/i, /\{\{|\$\{[a-z_]+\}\}/i, /\bsystem (?:message|text)\b/i]) {
+    assert.equal(rest.match(trace)?.[0], undefined, `${trace}`);
+  }
+  // A recipe is long; everything a card says is a sentence or two.
+  for (const { slug, body } of cards) {
+    for (const text of body.split(/<[^>]+>/)) assert.ok(text.trim().length <= 170, `${slug}: "${text.slice(0, 50)}…" is ${text.length} characters`);
+    assert.equal(/<!--/.test(body), false, `${slug}: no comments`);
+  }
+});
+
+test("use cases: in the header, the footer and the sitemap, on every page", () => {
+  for (const [rel, page] of sitePages()) {
+    const header = page.match(/<header class="sn"[\s\S]*?<\/header>/)?.[0] ?? "";
+    const keys = [...header.matchAll(/<a data-k="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(keys.slice(0, 3), ["features", "use-cases", "privacy"], `${rel}: header`);
+    const footer = page.match(/<footer class="sf"[\s\S]*?<\/footer>/)?.[0] ?? "";
+    assert.match(footer, /<h4>Product<\/h4><a href="\/features\/">Features<\/a><a href="\/use-cases\/">/, `${rel}: footer`);
+  }
+  assert.ok(fs.readFileSync(path.join(SITE_DIR, "sitemap.xml"), "utf8").includes("<loc>https://opensecond.ai/use-cases/</loc>"));
+});
+
+test("site/: every link to this site goes to a page, a file, a doc or a redirect that exists", () => {
+  const redirects = fs
+    .readFileSync(path.join(SITE_DIR, "_redirects"), "utf8")
+    .split("\n")
+    .filter((l) => l.startsWith("/"))
+    .map((l) => l.split(/\s+/)[0]);
+  const broken = [];
+  let checked = 0;
+  for (const [rel, page] of sitePages()) {
+    for (const [, href] of page.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+      if (!/^[/#]/.test(href)) continue;
+      checked++;
+      const { pathname, hash } = new URL(href, `https://opensecond.ai/${rel.replace(/index\.html$/, "")}`);
+      let file = path.join(SITE_DIR, pathname, pathname.endsWith("/") ? "index.html" : "");
+      if (href.startsWith("#")) file = path.join(SITE_DIR, rel);
+      if (!fs.existsSync(file)) {
+        const doc = pathname.match(/^\/docs\/(.*?)\/?$/)?.[1];
+        const isDoc = doc !== undefined && ["README.md", `${doc}.md`, `${doc}/README.md`].some((f, i) => (i > 0 || doc === "") && fs.existsSync(path.join(ROOT, "docs", f)));
+        if (!isDoc && !redirects.includes(pathname)) broken.push(`${rel}: ${href}`);
+        continue;
+      }
+      if (hash.length > 1 && !fs.readFileSync(file, "utf8").includes(`id="${decodeURIComponent(hash.slice(1))}"`)) broken.push(`${rel}: ${href}`);
+    }
+  }
+  assert.ok(checked > 300, `checked ${checked} links`);
+  assert.deepEqual(broken, []);
+});
+
+// Playwright's Chromium, or the Chrome already on the machine (GitHub's runners have one).
+async function launch() {
+  let chromium;
+  try {
+    ({ chromium } = await import("playwright"));
+  } catch {
+    return null;
+  }
+  for (const options of [{}, { channel: "chrome" }]) {
+    try {
+      return await chromium.launch(options);
+    } catch {
+      /* not installed: try the next one */
+    }
+  }
+  return null;
+}
+
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+
+/** site/ as Cloudflare Pages serves it, with the same Content-Security-Policy. */
+async function serve() {
+  const csp = fs.readFileSync(path.join(SITE_DIR, "_headers"), "utf8").match(/Content-Security-Policy:\s*(.+)/)[1];
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url, "http://site");
+    const file = path.join(SITE_DIR, pathname.endsWith("/") ? `${pathname}index.html` : pathname);
+    if (!file.startsWith(SITE_DIR) || !fs.existsSync(file)) return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "content-security-policy": csp });
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+test("use cases in a browser: filter, search, details and import", async (t) => {
+  const browser = await launch();
+  if (!browser) return t.skip("no Chromium or Chrome here");
+  const site = await serve();
+  t.after(async () => {
+    await browser.close();
+    site.close();
+  });
+
+  const open = async (options) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: site.base });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("request", (r) => !r.url().startsWith(site.base) && !r.url().startsWith("data:") && errors.push(`left the site: ${r.url()}`));
+    page.on("response", (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.url()}`));
+    await page.goto(`${site.base}/use-cases/`);
+    await page.waitForSelector(".uc-card .face svg");
+    return { page, errors };
+  };
+
+  const { page, errors } = await open({ colorScheme: "light" });
+  const shown = () => page.locator("[data-teammate]:visible").evaluateAll((els) => els.map((el) => el.dataset.teammate));
+  const count = (id) => page.locator(`[data-filter="${id}"] [data-count]`).textContent();
+
+  // Filter and search, with no page load.
+  await page.evaluate(() => { window.sameLoad = true; });
+  assert.equal((await shown()).length, cards.length);
+  await page.click('[data-filter="engineering"]');
+  assert.deepEqual(await shown(), ["pr-release-keeper", "ci-bug-watcher", "docs-changelog-keeper"]);
+  assert.equal(await page.getAttribute('[data-filter="engineering"]', "aria-pressed"), "true");
+  assert.equal(await page.getAttribute('[data-filter="all"]', "aria-pressed"), "false");
+  assert.equal(await page.locator("[data-group]:visible").count(), 1);
+  await page.fill("[data-search]", "passport");
+  assert.deepEqual(await shown(), []);
+  assert.ok(await page.locator("[data-none]").isVisible());
+  assert.equal(await count("home"), "1");
+  await page.click('[data-filter="all"]');
+  assert.deepEqual(await shown(), ["passport-renewals"]);
+  await page.fill("[data-search]", "zzzz");
+  await page.click("[data-reset]");
+  assert.equal((await shown()).length, cards.length);
+  assert.equal(await page.evaluate(() => window.sameLoad), true);
+
+  // See how it works, then import from there.
+  await page.click("#flight-fare-watcher [data-how]");
+  const drawer = page.locator("[data-drawer]");
+  assert.ok(await drawer.isVisible());
+  assert.match(await drawer.innerText(), /Flight & Fare Watcher[\s\S]*When it wakes up[\s\S]*It always asks before[\s\S]*A Tuesday with it/);
+  await drawer.locator("[data-import]").click();
+  const modal = page.locator("[data-modal]");
+  assert.ok(await modal.isVisible());
+  assert.equal(await drawer.isVisible(), false);
+  assert.equal(await modal.locator("[data-open]").getAttribute("href"), importLink("flight-fare-watcher"));
+  await page.keyboard.press("Escape");
+  assert.equal(await modal.isVisible(), false);
+
+  // Every card opens its own import window, with an opaque link and code.
+  for (const { slug } of cards) {
+    await page.click(`#${slug} [data-import]`);
+    assert.equal(await modal.locator("[data-open]").getAttribute("href"), `opensecond://import/teammate/${slug}`);
+    assert.equal(await modal.locator("code").textContent(), `opensecond:teammate/${slug}`);
+    assert.equal(await modal.locator("[data-download]").getAttribute("href"), `/download/?import=${slug}`);
+    assert.ok((await modal.locator(".uc-apps li").count()) >= 2, `${slug}: the apps it will ask for`);
+    await modal.locator("[data-copy-code]").click();
+    await modal.getByText("Copied").waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `opensecond:teammate/${slug}`);
+    await modal.locator("[data-close]").click();
+    assert.equal(await modal.isVisible(), false);
+  }
+  const focused = await page.evaluate(() => document.activeElement.closest("[data-teammate]")?.id);
+  assert.equal(focused, cards.at(-1).slug, "closing gives focus back to the card");
+
+  // Morning and Evening, like the rest of the site.
+  assert.equal(await page.getAttribute("html", "data-theme"), "light");
+  await page.click(".tsw");
+  assert.equal(await page.getAttribute("html", "data-theme"), "dark");
+  assert.deepEqual(errors, []);
+
+  // Nothing runs off the side of a phone, with or without a window open.
+  for (const width of [320, 390]) {
+    const phone = await open({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    const wide = () => phone.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.equal(await wide(), 0, `${width}px`);
+    await phone.page.click("#competitor-feature-scout [data-import]");
+    assert.equal(await phone.page.locator("[data-modal]").evaluate((el) => el.scrollWidth - el.clientWidth), 0, `${width}px import window`);
+    assert.equal(await wide(), 0, `${width}px with the import window`);
+    assert.deepEqual(phone.errors, []);
+  }
+});
