@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+// Loaded up front: the Devices route renders this large page lazily, and importing it inside a timed findBy is what ran out of time.
+import "@/features/settings/SettingsPage.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { RouteErrorBoundary } from "./RouteErrorBoundary.tsx";
@@ -98,7 +100,7 @@ describe("RouteErrorBoundary", () => {
       </ThemeProvider>,
     );
 
-    store.getState().navigate({ kind: "machines" });
+    act(() => store.getState().navigate({ kind: "machines" }));
 
     expect(await screen.findByTestId("route-error-boundary")).toBeInTheDocument();
     expect(screen.getByText("Couldn't display Devices")).toBeInTheDocument();
@@ -111,14 +113,14 @@ describe("RouteErrorBoundary", () => {
     await waitFor(() => expect(screen.queryByTestId("route-error-boundary")).not.toBeInTheDocument());
 
     // Back to Main recovers to room 1.
-    store.getState().navigate({ kind: "machines" });
+    act(() => store.getState().navigate({ kind: "machines" }));
     expect(await screen.findByTestId("route-error-boundary")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to Main" }));
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
     expect(screen.queryByTestId("route-error-boundary")).not.toBeInTheDocument();
 
     // Try again remounts the current route once the error clears.
-    store.getState().navigate({ kind: "machines" });
+    act(() => store.getState().navigate({ kind: "machines" }));
     expect(await screen.findByTestId("route-error-boundary")).toBeInTheDocument();
     shouldThrowHuts = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

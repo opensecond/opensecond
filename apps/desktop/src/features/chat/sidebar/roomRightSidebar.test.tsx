@@ -141,6 +141,85 @@ describe("Right Sidebar Threads tab (RC1) and resizing", () => {
   });
 });
 
+/** A live working thread whose nine-step plan arrives with the task page, after the first paint. */
+function liveWorkingThreadStore(steerThread = vi.fn()) {
+  const store = createWorkspaceStore({ demoMode: "rc2" });
+  store.setState({
+    connectionMode: "live",
+    state: {
+      ...store.getState().state!,
+      issues: [
+        {
+          id: 401,
+          key: "O-401",
+          title: "Multi-account Apps & By-Space",
+          owner: "assistant",
+          status: "working",
+          priority: 1,
+          today: true,
+          updated: "2026-12-20T10:19:00Z",
+          threadRoom: 401,
+          channelId: 1,
+          plan: { done: 5, total: 9, current: { id: 5, title: "Persist multi-account routing rules", state: "doing" } },
+          live: {
+            state: "running",
+            alarm: false,
+            doing: "Writing routing integration tests",
+            run: { machine: "linux-pc", place: "Linux PC", thread: "t1", worker: true },
+          },
+        },
+      ],
+    },
+    getClient: () =>
+      ({
+        listTasks: vi.fn().mockResolvedValue([]),
+        listSessions: vi.fn().mockResolvedValue([]),
+        getTask: vi.fn().mockResolvedValue({
+          id: 401,
+          key: "O-401",
+          title: "Multi-account Apps & By-Space",
+          owner: "assistant",
+          status: "working",
+          priority: 1,
+          today: true,
+          updated: "2026-12-20T10:19:00Z",
+          threadRoom: 401,
+          fullPlan: {
+            summary: { done: 4, total: 9 },
+            steps: [
+              { id: 1, title: "Audit existing connections table", state: "done", updated: "2026-12-20T10:00:00Z" },
+              {
+                id: 2,
+                title: "Add per-space account schema",
+                state: "done",
+                link: "https://github.com/opensecond/opensecond/pull/419/files",
+                updated: "2026-12-20T10:02:00Z",
+              },
+              {
+                id: 3,
+                title: "Wire space switcher fallback",
+                state: "done",
+                link: "https://github.com/opensecond/opensecond/pull/419",
+                updated: "2026-12-20T10:04:00Z",
+              },
+              { id: 4, title: "Migrate existing Personal apps", state: "done", updated: "2026-12-20T10:06:00Z" },
+              { id: 5, title: "Persist multi-account routing rules", state: "doing", updated: "2026-12-20T10:08:00Z" },
+              { id: 6, title: "Wire API handlers", state: "todo", updated: "2026-12-20T10:08:00Z" },
+              { id: 7, title: "Add isolation tests", state: "todo", updated: "2026-12-20T10:08:00Z" },
+              { id: 8, title: "Update snapshots", state: "todo", updated: "2026-12-20T10:08:00Z" },
+              { id: 9, title: "Verify staging", state: "todo", updated: "2026-12-20T10:08:00Z" },
+            ],
+          },
+        }),
+        history: vi.fn().mockResolvedValue({
+          chat: [{ id: 1, mine: true, time: "10:14", text: "Wire routing rules and tests." }],
+        }),
+        steerThread,
+      }) as unknown as OpenSecondApiClient,
+  });
+  return store;
+}
+
 describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
   it("renders RC2 working thread with inline plan expanded by default, collapsible milestones, and steers via /api/rooms/{id}/steer", async () => {
     const steerThread = vi.fn().mockResolvedValue({
@@ -151,80 +230,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
       to: "worker",
       queued: true,
     });
-    const store = createWorkspaceStore({ demoMode: "rc2" });
-    store.setState({
-      connectionMode: "live",
-      state: {
-        ...store.getState().state!,
-        issues: [
-          {
-            id: 401,
-            key: "O-401",
-            title: "Multi-account Apps & By-Space",
-            owner: "assistant",
-            status: "working",
-            priority: 1,
-            today: true,
-            updated: "2026-12-20T10:19:00Z",
-            threadRoom: 401,
-            channelId: 1,
-            plan: { done: 5, total: 9, current: { id: 5, title: "Persist multi-account routing rules", state: "doing" } },
-            live: {
-              state: "running",
-              alarm: false,
-              doing: "Writing routing integration tests",
-              run: { machine: "linux-pc", place: "Linux PC", thread: "t1", worker: true },
-            },
-          },
-        ],
-      },
-      getClient: () =>
-        ({
-          listTasks: vi.fn().mockResolvedValue([]),
-          listSessions: vi.fn().mockResolvedValue([]),
-          getTask: vi.fn().mockResolvedValue({
-            id: 401,
-            key: "O-401",
-            title: "Multi-account Apps & By-Space",
-            owner: "assistant",
-            status: "working",
-            priority: 1,
-            today: true,
-            updated: "2026-12-20T10:19:00Z",
-            threadRoom: 401,
-            fullPlan: {
-              summary: { done: 4, total: 9 },
-              steps: [
-                { id: 1, title: "Audit existing connections table", state: "done", updated: "2026-12-20T10:00:00Z" },
-                {
-                  id: 2,
-                  title: "Add per-space account schema",
-                  state: "done",
-                  link: "https://github.com/opensecond/opensecond/pull/419/files",
-                  updated: "2026-12-20T10:02:00Z",
-                },
-                {
-                  id: 3,
-                  title: "Wire space switcher fallback",
-                  state: "done",
-                  link: "https://github.com/opensecond/opensecond/pull/419",
-                  updated: "2026-12-20T10:04:00Z",
-                },
-                { id: 4, title: "Migrate existing Personal apps", state: "done", updated: "2026-12-20T10:06:00Z" },
-                { id: 5, title: "Persist multi-account routing rules", state: "doing", updated: "2026-12-20T10:08:00Z" },
-                { id: 6, title: "Wire API handlers", state: "todo", updated: "2026-12-20T10:08:00Z" },
-                { id: 7, title: "Add isolation tests", state: "todo", updated: "2026-12-20T10:08:00Z" },
-                { id: 8, title: "Update snapshots", state: "todo", updated: "2026-12-20T10:08:00Z" },
-                { id: 9, title: "Verify staging", state: "todo", updated: "2026-12-20T10:08:00Z" },
-              ],
-            },
-          }),
-          history: vi.fn().mockResolvedValue({
-            chat: [{ id: 1, mine: true, time: "10:14", text: "Wire routing rules and tests." }],
-          }),
-          steerThread,
-        }) as unknown as OpenSecondApiClient,
-    });
+    const store = liveWorkingThreadStore(steerThread);
 
     renderWithProviders(
       <RoomRightSidebarSplit roomId={1} isMac={false} onOpenExternal={vi.fn()}>
@@ -251,6 +257,34 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
     await waitFor(() => {
       expect(steerThread).toHaveBeenCalledWith(401, { text: "Also test empty space fallback.", files: [] });
     });
+  });
+
+  it("keeps earlier steps open when they are clicked the moment the plan appears", async () => {
+    const store = liveWorkingThreadStore();
+    let clicked = false;
+    // Click straight from the DOM change that adds the toggle, before React runs the new plan's effects.
+    const observer = new MutationObserver(() => {
+      const toggle = screen.queryByTestId("inline-plan-earlier-toggle");
+      if (clicked || !toggle) return;
+      clicked = true;
+      toggle.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    try {
+      renderWithProviders(
+        <RoomRightSidebarSplit roomId={1} isMac={false} onOpenExternal={vi.fn()}>
+          <div>Center chat</div>
+        </RoomRightSidebarSplit>,
+        store,
+      );
+      const plan = await screen.findByTestId("inline-plan-expanded");
+      await waitFor(() => expect(clicked).toBe(true));
+      await act(async () => {});
+      expect(plan).toHaveTextContent("Audit existing connections table");
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it("renders RC2 demo milestones collapsed and expands them inline", () => {
