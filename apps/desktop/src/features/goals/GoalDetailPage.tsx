@@ -4,6 +4,8 @@ import { Badge, Button, Card, CardBody, EmptyState, Select, cn, useToast, Icon }
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { MomentumSparkline, ProgressRing } from "./ProgressRing.tsx";
+import { WarmPage } from "@/design-system/warm/Warm.tsx";
+import { WorkHeader } from "./WorkHeader.tsx";
 
 function nextWeekMidnightIso(): string {
   const d = new Date();
@@ -100,22 +102,30 @@ export function GoalDetailPage({ goalId }: GoalDetailPageProps) {
   }, [linkKind, spaces, state?.issues, state?.rooms]);
 
   if (!state) {
-    return <div className="p-8 text-list text-[var(--eh-text-muted)]">Loading…</div>;
+    return (
+      <WarmPage look="w3.1">
+        <WorkHeader active="goals" />
+        <div className="p-8 text-list text-[var(--eh-text-muted)]">Loading…</div>
+      </WarmPage>
+    );
   }
 
   if (!goal && !compassGoal) {
     return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <EmptyState
-          title="Goal removed"
-          description="This goal is no longer present in workspace state."
-          action={
-            <Button size="sm" variant="secondary" onClick={() => store.getState().navigate({ kind: "goals" })}>
-              Back to Goals
-            </Button>
-          }
-        />
-      </div>
+      <WarmPage look="w3.1">
+        <WorkHeader active="goals" />
+        <div className="flex flex-1 items-center justify-center p-8">
+          <EmptyState
+            title="Goal removed"
+            description="This goal is no longer present in workspace state."
+            action={
+              <Button size="sm" variant="secondary" onClick={() => store.getState().navigate({ kind: "goals" })}>
+                Back to Goals
+              </Button>
+            }
+          />
+        </div>
+      </WarmPage>
     );
   }
 
@@ -262,257 +272,263 @@ export function GoalDetailPage({ goalId }: GoalDetailPageProps) {
   };
 
   return (
-    <div data-testid="goal-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
-      <div className="mx-auto flex w-full max-w-column flex-col gap-5">
-        <div className="flex items-center gap-4 border-b border-[var(--eh-border-subtle)] pb-4">
-          <ProgressRing
-            value={doneCount}
-            max={totalCount || 1}
-            size={54}
-            strokeWidth={7}
-            color={color}
-            health={health}
-            label={`${displayTitle}: ${doneCount} of ${totalCount} done`}
-          />
-          <div className="min-w-0 flex-1">
-            <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">{displayTitle}</h1>
-            <div className="mt-0.5 text-list text-[var(--eh-text-muted)]">
-              {totalCount === 0 ? "No tasks yet" : `${doneCount} done this week · ${Math.max(0, totalCount - doneCount)} open`}
+    <WarmPage look="w3.1">
+      <WorkHeader active="goals" />
+      <div data-testid="goal-detail-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
+        <div className="mx-auto flex w-full max-w-column flex-col gap-5">
+          <div className="flex items-center gap-4 border-b border-[var(--eh-border-subtle)] pb-4">
+            <ProgressRing
+              value={doneCount}
+              max={totalCount || 1}
+              size={54}
+              strokeWidth={7}
+              color={color}
+              health={health}
+              label={`${displayTitle}: ${doneCount} of ${totalCount} done`}
+            />
+            <div className="min-w-0 flex-1">
+              <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">{displayTitle}</h1>
+              <div className="mt-0.5 text-list text-[var(--eh-text-muted)]">
+                {totalCount === 0 ? "No tasks yet" : `${doneCount} done this week · ${Math.max(0, totalCount - doneCount)} open`}
+              </div>
+              {displayStatus && <p className="mt-1.5 text-list font-medium text-[var(--eh-text)]">{displayStatus}</p>}
+              <p className="mt-0.5 text-caption text-[var(--eh-text-muted)]">{displayWhy}</p>
             </div>
-            {displayStatus && <p className="mt-1.5 text-list font-medium text-[var(--eh-text)]">{displayStatus}</p>}
-            <p className="mt-0.5 text-caption text-[var(--eh-text-muted)]">{displayWhy}</p>
           </div>
-        </div>
 
-        <Card data-testid="goal-detail-momentum">
-          <CardBody className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={healthTone(health)}>{healthLabel(health)}</Badge>
-                <span className="text-caption tabular-nums text-[var(--eh-text-muted)]">
-                  {compassGoal
-                    ? `${compassGoal.momentum.doneThisWeek} this week vs ${compassGoal.momentum.doneLastWeek} last`
-                    : `${doneCount} this week`}
-                </span>
-              </div>
-              <MomentumSparkline trend={trend} weekStarts={weekStarts} label={`${displayTitle} 8-week momentum`} />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--eh-border-subtle)] pt-3">
-              <label htmlFor="goal-detail-deadline" className="text-caption font-medium text-[var(--eh-text-muted)]">
-                Target deadline
-              </label>
-              <input
-                id="goal-detail-deadline"
-                type="date"
-                value={displayDeadline ?? ""}
-                onChange={(e) => {
-                  handleDeadlineChange(e.target.value).catch(() => undefined);
-                }}
-                className="h-8 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2 text-caption text-[var(--eh-text)] focus:border-[var(--eh-text)] focus:outline-none"
-              />
-            </div>
-            {nudge && (
-              <div
-                data-testid="goal-detail-nudge"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-3 py-2 text-caption"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium text-[var(--eh-text)]">{nudge.reason}</div>
-                  <div className="text-[var(--eh-text-faint)]">{nudge.suggestedAction}</div>
-                </div>
-                {nudge.canSnooze && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    data-testid="goal-detail-snooze"
-                    loading={snoozing}
-                    onClick={() => {
-                      handleSnooze().catch(() => undefined);
-                    }}
-                  >
-                    Snooze 1 week
-                  </Button>
-                )}
-              </div>
-            )}
-          </CardBody>
-        </Card>
-
-        <Card data-testid="goal-detail-links">
-          <CardBody className="flex flex-col gap-3">
-            <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">Linked work</h2>
-            {effectiveLinks.length === 0 ? (
-              <p className="text-caption text-[var(--eh-text-muted)]">
-                Link a Space, Channel, or Task so its work counts toward this goal.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {effectiveLinks.map((link) => (
-                  <span
-                    key={`${link.targetKind}-${link.targetId}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2.5 py-1 text-caption text-[var(--eh-text)]"
-                  >
-                    <button type="button" onClick={() => openLink(link)} className="inline-flex items-center gap-1 hover:underline">
-                      <Icon name={linkIcon(link.targetKind)} className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>{link.key ? `${link.key} ${link.name}` : link.name}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove link to ${link.name}`}
-                      data-testid={`remove-goal-link-${link.targetKind}-${link.targetId}`}
-                      onClick={() => {
-                        handleRemoveLink(link).catch(() => undefined);
-                      }}
-                      className="ml-0.5 text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]"
-                    >
-                      <Icon name="x" className="h-3 w-3" aria-hidden="true" />
-                    </button>
+          <Card data-testid="goal-detail-momentum">
+            <CardBody className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={healthTone(health)}>{healthLabel(health)}</Badge>
+                  <span className="text-caption tabular-nums text-[var(--eh-text-muted)]">
+                    {compassGoal
+                      ? `${compassGoal.momentum.doneThisWeek} this week vs ${compassGoal.momentum.doneLastWeek} last`
+                      : `${doneCount} this week`}
                   </span>
-                ))}
-              </div>
-            )}
-            <div data-testid="goal-add-link-form" className="flex flex-wrap items-end gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
-              <div className="w-32">
-                <Select
-                  label="Link type"
-                  value={linkKind}
-                  onChange={(v) => {
-                    setLinkKind(v);
-                    setLinkTargetId("");
-                  }}
-                  options={[
-                    { value: "space", label: "Space" },
-                    { value: "channel", label: "Channel" },
-                    { value: "task", label: "Task" },
-                  ]}
-                />
-              </div>
-              <div className="min-w-[180px] flex-1">
-                <Select
-                  label="Target"
-                  value={linkTargetId || targetOptions[0]?.value || ""}
-                  onChange={setLinkTargetId}
-                  options={targetOptions.length > 0 ? targetOptions : [{ value: "", label: `No ${linkKind}s available` }]}
-                />
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="goal-add-link-submit"
-                loading={savingLink}
-                disabled={!(linkTargetId || targetOptions[0]?.value)}
-                onClick={() => {
-                  handleAddLink().catch(() => undefined);
-                }}
-              >
-                Add link
-              </Button>
-            </div>
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardBody className="flex flex-col gap-2">
-            <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">To do</h2>
-            {openTodos.length === 0 ? (
-              <p className="py-2 text-list text-[var(--eh-text-muted)]">Nothing listed yet. Ask Ember what’s next.</p>
-            ) : (
-              <div className="flex flex-col gap-1">
-                {openTodos.map((todo) => {
-                  const mine = todo.who !== "assistant";
-                  return (
-                    <div
-                      key={todo.id}
-                      className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 hover:bg-[var(--eh-hover)]"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                        {mine ? (
-                          <button
-                            type="button"
-                            aria-label={`Mark "${todo.text}" done`}
-                            onClick={() => {
-                              dispatchTodoAction(todo, { todoDone: todo.id, done: true }, true, "Marked done").catch(() => undefined);
-                            }}
-                            className="text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-success)]"
-                          >
-                            <Icon name="circle" className="h-4 w-4" />
-                          </button>
-                        ) : (
-                          <Badge tone="warn" variant="soft">
-                            Ember
-                          </Badge>
-                        )}
-                        <span className="truncate text-list text-[var(--eh-text)]">{todo.text}</span>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          title="Next week"
-                          aria-label={`Defer "${todo.text}" to next week`}
-                          iconLeft={<Icon name="calendar-off" className="h-3 w-3" />}
-                          onClick={() => {
-                            dispatchTodoAction(
-                              todo,
-                              { todoPark: todo.id, until: nextWeekMidnightIso() },
-                              false,
-                              "Moved to next week",
-                            ).catch(() => undefined);
-                          }}
-                        />
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          title="Archive"
-                          aria-label={`Archive "${todo.text}"`}
-                          iconLeft={<Icon name="archive" className="h-3 w-3" />}
-                          onClick={() => {
-                            dispatchTodoAction(todo, { taskArchive: todo.id }, false, "Archived todo").catch(() => undefined);
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardBody>
-        </Card>
-
-        {doneTodos.length > 0 && (
-          <Card>
-            <CardBody className="flex flex-col gap-2">
-              <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">Done this week</h2>
-              {doneTodos.map((todo) => (
-                <div key={todo.id} className="flex items-center justify-between gap-2 px-2 py-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-success)]" />
-                    <Badge tone={todo.who !== "assistant" ? "info" : "warn"} variant="soft">
-                      {todo.who !== "assistant" ? "You" : "Ember"}
-                    </Badge>
-                    <span className={cn("truncate text-list text-[var(--eh-text-muted)]")}>{todo.text}</span>
-                  </div>
-                  <span className="text-caption text-[var(--eh-text-faint)]">{formatWeekday(todo.done)}</span>
                 </div>
-              ))}
+                <MomentumSparkline trend={trend} weekStarts={weekStarts} label={`${displayTitle} 8-week momentum`} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--eh-border-subtle)] pt-3">
+                <label htmlFor="goal-detail-deadline" className="text-caption font-medium text-[var(--eh-text-muted)]">
+                  Target deadline
+                </label>
+                <input
+                  id="goal-detail-deadline"
+                  type="date"
+                  value={displayDeadline ?? ""}
+                  onChange={(e) => {
+                    handleDeadlineChange(e.target.value).catch(() => undefined);
+                  }}
+                  className="h-8 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-2 text-caption text-[var(--eh-text)] focus:border-[var(--eh-text)] focus:outline-none"
+                />
+              </div>
+              {nudge && (
+                <div
+                  data-testid="goal-detail-nudge"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-3 py-2 text-caption"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-[var(--eh-text)]">{nudge.reason}</div>
+                    <div className="text-[var(--eh-text-faint)]">{nudge.suggestedAction}</div>
+                  </div>
+                  {nudge.canSnooze && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-testid="goal-detail-snooze"
+                      loading={snoozing}
+                      onClick={() => {
+                        handleSnooze().catch(() => undefined);
+                      }}
+                    >
+                      Snooze 1 week
+                    </Button>
+                  )}
+                </div>
+              )}
             </CardBody>
           </Card>
-        )}
 
-        <Button
-          size="md"
-          variant="primary"
-          iconLeft={<Icon name="message" className="h-4 w-4" />}
-          onClick={() => {
-            const room = store.getState().activeRoom;
-            store.getState().setDraft(room, `About my goal "${displayTitle}": `);
-            store.getState().selectRoom(room);
-          }}
-        >
-          Talk to Ember about this goal
-        </Button>
+          <Card data-testid="goal-detail-links">
+            <CardBody className="flex flex-col gap-3">
+              <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">Linked work</h2>
+              {effectiveLinks.length === 0 ? (
+                <p className="text-caption text-[var(--eh-text-muted)]">
+                  Link a Space, Channel, or Task so its work counts toward this goal.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {effectiveLinks.map((link) => (
+                    <span
+                      key={`${link.targetKind}-${link.targetId}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2.5 py-1 text-caption text-[var(--eh-text)]"
+                    >
+                      <button type="button" onClick={() => openLink(link)} className="inline-flex items-center gap-1 hover:underline">
+                        <Icon name={linkIcon(link.targetKind)} className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{link.key ? `${link.key} ${link.name}` : link.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove link to ${link.name}`}
+                        data-testid={`remove-goal-link-${link.targetKind}-${link.targetId}`}
+                        onClick={() => {
+                          handleRemoveLink(link).catch(() => undefined);
+                        }}
+                        className="ml-0.5 text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]"
+                      >
+                        <Icon name="x" className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div
+                data-testid="goal-add-link-form"
+                className="flex flex-wrap items-end gap-2 border-t border-[var(--eh-border-subtle)] pt-3"
+              >
+                <div className="w-32">
+                  <Select
+                    label="Link type"
+                    value={linkKind}
+                    onChange={(v) => {
+                      setLinkKind(v);
+                      setLinkTargetId("");
+                    }}
+                    options={[
+                      { value: "space", label: "Space" },
+                      { value: "channel", label: "Channel" },
+                      { value: "task", label: "Task" },
+                    ]}
+                  />
+                </div>
+                <div className="min-w-[180px] flex-1">
+                  <Select
+                    label="Target"
+                    value={linkTargetId || targetOptions[0]?.value || ""}
+                    onChange={setLinkTargetId}
+                    options={targetOptions.length > 0 ? targetOptions : [{ value: "", label: `No ${linkKind}s available` }]}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="goal-add-link-submit"
+                  loading={savingLink}
+                  disabled={!(linkTargetId || targetOptions[0]?.value)}
+                  onClick={() => {
+                    handleAddLink().catch(() => undefined);
+                  }}
+                >
+                  Add link
+                </Button>
+              </div>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="flex flex-col gap-2">
+              <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">To do</h2>
+              {openTodos.length === 0 ? (
+                <p className="py-2 text-list text-[var(--eh-text-muted)]">Nothing listed yet. Ask OpenSecond what’s next.</p>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {openTodos.map((todo) => {
+                    const mine = todo.who !== "assistant";
+                    return (
+                      <div
+                        key={todo.id}
+                        className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 hover:bg-[var(--eh-hover)]"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          {mine ? (
+                            <button
+                              type="button"
+                              aria-label={`Mark "${todo.text}" done`}
+                              onClick={() => {
+                                dispatchTodoAction(todo, { todoDone: todo.id, done: true }, true, "Marked done").catch(() => undefined);
+                              }}
+                              className="text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-success)]"
+                            >
+                              <Icon name="circle" className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <Badge tone="warn" variant="soft">
+                              OpenSecond
+                            </Badge>
+                          )}
+                          <span className="truncate text-list text-[var(--eh-text)]">{todo.text}</span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Next week"
+                            aria-label={`Defer "${todo.text}" to next week`}
+                            iconLeft={<Icon name="calendar-off" className="h-3 w-3" />}
+                            onClick={() => {
+                              dispatchTodoAction(
+                                todo,
+                                { todoPark: todo.id, until: nextWeekMidnightIso() },
+                                false,
+                                "Moved to next week",
+                              ).catch(() => undefined);
+                            }}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Archive"
+                            aria-label={`Archive "${todo.text}"`}
+                            iconLeft={<Icon name="archive" className="h-3 w-3" />}
+                            onClick={() => {
+                              dispatchTodoAction(todo, { taskArchive: todo.id }, false, "Archived todo").catch(() => undefined);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardBody>
+          </Card>
+
+          {doneTodos.length > 0 && (
+            <Card>
+              <CardBody className="flex flex-col gap-2">
+                <h2 className="text-caption font-semibold uppercase tracking-[0.05em] text-[var(--eh-text-faint)]">Done this week</h2>
+                {doneTodos.map((todo) => (
+                  <div key={todo.id} className="flex items-center justify-between gap-2 px-2 py-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Icon name="check-circle" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-success)]" />
+                      <Badge tone={todo.who !== "assistant" ? "info" : "warn"} variant="soft">
+                        {todo.who !== "assistant" ? "You" : "OpenSecond"}
+                      </Badge>
+                      <span className={cn("truncate text-list text-[var(--eh-text-muted)]")}>{todo.text}</span>
+                    </div>
+                    <span className="text-caption text-[var(--eh-text-faint)]">{formatWeekday(todo.done)}</span>
+                  </div>
+                ))}
+              </CardBody>
+            </Card>
+          )}
+
+          <Button
+            size="md"
+            variant="primary"
+            iconLeft={<Icon name="message" className="h-4 w-4" />}
+            onClick={() => {
+              const room = store.getState().activeRoom;
+              store.getState().setDraft(room, `About my goal "${displayTitle}": `);
+              store.getState().selectRoom(room);
+            }}
+          >
+            Talk to OpenSecond about this goal
+          </Button>
+        </div>
       </div>
-    </div>
+    </WarmPage>
   );
 }

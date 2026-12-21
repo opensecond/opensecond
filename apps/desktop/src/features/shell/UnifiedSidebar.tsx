@@ -219,6 +219,29 @@ function SidebarRow({
   );
 }
 
+/** The sidebar's rows for the open Space, the Lead carrying what waits when no row says it itself. */
+export function useUnifiedRows(): UnifiedRow[] {
+  const state = useWorkspace((s) => s.state);
+  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
+  const approvalsByAgent = useApprovalsByAgent();
+  const { needsCount } = useShellCounts();
+  const leadLabel = state?.emberName?.custom && state.emberName.name?.trim() ? state.emberName.name.trim() : "OpenSecond";
+  const rows = useMemo(
+    () => unifiedRows(state?.rooms ?? [], state?.agents, activeSpaceId, approvalsByAgent, leadLabel, sharedSpaces.length > 0),
+    [state?.rooms, state?.agents, activeSpaceId, approvalsByAgent, leadLabel, sharedSpaces.length],
+  );
+  const shownRows = useMemo(
+    () =>
+      rows.map((r) =>
+        r.pinned && r.waiting === 0 && needsCount > 0
+          ? { ...r, waiting: needsCount, subtitle: r.subtitle || waitingSubtitle(needsCount) }
+          : r,
+      ),
+    [rows, needsCount],
+  );
+  return shownRows;
+}
+
 /**
  * The W1 sidebar, one for every Space: the Space pills (Personal, then each shared Space) and `+`, Search, the flat list
  * of who and what you work with, and a footer with you, Apps and Settings. There is no Needs you entry: whatever waits
@@ -234,27 +257,11 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const ownerName = useWorkspace((s) => s.ownerName);
   const navRoom = useNavRoom();
   const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
-  const approvalsByAgent = useApprovalsByAgent();
   const actions = useScopeActions();
-  const { needsCount } = useShellCounts();
   const [creating, setCreating] = useState<"space" | "channel" | null>(null);
   const [notifyRoom, setNotifyRoom] = useState<number | null>(null);
 
-  const leadLabel = state?.emberName?.custom && state.emberName.name?.trim() ? state.emberName.name.trim() : "OpenSecond";
-  const rows = useMemo(
-    () => unifiedRows(state?.rooms ?? [], state?.agents, activeSpaceId, approvalsByAgent, leadLabel, sharedSpaces.length > 0),
-    [state?.rooms, state?.agents, activeSpaceId, approvalsByAgent, leadLabel, sharedSpaces.length],
-  );
-  // The Lead carries what waits across the workspace when no row says it itself.
-  const shownRows = useMemo(
-    () =>
-      rows.map((r) =>
-        r.pinned && r.waiting === 0 && needsCount > 0
-          ? { ...r, waiting: needsCount, subtitle: r.subtitle || waitingSubtitle(needsCount) }
-          : r,
-      ),
-    [rows, needsCount],
-  );
+  const shownRows = useUnifiedRows();
   const previewAppsCount = useWorkspace((s) => s.previewAppsCount);
   const liveAppsCount = useMemo(
     () => connectionsCache.filter((c) => c.state === "connected" || c.state === "read_only").length,

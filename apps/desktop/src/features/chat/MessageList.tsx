@@ -456,10 +456,11 @@ export function MessageList({
         onMouseUp={refreshSelection}
         onKeyUp={refreshSelection}
         data-testid="chat-message-list"
-        className="flex-1 overflow-y-auto px-4 pt-7 pb-0"
+        className="flex flex-1 flex-col overflow-y-auto px-4 pt-7 pb-0"
         style={topClearance ? { paddingTop: topClearance } : undefined}
       >
-        <div className="mx-auto flex w-full max-w-column flex-col">
+        {/* A short chat sits on the composer, as the W1 and W4.3 frames draw it; a long one scrolls as before. */}
+        <div className="mx-auto mt-auto flex w-full max-w-column shrink-0 flex-col">
           {/* Earlier History Pagination Button */}
           {hasEarlier && (
             <div className="mb-3 flex justify-center">

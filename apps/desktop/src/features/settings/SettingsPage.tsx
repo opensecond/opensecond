@@ -1,10 +1,13 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { SettingsPane } from "@/app/routes.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
-import { Icon, Input, cn } from "@/design-system/index.ts";
-import type { HutStatusSnapshot } from "@/shared/ipc.ts";
-import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { Icon, cn, type IconName } from "@/design-system/index.ts";
+import { WarmPage } from "@/design-system/warm/Warm.tsx";
 import { SettingsProvidersPane } from "@/features/providers/SettingsProvidersPane.tsx";
+import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
+import type { HutStatusSnapshot } from "@/shared/ipc.ts";
+import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import { LookOverview } from "./LookOverview.tsx";
 import { SettingsConnectionsPane, SettingsChromePane } from "./SettingsConnectionsAndChromePanes.tsx";
 import { SettingsAgentsPane, SettingsCredentialsPane } from "./SettingsCredentialsAndAgentsPanes.tsx";
@@ -17,156 +20,182 @@ import {
   SettingsSharingPane,
   SettingsUpdatesPane,
 } from "./SettingsPrivacyUpdatesShortcutsPanes.tsx";
+import { W6ActivityView, useLiveActivity, type ActivityPill } from "./w6/W6Activity.tsx";
+import { W6AssistantLook } from "./w6/W6AssistantLook.tsx";
+import { W6DevicesView, useLiveDevices } from "./w6/W6Devices.tsx";
+import { W6ModelsChromeView, chromeFromServer } from "./w6/W6ModelsChrome.tsx";
+import { W6More } from "./w6/W6Parts.tsx";
+import { W6TeammatesPrivacy, useCastStrip } from "./w6/W6TeammatesPrivacy.tsx";
+import { W6_DEMO_ACTIVITY, W6_DEMO_CAST, W6_DEMO_DECISIONS, W6_DEMO_DEVICES, W6_DEMO_MODELS } from "./w6/w6Demo.ts";
+import type { W6ModelsChrome } from "./w6/w6Model.ts";
+import { WhereItLivesPane } from "./where/WhereItLivesPane.tsx";
 
 const WorkingPage = lazy(() => import("@/features/working/WorkingPage.tsx").then((m) => ({ default: m.WorkingPage })));
+const HutsPage = lazy(() => import("@/features/huts/HutsPage.tsx").then((m) => ({ default: m.HutsPage })));
+
+type NavGroup = "General" | "Runtime" | "System" | "More";
+
+/** Sections drawn on one page share it: both entries light up and the trail names the page. */
+type PageKey = "look" | "modelsChrome" | "teamPrivacy";
+const PAGE_TITLE: Record<PageKey, string> = {
+  look: "Assistant & look",
+  modelsChrome: "Models & Chrome profiles",
+  teamPrivacy: "Teammates, privacy & notifications",
+};
 
 interface NavMeta {
-  /** Its own key: two entries may open the same pane (Notifications opens Privacy at its notifications). */
   key: string;
   id: SettingsPane;
-  /** The eight W1 sections first, everything else under them. */
-  group: "main" | "more";
+  /** Other panes this entry stands for (Look folded into Assistant & look). */
+  also?: readonly SettingsPane[];
+  group: NavGroup;
   label: string;
   keywords: string;
-  icon: ReactNode;
+  icon: IconName;
+  page?: PageKey;
   /** Scrolls the pane to this element once it opens. */
   anchor?: string;
 }
 
-const ICON = "h-[17px] w-[17px]";
-
 const SETTINGS_NAV: readonly NavMeta[] = [
   {
-    key: "appearance",
-    id: "appearance",
-    group: "main",
-    label: "Look",
+    key: "ember",
+    id: "ember",
+    also: ["appearance"],
+    group: "General",
+    label: "Assistant & look",
+    page: "look",
     keywords:
-      "appearance theme morning evening follow the sun dark light system tint custom accent contrast reduced motion privacy wall where it lives",
-    icon: <Icon name="sun" className={ICON} />,
-  },
-  {
-    key: "privacy",
-    id: "privacy",
-    group: "main",
-    label: "Privacy",
-    keywords:
-      "built-in ai focus lite perceive privacy memory guided setup agent permissions bypass websearch webfetch strict tools local only wall guard",
-    icon: <Icon name="shield" className={ICON} />,
-  },
-  {
-    key: "devices",
-    id: "devices",
-    group: "main",
-    label: "Where it lives",
-    keywords: "device home remote companion worker pairing qr code failover primary fallback sidecar keep running logs cloud mac",
-    icon: <Icon name="laptop" className={ICON} />,
+      "assistant name on duty busy queue interrupt sidebar goals projects weekly report review progress rings appearance theme morning evening follow the sun dark light system density tint custom accent contrast reduced motion",
+    icon: "palette",
   },
   {
     key: "agents",
     id: "agents",
-    group: "main",
-    label: "Teammates",
-    keywords: "agents teammates approvals policies locked approvers trusted requesters persona",
-    icon: <Icon name="users" className={ICON} />,
+    group: "General",
+    label: "Teammates & approvals",
+    page: "teamPrivacy",
+    keywords: "agents teammates approvals policies locked approvers trusted requesters persona decide ask allow never",
+    icon: "users",
   },
   {
-    key: "aboutYou",
-    id: "aboutYou",
-    group: "main",
-    label: "Memory",
-    keywords: "about you facts lessons trial rules forget export zip nightly",
-    icon: <Icon name="heart-handshake" className={ICON} />,
+    key: "privacy",
+    id: "privacy",
+    group: "General",
+    label: "Privacy & notifications",
+    page: "teamPrivacy",
+    keywords:
+      "built-in ai focus lite perceive privacy memory guided setup agent permissions bypass websearch webfetch strict tools local only wall guard lock touch id quiet hours alerts test archived notifications rooms mute sound preview badge",
+    icon: "bell",
+    anchor: "w6-privacy",
   },
   {
     key: "account",
     id: "account",
-    group: "main",
-    label: "AI plan",
-    keywords: "models providers pools failover history quotas claude codex opencode acp billing account sign in plan",
-    icon: <Icon name="cpu" className={ICON} />,
-  },
-  {
-    key: "notifications",
-    id: "privacy",
-    group: "main",
-    label: "Notifications",
-    keywords: "quiet hours alerts test archived notifications rooms mute sound preview badge icon custom title",
-    icon: <Icon name="bell" className={ICON} />,
-    anchor: "settings-notifications",
-  },
-  {
-    key: "updates",
-    id: "updates",
-    group: "main",
-    label: "Updates",
-    keywords: "alpha beta stable version check release channel",
-    icon: <Icon name="refresh" className={ICON} />,
-  },
-  {
-    key: "ember",
-    id: "ember",
-    group: "more",
-    label: "Assistant & chat",
-    keywords: "name busy queue interrupt sidebar goals projects weekly report review progress rings",
-    icon: <Icon name="sliders" className={ICON} />,
-  },
-  {
-    key: "connections",
-    id: "connections",
-    group: "more",
-    label: "Apps & connections",
-    keywords:
-      "plugins connections hub slack gmail whatsapp calendar chrome mac hands runners environments data sources mcp tools skills github linear notion filesystem postgres brave search bunyan memory qr reconnect",
-    icon: <Icon name="plug" className={ICON} />,
-  },
-  {
-    key: "activity",
-    id: "activity",
-    group: "more",
-    label: "Activity & scheduled",
-    keywords: "activity jobs background workers sessions services systemd running scheduled check-ins watches routines recurring",
-    icon: <Icon name="activity" className={ICON} />,
+    group: "Runtime",
+    label: "Models",
+    page: "modelsChrome",
+    keywords: "models providers pools failover history quotas claude codex opencode acp billing account sign in plan ai",
+    icon: "cpu",
   },
   {
     key: "chrome",
     id: "chrome",
-    group: "more",
+    group: "Runtime",
     label: "Chrome profiles",
-    keywords: "extension browser tabs takeover handback",
-    icon: <Icon name="globe" className={ICON} />,
+    page: "modelsChrome",
+    keywords: "extension browser tabs takeover handback sites",
+    icon: "globe",
+    anchor: "w6-chrome",
+  },
+  {
+    key: "devices",
+    id: "devices",
+    group: "Runtime",
+    label: "Devices & servers",
+    keywords: "device home remote companion worker pairing qr code failover primary fallback sidecar keep running logs mac phone telemetry",
+    icon: "monitor",
+  },
+  {
+    key: "activity",
+    id: "activity",
+    group: "Runtime",
+    label: "Activity & scheduled",
+    keywords: "activity jobs background workers sessions services systemd running scheduled check-ins watches routines recurring",
+    icon: "activity",
+  },
+  {
+    key: "where",
+    id: "where",
+    group: "System",
+    label: "Where it lives",
+    keywords: "where it lives this computer cloud server rent move home",
+    icon: "building",
+  },
+  {
+    key: "aboutYou",
+    id: "aboutYou",
+    group: "System",
+    label: "Memory",
+    keywords: "about you facts lessons trial rules forget export zip nightly",
+    icon: "heart-handshake",
+  },
+  {
+    key: "updates",
+    id: "updates",
+    group: "System",
+    label: "Updates",
+    keywords: "alpha beta stable version check release channel",
+    icon: "refresh",
+  },
+  {
+    key: "connections",
+    id: "connections",
+    group: "More",
+    label: "Apps & connections",
+    keywords:
+      "plugins connections hub slack gmail whatsapp calendar chrome mac hands runners environments data sources mcp tools skills github linear notion filesystem postgres brave search memory qr reconnect",
+    icon: "plug",
   },
   {
     key: "credentials",
     id: "credentials",
-    group: "more",
+    group: "More",
     label: "Sign-ins & keys",
     keywords: "credentials claude subscription cli oauth api key anthropic openai deepseek openrouter ollama endpoint",
-    icon: <Icon name="key" className={ICON} />,
+    icon: "key",
   },
   {
     key: "sharing",
     id: "sharing",
-    group: "more",
+    group: "More",
     label: "Sharing",
-    keywords: "collaboration waitlist multi-hut",
-    icon: <Icon name="share" className={ICON} />,
+    keywords: "collaboration waitlist",
+    icon: "share",
   },
   {
     key: "advanced",
     id: "advanced",
-    group: "more",
+    group: "More",
     label: "Shortcuts & diagnostics",
     keywords: "keyboard shortcuts hotkeys loop lag workplace",
-    icon: <Icon name="keyboard" className={ICON} />,
+    icon: "keyboard",
   },
 ];
+
+const GROUPS: readonly NavGroup[] = ["General", "Runtime", "System", "More"];
+
+function entryFor(pane: SettingsPane): NavMeta {
+  return SETTINGS_NAV.find((n) => n.id === pane || n.also?.includes(pane)) ?? SETTINGS_NAV[0]!;
+}
 
 export interface SettingsPageProps {
   initialPane?: SettingsPane;
   initialPluginId?: string;
   /** The agent the Agents pane opens on. */
   initialAgentId?: string;
+  /** Which Activity list opens first (the Scheduled route opens on its schedule). */
+  initialActivityTab?: "running" | "scheduled";
   isMac: boolean;
   onStartHut: () => Promise<HutStatusSnapshot>;
   onStopHut: () => Promise<HutStatusSnapshot>;
@@ -175,13 +204,14 @@ export interface SettingsPageProps {
 }
 
 /**
- * Settings beside the workspace sidebar (W1.7): a 204px column of sections (Look, Privacy, Where it lives, Teammates,
- * Memory, AI plan, Notifications, Updates, then the rest under a search) and the open section beside it.
+ * Settings (W6): its own header with the trail "Settings › <section>", a 220px column of sections in four groups
+ * (General, Runtime, System, More) with search, and the open section beside it. Where it lives takes the full width.
  */
 export function SettingsPage({
   initialPane,
   initialPluginId,
   initialAgentId,
+  initialActivityTab,
   isMac,
   onStartHut,
   onStopHut,
@@ -189,20 +219,15 @@ export function SettingsPage({
   onSyncServerTheme,
 }: SettingsPageProps) {
   const store = useWorkspaceStoreApi();
-  const [pane, setPane] = useState<SettingsPane>(initialPluginId ? "connections" : (initialPane ?? "appearance"));
-  const [navKey, setNavKey] = useState<string>(initialPluginId ? "connections" : (initialPane ?? "appearance"));
+  const demo = useWarmDemo();
+  const [pane, setPane] = useState<SettingsPane>(initialPluginId ? "connections" : (initialPane ?? "ember"));
   const [search, setSearch] = useState("");
   const [anchor, setAnchor] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (initialPluginId) {
-      setPane("connections");
-      setNavKey("connections");
-    } else if (initialPane) {
-      setPane(initialPane);
-      setNavKey((key) => (SETTINGS_NAV.find((n) => n.key === key)?.id === initialPane ? key : initialPane));
-    }
+    if (initialPluginId) setPane("connections");
+    else if (initialPane) setPane(initialPane);
   }, [initialPane, initialPluginId]);
 
   useEffect(() => {
@@ -220,97 +245,235 @@ export function SettingsPage({
 
   const select = (item: NavMeta) => {
     setPane(item.id);
-    setNavKey(item.key);
     setAnchor(item.anchor ?? null);
     store.getState().navigate({ kind: "settings", pane: item.id });
   };
 
-  const active = SETTINGS_NAV.find((n) => n.key === navKey) ?? SETTINGS_NAV.find((n) => n.id === pane) ?? SETTINGS_NAV[0]!;
-  const wide = pane === "connections" || pane === "agents" || pane === "activity" || pane === "account" || pane === "appearance";
-
-  const navButton = (item: NavMeta) => {
-    const isActive = active.key === item.key;
-    return (
-      <button
-        key={item.key}
-        type="button"
-        data-testid={`settings-nav-${item.key}`}
-        aria-current={isActive ? "page" : undefined}
-        onClick={() => select(item)}
-        className={cn(
-          "flex h-9 shrink-0 items-center gap-[11px] rounded-[10px] px-3 text-left text-body font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]",
-          isActive
-            ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
-            : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]",
-        )}
-      >
-        <span className="shrink-0">{item.icon}</span>
-        <span className="truncate">{item.label}</span>
-      </button>
-    );
-  };
-
-  const main = filteredNav.filter((n) => n.group === "main");
-  const more = filteredNav.filter((n) => n.group === "more");
+  const active = entryFor(pane);
+  const title = active.page ? PAGE_TITLE[active.page] : active.label;
+  const full = pane === "where";
 
   return (
-    <div data-testid="settings-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-bg)]">
-      <nav
-        data-testid="settings-rail"
-        aria-label="Settings sections"
-        className="flex w-[204px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-[var(--eh-border-subtle)] px-3 py-[22px]"
-      >
-        {main.map(navButton)}
-        <div className="mx-1 my-3 border-t border-[var(--eh-border-subtle)]" />
-        <div className="px-0.5 pb-2">
-          <Input
-            leading={<Icon name="search" className="h-3.5 w-3.5" />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search settings"
-            aria-label="Search settings"
-            inputSize="sm"
-          />
-        </div>
-        {more.map(navButton)}
-      </nav>
+    <WarmPage testId="settings-page" look="settings">
+      <WarmPageHeader
+        testId="settings-header"
+        crumbs={[
+          { label: "Settings", onClick: () => select(SETTINGS_NAV[0]!), testId: "settings-crumb-root" },
+          { label: title, testId: "settings-crumb-section" },
+        ]}
+      />
+      <div className="flex min-h-0 flex-1">
+        {!full && (
+          <nav data-testid="settings-rail" aria-label="Settings sections" className="wk-sn w6-sn overflow-y-auto">
+            {GROUPS.map((group) => {
+              const items = filteredNav.filter((n) => n.group === group);
+              if (items.length === 0) return null;
+              return (
+                <Fragment key={group}>
+                  <div className="wk-sn-g" aria-hidden="true">
+                    {group}
+                  </div>
+                  {items.map((item) => {
+                    const on = item.key === active.key || (!!item.page && item.page === active.page);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        data-testid={`settings-nav-${item.key}`}
+                        aria-current={on ? "page" : undefined}
+                        onClick={() => select(item)}
+                      >
+                        <Icon name={item.icon} className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </Fragment>
+              );
+            })}
+            <label className="wk-inp mt-auto shrink-0">
+              <Icon name="search" className="h-3.5 w-3.5 shrink-0" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search settings"
+                aria-label="Search settings"
+              />
+            </label>
+          </nav>
+        )}
 
-      <section data-testid="settings-island" aria-label={active.label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto px-11 pt-6">
-          <div className={cn("w-full pb-10", wide ? "max-w-[1024px]" : "max-w-column")}>
-            {pane === "ember" && <SettingsEmberPane />}
-            {pane === "appearance" && (
-              <div className="flex flex-col gap-[26px]">
-                <LookOverview onSyncServerTheme={onSyncServerTheme} />
-                <SettingsAppearancePane onSyncServerTheme={onSyncServerTheme} showLook={false} />
+        <section data-testid="settings-island" aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div ref={contentRef} className="wk-scroll">
+            {full ? (
+              <WhereItLivesPane />
+            ) : (
+              <div className="wk-spg">
+                <div
+                  className={cn(
+                    "w-full",
+                    active.page || pane === "devices" || pane === "activity"
+                      ? "max-w-[1120px]"
+                      : pane === "connections"
+                        ? "max-w-[1024px]"
+                        : "max-w-column",
+                  )}
+                >
+                  {active.page === "look" && <AssistantLookPane demo={demo} onSyncServerTheme={onSyncServerTheme} />}
+                  {active.page === "modelsChrome" && <ModelsChromePane demo={demo} />}
+                  {active.page === "teamPrivacy" && <TeamPrivacyPane demo={demo} initialAgentId={initialAgentId} opened={pane} />}
+                  {pane === "devices" && (
+                    <DevicesPane demo={demo} onStartHut={onStartHut} onStopHut={onStopHut} onMintLocalPairCode={onMintLocalPairCode} />
+                  )}
+                  {pane === "activity" && <ActivityPane demo={demo} initialTab={initialActivityTab ?? "running"} />}
+                  {pane === "connections" && <SettingsConnectionsPane initialPluginId={initialPluginId} />}
+                  {pane === "credentials" && <SettingsCredentialsPane />}
+                  {pane === "aboutYou" && <SettingsAboutYouPane />}
+                  {pane === "sharing" && <SettingsSharingPane />}
+                  {pane === "advanced" && <SettingsAdvancedPane isMac={isMac} />}
+                  {pane === "updates" && <SettingsUpdatesPane />}
+                </div>
               </div>
             )}
-            {pane === "account" && (
-              <div className="flex flex-col gap-8">
-                <SettingsProvidersPane />
-                <SettingsAccountPane />
-              </div>
-            )}
-            {pane === "devices" && (
-              <SettingsDevicesPane onStartHut={onStartHut} onStopHut={onStopHut} onMintLocalPairCode={onMintLocalPairCode} />
-            )}
-            {pane === "connections" && <SettingsConnectionsPane initialPluginId={initialPluginId} />}
-            {pane === "activity" && (
-              <Suspense fallback={null}>
-                <WorkingPage embedded />
-              </Suspense>
-            )}
-            {pane === "chrome" && <SettingsChromePane />}
-            {pane === "credentials" && <SettingsCredentialsPane />}
-            {pane === "agents" && <SettingsAgentsPane initialAgentId={initialAgentId} />}
-            {pane === "aboutYou" && <SettingsAboutYouPane />}
-            {pane === "privacy" && <SettingsPrivacyPane />}
-            {pane === "sharing" && <SettingsSharingPane />}
-            {pane === "advanced" && <SettingsAdvancedPane isMac={isMac} />}
-            {pane === "updates" && <SettingsUpdatesPane />}
           </div>
+        </section>
+      </div>
+    </WarmPage>
+  );
+}
+
+/** W6.3: the assistant and the look; the rest of chat and appearance folds under it. */
+function AssistantLookPane({ demo, onSyncServerTheme }: { demo: boolean; onSyncServerTheme: (page: ThemePage) => void }) {
+  return (
+    <>
+      <W6AssistantLook demo={demo} onSyncServerTheme={onSyncServerTheme} />
+      {!demo && (
+        <W6More label="More chat and appearance settings" testId="w6-more-look">
+          <div className="flex flex-col gap-[26px]">
+            <SettingsEmberPane />
+            <LookOverview onSyncServerTheme={onSyncServerTheme} />
+            <SettingsAppearancePane onSyncServerTheme={onSyncServerTheme} showLook={false} />
+          </div>
+        </W6More>
+      )}
+    </>
+  );
+}
+
+const NO_MODELS: W6ModelsChrome = { models: [], spaces: [], profiles: [], sitesFor: "", sites: [] };
+
+/** W6.4: models beside Chrome profiles. Live, the AI accounts stand in for the per-job models the server lacks. */
+function ModelsChromePane({ demo }: { demo: boolean }) {
+  const chrome = useWorkspace((s) => s.state?.chrome);
+  const model = useMemo<W6ModelsChrome>(
+    () => (demo ? W6_DEMO_MODELS : { ...NO_MODELS, ...chromeFromServer(chrome ?? []) }),
+    [chrome, demo],
+  );
+  if (demo) return <W6ModelsChromeView model={model} />;
+  return (
+    <W6ModelsChromeView
+      model={model}
+      stacked
+      modelsFallback={
+        <div className="flex flex-col gap-8">
+          <SettingsProvidersPane />
+          <SettingsAccountPane />
         </div>
-      </section>
-    </div>
+      }
+      chromeMore={
+        <W6More label="Extension, tabs and hand-back" testId="w6-more-chrome">
+          <SettingsChromePane />
+        </W6More>
+      }
+    />
+  );
+}
+
+/** W6.5: approvals, privacy and notifications on one page; the full rules fold under it. */
+function TeamPrivacyPane({ demo, initialAgentId, opened }: { demo: boolean; initialAgentId?: string; opened: SettingsPane }) {
+  const cast = useCastStrip(demo ? W6_DEMO_CAST : null);
+  return (
+    <>
+      <W6TeammatesPrivacy decisions={demo ? W6_DEMO_DECISIONS : null} cast={cast} demo={demo} />
+      {!demo && (
+        <>
+          <W6More label="Every teammate's rules and approvers" testId="w6-more-agents" open={opened === "agents" && !!initialAgentId}>
+            <SettingsAgentsPane initialAgentId={initialAgentId} />
+          </W6More>
+          <W6More label="More privacy and notification settings" testId="w6-more-privacy">
+            <SettingsPrivacyPane />
+          </W6More>
+        </>
+      )}
+    </>
+  );
+}
+
+function DevicesPane({
+  demo,
+  onStartHut,
+  onStopHut,
+  onMintLocalPairCode,
+}: {
+  demo: boolean;
+  onStartHut: () => Promise<HutStatusSnapshot>;
+  onStopHut: () => Promise<HutStatusSnapshot>;
+  onMintLocalPairCode: () => Promise<string>;
+}) {
+  if (demo) return <W6DevicesView model={W6_DEMO_DEVICES} />;
+  return <LiveDevicesPane onStartHut={onStartHut} onStopHut={onStopHut} onMintLocalPairCode={onMintLocalPairCode} />;
+}
+
+/** W6.2 live: the devices the server knows, then the server itself, its logs and each device's telemetry. */
+function LiveDevicesPane({
+  onStartHut,
+  onStopHut,
+  onMintLocalPairCode,
+}: {
+  onStartHut: () => Promise<HutStatusSnapshot>;
+  onStopHut: () => Promise<HutStatusSnapshot>;
+  onMintLocalPairCode: () => Promise<string>;
+}) {
+  const { model, reload } = useLiveDevices();
+  return (
+    <>
+      <W6DevicesView model={model} onMintPairCode={onMintLocalPairCode} onChanged={reload} />
+      <W6More label="This computer's server, pairing and logs" testId="w6-more-devices">
+        <SettingsDevicesPane onStartHut={onStartHut} onStopHut={onStopHut} onMintLocalPairCode={onMintLocalPairCode} />
+      </W6More>
+      <W6More label="Each device's load and sessions" testId="w6-more-telemetry">
+        <Suspense fallback={null}>
+          <HutsPage embedded />
+        </Suspense>
+      </W6More>
+    </>
+  );
+}
+
+function ActivityPane({ demo, initialTab }: { demo: boolean; initialTab: "running" | "scheduled" }) {
+  if (demo) return <DemoActivityPane initialTab={initialTab} />;
+  return <LiveActivityPane initialTab={initialTab} />;
+}
+
+/** The preview's schedules switch on and off in place; nothing is saved. */
+function DemoActivityPane({ initialTab }: { initialTab: ActivityPill }) {
+  const [model, setModel] = useState(W6_DEMO_ACTIVITY);
+  const toggle = (id: string, on: boolean) =>
+    setModel((m) => ({ ...m, scheduled: m.scheduled.map((r) => (r.id === id ? { ...r, on } : r)) }));
+  return <W6ActivityView model={model} onStop={() => undefined} onToggleScheduled={toggle} initialPill={initialTab} />;
+}
+
+/** W6.1 live: jobs and schedules from the server, then every session, service and job in full. */
+function LiveActivityPane({ initialTab }: { initialTab: "running" | "scheduled" }) {
+  const { model, stop } = useLiveActivity();
+  return (
+    <>
+      <W6ActivityView model={model} onStop={stop} initialPill={initialTab} />
+      <W6More label="Sessions, services and every job" testId="w6-more-activity" open={initialTab === "scheduled"}>
+        <Suspense fallback={null}>
+          <WorkingPage embedded initialTab={initialTab} />
+        </Suspense>
+      </W6More>
+    </>
   );
 }

@@ -1,0 +1,177 @@
+/* Search & Recall (W4.4): the ⌘K palette. W1 tokens and type roles only. */
+.sp-box {
+  margin-top: 66px;
+  align-self: flex-start;
+  max-width: 720px !important;
+  border-radius: 22px !important;
+  border: 1px solid var(--eh-border) !important;
+  background: var(--eh-card-bg) !important;
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.45) !important;
+}
+.sp-box > div:last-child {
+  max-height: none;
+  padding: 0;
+}
+.sp-q {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 62px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--eh-border-subtle);
+  color: var(--eh-text-muted);
+}
+.sp-q input {
+  flex: 1 1 0%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--eh-text);
+  font: inherit;
+  font-size: 17px;
+  letter-spacing: -0.015em;
+}
+.sp-q input::placeholder {
+  color: var(--eh-text-faint);
+}
+.sp-ks {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--eh-border);
+  font-size: var(--text-kbd);
+  font-weight: 500;
+  color: var(--eh-text-faint);
+}
+.sp-f {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--eh-border-subtle);
+}
+.sp-seg {
+  display: inline-flex;
+  height: 30px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--eh-selected-bg);
+}
+.sp-seg button {
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+}
+.sp-seg button[aria-checked="true"] {
+  background: var(--eh-card-bg);
+  color: var(--eh-text);
+  font-weight: 600;
+  box-shadow:
+    0 0 0 1px var(--eh-border-subtle),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.sp-xs {
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+  white-space: nowrap;
+}
+.sp-ans {
+  margin: 14px 16px 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--eh-border-subtle);
+  border-radius: 18px;
+  background: var(--eh-sidebar-bg);
+}
+.sp-ans p {
+  margin-top: 8px;
+  font-size: var(--text-body-lg);
+  line-height: 1.55;
+  color: var(--eh-text);
+}
+.sp-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--eh-border-subtle);
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+.sp-list {
+  max-height: min(470px, 58vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 6px;
+}
+.sp-lbl {
+  padding: 12px 12px 4px;
+  font-size: var(--text-kbd);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--eh-text-faint);
+}
+.sp-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.sp-row[aria-selected="true"] {
+  background: var(--eh-selected-bg);
+}
+.sp-row b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text);
+}
+.sp-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.sp-row mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  color: inherit;
+  background: color-mix(in srgb, var(--eh-sun) 38%, transparent);
+}
+.sp-tl {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--eh-border-subtle);
+  background: var(--eh-card-bg);
+  color: var(--eh-text-muted);
+}
+.sp-ft {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 44px;
+  padding: 0 18px;
+  border-top: 1px solid var(--eh-border-subtle);
+  background: var(--eh-sidebar-bg);
+}

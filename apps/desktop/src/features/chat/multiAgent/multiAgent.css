@@ -1,0 +1,125 @@
+/* W4.3: a second opinion under an answer, and the raised hands over the composer. W1 tokens and type roles only. */
+
+.ma-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.ma-chip {
+  height: 32px;
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--eh-border-subtle);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+  background: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s;
+}
+.ma-chip:hover {
+  border-color: var(--eh-border-heavy);
+}
+.ma-chip b {
+  color: var(--eh-text);
+  font-weight: 600;
+}
+.ma-chip u {
+  text-decoration: none;
+  color: var(--eh-text);
+  font-weight: 500;
+}
+.ma-chip[aria-pressed="true"],
+.ma-chip[aria-expanded="true"] {
+  border-color: var(--eh-border);
+}
+.ma-chip.face {
+  padding-left: 6px;
+}
+
+.ma-card {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--eh-border-subtle);
+  border-radius: 18px;
+  background: var(--eh-card-bg);
+  box-shadow: var(--eh-shadow-lift);
+}
+.ma-card-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ma-card-h b {
+  font-size: var(--text-list);
+  font-weight: 600;
+  color: var(--eh-text);
+}
+.ma-card-h span {
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.ma-card-body {
+  margin-top: 8px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--eh-text);
+}
+.ma-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ma-acts > span {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.ma-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--eh-border);
+  background: var(--eh-card-bg);
+  font: inherit;
+  font-size: var(--text-list);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--eh-text);
+  cursor: pointer;
+}
+.ma-btn:hover {
+  border-color: var(--eh-border-heavy);
+}
+.ma-btn[aria-pressed="true"] {
+  border-color: var(--eh-text);
+  box-shadow: inset 0 0 0 1px var(--eh-text);
+}
+
+.ma-hands {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 10px;
+  width: 100%;
+  max-width: var(--container-column);
+}
+.ma-hands > .ma-hand-ic {
+  color: var(--eh-text-muted);
+  display: grid;
+}
+.ma-hands > .ma-quiet {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.ma-dock {
+  flex: none;
+  padding: 0 16px;
+}

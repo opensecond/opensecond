@@ -57,6 +57,10 @@ import {
 import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
 import { AppsW1Page } from "./AppsW1Page.tsx";
+import { AppsHeader, AppsTopBar, BrowseMain, BrowseRail, type BrowseAiItem } from "./AppsBrowse.tsx";
+import { W7_BROWSE } from "./appsW7Demo.ts";
+import { WarmPage } from "@/design-system/warm/Warm.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import { isW1Demo } from "@/state/w1Fixtures.ts";
 
 const LazyCreateSpaceDialog = lazy(() => import("@/features/shell/CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
@@ -511,37 +515,6 @@ function ConnectionTile({
   );
 }
 
-/** Canvas List Row in the A to Z list: mark, name, a line, and a + or the state on the right. */
-function AppRow({
-  entry,
-  onOpen,
-}: {
-  entry: Pick<DirectoryEntry, "id" | "name" | "detail" | "state" | "mark" | "readOnly">;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid={`connection-row-${entry.id}`}
-      onClick={onOpen}
-      className="group flex w-full items-center gap-3 border-t border-[var(--eh-border-subtle)] py-3.5 text-left focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
-    >
-      <EntryMark mark={entry.mark} size="xs" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-body-lg text-[var(--eh-text)]">{entry.name}</span>
-        <span className="truncate text-caption text-[var(--eh-text-faint)]">{entry.detail}</span>
-      </span>
-      {entry.state === "available" ? (
-        <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full border border-[var(--eh-border)] text-[var(--eh-text)] transition-colors group-hover:border-[var(--eh-border-heavy)]">
-          <Icon name="plus" className="h-3.5 w-3.5" />
-        </span>
-      ) : (
-        <span className="shrink-0 text-caption text-[var(--eh-text-faint)]">{statusOf(entry)}</span>
-      )}
-    </button>
-  );
-}
-
 const ANYTHING_ELSE = {
   id: "add-mcp",
   name: "Anything else",
@@ -562,10 +535,25 @@ export function ConnectionsPage() {
   const [classic, setClassic] = useState<{ tab: Tab; view: ViewMode } | null>(null);
   const w1 = isPreview && typeof window !== "undefined" && isW1Demo(new URLSearchParams(window.location.search).get("demo"));
   if (w1 && !classic) return <AppsW1Page onOpenClassic={(tab, view) => setClassic({ tab, view })} />;
-  return <ConnectionsPageClassic initialTab={classic?.tab} initialView={classic?.view} />;
+  return (
+    <ConnectionsPageClassic
+      initialTab={classic?.tab}
+      initialView={classic?.view}
+      {...(w1 && classic?.tab === "browse" ? { onBackToBoard: () => setClassic(null) } : {})}
+    />
+  );
 }
 
-function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab; initialView?: ViewMode }) {
+function ConnectionsPageClassic({
+  initialTab,
+  initialView,
+  onBackToBoard,
+}: {
+  initialTab?: Tab;
+  initialView?: ViewMode;
+  /** In the W1 demo, Yours is the W1 board: going back to it leaves this page. */
+  onBackToBoard?: () => void;
+}) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const client = useWorkspace((s) => s.getClient());
@@ -574,6 +562,7 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
   const pairedChromeState = useWorkspace((s) => s.state?.chrome);
   const isLive = Boolean(!isPreview && client);
   const previewMulti = usePreviewMultiAccount();
+  const demo = useWarmDemo();
 
   const initialViewMode: ViewMode = (() => {
     if (initialView) return initialView;
@@ -959,7 +948,7 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
           connectorTitle={connectorDisplayTitle(addAccountConnector ?? multiConnector)}
           existingAccounts={existingForAdd}
           spaces={previewMulti.spaces}
-          projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Lisbon trip"]}
+          projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Toronto trip"]}
           onClose={() => setAddAccountConnector(null)}
         />
       </>
@@ -1047,90 +1036,65 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
     const kpis = live.kpis;
     const isAiCategory = pick === "ai_models";
 
+    const liveTopBar = (
+      <AppsTopBar
+        tab={tab}
+        yours={sortedConns.length}
+        browse={catalogEntries.length}
+        onTab={(id) => {
+          setTab(id);
+          setPick("all");
+        }}
+        query={query}
+        onQuery={setQuery}
+        placeholder={
+          tab === "yours"
+            ? "Search your connections and apps, or describe what you want done"
+            : `Search ${catalogEntries.length} apps and MCP servers`
+        }
+        searchRef={searchRef}
+      />
+    );
+    const liveSpaceFilter = live.spaces.length > 0 && (
+      <SpaceChips
+        className={tab === "yours" ? "px-8 pb-3" : "mt-3"}
+        testId="connections-space-filter"
+        chipTestIdPrefix="connections-space"
+        spaces={live.spaces}
+        selected={selectedSpaceId !== null ? [selectedSpaceId] : []}
+        onToggle={setSelectedSpaceId}
+        allSpaces={{
+          active: selectedSpaceId === null,
+          testId: "connections-space-all",
+          onSelect: () => setSelectedSpaceId(null),
+        }}
+      />
+    );
+    const liveConnOf = (cat: CatalogEntry) => live.connections.find((c) => cat.connectionIds.includes(c.id));
+    const liveStateOf = (cat: CatalogEntry) => {
+      const conn = liveConnOf(cat);
+      return conn ? liveStatusToEntryState(conn.state) : cat.connected ? ("connected" as const) : ("available" as const);
+    };
+
     return (
-      <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
-        <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
-          <div>
-            <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Apps</h1>
-            <p className="mt-1 text-list text-[var(--eh-text-faint)]">
-              {tab === "yours" && firstTime
-                ? "Nothing connected yet"
-                : "Everything in your life your assistant can reach, and what it may do there"}
-            </p>
-          </div>
-          {tab === "browse" && !isAiCategory && (
-            <Button variant="secondary" size="lg" data-testid="connections-add-mcp" onClick={() => setAddOpen(true)}>
-              Add an MCP server
-            </Button>
-          )}
-        </header>
+      <WarmPage testId="connections-page" look={tab === "browse" ? "w7.1" : "w7-yours"}>
+        <AppsHeader
+          tab={tab}
+          subtitle={
+            tab === "yours" && firstTime ? "Nothing connected yet" : "Everything your assistant can reach, and what it may do there"
+          }
+          onYours={() => {
+            setTab("yours");
+            setPick("all");
+          }}
+          {...(tab === "browse" && !isAiCategory ? { onAddMcp: () => setAddOpen(true) } : {})}
+          onAccounts={() => store.getState().navigate({ kind: "appAccounts" })}
+          onSpaces={() => store.getState().navigate({ kind: "space", ...(selectedSpaceId ? { spaceId: selectedSpaceId } : {}) })}
+        />
+        {tab === "yours" && <div className="px-8 pt-[18px] pb-3">{liveTopBar}</div>}
+        {tab === "yours" && liveSpaceFilter}
 
-        <div className="flex flex-wrap items-center gap-3 px-8 pb-4">
-          <div role="tablist" aria-label="Apps" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
-            {(
-              [
-                ["yours", "Yours", sortedConns.length],
-                ["browse", "Browse", catalogEntries.length],
-              ] as const
-            ).map(([id, label, n]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                data-testid={`connections-tab-${id}`}
-                onClick={() => {
-                  setTab(id);
-                  setPick("all");
-                }}
-                className={cn(
-                  "inline-flex h-[30px] items-center gap-1.5 rounded-full px-3.5 text-list transition-colors",
-                  tab === id
-                    ? "bg-[var(--eh-bg)] font-semibold text-[var(--eh-text)]"
-                    : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
-                )}
-              >
-                {label}
-                <span className="text-caption font-normal text-[var(--eh-text-faint)]">{n}</span>
-              </button>
-            ))}
-          </div>
-
-          <label className="flex h-[38px] min-w-[220px] flex-1 items-center gap-2.5 rounded-full border border-[var(--eh-border)] px-3.5 text-list text-[var(--eh-text-faint)] focus-within:border-[var(--eh-border-heavy)]">
-            <Icon name="search" className="h-[15px] w-[15px]" />
-            <input
-              ref={searchRef}
-              data-testid="connections-search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                tab === "yours"
-                  ? "Search your connections and apps, or describe what you want done"
-                  : `Search ${catalogEntries.length} apps, AI agents and MCP servers, or describe what you want done`
-              }
-              className="min-w-0 flex-1 bg-transparent text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
-            />
-            <kbd className="rounded-[5px] border border-[var(--eh-border)] px-1.5 py-0.5 font-sans text-caption">/</kbd>
-          </label>
-        </div>
-
-        {live.spaces.length > 0 && (
-          <SpaceChips
-            className="px-8 pb-3"
-            testId="connections-space-filter"
-            chipTestIdPrefix="connections-space"
-            spaces={live.spaces}
-            selected={selectedSpaceId !== null ? [selectedSpaceId] : []}
-            onToggle={setSelectedSpaceId}
-            allSpaces={{
-              active: selectedSpaceId === null,
-              testId: "connections-space-all",
-              onSelect: () => setSelectedSpaceId(null),
-            }}
-          />
-        )}
-
-        <div className="flex min-h-0 flex-1 border-t border-[var(--eh-border-subtle)]">
+        <div className={cn("a7-body", tab === "yours" && "border-t border-[var(--eh-border-subtle)]")}>
           {tab === "yours" && firstTime ? (
             <FirstTime
               orbit={["gmail", "google-calendar", "whatsapp", "google-drive"]
@@ -1631,217 +1595,187 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
             </div>
           ) : (
             <>
-              <nav
-                aria-label="Categories"
-                className="w-[232px] shrink-0 overflow-y-auto border-r border-[var(--eh-border-subtle)] px-3 py-4"
-              >
-                <RailItem on={pick === "all"} label="All" n={catalogEntries.length} onClick={() => setPick("all")} />
-                <RailItem
-                  testId="connections-cat-suggested"
-                  on={pick === "suggested"}
-                  label="Suggested for you"
-                  n={suggestedList.length}
-                  onClick={() => setPick("suggested")}
-                />
-                <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
-                  Categories
-                </p>
-                {catalogCategories.map((c) => (
-                  <RailItem
-                    key={c.id}
-                    testId={`connections-cat-${c.id}`}
-                    on={pick === c.id}
-                    label={c.label}
-                    n={c.count}
-                    onClick={() => setPick(c.id)}
-                  />
-                ))}
-                <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Other</p>
-                <RailItem on={pick === "added"} label="MCP servers you added" n={addedMcpConns.length} onClick={() => setPick("added")} />
-                <RailItem
-                  testId="connections-cat-requested"
-                  on={pick === "requested"}
-                  label="Requested by you"
-                  n={live.requests.length}
-                  onClick={() => setPick("requested")}
-                />
-              </nav>
+              <BrowseRail
+                pick={pick}
+                onPick={setPick}
+                groups={[
+                  [
+                    { id: "all", label: "All", n: catalogEntries.length },
+                    { id: "suggested", label: "Suggested for you", n: suggestedList.length, testId: "connections-cat-suggested" },
+                  ],
+                  catalogCategories.map((c) => ({ id: c.id, label: c.label, n: c.count, testId: `connections-cat-${c.id}` })),
+                  [
+                    { id: "added", label: "MCP servers you added", n: addedMcpConns.length },
+                    { id: "requested", label: "Requested by you", n: live.requests.length, testId: "connections-cat-requested" },
+                  ],
+                ]}
+              />
+              <div className="a7-main">
+                {liveTopBar}
+                {liveSpaceFilter}
 
-              {pick === "requested" ? (
-                <div data-testid="connections-requests" className="min-h-0 flex-1 overflow-y-auto px-10 py-6">
-                  <div className="max-w-[720px]">
-                    <h2 className="text-card-title font-semibold tracking-[-0.01em]">Requested by you</h2>
-                    <p className="mt-1 text-list text-[var(--eh-text-muted)]">
-                      Ask for an app or MCP server that is not in the catalog yet.
-                    </p>
-                    <form
-                      data-testid="connector-request-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        submitRequest().catch(() => undefined);
-                      }}
-                      className="mt-5 flex flex-col gap-3 rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] p-4"
-                    >
-                      <Input
-                        label="App or server name"
-                        data-testid="connector-request-name"
-                        value={reqName}
-                        onChange={(e) => setReqName(e.target.value)}
-                        placeholder="e.g. Linear Enterprise"
-                      />
-                      <Input
-                        label="URL (optional)"
-                        data-testid="connector-request-url"
-                        value={reqUrl}
-                        onChange={(e) => setReqUrl(e.target.value)}
-                        placeholder="https://..."
-                      />
-                      <Input
-                        label="Notes (optional)"
-                        value={reqNotes}
-                        onChange={(e) => setReqNotes(e.target.value)}
-                        placeholder="What you want to do with it"
-                      />
-                      <div className="flex justify-end">
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="md"
-                          data-testid="connector-request-submit"
-                          disabled={!reqName.trim() || reqSaving}
-                          loading={reqSaving}
-                        >
-                          Request connector
-                        </Button>
-                      </div>
-                    </form>
-
-                    <SectionLabel label="Your requests" note={live.requests.length} />
-                    {live.requests.length === 0 ? (
-                      <p className="border-t border-[var(--eh-border-subtle)] py-4 text-caption text-[var(--eh-text-faint)]">
-                        No requests yet.
+                {pick === "requested" ? (
+                  <div data-testid="connections-requests" className="pt-6">
+                    <div className="max-w-[720px]">
+                      <h2 className="text-card-title font-semibold tracking-[-0.01em]">Requested by you</h2>
+                      <p className="mt-1 text-list text-[var(--eh-text-muted)]">
+                        Ask for an app or MCP server that is not in the catalog yet.
                       </p>
-                    ) : (
-                      live.requests.map((req) => (
-                        <div
-                          key={req.id}
-                          data-testid={`connector-request-row-${req.id}`}
-                          className="flex items-center gap-3 border-t border-[var(--eh-border-subtle)] py-3.5"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-body-lg font-medium">{req.name}</span>
-                              <Badge tone="neutral">{req.status}</Badge>
-                            </div>
-                            {(req.url || req.notes) && (
-                              <div className="truncate text-caption text-[var(--eh-text-faint)]">
-                                {[req.url, req.notes].filter(Boolean).join(" · ")}
-                              </div>
-                            )}
-                          </div>
+                      <form
+                        data-testid="connector-request-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          submitRequest().catch(() => undefined);
+                        }}
+                        className="mt-5 flex flex-col gap-3 rounded-[var(--eh-radius-lg)] border border-[var(--eh-border-subtle)] bg-[var(--eh-card-bg)] p-4"
+                      >
+                        <Input
+                          label="App or server name"
+                          data-testid="connector-request-name"
+                          value={reqName}
+                          onChange={(e) => setReqName(e.target.value)}
+                          placeholder="e.g. Linear Enterprise"
+                        />
+                        <Input
+                          label="URL (optional)"
+                          data-testid="connector-request-url"
+                          value={reqUrl}
+                          onChange={(e) => setReqUrl(e.target.value)}
+                          placeholder="https://..."
+                        />
+                        <Input
+                          label="Notes (optional)"
+                          value={reqNotes}
+                          onChange={(e) => setReqNotes(e.target.value)}
+                          placeholder="What you want to do with it"
+                        />
+                        <div className="flex justify-end">
                           <Button
-                            variant="ghost"
-                            size="sm"
-                            data-testid={`connector-request-withdraw-${req.id}`}
-                            onClick={() => {
-                              withdrawRequest(req.id).catch(() => undefined);
-                            }}
+                            type="submit"
+                            variant="primary"
+                            size="md"
+                            data-testid="connector-request-submit"
+                            disabled={!reqName.trim() || reqSaving}
+                            loading={reqSaving}
                           >
-                            Withdraw
+                            Request connector
                           </Button>
                         </div>
-                      ))
-                    )}
+                      </form>
+
+                      <SectionLabel label="Your requests" note={live.requests.length} />
+                      {live.requests.length === 0 ? (
+                        <p className="border-t border-[var(--eh-border-subtle)] py-4 text-caption text-[var(--eh-text-faint)]">
+                          No requests yet.
+                        </p>
+                      ) : (
+                        live.requests.map((req) => (
+                          <div
+                            key={req.id}
+                            data-testid={`connector-request-row-${req.id}`}
+                            className="flex items-center gap-3 border-t border-[var(--eh-border-subtle)] py-3.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-body-lg font-medium">{req.name}</span>
+                                <Badge tone="neutral">{req.status}</Badge>
+                              </div>
+                              {(req.url || req.notes) && (
+                                <div className="truncate text-caption text-[var(--eh-text-faint)]">
+                                  {[req.url, req.notes].filter(Boolean).join(" · ")}
+                                </div>
+                              )}
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              data-testid={`connector-request-withdraw-${req.id}`}
+                              onClick={() => {
+                                withdrawRequest(req.id).catch(() => undefined);
+                              }}
+                            >
+                              Withdraw
+                            </Button>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
-              ) : isAiCategory ? (
-                <AiCategory
-                  items={catalogEntries
-                    .filter((e) => e.category === "ai_models")
-                    .map((e) => ({
-                      id: e.id,
-                      title: e.title,
-                      detail: e.description,
-                      connected: e.connected,
-                      mark: markForConnector(e.id, e.kind),
-                      onOpen: () => openCatalogEntry(e),
-                    }))}
-                  activeInboundCount={activeInboundCount}
-                  memoryConfig={live.memoryConfig}
-                  onUseElsewhere={() => setInboundOpen(true)}
-                />
-              ) : (
-                <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-6">
-                  {pick === "all" && catalogEntries.some((e) => e.category === "ai_models") && (
-                    <>
-                      <SectionLabel label="AI assistants & agents" note="Hand work to them, or let them reach your assistant" />
-                      <TileGrid>
-                        {catalogEntries
-                          .filter((e) => e.category === "ai_models")
-                          .sort((a, b) => Number(b.connected) - Number(a.connected))
-                          .slice(0, 4)
-                          .map((cat) => (
-                            <ConnectionTile
-                              key={cat.id}
-                              entry={{
+                ) : isAiCategory ? (
+                  <AiCategory
+                    items={catalogEntries
+                      .filter((e) => e.category === "ai_models")
+                      .map((e) => ({
+                        id: e.id,
+                        title: e.title,
+                        detail: e.description,
+                        connected: e.connected,
+                        mark: markForConnector(e.id, e.kind),
+                        onOpen: () => openCatalogEntry(e),
+                      }))}
+                    activeInboundCount={activeInboundCount}
+                    memoryConfig={live.memoryConfig}
+                    onUseElsewhere={() => setInboundOpen(true)}
+                  />
+                ) : (
+                  <BrowseMain
+                    ai={
+                      pick === "all"
+                        ? catalogEntries
+                            .filter((e) => e.category === "ai_models")
+                            .sort((x, y) => Number(y.connected) - Number(x.connected))
+                            .slice(0, 4)
+                            .map((cat) => {
+                              const st = liveStateOf(cat);
+                              return {
                                 id: cat.id,
                                 name: cat.title,
                                 detail: cat.description,
-                                state: cat.connected ? "connected" : "available",
+                                state:
+                                  st === "attention"
+                                    ? "attention"
+                                    : st === "available"
+                                      ? "available"
+                                      : cat.id === "ollama"
+                                        ? "local"
+                                        : "connected",
                                 mark: markForConnector(cat.id, cat.kind),
-                              }}
-                              onOpen={() => openCatalogEntry(cat)}
-                            />
-                          ))}
-                      </TileGrid>
-                    </>
-                  )}
-                  <SectionLabel
-                    label={pickLabel}
-                    note={`${catalogEntries.filter((e) => e.category !== "ai_models" && inLivePick(e)).length}`}
-                  />
-                  <div className="grid grid-cols-1 gap-x-7 md:grid-cols-2 lg:grid-cols-3">
-                    {catalogEntries
+                                onOpen: () => openCatalogEntry(cat),
+                              } satisfies BrowseAiItem;
+                            })
+                        : undefined
+                    }
+                    listLabel={pickLabel}
+                    listNote={`A to Z · ${catalogEntries.filter((e) => e.category !== "ai_models" && inLivePick(e)).length}`}
+                    apps={catalogEntries
                       .filter((e) => e.category !== "ai_models" && inLivePick(e))
-                      .map((cat) => (
-                        <AppRow
-                          key={cat.id}
-                          entry={{
-                            id: cat.id,
-                            name: cat.title,
-                            detail: cat.description,
-                            state: cat.connected ? "connected" : "available",
-                            mark: markForConnector(cat.id, cat.kind),
-                          }}
-                          onOpen={() => openCatalogEntry(cat)}
-                        />
-                      ))}
-                    <AppRow
-                      entry={{
-                        id: "add-mcp",
-                        name: "Can't find it?",
-                        detail: "Add any MCP server by URL",
-                        state: "available",
-                        mark: { icon: "plus" },
-                      }}
-                      onOpen={() => setAddOpen(true)}
-                    />
-                  </div>
-                </div>
-              )}
+                      .map((cat) => ({
+                        id: cat.id,
+                        name: cat.title,
+                        detail: cat.connectionIds.length > 1 ? `${cat.connectionIds.length} accounts` : cat.description,
+                        state: liveStateOf(cat),
+                        readOnly: liveConnOf(cat)?.state === "read_only",
+                        mark: markForConnector(cat.id, cat.kind),
+                        onOpen: () => openCatalogEntry(cat),
+                      }))}
+                    onAddMcp={() => setAddOpen(true)}
+                  />
+                )}
+              </div>
             </>
           )}
+          <AddMcpServerDialog
+            variant="drawer"
+            open={addOpen}
+            onOpenChange={setAddOpen}
+            spaces={live.spaces}
+            defaultSpaceId={selectedSpaceId ?? 1}
+            onAdded={() => {
+              live.refresh().catch(() => undefined);
+            }}
+          />
         </div>
 
-        <AddMcpServerDialog
-          open={addOpen}
-          onOpenChange={setAddOpen}
-          spaces={live.spaces}
-          defaultSpaceId={selectedSpaceId ?? 1}
-          onAdded={() => {
-            live.refresh().catch(() => undefined);
-          }}
-        />
         <ConnectFlowDialog
           entry={null}
           catalogEntry={connectingCatalog}
@@ -1922,7 +1856,7 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
             live.refresh().catch(() => undefined);
           }}
         />
-      </div>
+      </WarmPage>
     );
   }
 
@@ -1954,69 +1888,41 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
         ? `Search ${fallback.entries.length} apps, AI agents and MCP servers, or describe what you want done`
         : `Search ${pickLabel.replace("&", "and")}`;
 
+  const fallbackTopBar = (
+    <AppsTopBar
+      tab={tab}
+      yours={demo ? W7_BROWSE.yours : yours.length}
+      browse={demo ? W7_BROWSE.total : fallback.entries.length}
+      onTab={(id) => {
+        if (id === "yours" && onBackToBoard) return onBackToBoard();
+        setTab(id);
+        setPick("all");
+      }}
+      query={query}
+      onQuery={setQuery}
+      placeholder={demo && tab === "browse" ? `Search ${W7_BROWSE.total} apps and MCP servers` : placeholder}
+      searchRef={searchRef}
+    />
+  );
+  const demoAll = demo && pick === "all" && !query.trim();
+
   return (
-    <div data-testid="connections-page" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
-      <header className="flex items-end justify-between gap-6 px-8 pt-7 pb-5">
-        <div>
-          <h1 className="text-screen-title font-semibold tracking-[-0.025em]">Apps</h1>
-          <p className="mt-1 text-list text-[var(--eh-text-faint)]">
-            {tab === "yours" && firstTime
-              ? "Nothing connected yet"
-              : "Everything in your life your assistant can reach, and what it may do there"}
-          </p>
-        </div>
-        {tab === "browse" && pick !== "ai" && (
-          <Button variant="secondary" size="lg" data-testid="connections-add-mcp" onClick={() => setAddOpen(true)}>
-            Add an MCP server
-          </Button>
-        )}
-      </header>
+    <WarmPage testId="connections-page" look={tab === "browse" ? "w7.1" : "w7-yours"}>
+      <AppsHeader
+        tab={tab}
+        subtitle={tab === "yours" && firstTime ? "Nothing connected yet" : "Everything your assistant can reach, and what it may do there"}
+        onYours={() => {
+          if (onBackToBoard) return onBackToBoard();
+          setTab("yours");
+          setPick("all");
+        }}
+        {...(tab === "browse" && pick !== "ai" ? { onAddMcp: () => setAddOpen(true) } : {})}
+        onAccounts={() => store.getState().navigate({ kind: "appAccounts" })}
+        onSpaces={() => store.getState().navigate({ kind: "space" })}
+      />
+      {tab === "yours" && <div className="px-8 pt-[18px] pb-4">{fallbackTopBar}</div>}
 
-      <div className="flex items-center gap-3 px-8 pb-4">
-        <div role="tablist" aria-label="Apps" className="flex gap-1 rounded-full bg-[var(--eh-surface-raised)] p-[3px]">
-          {(
-            [
-              ["yours", "Yours", yours.length],
-              ["browse", "Browse", fallback.entries.length],
-            ] as const
-          ).map(([id, label, n]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              data-testid={`connections-tab-${id}`}
-              onClick={() => {
-                setTab(id);
-                setPick("all");
-              }}
-              className={cn(
-                "inline-flex h-[30px] items-center gap-1.5 rounded-full px-3.5 text-list transition-colors",
-                tab === id
-                  ? "bg-[var(--eh-bg)] font-semibold text-[var(--eh-text)]"
-                  : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
-              )}
-            >
-              {label}
-              <span className="text-caption font-normal text-[var(--eh-text-faint)]">{n}</span>
-            </button>
-          ))}
-        </div>
-        <label className="flex h-[38px] flex-1 items-center gap-2.5 rounded-full border border-[var(--eh-border)] px-3.5 text-list text-[var(--eh-text-faint)] focus-within:border-[var(--eh-border-heavy)]">
-          <Icon name="search" className="h-[15px] w-[15px]" />
-          <input
-            ref={searchRef}
-            data-testid="connections-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={placeholder}
-            className="min-w-0 flex-1 bg-transparent text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
-          />
-          <kbd className="rounded-[5px] border border-[var(--eh-border)] px-1.5 py-0.5 font-sans text-caption">/</kbd>
-        </label>
-      </div>
-
-      <div className="flex min-h-0 flex-1 border-t border-[var(--eh-border-subtle)]">
+      <div className={cn("a7-body", tab === "yours" && "border-t border-[var(--eh-border-subtle)]")}>
         {tab === "yours" && firstTime ? (
           <FirstTime
             orbit={["gmail", "calendar", "whatsapp", "googledrive"]
@@ -2210,99 +2116,132 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
           </div>
         ) : (
           <>
-            <nav aria-label="Categories" className="w-[232px] shrink-0 overflow-y-auto border-r border-[var(--eh-border-subtle)] px-3 py-4">
-              <RailItem on={pick === "all"} label="All" n={fallback.entries.length} onClick={() => setPick("all")} />
-              <RailItem
-                testId="connections-cat-suggested"
-                on={pick === "suggested"}
-                label="Suggested for you"
-                n={fallback.entries.filter((e) => e.suggested).length}
-                onClick={() => setPick("suggested")}
-              />
-              <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
-                Categories
-              </p>
-              {CATEGORIES.filter((c) => c.id !== "added" && counts.get(c.id)).map((c) => (
-                <RailItem
-                  key={c.id}
-                  testId={`connections-cat-${c.id}`}
-                  on={pick === c.id}
-                  label={c.label}
-                  n={counts.get(c.id)!}
-                  onClick={() => setPick(c.id)}
+            <BrowseRail
+              pick={pick}
+              onPick={setPick}
+              groups={[
+                [
+                  { id: "all", label: "All", n: demo ? W7_BROWSE.total : fallback.entries.length },
+                  {
+                    id: "suggested",
+                    label: "Suggested for you",
+                    n: demo ? W7_BROWSE.suggested : fallback.entries.filter((e) => e.suggested).length,
+                    testId: "connections-cat-suggested",
+                  },
+                ],
+                demo
+                  ? W7_BROWSE.categories.map((c) => ({ id: c.id, label: c.label, n: c.n, testId: `connections-cat-${c.id}` }))
+                  : CATEGORIES.filter((c) => c.id !== "added" && counts.get(c.id)).map((c) => ({
+                      id: c.id,
+                      label: c.label,
+                      n: counts.get(c.id)!,
+                      testId: `connections-cat-${c.id}`,
+                    })),
+                [
+                  { id: "added", label: "MCP servers you added", n: demo ? W7_BROWSE.added : (counts.get("added") ?? 0) },
+                  ...(demo ? [] : [{ id: "requested", label: "Requested by you", n: fallback.entries.filter((e) => e.requested).length }]),
+                ],
+              ]}
+            />
+            <div className="a7-main">
+              {fallbackTopBar}
+              {pick === "ai" ? (
+                <AiCategory
+                  items={shown
+                    .filter((e) => e.category === "ai")
+                    .map((e) => ({
+                      id: e.id,
+                      title: e.name,
+                      detail: e.plan
+                        ? `${e.detail
+                            .split(" · ")
+                            .slice(1)
+                            .join(" · ")
+                            .replace(/^./, (c) => c.toUpperCase())}. Uses your ${e.name} ${e.plan} plan.`
+                        : `${e.detail}.`,
+                      connected: e.state === "connected",
+                      mark: e.mark,
+                      onOpen: () => openFallback(e),
+                    }))}
+                  onUseElsewhere={() => setInboundOpen(true)}
                 />
-              ))}
-              <p className="mx-2.5 mt-4 mb-1.5 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Other</p>
-              <RailItem on={pick === "added"} label="MCP servers you added" n={counts.get("added") ?? 0} onClick={() => setPick("added")} />
-              <RailItem
-                on={pick === "requested"}
-                label="Requested by you"
-                n={fallback.entries.filter((e) => e.requested).length}
-                onClick={() => setPick("requested")}
-              />
-            </nav>
-            {pick === "ai" ? (
-              <AiCategory
-                items={shown
-                  .filter((e) => e.category === "ai")
-                  .map((e) => ({
-                    id: e.id,
-                    title: e.name,
-                    detail: e.plan
-                      ? `${e.detail
-                          .split(" · ")
-                          .slice(1)
-                          .join(" · ")
-                          .replace(/^./, (c) => c.toUpperCase())}. Uses your ${e.name} ${e.plan} plan.`
-                      : `${e.detail}.`,
-                    connected: e.state === "connected",
-                    mark: e.mark,
-                    onOpen: () => openFallback(e),
+              ) : demoAll ? (
+                <BrowseMain
+                  ai={W7_BROWSE.ai.map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    detail: a.detail,
+                    state: a.state,
+                    mark: markForConnector(a.id, "ai"),
+                    onOpen: () => {
+                      const e = fallback.entries.find((x) => x.id === a.id);
+                      if (e) openFallback(e);
+                      else store.getState().navigate({ kind: "settings", pane: "account" });
+                    },
                   }))}
-                onUseElsewhere={() => setInboundOpen(true)}
-              />
-            ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-6">
-                {pick === "all" && (
-                  <>
-                    <SectionLabel label="AI assistants & agents" note="Hand work to them, or let them reach your assistant" />
-                    <TileGrid>
-                      {shown
-                        .filter((e) => e.category === "ai")
-                        .sort((a, b) => Number(b.state === "connected") - Number(a.state === "connected"))
-                        .slice(0, 4)
-                        .map((e) => (
-                          <ConnectionTile key={e.id} entry={e} onOpen={() => openFallback(e)} />
-                        ))}
-                    </TileGrid>
-                  </>
-                )}
-                <SectionLabel label={pickLabel} note={`A to Z · ${shown.filter((e) => e.category !== "ai" && inPick(e)).length}`} />
-                <div className="grid grid-cols-3 gap-x-7">
-                  {shown
+                  listLabel="All apps"
+                  listNote={`A to Z · ${W7_BROWSE.total}`}
+                  apps={W7_BROWSE.apps.map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    detail: a.detail,
+                    state: a.state,
+                    mark: markForConnector(a.id),
+                    onOpen: () => store.getState().navigate({ kind: "appConnect", app: a.id }),
+                  }))}
+                  onAddMcp={() => setAddOpen(true)}
+                />
+              ) : (
+                <BrowseMain
+                  {...(pick === "all"
+                    ? {
+                        ai: shown
+                          .filter((e) => e.category === "ai")
+                          .sort((x, y) => Number(y.state === "connected") - Number(x.state === "connected"))
+                          .slice(0, 4)
+                          .map(
+                            (e) =>
+                              ({
+                                id: e.id,
+                                name: e.name,
+                                detail: e.plan ? `${e.plan} plan` : e.detail,
+                                state:
+                                  e.state === "available"
+                                    ? "available"
+                                    : e.state === "attention"
+                                      ? "attention"
+                                      : e.id === "ollama"
+                                        ? "local"
+                                        : "connected",
+                                mark: e.mark,
+                                onOpen: () => openFallback(e),
+                              }) satisfies BrowseAiItem,
+                          ),
+                      }
+                    : {})}
+                  listLabel={pickLabel}
+                  listNote={`A to Z · ${shown.filter((e) => e.category !== "ai" && inPick(e)).length}`}
+                  apps={shown
                     .filter((e) => e.category !== "ai" && inPick(e))
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map((e) => (
-                      <AppRow key={e.id} entry={e} onOpen={() => openFallback(e)} />
-                    ))}
-                  <AppRow
-                    entry={{
-                      id: "add-mcp",
-                      name: "Can't find it?",
-                      detail: "Add any MCP server by URL",
-                      state: "available",
-                      mark: { icon: "plus" },
-                    }}
-                    onOpen={() => setAddOpen(true)}
-                  />
-                </div>
-              </div>
-            )}
+                    .sort((x, y) => x.name.localeCompare(y.name))
+                    .map((e) => ({
+                      id: e.id,
+                      name: e.name,
+                      detail: e.detail,
+                      state: e.state,
+                      ...(e.readOnly ? { readOnly: true } : {}),
+                      mark: e.mark,
+                      onOpen: () => openFallback(e),
+                    }))}
+                  onAddMcp={() => setAddOpen(true)}
+                />
+              )}
+            </div>
           </>
         )}
+        <AddMcpServerDialog variant="drawer" open={addOpen} onOpenChange={setAddOpen} spaces={previewMulti.spaces} />
       </div>
 
-      <AddMcpServerDialog open={addOpen} onOpenChange={setAddOpen} />
       <ConnectFlowDialog entry={connecting} onClose={() => setConnecting(null)} />
       {inboundOpen && (
         <Suspense fallback={null}>
@@ -2323,35 +2262,15 @@ function ConnectionsPageClassic({ initialTab, initialView }: { initialTab?: Tab;
           .filter((a) => a.connector === (addAccountConnector ?? "gmail"))
           .map((a) => ({ id: a.id, label: a.label, summary: a.summary }))}
         spaces={previewMulti.spaces}
-        projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Lisbon trip"]}
+        projectSuggestions={["Kitchen project", "Q1 plan", "Family", "Toronto trip"]}
         onClose={() => setAddAccountConnector(null)}
       />
-    </div>
+    </WarmPage>
   );
 }
 
 function TileGrid({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{children}</div>;
-}
-
-function RailItem({ on, label, n, onClick, testId }: { on: boolean; label: string; n: number; onClick: () => void; testId?: string }) {
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      aria-current={on ? "page" : undefined}
-      onClick={onClick}
-      className={cn(
-        "flex h-8 w-full items-center justify-between rounded-[var(--eh-radius-sm)] px-2.5 text-left text-list transition-colors",
-        on
-          ? "bg-[var(--eh-surface-raised)] font-semibold text-[var(--eh-text)]"
-          : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
-      )}
-    >
-      {label}
-      <span className="text-caption font-normal text-[var(--eh-text-faint)]">{n}</span>
-    </button>
-  );
 }
 
 function UseElsewhereCard({

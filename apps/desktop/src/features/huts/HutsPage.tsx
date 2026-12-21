@@ -11,7 +11,8 @@ const LazyMoveServerDialog = lazy(() => import("./MoveServerDialog.tsx").then((m
 const LazyCloudProvisionerDialog = lazy(() => import("./CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })));
 
 /** Compute plane (Machines): this computer's role, paired hosts, hardware telemetry, and runner pairing. */
-export function HutsPage() {
+/** `embedded`: inside Settings › Devices & servers, which draws its own page and title. */
+export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -113,11 +114,14 @@ export function HutsPage() {
   );
 
   return (
-    <div data-testid="huts-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
-      <div className="mx-auto flex w-full max-w-[920px] flex-col gap-5">
+    <div
+      data-testid="huts-page"
+      className={embedded ? "flex flex-col" : "flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5"}
+    >
+      <div className={embedded ? "flex w-full flex-col gap-5" : "mx-auto flex w-full max-w-[920px] flex-col gap-5"}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Devices</h1>
+            {!embedded && <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Devices</h1>}
             <p className="text-caption text-[var(--eh-text-muted)]">
               {machines.length === 1 ? "1 device" : `${machines.length} devices`}
               {asleepCount > 0 ? ` · ${asleepCount} asleep` : ""}

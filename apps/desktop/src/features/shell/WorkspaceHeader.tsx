@@ -1,6 +1,7 @@
 import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
+import { OWN_HEADER_ROUTES } from "./ownHeaderRoutes.ts";
 import { Badge, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
@@ -206,8 +207,8 @@ export function WorkspaceHeader({
     },
   ];
 
-  // Pages that draw their own header (Tasks, a task, Apps) skip this bar; Linux keeps it for its window buttons.
-  if (!isLinuxElectron && (route.kind === "tasks" || route.kind === "task" || route.kind === "connections")) return null;
+  // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
+  if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
   const subtitle = isRoom ? teammatesLine(teammates.length) : routeSubtitle(route.kind, needsCount);
 

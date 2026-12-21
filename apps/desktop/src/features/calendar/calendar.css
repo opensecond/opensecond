@@ -1,0 +1,296 @@
+/* Calendar (W5.1): the Calendars column, the quick-add line and the soft week grid. W1 tokens and type roles only. */
+
+.cal-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.cal-col {
+  width: 248px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  background: var(--wk-wash);
+  padding: 4px 10px 12px;
+  overflow-y: auto;
+}
+.cal-col-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 10px 2px;
+}
+.cal-col-h > b {
+  font-size: var(--text-list);
+}
+.cal-acct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px 6px;
+  color: var(--eh-text-faint);
+  font-size: var(--text-caption);
+}
+.cal-acct > b {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+}
+.cal-row:hover {
+  background: var(--eh-hover);
+}
+.cal-row.on {
+  background: var(--eh-card-bg);
+  box-shadow: 0 0 0 1px var(--wk-line);
+}
+[data-scheme="dark"] .cal-row.on {
+  background: var(--eh-selected-bg);
+}
+.wk .cal-row > .cal-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  text-align: left;
+  font-size: var(--text-list);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-row.off > .cal-name {
+  color: var(--eh-text-faint);
+}
+.cal-row > small {
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.wk .cal-sq {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  flex: none;
+  padding: 0;
+  border: 1.5px solid transparent;
+}
+.cal-sq.off {
+  background: none !important;
+  border-color: var(--wk-line3);
+}
+.wk .cal-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 10px 6px;
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+  text-align: left;
+  white-space: normal;
+}
+.wk .cal-foot:hover {
+  color: var(--eh-text);
+}
+
+/* The rules card over the grid. */
+.cal-rules {
+  position: absolute;
+  z-index: 30;
+  width: 340px;
+  border-radius: 18px;
+  background: var(--eh-card-bg);
+  border: 1px solid var(--wk-line2);
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.35);
+  padding: 16px 18px;
+}
+.cal-rules .wk-lbl {
+  margin-top: 14px;
+}
+.cal-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 36px;
+  font-size: var(--text-list);
+}
+
+/* Quick add. */
+.cal-qa {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--wk-line);
+}
+.cal-qa .wk-inp {
+  flex: 1 1 0%;
+  height: 42px;
+  border-radius: 999px;
+  color: var(--eh-text);
+  font-size: var(--text-row);
+}
+.cal-qa .wk-inp > svg {
+  color: var(--eh-text-faint);
+}
+.cal-qa .wk-tg > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+/* The week grid. */
+.cal-grid {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  flex-direction: column;
+  padding-right: 16px;
+}
+.cal-days {
+  display: flex;
+  flex: none;
+}
+.cal-gutter {
+  width: 58px;
+  flex: none;
+}
+.cal-dh {
+  flex: 1 1 0%;
+  min-width: 0;
+  border-left: 1px solid var(--wk-line);
+}
+.cal-dh-t {
+  height: 46px;
+  padding: 6px 10px;
+}
+.cal-dh-t > span {
+  display: block;
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+.cal-dh-t > b {
+  display: block;
+  font-size: var(--text-header);
+  line-height: 1.3;
+}
+.cal-dh-t > b.today > span {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--eh-text);
+  color: var(--eh-bg);
+  font-size: var(--text-row);
+}
+.cal-allday {
+  min-height: 20px;
+  padding: 0 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.wk .cal-allday > button {
+  height: 26px;
+  border-radius: 7px;
+  font-size: var(--text-kbd);
+  font-weight: 600;
+  padding: 0 8px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+}
+.cal-hours {
+  width: 58px;
+  flex: none;
+  position: relative;
+}
+.cal-hours > span {
+  position: absolute;
+  right: 10px;
+  transform: translateY(-8px);
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+  white-space: nowrap;
+}
+.cal-day {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  border-left: 1px solid var(--wk-line);
+}
+.cal-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--wk-line);
+}
+.cal-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  border-top: 2px solid var(--eh-sun);
+  pointer-events: none;
+}
+.wk .cal-ev {
+  position: absolute;
+  z-index: 10;
+  border-radius: 10px;
+  border-left: 3px solid var(--cal-c);
+  padding: 6px 9px;
+  background: color-mix(in srgb, var(--cal-c) 22%, var(--eh-bg));
+  text-align: left;
+  overflow: hidden;
+  white-space: normal;
+}
+.wk .cal-ev:hover {
+  background: color-mix(in srgb, var(--cal-c) 30%, var(--eh-bg));
+}
+.wk .cal-ev.suggested {
+  border: 1.5px dashed var(--cal-c);
+  background: color-mix(in srgb, var(--cal-c) 10%, var(--eh-bg));
+}
+.wk .cal-ev.new {
+  border: 1.5px dashed var(--wk-line3);
+  background: var(--eh-bg);
+}
+.cal-ev > b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.cal-ev > span {
+  display: block;
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  color: var(--eh-text-faint);
+}
+
+.cal-month {
+  display: grid;
+  flex: 1 1 0%;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  overflow-y: auto;
+  border-left: 1px solid var(--wk-line);
+}

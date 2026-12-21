@@ -1,0 +1,229 @@
+/* W6 (Settings, Activity, Devices): the few parts the warm kit does not already draw. Tokens and type roles only. */
+
+/* A brand or device mark on the raised tile. */
+.w6-tl {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+  color: var(--eh-text);
+}
+.w6-tl > img {
+  display: block;
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+.w6-tl > .w6-mono {
+  display: block;
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+}
+
+/* The two-column settings composites (Models & Chrome profiles; Teammates, privacy & notifications). */
+.w6-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.w6-sec + .w6-sec {
+  margin-top: 22px;
+}
+
+/* Activity: the Lead's greeting over everything that runs in the background. */
+.w6-greet {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px 14px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--wk-line);
+  background: linear-gradient(100deg, var(--eh-sun-soft), color-mix(in srgb, var(--eh-sun-soft) 30%, transparent) 70%);
+}
+.w6-greet h2 {
+  font-size: var(--text-lead);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.w6-greet p {
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+  margin-top: 2px;
+}
+.w6-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--wk-raise);
+  border: 1px solid var(--wk-line2);
+  font-size: var(--text-list);
+  font-weight: 600;
+  flex: none;
+}
+.w6-waiting:hover {
+  border-color: var(--wk-line3);
+}
+.w6-act {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 32px;
+  margin-top: 6px;
+}
+.w6-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+}
+.w6-hint {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--wk-card);
+  border: 1px solid var(--wk-line);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  line-height: 1.5;
+}
+.w6-hint b {
+  color: var(--eh-text);
+}
+
+/* Devices: a card per device with its facts on ruled lines. */
+.w6-dev {
+  padding: 16px 18px;
+}
+.w6-dev-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.w6-dev-h b {
+  display: block;
+  font-size: var(--text-body-lg);
+  line-height: 1.3;
+}
+.w6-dev-h p {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+.w6-dev .wk-kv {
+  padding: 5px 0;
+}
+.w6-dev .wk-kv:first-of-type {
+  border-top: 1px solid var(--wk-line);
+}
+.w6-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.w6-qr {
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--eh-card-bg);
+  border: 1px solid var(--wk-line);
+  flex: none;
+}
+.w6-code {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 11px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  font-family: var(--eh-font-mono);
+  font-size: var(--text-row);
+  letter-spacing: 0.12em;
+}
+
+/* Theme tiles in a row of three. */
+.w6-ths {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+/* The cast strip under Teammates & approvals. */
+.w6-cast {
+  padding: 14px 12px 12px;
+  display: flex;
+  gap: 4px;
+  margin-top: 14px;
+}
+.w6-cast > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.w6-cast b {
+  font-size: var(--text-caption);
+}
+.w6-cast span.w6-cast-what {
+  font-size: var(--text-micro);
+  color: var(--eh-text-muted);
+  text-align: center;
+  line-height: 1.3;
+}
+.w6-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+
+/* "More" under a frame: everything else this section can do, folded away. */
+.w6-more {
+  margin-top: 26px;
+  border-top: 1px solid var(--wk-line);
+  padding-top: 14px;
+}
+.w6-more > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-tab);
+  font-weight: 600;
+  color: var(--eh-text-muted);
+  border-radius: 8px;
+}
+.w6-more > summary::-webkit-details-marker {
+  display: none;
+}
+.w6-more > summary:hover {
+  color: var(--eh-text);
+}
+.w6-more[open] > summary {
+  margin-bottom: 16px;
+}
+.w6-more[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+/* The app font sets a touch wider than the frames'; keep "Teammates & approvals" on one line. */
+.wk-sn.w6-sn button {
+  padding: 0 6px 0 10px;
+  gap: 9px;
+  letter-spacing: -0.016em;
+}

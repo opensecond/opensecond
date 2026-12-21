@@ -209,7 +209,7 @@ export function attentionDetails(preview: boolean): {
   if (!preview) return null;
   return {
     waiting: [
-      { title: "Book the Lisbon trip", detail: "Paused at step 5: add the trip to your calendar", trail: "Paused" },
+      { title: "Book the Toronto trip", detail: "Paused at step 5: add the trip to your calendar", trail: "Paused" },
       { title: "Morning brief", detail: "Tomorrow's brief will skip this", trail: "Tomorrow 7:30" },
     ],
     abilities: [

@@ -15,7 +15,7 @@ import {
 import { MAIN_AGENT_ID, listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
-import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
 import { phaseWord } from "./agent/agentSurfaces.ts";
 import { useChannelLiveAgents } from "./agent/useLiveAgents.ts";
@@ -70,6 +70,7 @@ export interface AgentRosterPopoverProps {
 }
 
 export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: AgentRosterPopoverProps) {
+  const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const room = state?.rooms?.find((r) => r.id === roomId);
   const actions = useScopeActions();
@@ -312,6 +313,18 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
                   What they own &amp; routines
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="roster-all-teammates"
+                onClick={() => {
+                  close();
+                  store.getState().navigate({ kind: "teammates" });
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-list text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]"
+              >
+                <Icon name="users" className="h-3.5 w-3.5" />
+                All teammates
+              </button>
             </div>
           </div>
         )}

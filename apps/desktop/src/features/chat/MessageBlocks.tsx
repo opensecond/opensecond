@@ -15,6 +15,7 @@ import type {
 import type { DesktopRoute } from "@/app/routes.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { AccountPickerCard } from "./AccountPickerCard.tsx";
+import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -654,6 +655,8 @@ export function MessageBlocks({ blocks, roomId, onNavigate, onOpenExternal }: Me
             return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} onNavigate={onNavigate} />;
           case "account_picker":
             return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
+          case "second_opinion":
+            return <SecondOpinionCard key={`${block.kind}-${idx}`} block={block.payload as SecondOpinionBlock} roomId={roomId} />;
           default:
             return null;
         }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseDeepLink } from "@/app/routes.ts";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -55,14 +55,15 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
         onSyncServerTheme={vi.fn()}
       />,
     );
-    // Settings opens on Look: the three looks, the privacy wall and where OpenSecond lives.
+    // Settings opens on Assistant & look; the W1 look overview (privacy wall, where it lives) folds under it.
+    expect(screen.getByTestId("settings-crumb-section")).toHaveTextContent("Assistant & look");
     expect(screen.getByTestId("settings-look-overview")).toBeInTheDocument();
     expect(screen.getByTestId("privacy-wall")).toHaveTextContent("Local only");
     expect(screen.getByTestId("settings-where-it-lives")).toHaveTextContent("OpenSecond Cloud");
     fireEvent.click(screen.getByTestId("settings-nav-ember"));
 
     expect(screen.getByTestId("settings-pane-ember")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Interrupt now"));
+    fireEvent.click(within(screen.getByTestId("settings-pane-ember")).getByText("Interrupt now"));
     expect(store.getState().busySendMode).toBe("interrupt");
 
     const ctxSwitch = screen.getByRole("switch", { name: "Context usage indicator" });
@@ -72,7 +73,8 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     fireEvent.click(ctxSwitch);
     expect(store.getState().showContextIndicator).toBe(true);
 
-    fireEvent.click(screen.getByTestId("settings-nav-appearance"));
+    // Look shares the Assistant & look page.
+    expect(screen.queryByTestId("settings-nav-appearance")).toBeNull();
     expect(screen.getByTestId("settings-pane-appearance")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("settings-nav-devices"));

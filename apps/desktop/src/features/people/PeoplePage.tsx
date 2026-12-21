@@ -1,20 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Fact, Issue } from "@/api/types.ts";
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  EmptyState,
-  Input,
-  ListRow,
-  Switch,
-  Textarea,
-  useToast,
-  Icon,
-} from "@/design-system/index.ts";
+import { CastTile, EmptyState, Icon, Input, Textarea, useToast } from "@/design-system/index.ts";
+import { WarmButton, WarmLabel, WarmPage, WarmSearchField, WarmSwitch } from "@/design-system/warm/Warm.tsx";
+import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "@/features/goals/w3Demo.ts";
+import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -36,7 +26,7 @@ export interface PeoplePageProps {
   initialPersonId?: string;
 }
 
-/** Searchable people directory & detail panel with 'now' card, important toggle, linked chats, notes/facts, and related tasks. */
+/** People (W3.2): everyone OpenSecond knows, and for the open one what it remembers, your time together and what is going on now. */
 export function PeoplePage({ initialPersonId }: PeoplePageProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
@@ -44,6 +34,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
   const connectionMode = useWorkspace((s) => s.connectionMode);
 
   const isPreview = connectionMode === "preview";
+  const demo = useWarmDemo();
   const [facts, setFacts] = useState<Fact[]>(() => (isPreview ? [...PREVIEW_FACTS.facts] : []));
   const [loadingFacts, setLoadingFacts] = useState(false);
   const [search, setSearch] = useState("");
@@ -82,6 +73,8 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
       .filter((p) => !q || p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q) || (p.now ?? "").toLowerCase().includes(q))
       .sort((a, b) => Number(Boolean(b.important)) - Number(Boolean(a.important)) || a.title.localeCompare(b.title));
   }, [facts, search]);
+
+  const peopleCount = useMemo(() => facts.filter((f) => f.category.toLowerCase() === "people").length, [facts]);
 
   const selected = useMemo(() => {
     if (selectedId) {
@@ -125,7 +118,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") {
       pushToast({
-        title: important ? `Wake Ember immediately when ${person.title} writes` : `Normal notifications for ${person.title}`,
+        title: important ? `OpenSecond wakes at once when ${person.title} writes` : `Normal notifications for ${person.title}`,
         tone: "info",
       });
       return;
@@ -196,231 +189,317 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
     }
   };
 
-  return (
-    <div data-testid="people-page" className="flex min-h-0 flex-1 overflow-hidden bg-[var(--eh-bg)]">
-      {/* Directory Column */}
-      <div className="flex w-[280px] shrink-0 flex-col border-r border-[var(--eh-border)] bg-[var(--eh-bg)]">
-        <div className="flex flex-col gap-2.5 border-b border-[var(--eh-border-subtle)] p-3.5">
-          <div className="flex items-center justify-between">
-            <h1 className="text-body font-bold tracking-[-0.02em] text-[var(--eh-text)]">People</h1>
-            <Badge tone="neutral">{people.length}</Badge>
-          </div>
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onClear={() => setSearch("")}
-            placeholder="Search people or context…"
-            inputSize="sm"
-            leading={<Icon name="search" className="h-3.5 w-3.5" />}
-          />
-        </div>
+  const openChat = () => {
+    const first = selected?.chats?.[0];
+    if (first) jumpToChat(first);
+    else {
+      const room = store.getState().activeRoom;
+      store.getState().setDraft(room, `About ${selected?.title ?? "them"}: `);
+      store.getState().selectRoom(room);
+    }
+  };
 
-        <div className="flex flex-1 flex-col gap-1 overflow-y-auto p-2">
-          {loadingFacts && people.length === 0 ? (
-            <div className="p-3 text-caption text-[var(--eh-text-muted)]">Loading people…</div>
-          ) : people.length === 0 ? (
-            <div className="p-3 text-caption text-[var(--eh-text-muted)]">No matching people found.</div>
-          ) : (
-            people.map((person) => (
-              <ListRow
-                key={person.id}
-                selected={selected?.id === person.id}
-                title={person.title}
-                subtitle={person.now ?? person.text}
-                leading={
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--eh-selected-bg)] text-micro font-semibold text-[var(--eh-text)]">
-                    {initials(person.title)}
-                  </div>
-                }
-                trailing={person.important ? <Icon name="bell" className="h-3.5 w-3.5 text-[var(--eh-warn)]" /> : undefined}
-                onClick={() => setSelectedId(person.id)}
+  const addPerson = () => {
+    store.getState().setDraft(1, "Remember a new person: ");
+    store.getState().selectRoom(1);
+  };
+
+  const header = (
+    <WorkHeader
+      active="people"
+      action={
+        <WarmButton
+          size="sm"
+          data-testid="people-add"
+          icon={<Icon name="plus" aria-hidden="true" className="h-4 w-4" />}
+          onClick={addPerson}
+        >
+          Add person
+        </WarmButton>
+      }
+    />
+  );
+
+  const intro = (
+    <>
+      <h1 className="wk-h1">People</h1>
+      <p className="wk-sub">Everyone OpenSecond knows about, and what it remembers. Only you see this.</p>
+    </>
+  );
+
+  if (demo) {
+    return (
+      <WarmPage testId="people-page" look="w3.2">
+        {header}
+        <div className="wk-pg flex min-h-0 flex-1 flex-col">
+          {intro}
+          <div className="wk-card w3-people">
+            <div className="w3-people-list">
+              <WarmSearchField
+                value={search}
+                onChange={setSearch}
+                placeholder={`Search ${W3_DEMO_PEOPLE_COUNT} people`}
+                label="Search people"
               />
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* Detail Panel */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
-        {!selected ? (
-          <EmptyState
-            icon={<Icon name="users" className="h-5 w-5 text-[var(--eh-text)]" />}
-            title="Select a person"
-            description="Choose someone from the directory to view their 'Now' card, linked chats, and remembered facts."
-          />
-        ) : (
-          <div className="mx-auto flex w-full max-w-column flex-col gap-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--eh-border-subtle)] pb-4">
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--eh-selected-bg)] text-chat font-semibold text-[var(--eh-text)]">
-                  {initials(selected.title)}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-section-title font-semibold tracking-[-0.02em] text-[var(--eh-text)]">{selected.title}</h2>
-                    {selected.important && (
-                      <Badge tone="warn" variant="soft">
-                        <Icon name="bell" className="mr-1 h-3 w-3" />
-                        Wakes Ember
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-caption text-[var(--eh-text-muted)]">
-                    {selected.source} · Updated {formatDay(selected.updated)}
-                    {selected.project ? ` · ${selected.project}` : ""}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  iconLeft={<Icon name="edit" className="h-3.5 w-3.5" />}
-                  onClick={() => setEditingNote((v) => !v)}
-                >
-                  {editingNote ? "Cancel" : "Edit note"}
-                </Button>
+              <div role="listbox" aria-label="People" className="grid gap-0.5">
+                {W3_DEMO_PEOPLE.filter(
+                  (p) => !search.trim() || `${p.name} ${p.line}`.toLowerCase().includes(search.trim().toLowerCase()),
+                ).map((p, i) => (
+                  <PersonRow key={p.id} name={p.name} line={p.line} selected={i === 0 && !search.trim()} onSelect={() => setSearch("")} />
+                ))}
               </div>
             </div>
-
-            {/* Now Card */}
-            {(selected.now || editingNote) && (
-              <Card className="border-[var(--eh-info)]/30 bg-[var(--eh-info-soft)]">
-                <CardBody className="flex items-start gap-3 py-3">
-                  <Icon name="sparkles" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-info-text)]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between text-micro font-semibold uppercase tracking-[0.05em] text-[var(--eh-info-text)]">
-                      <span>Now</span>
-                      {selected.nowAt && <span className="font-normal">{formatDay(selected.nowAt)}</span>}
-                    </div>
-                    {editingNote ? (
-                      <Input
-                        value={nowDraft}
-                        onChange={(e) => setNowDraft(e.target.value)}
-                        placeholder="What's going on for them right now…"
-                        className="mt-1.5"
-                      />
-                    ) : (
-                      <p className="mt-0.5 text-list font-medium text-[var(--eh-text)]">{selected.now}</p>
-                    )}
-                  </div>
-                </CardBody>
-              </Card>
-            )}
-
-            {/* Important Toggle */}
-            <Card>
-              <CardBody className="py-3">
-                <Switch
-                  checked={Boolean(selected.important)}
-                  onCheckedChange={(checked) => {
-                    toggleImportant(selected, checked).catch(() => undefined);
-                  }}
-                  label="Their messages wake Ember at once"
-                  description="Bypass quiet digests whenever an inbound message arrives from this contact."
-                />
-              </CardBody>
-            </Card>
-
-            {/* Remembered Notes & Facts */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Icon name="user" className="h-4 w-4 text-[var(--eh-text-muted)]" />
-                  <span>Notes &amp; Context</span>
-                </CardTitle>
-              </CardHeader>
-              <CardBody className="flex flex-col gap-3">
-                {editingNote ? (
-                  <>
-                    <Textarea rows={4} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
-                    <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setEditingNote(false)}>
-                        Cancel
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={saving}
-                        disabled={!noteDraft.trim()}
-                        onClick={() => {
-                          savePersonNotes(selected).catch(() => undefined);
-                        }}
-                      >
-                        Save notes
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <p className="whitespace-pre-wrap text-list leading-relaxed text-[var(--eh-text)]">{selected.text}</p>
-                )}
-              </CardBody>
-            </Card>
-
-            {/* Linked Chats */}
-            {selected.chats && selected.chats.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Icon name="message" className="h-4 w-4 text-[var(--eh-text-muted)]" />
-                    <span>Linked chats</span>
-                  </CardTitle>
-                </CardHeader>
-                <CardBody className="flex flex-wrap gap-2">
-                  {selected.chats.map((chatName) => (
-                    <Button
-                      key={chatName}
-                      size="sm"
-                      variant="secondary"
-                      iconLeft={<Icon name="message" className="h-3.5 w-3.5" />}
-                      onClick={() => jumpToChat(chatName)}
-                    >
-                      {chatName}
-                    </Button>
-                  ))}
-                </CardBody>
-              </Card>
-            )}
-
-            {/* Tasks that name them */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Icon name="check-square" className="h-4 w-4 text-[var(--eh-text-muted)]" />
-                  <span>Tasks that name them</span>
-                </CardTitle>
-              </CardHeader>
-              <CardBody>
-                {loadingTasks ? (
-                  <p className="text-caption text-[var(--eh-text-muted)]">Looking…</p>
-                ) : relatedTasks.length === 0 ? (
-                  <p className="text-caption text-[var(--eh-text-muted)]">No task names them.</p>
-                ) : (
-                  <div className="flex flex-col gap-1">
-                    {relatedTasks.map((task) => (
-                      <button
-                        key={task.id}
-                        type="button"
-                        onClick={() => store.getState().navigate({ kind: "task", taskId: task.id })}
-                        className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2.5 py-2 text-left hover:bg-[var(--eh-hover)]"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-list font-medium text-[var(--eh-text)]">{task.title}</div>
-                          <div className="text-caption text-[var(--eh-text-muted)]">
-                            {task.key} · {task.project ?? task.status}
-                          </div>
-                        </div>
-                        <Badge tone="neutral">{task.status}</Badge>
-                      </button>
+            <div className="w3-people-detail">
+              <PersonHead name="Maya Patel" about={W3_DEMO_MAYA.about} onOpenChat={openChat} />
+              <div className="w3-cols">
+                <div>
+                  <WarmLabel>What I remember</WarmLabel>
+                  <p className="w3-remember">{W3_DEMO_MAYA.remember}</p>
+                  <WarmLabel className="mt-6">Together</WarmLabel>
+                  <div className="mt-1">
+                    {W3_DEMO_MAYA.together.map(([k, v]) => (
+                      <TogetherRow key={k} k={k} v={v} />
                     ))}
                   </div>
-                )}
-              </CardBody>
-            </Card>
+                </div>
+                <div>
+                  <WarmLabel>Your teammates and Maya</WarmLabel>
+                  <div className="mt-1.5">
+                    {W3_DEMO_MAYA.teammates.map((t) => (
+                      <div key={t.name} className="flex items-start gap-3 py-[7px]">
+                        <CastTile role={t.role} size={28} radius={9} />
+                        <span className="wk-sm pt-[3px]">
+                          <b>{t.name}</b> <span className="wk-mt">{t.did}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="wk-cw mt-[18px] px-4 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <Icon name="calendar" aria-hidden="true" className="h-4 w-4" />
+                      <b className="wk-sm">{W3_DEMO_MAYA.note.title}</b>
+                    </div>
+                    <p className="wk-sm wk-mt mt-1.5">{W3_DEMO_MAYA.note.text}</p>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-[26px] flex items-center gap-2">
+                <WarmButton>Edit what I remember</WarmButton>
+                <WarmButton tone="quiet">Forget Maya</WarmButton>
+              </div>
+            </div>
           </div>
-        )}
+        </div>
+      </WarmPage>
+    );
+  }
+
+  return (
+    <WarmPage testId="people-page" look="w3.2">
+      {header}
+      <div className="wk-pg flex min-h-0 flex-1 flex-col">
+        {intro}
+        <div className="wk-card w3-people">
+          <div className="w3-people-list">
+            <WarmSearchField
+              value={search}
+              onChange={setSearch}
+              placeholder={facts.length > 0 ? `Search ${peopleCount} people` : "Search people"}
+              label="Search people"
+            />
+            <div role="listbox" aria-label="People" className="grid gap-0.5">
+              {loadingFacts && people.length === 0 ? (
+                <div className="wk-meta wk-mt p-3">Loading people…</div>
+              ) : people.length === 0 ? (
+                <div className="wk-meta wk-mt p-3">No matching people found.</div>
+              ) : (
+                people.map((person) => (
+                  <PersonRow
+                    key={person.id}
+                    name={person.title}
+                    line={person.now ?? person.text}
+                    selected={selected?.id === person.id}
+                    important={Boolean(person.important)}
+                    onSelect={() => setSelectedId(person.id)}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="w3-people-detail">
+            {!selected ? (
+              <EmptyState
+                icon={<Icon name="users" className="h-5 w-5 text-[var(--eh-text)]" />}
+                title="Select a person"
+                description="Choose someone to see what OpenSecond remembers, your chats together and the tasks that name them."
+              />
+            ) : (
+              <>
+                <PersonHead
+                  name={selected.title}
+                  about={[selected.source, `Updated ${formatDay(selected.updated)}`, selected.project].filter(Boolean).join(" · ")}
+                  onOpenChat={openChat}
+                />
+                <div className="w3-cols">
+                  <div>
+                    <WarmLabel>What I remember</WarmLabel>
+                    {editingNote ? (
+                      <div className="mt-2.5 flex flex-col gap-2.5">
+                        <Textarea rows={4} aria-label="What I remember" value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
+                        <Input
+                          aria-label="What's going on for them now"
+                          value={nowDraft}
+                          onChange={(e) => setNowDraft(e.target.value)}
+                          placeholder="What's going on for them right now…"
+                        />
+                        <div className="flex gap-2">
+                          <WarmButton
+                            size="sm"
+                            tone="ink"
+                            disabled={saving || !noteDraft.trim()}
+                            onClick={() => {
+                              savePersonNotes(selected).catch(() => undefined);
+                            }}
+                          >
+                            Save
+                          </WarmButton>
+                          <WarmButton size="sm" tone="quiet" onClick={() => setEditingNote(false)}>
+                            Cancel
+                          </WarmButton>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="w3-remember">{selected.text}</p>
+                    )}
+                    <WarmLabel className="mt-6">Together</WarmLabel>
+                    <div className="mt-1">
+                      <TogetherRow
+                        k="Open tasks"
+                        v={
+                          loadingTasks ? (
+                            "Looking…"
+                          ) : relatedTasks.length === 0 ? (
+                            "No task names them"
+                          ) : (
+                            <span className="flex flex-col items-end gap-0.5">
+                              {relatedTasks.slice(0, 3).map((task) => (
+                                <button
+                                  key={task.id}
+                                  type="button"
+                                  className="wk-lnk ink"
+                                  onClick={() => store.getState().navigate({ kind: "task", taskId: task.id })}
+                                >
+                                  {task.title}
+                                </button>
+                              ))}
+                            </span>
+                          )
+                        }
+                      />
+                      {selected.chats && selected.chats.length > 0 && (
+                        <TogetherRow
+                          k="Chats"
+                          v={
+                            <span className="flex flex-wrap justify-end gap-x-2">
+                              {selected.chats.map((chatName) => (
+                                <button key={chatName} type="button" className="wk-lnk ink" onClick={() => jumpToChat(chatName)}>
+                                  {chatName}
+                                </button>
+                              ))}
+                            </span>
+                          }
+                        />
+                      )}
+                      {selected.project && <TogetherRow k="Shared space" v={selected.project} />}
+                      <TogetherRow
+                        k="Their messages wake OpenSecond"
+                        v={
+                          <WarmSwitch
+                            checked={Boolean(selected.important)}
+                            label="Their messages wake OpenSecond at once"
+                            onChange={(checked) => {
+                              toggleImportant(selected, checked).catch(() => undefined);
+                            }}
+                          />
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    {selected.now && (
+                      <div data-testid="person-now" className="wk-cw px-4 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <Icon name="sparkles" aria-hidden="true" className="h-4 w-4" />
+                          <b className="wk-sm">Now{selected.nowAt ? ` · ${formatDay(selected.nowAt)}` : ""}</b>
+                        </div>
+                        <p className="wk-sm wk-mt mt-1.5">{selected.now}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-[26px] flex items-center gap-2">
+                  <WarmButton onClick={() => setEditingNote((v) => !v)}>{editingNote ? "Stop editing" : "Edit what I remember"}</WarmButton>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </div>
+    </WarmPage>
+  );
+}
+
+function PersonRow({
+  name,
+  line,
+  selected,
+  important,
+  onSelect,
+}: {
+  name: string;
+  line: string;
+  selected: boolean;
+  important?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button type="button" role="option" aria-selected={selected} className="wk-li h-[62px]" onClick={onSelect}>
+      <span aria-hidden="true" className="w3-av wk-sm h-[38px] w-[38px]">
+        {initials(name)}
+      </span>
+      <span className="wk-li-t">
+        <b>{name}</b>
+        <p>{line}</p>
+      </span>
+      {important && <Icon name="bell" aria-label="Wakes OpenSecond" className="h-3.5 w-3.5 text-[var(--eh-sun-text)]" />}
+    </button>
+  );
+}
+
+function PersonHead({ name, about, onOpenChat }: { name: string; about: string; onOpenChat: () => void }) {
+  return (
+    <div className="flex items-center gap-4">
+      <span aria-hidden="true" className="w3-av text-card-title h-16 w-16">
+        {initials(name)}
+      </span>
+      <div className="min-w-0">
+        <h2 className="w3-person-h">{name}</h2>
+        <div className="wk-sm wk-mt">{about}</div>
+      </div>
+      <span className="wk-fl" />
+      <WarmButton size="sm" icon={<Icon name="message" aria-hidden="true" className="h-4 w-4" />} onClick={onOpenChat}>
+        Open chat
+      </WarmButton>
+    </div>
+  );
+}
+
+function TogetherRow({ k, v }: { k: string; v: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-4 border-b border-[var(--eh-border-subtle)] py-2">
+      <span className="wk-sm wk-mt">{k}</span>
+      <span className="wk-sm text-right font-medium">{v}</span>
     </div>
   );
 }

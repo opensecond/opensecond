@@ -1,5 +1,5 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Button, Dialog, DialogBody, Icon, LivingEmberMark, cn } from "@/design-system/index.ts";
+import { Icon, LivingEmberMark, cn } from "@/design-system/index.ts";
 import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
 import {
   activeMention,
@@ -8,13 +8,18 @@ import {
   mentionCandidates,
   mentionNames,
   roomRoster,
+  rosterName,
   spaceAgents,
   type MentionCandidate,
 } from "@/features/shell/channels.ts";
-import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { castRoleFor } from "@/features/shell/castRole.ts";
+import { MAIN_AGENT_ID, listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
+import { AddTeammateAsk } from "./AddTeammateAsk.tsx";
+
+const escapeName = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 interface Options {
   roomId: number | null;
@@ -178,56 +183,57 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       </div>
     ) : null;
 
-  const dialogs: ReactNode =
-    roomId === null ? null : (
-      <>
-        <Dialog
-          open={asking !== null}
-          onOpenChange={(o) => {
-            if (!o) setAsking(null);
-          }}
-          size="sm"
-          title={asking ? (bounded ? `Invite ${asking.label} to this thread?` : `Add ${asking.label} to ${channelLabel}?`) : ""}
-          description={
-            bounded ? "It joins as a guest here only, and answers when mentioned." : "It joins the channel and answers when mentioned."
-          }
-          data-testid="mention-add-agent"
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setAsking(null)}>
-                Just mention
-              </Button>
-              <Button
-                variant="primary"
-                data-testid="mention-add-agent-confirm"
-                onClick={() => {
-                  const agent = asking?.agentId;
-                  setAsking(null);
-                  if (!agent) return;
-                  fireAndForget(
-                    actions.setRoster(roomId, [
-                      ...roster.map((r) => ({
-                        agent: r.agent,
-                        mode: r.mode,
-                        lanePolicy: r.lanePolicy === "per_agent" ? ("per_agent" as const) : ("per_channel" as const),
-                      })),
-                      { agent, mode: "mention" },
-                    ]),
-                  );
-                }}
-              >
-                {bounded ? "Invite" : "Add"}
-              </Button>
-            </>
-          }
-        >
-          <DialogBody />
-        </Dialog>
-        <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
-      </>
+  const addAsking = () => {
+    const agent = asking?.agentId;
+    setAsking(null);
+    if (!agent || roomId === null) return;
+    fireAndForget(
+      actions.setRoster(roomId, [
+        ...roster.map((r) => ({
+          agent: r.agent,
+          mode: r.mode,
+          lanePolicy: r.lanePolicy === "per_agent" ? ("per_agent" as const) : ("per_channel" as const),
+        })),
+        { agent, mode: "mention" },
+      ]),
     );
+  };
 
-  return { open, track, onKeyDown, popup, chips, dialogs, close: () => setAt(null) };
+  // W4.3: the ask sits in line above the composer, not in a window over the chat.
+  const ask: ReactNode =
+    roomId !== null && asking ? (
+      <AddTeammateAsk
+        name={asking.label}
+        role={castRoleFor({ id: asking.agentId ?? asking.label, name: asking.label })}
+        channelLabel={bounded ? null : channelLabel}
+        onOnce={() => setAsking(null)}
+        onAdd={addAsking}
+      />
+    ) : null;
+
+  const dialogs: ReactNode =
+    roomId === null ? null : <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />;
+
+  // "To:" (W4.3): who answers next in a chat with several teammates; picking one @mentions it at the start of the draft.
+  const toOptions = useMemo(() => roster.map((r) => ({ id: r.agent, label: rosterName(r, agents) })), [roster, agents]);
+  const lead = state?.emberName?.name?.trim() || agents.find((a) => a.id === MAIN_AGENT_ID)?.name || "OpenSecond";
+  const addressed = toOptions.find((o) => o.id !== MAIN_AGENT_ID && mentioned.some((n) => n.toLowerCase() === o.label.toLowerCase()));
+  const to =
+    roomId !== null && !bounded && toOptions.filter((o) => o.id !== MAIN_AGENT_ID).length > 0
+      ? {
+          current: addressed?.label ?? lead,
+          options: [{ id: MAIN_AGENT_ID, label: lead }, ...toOptions.filter((o) => o.id !== MAIN_AGENT_ID)],
+          pick: (label: string) => {
+            // Drop an @ to whoever was addressed before, then address the new one (the Lead needs none).
+            const stripped = addressed ? draft.replace(new RegExp(`(^|\\s)@${escapeName(addressed.label)}\\s?`, "i"), "$1") : draft;
+            const body = stripped.replace(/^\s+/, "");
+            setDraft(label === lead ? body : `@${label} ${body}`);
+            textareaRef.current?.focus();
+          },
+        }
+      : null;
+
+  return { open, track, onKeyDown, popup, chips, dialogs, ask, to, close: () => setAt(null) };
 }
 
 /** The names `@` turns into chips in a Scope's messages, and which of them are Agents (for `replying to @…`). */

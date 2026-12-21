@@ -5,10 +5,8 @@ import type { ThemePage } from "@/design-system/theme/types.ts";
 import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwarding.ts";
 import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
-import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
 import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
-import { SpotlightDialog } from "@/features/shell/SpotlightDialog.tsx";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
@@ -24,6 +22,21 @@ import { routeKey, routeTitle } from "./routes.ts";
 const LazyImportTeammateDialog = lazy(() =>
   import("@/features/connections/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
 );
+// The folded sidebar's rail and its Peek (W5.2) load the first time the sidebar folds away.
+const LazyCollapsedSidebarRail = lazy(() =>
+  import("@/features/shell/CollapsedSidebarRail.tsx").then((m) => ({ default: m.CollapsedSidebarRail })),
+);
+// Search & Recall and the quick note load the first time they open, then stay mounted so they close smoothly.
+const LazySpotlightDialog = lazy(() => import("@/features/shell/SpotlightDialog.tsx").then((m) => ({ default: m.SpotlightDialog })));
+const LazyQuickNoteModal = lazy(() => import("@/features/quickNote/QuickNoteModal.tsx").then((m) => ({ default: m.QuickNoteModal })));
+
+/** Mounts `children` from the first time `open` is true, so a dialog's code waits until someone opens it. */
+function MountOnFirstOpen({ open, children }: { open: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return opened ? <Suspense fallback={null}>{children}</Suspense> : null;
+}
+
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
 );
@@ -75,6 +88,8 @@ export function WorkspaceShell({
   const sidebarWidth = useWorkspace((s) => s.sidebarWidth);
   const roomSidebarOpen = useRoomSidebar((s) => s.open);
   const connectionMode = useWorkspace((s) => s.connectionMode);
+  const spotlightOpen = useWorkspace((s) => s.spotlightOpen);
+  const quickNoteOpen = useWorkspace((s) => s.quickNoteOpen);
   useLiteTokenForwarding();
 
   const panelRoute = route;
@@ -135,6 +150,26 @@ export function WorkspaceShell({
       >
         {sidebarOpen ? <UnifiedSidebar isMac={isMac} /> : null}
       </SidebarFrame>
+      {!sidebarOpen && (
+        <Suspense
+          fallback={
+            <div className="eh-no-drag absolute z-20" style={{ left: isMac ? 80 : 9, top: 6 }}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                aria-label="Open sidebar"
+                data-testid="strip-open-sidebar"
+                tooltip="Open sidebar"
+                shortcut={isMac ? "⌘\\" : "Ctrl+\\"}
+                onClick={() => store.getState().setSidebarOpen(true)}
+                icon={<Icon name="panel-left" className="h-4 w-4" />}
+              />
+            </div>
+          }
+        >
+          <LazyCollapsedSidebarRail isMac={isMac} />
+        </Suspense>
+      )}
 
       {/* Flat paper beside the sidebar; the page's own 60px header is the window's drag region. */}
       <div className="flex min-w-0 flex-1 flex-col bg-[var(--eh-bg)]">
@@ -191,23 +226,12 @@ export function WorkspaceShell({
         </main>
       </div>
 
-      {!sidebarOpen && (
-        <div className="eh-no-drag absolute z-20" style={{ left: isMac ? 80 : 9, top: 6 }}>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            aria-label="Open sidebar"
-            data-testid="strip-open-sidebar"
-            tooltip="Open sidebar"
-            shortcut={isMac ? "⌘\\" : "Ctrl+\\"}
-            onClick={() => store.getState().setSidebarOpen(true)}
-            icon={<Icon name="panel-left" className="h-4 w-4" />}
-          />
-        </div>
-      )}
-
-      <SpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
-      <QuickNoteModal />
+      <MountOnFirstOpen open={spotlightOpen}>
+        <LazySpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
+      </MountOnFirstOpen>
+      <MountOnFirstOpen open={quickNoteOpen}>
+        <LazyQuickNoteModal />
+      </MountOnFirstOpen>
       {teammateImportOpen && (
         <Suspense fallback={null}>
           <LazyImportTeammateDialog />

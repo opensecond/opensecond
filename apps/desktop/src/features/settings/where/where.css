@@ -1,0 +1,89 @@
+/* Settings › Where it lives (W8.4): the pane body under the Settings crumbs. Tokens only. */
+.wh-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 32px 22px;
+  min-height: 100%;
+}
+.wh-place {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 18px;
+  text-align: left;
+}
+.wk-opt.wh-place b {
+  font-size: var(--text-body-lg);
+}
+.wh-place-detail {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  line-height: 1.4;
+}
+.wh-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--wk-line);
+  font-size: var(--text-caption);
+}
+.wk-opt .wh-kv b {
+  font-size: var(--text-body-lg);
+  font-weight: 500;
+}
+.wh-split {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+.wh-prov {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wk-card2);
+  border: 1px solid var(--wk-line);
+}
+.wh-prov > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: var(--text-list);
+  font-weight: 600;
+  color: var(--eh-text-muted);
+}
+.wh-prov > button[aria-checked="true"] {
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--eh-text) 12%, transparent);
+}
+.wh-tier {
+  align-items: center;
+  gap: 11px;
+  padding: 10px 14px;
+  text-align: left;
+}
+.wk-opt.wh-tier b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-row);
+}
+.wh-tier-spec {
+  display: block;
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+.wh-dashed {
+  border-style: dashed;
+}
