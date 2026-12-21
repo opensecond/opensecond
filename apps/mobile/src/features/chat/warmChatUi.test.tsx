@@ -79,8 +79,8 @@ vi.mock("react-native-reanimated", () => {
 
 vi.mock("@/features/tasks/CircularProgressRing", () => ({ CircularProgressRing: () => <i data-ring="true" /> }));
 vi.mock("react-native-svg", () => {
-  const mark = (props: { testID?: string; fill?: string; children?: ReactNode }) => (
-    <i data-testid={props.testID} data-fill={props.fill}>
+  const mark = (props: { testID?: string; fill?: string; stroke?: string; children?: ReactNode }) => (
+    <i data-testid={props.testID} data-fill={props.fill} data-stroke={props.stroke}>
       {props.children}
     </i>
   );
@@ -176,6 +176,7 @@ const { LivePlanDock } = await import("./LivePlanDock");
 const { AnchorThreadLine } = await import("./AnchorThreadLine");
 const { ProposalCards } = await import("./ProposalCards");
 const { ThreadsView } = await import("./ThreadsView");
+const { ThreadGlyph } = await import("./ThreadGlyphs");
 const { chatMenuItems } = await import("./chatHeader");
 const { openRoomThread } = await import("@/navigation/openTask");
 
@@ -398,6 +399,47 @@ describe("the Threads page", () => {
     expect(html).toContain('data-testid="thread-connector-task:2"');
     expect(html).not.toContain('data-testid="thread-connector-task:1"');
     expect(html).not.toContain('data-testid="thread-artifacts-task:1"');
+  });
+
+  it("keeps a resolved thread to one line: its mark, name and age, whatever it produced", () => {
+    const row = (group: ListedThread["group"]) =>
+      view({
+        threads: [thread(5, { title: "Work on canvas layout", group, line: "Layout approved", artifacts: 62 })],
+        initialQuery: "canvas",
+      });
+    const html = row("resolved");
+    expect(html).toContain('data-testid="thread-glyph-resolved"');
+    expect(html).toContain('aria-label="Work on canvas layout, 2d"');
+    expect(html).not.toContain("Layout approved");
+    for (const part of ["line", "connector", "artifacts"]) expect(html).not.toContain(`data-testid="thread-${part}-task:5"`);
+    for (const group of ["working", "waiting", "idle"] as const) {
+      const full = row(group);
+      expect(full).toContain('aria-label="Work on canvas layout, Layout approved, 2d, 62 artifacts"');
+      for (const part of ["line", "connector", "artifacts"]) expect(full).toContain(`data-testid="thread-${part}-task:5"`);
+    }
+  });
+
+  it("marks a resolved thread with a filled disc, its tick cut out in the page's ground", () => {
+    expect(renderToStaticMarkup(<ThreadGlyph group="resolved" />)).toBe(
+      '<i data-testid="thread-glyph-resolved"><i data-fill="#706659"></i><i data-fill="none" data-stroke="#F8F6F2"></i></i>',
+    );
+  });
+
+  it("carries the title in the top bar once the large one has scrolled under it, still switching sides", () => {
+    for (const initialScrollY of [0, 28]) expect(view({ initialScrollY })).not.toContain("threads-bar-title");
+    const html = view({ initialScrollY: 29 });
+    expect(html).toContain('data-testid="threads-bar-title" aria-label="Threads"');
+    expect(html).toContain('data-testid="threads-large-title" data-style="{&quot;opacity&quot;:0}"');
+    expect(view()).toContain('data-testid="threads-large-title"><');
+    const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(bar).toContain(">Threads</span>");
+    expect(bar).toContain('data-icon="chevron-expand"');
+    expect(seen.props.get("threads-bar-title")).toMatchObject({ accessibilityHint: "Switches to Context", disabled: false });
+    expect(view({ initialScrollY: 29, initialTab: "context" })).toContain('data-testid="threads-bar-title" aria-label="Context"');
+    // Inside a thread it is only a title: nothing to switch to.
+    const alone = view({ initialScrollY: 29, threads: null });
+    expect(alone.slice(alone.indexOf("<header"))).not.toContain("chevron-expand");
+    expect(seen.props.get("threads-bar-title")!.disabled).toBe(true);
   });
 
   it("searches titles and lines, opening Resolved for its matches, and says when nothing matches", () => {

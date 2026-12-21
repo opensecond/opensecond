@@ -1,6 +1,16 @@
 import { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, SectionList, StyleSheet, TextInput, View } from "react-native";
-import Animated, { SlideInRight, useReducedMotion } from "react-native-reanimated";
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  SectionList,
+  StyleSheet,
+  TextInput,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
+import Animated, { FadeIn, SlideInRight, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { minTap, useTheme } from "@/theme";
 import { FloatingTopBar, GlassCircle, Icon, Text, floatingTopInset } from "@/ui";
@@ -26,8 +36,15 @@ export interface ThreadsViewProps extends ContextPanelProps {
   initialTab?: ThreadsContextTab;
   /** What the search starts with, open (for previews and tests). */
   initialQuery?: string;
+  /** How far down it starts, in points (for previews and tests). */
+  initialScrollY?: number;
   now?: Date;
 }
+
+/** Scrolled this far, the large title has gone under the top bar, which then carries the title itself. */
+const TITLE_GONE = 28;
+/** How much lower the bar's veil holds once scrolled, so rows fade out before they reach the circles. */
+const VEIL_BELOW = 12;
 
 /**
  * The room's threads on a page of their own, over the chat: a glass back circle and a search circle, the title (a tap
@@ -47,6 +64,7 @@ function ThreadsPage({
   onOpenThread,
   initialTab = "threads",
   initialQuery,
+  initialScrollY = 0,
   now = new Date(),
   ...context
 }: Omit<ThreadsViewProps, "visible">) {
@@ -57,6 +75,7 @@ function ThreadsPage({
   // null: the search is closed.
   const [query, setQuery] = useState<string | null>(initialQuery ?? null);
   const [toggled, setToggled] = useState<ReadonlySet<ThreadGroup>>(() => new Set());
+  const [scrolled, setScrolled] = useState(initialScrollY > TITLE_GONE);
   const searching = query !== null && query.trim() !== "";
   const sections = useMemo(() => threadSections(searchThreads(threads ?? [], query ?? "")), [threads, query]);
   const listing = tab === "threads";
@@ -69,19 +88,28 @@ function ThreadsPage({
       return next;
     });
   const content = { paddingTop: floatingTopInset(insets.top) + 6, paddingBottom: insets.bottom + 32, paddingHorizontal: spacing.xl };
+  const scrolling = {
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => setScrolled(e.nativeEvent.contentOffset.y > TITLE_GONE),
+    scrollEventThrottle: 16,
+  };
+  const titled = {
+    label: TAB_LABEL[tab],
+    other: TAB_LABEL[otherTab(tab)],
+    onPress:
+      threads === null
+        ? undefined
+        : () => {
+            setTab(otherTab(tab));
+            setQuery(null);
+            // The other side starts at its top.
+            setScrolled(false);
+          },
+  };
+  // One title at a time: the large one keeps its place but is gone once the bar has it.
   const title = (
-    <PageTitle
-      label={TAB_LABEL[tab]}
-      onPress={
-        threads === null
-          ? undefined
-          : () => {
-              setTab(otherTab(tab));
-              setQuery(null);
-            }
-      }
-      other={TAB_LABEL[otherTab(tab)]}
-    />
+    <View testID="threads-large-title" style={scrolled ? styles.gone : undefined}>
+      <PageTitle {...titled} />
+    </View>
   );
   return (
     <Animated.View
@@ -93,6 +121,7 @@ function ThreadsPage({
       {listing ? (
         <SectionList
           testID="threads-list"
+          {...scrolling}
           sections={sections.map((s) => ({ ...s, data: isOpen(s) ? s.threads : [] }))}
           keyExtractor={(t) => t.id}
           stickySectionHeadersEnabled={false}
@@ -117,7 +146,7 @@ function ThreadsPage({
           renderItem={({ item }) => <ThreadRow thread={item} now={now} onPress={() => onOpenThread(item)} />}
         />
       ) : (
-        <ScrollView testID="threads-context" showsVerticalScrollIndicator={false} contentContainerStyle={content}>
+        <ScrollView testID="threads-context" {...scrolling} showsVerticalScrollIndicator={false} contentContainerStyle={content}>
           {title}
           <View style={styles.context}>
             <ContextPanel {...context} />
@@ -126,6 +155,14 @@ function ThreadsPage({
       )}
       <FloatingTopBar
         left={<GlassCircle testID="threads-back" icon="chevron-back" label="Back to the chat" onPress={onClose} />}
+        center={
+          scrolled ? (
+            <Animated.View entering={reduced ? undefined : FadeIn.duration(140)}>
+              <PageTitle {...titled} compact />
+            </Animated.View>
+          ) : undefined
+        }
+        below={scrolled ? VEIL_BELOW : 0}
         right={
           listing ? (
             <GlassCircle
@@ -141,22 +178,28 @@ function ThreadsPage({
   );
 }
 
-/** The page's title in large type; a tap switches the page to its other side. */
-function PageTitle({ label, other, onPress }: { label: string; other: string; onPress?: () => void }) {
+/** The page's title, large at the head of the page or compact in its top bar; a tap switches the page to its other side. */
+function PageTitle({ label, other, onPress, compact }: { label: string; other: string; onPress?: () => void; compact?: boolean }) {
   const { colors } = useTheme();
   return (
     <Pressable
-      testID="threads-title"
+      testID={compact ? "threads-bar-title" : "threads-title"}
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? "button" : "header"}
       accessibilityLabel={label}
       accessibilityHint={onPress ? `Switches to ${other}` : undefined}
       hitSlop={6}
-      style={({ pressed }) => [styles.title, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.title, compact && styles.barTitle, pressed && styles.pressed]}
     >
-      <Text style={[styles.titleWords, { color: colors.text }]}>{label}</Text>
-      {onPress ? <Icon name="chevron-expand" size={22} color={colors.text} /> : null}
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={compact ? 1.3 : undefined}
+        style={[compact ? styles.barTitleWords : styles.titleWords, { color: colors.text }]}
+      >
+        {label}
+      </Text>
+      {onPress ? <Icon name="chevron-expand" size={compact ? 17 : 22} color={colors.text} /> : null}
     </Pressable>
   );
 }
@@ -205,19 +248,21 @@ function SectionHeader({ section, open, onPress }: { section: ThreadSection; ope
 
 /**
  * One thread: its mark, its name and age, its line, and, where it produced something, a pill counting it, hung from the
- * mark by a thin line. The whole row opens its conversation.
+ * mark by a thin line. A resolved one is its mark, name and age alone. The whole row opens its conversation.
  */
 function ThreadRow({ thread, now, onPress }: { thread: ListedThread; now: Date; onPress: () => void }) {
   const { colors } = useTheme();
   const age = threadAge(thread.lastAt, now);
-  const pill = thread.artifacts > 0 ? artifactLabel(thread.artifacts) : null;
+  const resolved = thread.group === "resolved";
+  const line = resolved ? null : thread.line;
+  const pill = !resolved && thread.artifacts > 0 ? artifactLabel(thread.artifacts) : null;
   const pillGround = colors.surfaceL3;
   return (
     <Pressable
       testID={`thread-row-${thread.id}`}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={[thread.title, thread.line, age, pill].filter(Boolean).join(", ")}
+      accessibilityLabel={[thread.title, line, age, pill].filter(Boolean).join(", ")}
       accessibilityHint="Opens its conversation"
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
@@ -238,9 +283,11 @@ function ThreadRow({ thread, now, onPress }: { thread: ListedThread; now: Date; 
           </Text>
           {age ? <Text style={[styles.age, { color: colors.textTertiary }]}>{age}</Text> : null}
         </View>
-        <Text numberOfLines={1} style={[styles.line, { color: colors.textSecondary }]}>
-          {thread.line}
-        </Text>
+        {line !== null ? (
+          <Text testID={`thread-line-${thread.id}`} numberOfLines={1} style={[styles.line, { color: colors.textSecondary }]}>
+            {line}
+          </Text>
+        ) : null}
         {pill ? (
           <View testID={`thread-artifacts-${thread.id}`} style={[styles.pill, { backgroundColor: pillGround }]}>
             <ArtifactGlyph color={colors.textSecondary} ground={pillGround} />
@@ -267,6 +314,9 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   title: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, minHeight: minTap },
   titleWords: { fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.6 },
+  gone: { opacity: 0 },
+  barTitle: { alignSelf: "center", gap: 2 },
+  barTitleWords: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.35 },
   search: { flexDirection: "row", alignItems: "center", gap: 9, borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, marginTop: 10 },
   searchInput: { flex: 1, minHeight: minTap, fontSize: 16 },
   empty: { paddingTop: 16 },
