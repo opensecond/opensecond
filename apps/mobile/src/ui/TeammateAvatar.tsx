@@ -88,7 +88,7 @@ export function TeammateAvatar({ role, name, state = "idle", size = 40, lead = f
 }
 
 /**
- * A channel's face: three of its teammates huddled (the first larger, in front), as the frames draw a group. Decoration
+ * A channel's face where two or more teammates share it: up to three of them huddled (the first larger, in front), as the frames draw a group. Decoration
  * under one label: the channel's name says who it is.
  */
 export function TeammateGroupAvatar({
@@ -102,7 +102,7 @@ export function TeammateGroupAvatar({
   size?: number;
   testID?: string;
 }) {
-  const picked = (roles.length > 0 ? roles : (["everyday", "coder", "scout"] as const)).slice(0, 3);
+  const picked = roles.slice(0, 3);
   const small = Math.round(size * 0.5);
   const spots = [
     { left: size * 0.27, top: 0 },

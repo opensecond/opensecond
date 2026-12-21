@@ -1,5 +1,5 @@
-import type { AgentRow, OpenSecondState, RoomRow } from "@/api";
-import { visible } from "@/features/approvals/model";
+import type { AgentRow, OpenSecondState, RoomRow, ScopeAgent } from "@/api";
+import { mainAgent, visible } from "@/features/approvals/model";
 import { assistantName } from "@/features/chat/channels";
 import { isArchived, isTaskThread, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview, splitAgentRooms } from "@/features/chat/rooms";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
@@ -18,7 +18,9 @@ export interface HomeRow {
   room: number;
   name: string;
   kind: "teammate" | "channel";
-  /** The face it is drawn with (teammates), and what that face is doing. */
+  /** The faces it is drawn with: a teammate's own, or a channel's bots (one alone, two or three huddled). */
+  roles: readonly CastRole[];
+  /** The first of them, and what that face is doing. */
   role: CastRole;
   state: CastState;
   /** Its last line ("You: …" when it was yours). */
@@ -80,14 +82,15 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   const needs = roomNeedsTo(byRoom, total, mainId);
   const split = splitAgentRooms(all, agents);
 
-  const row = (room: RoomRow, kind: HomeRow["kind"], role: CastRole, agent?: AgentRow): HomeRow => {
+  const row = (room: RoomRow, kind: HomeRow["kind"], roles: readonly CastRole[], agent?: AgentRow): HomeRow => {
     const waiting = needs.get(room.id) ?? 0;
     return {
       key: `${kind}:${room.id}`,
       room: room.id,
       name: room.name,
       kind,
-      role,
+      roles,
+      role: roles[0] ?? "lead",
       state: stateOf(room, waiting, agent),
       preview: roomPreview(room),
       waiting,
@@ -101,14 +104,14 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
 
   const main = all.find((r) => r.id === mainId);
   const teammates: HomeRow[] = [
-    ...(main ? [row({ ...main, name: assistantName(state) }, "teammate", "lead")] : []),
+    ...(main ? [row({ ...main, name: assistantName(state) }, "teammate", ["lead"])] : []),
     ...split.agents.map(({ room, agent }) =>
-      row({ ...room, name: visible(agent.name) }, "teammate", castRoleFor({ id: agent.id, name: agent.name }), agent),
+      row({ ...room, name: visible(agent.name) }, "teammate", [castRoleFor({ id: agent.id, name: agent.name })], agent),
     ),
   ];
   const channels = split.rooms
     .filter((r) => r.id !== mainId && !isArchived(r) && !isTaskThread(r) && (r.active || r.unread > 0 || (needs.get(r.id) ?? 0) > 0))
-    .map((r) => row(r, "channel", castRoleFor({ id: r.id, name: r.name })));
+    .map((r) => row(r, "channel", channelRoles(r.agents, agents)));
   const inSpace = (r: HomeRow) => space === null || r.space === null || r.space === space;
   // Your own assistant stays at the top in every Space: it is the one that answers for all of them.
   return [...teammates.filter((r) => r.role === "lead" || inSpace(r)), ...channels.filter(inSpace)];
@@ -157,11 +160,21 @@ export function searchRows(rows: readonly HomeRow[], query: string): HomeRow[] {
   });
 }
 
-/** The cast a channel's huddle is drawn with: its own colour first, then the next two members. */
-export function huddleRoles(role: CastRole): CastRole[] {
-  const order: readonly CastRole[] = ["everyday", "coder", "scout", "guard", "lead"];
-  const start = order.indexOf(role);
-  return [0, 1, 2].map((i) => order[(start + i) % order.length]!);
+/** The most faces a channel's huddle draws. */
+const HUDDLE_MAX = 3;
+
+/**
+ * The faces a channel is drawn with: the bots really in it, each once, in its roster's order, three at most. Your own
+ * assistant is the lead; a room with no roster (an older server) is the assistant's alone. One face is drawn by itself,
+ * two or more as a huddle.
+ */
+export function channelRoles(roster: readonly ScopeAgent[] | null | undefined, agents: readonly AgentRow[] | null | undefined): CastRole[] {
+  const ids = [...new Set((roster ?? []).map((a) => a.agent))].slice(0, HUDDLE_MAX);
+  if (ids.length === 0) return ["lead"];
+  return ids.map((id) => {
+    const name = agents?.find((a) => a.id === id)?.name ?? roster?.find((a) => a.agent === id)?.name;
+    return castRoleFor({ id, name, lead: id === mainAgent });
+  });
 }
 
 /** The floating dock's two controls. Waiting lives at the top of the list, and only while something waits. */

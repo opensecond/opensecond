@@ -31,7 +31,7 @@ export function floatingTopInset(top: number, circle = 44): number {
 }
 
 /** How far the veil takes to fade out, below the last thing that floats. */
-const VEIL_FADE = 20;
+export const VEIL_FADE = 20;
 /** What the veil still hides at the foot of the floating pieces: enough that no word reads through the gaps between them. */
 const VEIL_HOLD = 0.94;
 
@@ -41,17 +41,23 @@ export interface TopVeil {
 }
 
 /**
- * The veil under a floating top bar: solid behind the status bar, held behind the bar's pills (and what the page pins
- * `below` them), then gone within a short fade, so a page at rest starts clear of it and a scrolled one melts into it.
+ * The veil under a floating top bar: solid behind the status bar, held behind the bar's pills, then gone within a short
+ * fade, so a page at rest starts clear of it and a scrolled one melts into it. Where the page pins more `below` the pills
+ * it is solid down to the last of them, so no line of the page shows between or beside those bars.
  */
 export function topVeil(top: number, circle = 44, below = 0): TopVeil {
-  const foot = floatingBarBottom(top, circle) + Math.max(0, below);
+  const pinned = Math.max(0, below);
+  const foot = floatingBarBottom(top, circle) + pinned;
   const height = foot + VEIL_FADE;
   return {
     height,
     stops: [
-      { offset: top / height, opacity: 1 },
-      { offset: foot / height, opacity: VEIL_HOLD },
+      ...(pinned > 0
+        ? [{ offset: foot / height, opacity: 1 }]
+        : [
+            { offset: top / height, opacity: 1 },
+            { offset: foot / height, opacity: VEIL_HOLD },
+          ]),
       { offset: (foot + VEIL_FADE * 0.35) / height, opacity: 0.62 },
       { offset: (foot + VEIL_FADE * 0.7) / height, opacity: 0.18 },
       { offset: 1, opacity: 0 },

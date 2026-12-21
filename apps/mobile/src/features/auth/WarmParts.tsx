@@ -10,7 +10,7 @@ import { GlassPill, Icon, LightSwitch, TeammateAvatar, Text, type IconName } fro
  * at the foot of a page.
  */
 
-/** The fills a warm setup page is drawn with: white paper (warm charcoal at night), white cards, sand fields, hairlines. */
+/** The fills a warm setup page is drawn with: white paper (dark charcoal at night), white cards, sand fields, hairlines. */
 export function warmSurfaces({ colors, scheme, warm }: Pick<Theme, "colors" | "scheme" | "warm">) {
   const dark = scheme === "dark";
   return {
@@ -18,9 +18,9 @@ export function warmSurfaces({ colors, scheme, warm }: Pick<Theme, "colors" | "s
     card: colors.surfaceL2,
     /** A field's or a soft card's fill on the paper: the warm page tone in the Morning, a step up from it at night. */
     sand: dark ? colors.surface : colors.background,
-    hairline: dark ? "rgba(255, 248, 235, 0.08)" : "rgba(28, 25, 23, 0.08)",
+    hairline: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(28, 25, 23, 0.08)",
     /** An outline pill's edge, a shade stronger. */
-    edge: dark ? "rgba(255, 248, 235, 0.14)" : "rgba(28, 25, 23, 0.14)",
+    edge: dark ? "rgba(255, 255, 255, 0.14)" : "rgba(28, 25, 23, 0.14)",
   };
 }
 

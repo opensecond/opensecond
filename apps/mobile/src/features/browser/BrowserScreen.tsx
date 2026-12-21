@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
@@ -30,6 +30,7 @@ import { castRoleFor } from "@/ui/cast";
 import { AddressRow, BrowserBar } from "./BrowserBar";
 import { browserStatus, driverName, isMine, isUnclaimed, waitsOnYou } from "./browser";
 import { useBrowserDevice } from "./browserDevice";
+import { useBrowserInput } from "./useBrowserInput";
 import { DriveKeys } from "./DriveKeys";
 import { FileRequestNote } from "./FileRequestNote";
 import { LiveView, type WebViewRef } from "./LiveView";
@@ -65,15 +66,7 @@ export function BrowserScreen({ navigation }: RootScreenProps<"Browser">) {
     enabled: device !== null,
     retry: 1,
   });
-  const input = useMutation({
-    // A refusal comes as an error status, or as the browser's state with its error in it.
-    mutationFn: async (i: BrowserInput) => {
-      const after = await api.browser.input(i);
-      if (after.error) throw new Error(after.error);
-      return after;
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
-  });
+  const input = useBrowserInput();
   const { mutate } = input;
   const act = (i: BrowserInput) => mutate(i);
   const takeOver = () => device && act({ kind: "takeover", device });
@@ -181,7 +174,7 @@ export function BrowserScreen({ navigation }: RootScreenProps<"Browser">) {
                     </Text>
                   </View>
                   <View style={styles.askActions}>
-                    {/* Only the phone that holds the browser can give it back; until then Take over claims it. */}
+                    {/* Yours already: the one yes gives it back. Not yet: take it, or dismiss it without taking it first. */}
                     {mine ? (
                       <View style={styles.fill}>
                         <PillButton
@@ -192,9 +185,22 @@ export function BrowserScreen({ navigation }: RootScreenProps<"Browser">) {
                         />
                       </View>
                     ) : (
-                      <View style={styles.fill}>
-                        <PillButton label="Take over" height={46} onPress={takeOver} />
-                      </View>
+                      <>
+                        <View style={styles.fill}>
+                          <PillButton
+                            testID="browser-dismiss"
+                            label="Dismiss"
+                            variant="outline"
+                            height={46}
+                            disabled={input.isPending}
+                            onPress={() => act({ kind: "handback" })}
+                            accessibilityLabel={`Dismiss: gives the browser back to ${who}`}
+                          />
+                        </View>
+                        <View style={styles.fill}>
+                          <PillButton label="Take over" height={46} disabled={input.isPending} onPress={takeOver} />
+                        </View>
+                      </>
                     )}
                   </View>
                 </GlassPill>

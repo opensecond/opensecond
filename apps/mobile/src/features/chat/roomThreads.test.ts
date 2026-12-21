@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, taskKey, type AnchorThread, type OpenSecondState, type Issue, type RoomRow } from "@/api";
-import { liveKeys, roomIslandTone, roomThreadStep, roomThreads, roomThreadsLine } from "./roomThreads";
+import { activeRoomThreads, liveKeys, roomIslandTone, roomThreadStep, roomThreads, roomThreadsLine } from "./roomThreads";
 
 const now = new Date("2026-12-09T12:00:00Z");
 
@@ -36,7 +36,7 @@ function thread(task: number, roomId: number, fields: Partial<AnchorThread> = {}
 }
 
 describe("a room's agent threads", () => {
-  it("is empty for a room with none, so the island hides", () => {
+  it("is empty for a room with none", () => {
     expect(roomThreads(undefined, 1, now)).toEqual([]);
     expect(roomThreads({ rooms: [room(1)], issues: [], taskThreads: [] } as unknown as OpenSecondState, 1, now)).toEqual([]);
   });
@@ -89,5 +89,30 @@ describe("a room's agent threads", () => {
     expect(roomIslandTone(threads)).toBe("waiting");
     expect(roomIslandTone(threads.slice(0, 1))).toBe("working");
     expect(roomIslandTone(threads.slice(2))).toBe("idle");
+    // The island keeps only what runs or waits; the finished stay in the Threads sheet.
+    expect(activeRoomThreads(threads).map((t) => t.task)).toEqual([20, 25]);
+  });
+
+  it("puts nothing on the island for finished work: a finished plan never closed as done, or one a stale run still claims", () => {
+    const work = (id: number, state: string, planDone: number, planTotal: number) => ({
+      id: `task:${id}`,
+      policy: "guarded",
+      state,
+      task: id,
+      room: 5,
+      title: `Task ${id}`,
+      planDone,
+      planTotal,
+      updated: "2026-11-01T11:00:00Z",
+    });
+    const state = (executions: ReturnType<typeof work>[]) => ({ rooms: [room(5)], issues: [], executions }) as unknown as OpenSecondState;
+    const old = [work(1, "finished", 7, 7), work(2, "finished", 3, 5), work(3, "running", 7, 7), work(4, "waiting", 7, 7)];
+    expect(roomThreads(state(old), 5, now)).toHaveLength(4);
+    expect(activeRoomThreads(roomThreads(state(old), 5, now))).toEqual([]);
+    // Among them, what is under way still shows, running before waiting.
+    const mixed = [...old, work(5, "waiting", 1, 4), work(6, "queued", 0, 2), work(7, "running", 2, 6), work(8, "running", 0, 0)];
+    const shown = activeRoomThreads(roomThreads(state(mixed), 5, now));
+    expect(shown.map((t) => t.waiting)).toEqual([false, false, false, true]);
+    expect(shown.map((t) => t.task).sort()).toEqual([5, 6, 7, 8]);
   });
 });

@@ -52,6 +52,8 @@ export interface ChatTopInsetParams {
   threadBarHeight: number;
   pinnedCount: number;
   pinnedBarHeight: number;
+  /** How far the top bar's veil takes to fade out under the last bar: the list starts below it. */
+  veilFade?: number;
 }
 
 export interface ChatTopInsetLayout {
@@ -62,6 +64,9 @@ export interface ChatTopInsetLayout {
   runtimeBarTop: number;
   threadBarTop: number;
   pinnedBarTop: number;
+  /** Where the last of the floating bars ends: the veil holds down to here. */
+  barsBottom: number;
+  /** Where the list starts: under the bars and the veil's fade. */
   topInset: number;
 }
 
@@ -74,6 +79,7 @@ export function computeChatTopInset(params: ChatTopInsetParams): ChatTopInsetLay
   const runtimeBarTop = params.barsTop + effectiveConnectionHeight;
   const threadBarTop = runtimeBarTop + effectiveRuntimeHeight;
   const pinnedBarTop = threadBarTop + effectiveThreadHeight;
+  const barsBottom = pinnedBarTop + effectivePinnedHeight;
   return {
     effectiveConnectionHeight,
     effectiveRuntimeHeight,
@@ -82,6 +88,7 @@ export function computeChatTopInset(params: ChatTopInsetParams): ChatTopInsetLay
     runtimeBarTop,
     threadBarTop,
     pinnedBarTop,
-    topInset: pinnedBarTop + effectivePinnedHeight,
+    barsBottom,
+    topInset: barsBottom + (params.veilFade ?? 0),
   };
 }

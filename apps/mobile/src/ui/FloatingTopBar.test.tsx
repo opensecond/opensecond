@@ -74,9 +74,9 @@ describe("the veil under the floating top bar", () => {
     }
   });
 
-  it("holds behind the bars a room pins under it too", () => {
+  it("is solid behind the bars a room pins under it, so no line shows between or beside them", () => {
     const pinned = topVeil(62, 44, 80);
-    expect(hiddenAt(pinned, floatingBarBottom(62) + 80)).toBeCloseTo(0.94);
+    for (let y = 0; y <= floatingBarBottom(62) + 80; y += 2) expect(hiddenAt(pinned, y)).toBeCloseTo(1);
     expect(pinned.height).toBe(topVeil(62).height + 80);
     expect(topVeil(62, 44, -10)).toEqual(topVeil(62));
   });

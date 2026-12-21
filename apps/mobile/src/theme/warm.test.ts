@@ -19,9 +19,9 @@ import {
 const mono = builtInTheme.tokens;
 
 describe("the warm look", () => {
-  it("lays Morning on warm paper with white cards, and Evening on warm charcoal", () => {
+  it("lays Morning on warm paper with white cards, and Evening on dark neutral charcoal", () => {
     expect([MORNING.surface, MORNING.background]).toEqual(["#FFFFFF", "#F8F6F2"]);
-    expect([EVENING.background, EVENING.surface, EVENING.surfaceL2]).toEqual(["#121110", "#181715", "#1C1A18"]);
+    expect([EVENING.background, EVENING.surface, EVENING.surfaceL2]).toEqual(["#0D0D0D", "#141414", "#191919"]);
     expect(QUIET_TONES["warm-morning"]).toBe(MORNING);
     expect(QUIET_TONES["warm-evening"]).toBe(EVENING);
   });
@@ -32,10 +32,44 @@ describe("the warm look", () => {
     const morning = paletteFrom(mono.light, "light", "standard", WARM_PRESET);
     const evening = paletteFrom(mono.dark, "dark", "standard", WARM_PRESET);
     expect([morning.background, morning.surface, morning.text]).toEqual(["#F8F6F2", "#FFFFFF", "#1B1712"]);
-    expect([evening.background, evening.surface, evening.surfaceL2]).toEqual(["#121110", "#181715", "#1C1A18"]);
+    expect([evening.background, evening.surface, evening.surfaceL2]).toEqual(["#0D0D0D", "#141414", "#191919"]);
     // Nothing of the server's cool greys leaks in: the raised card and the statuses are the warm look's own.
     expect(morning.surfaceRaised).toBe(MORNING.surfaceL3);
     expect(evening.done).toBe(EVENING.statusSuccess);
+  });
+
+  it("has no brown in the Evening's grounds, edges or glass: pure greys, each layer a step lighter than the last", () => {
+    const dark = warmChrome("dark");
+    const { background, insetBg, surface, surfaceL1, surfaceL2, surfaceL3, surfaceL4, borderLight, borderDefault, borderHeavy } = EVENING;
+    const { brandAccentBg, focalSoft, controlFill, controlActive, controlEdge, controlOff, selectedBg, selectedBorder } = EVENING;
+    const greys = [background, insetBg, surface, surfaceL1, surfaceL2, surfaceL3, surfaceL4, borderLight, borderDefault, borderHeavy]
+      .concat(brandAccentBg, focalSoft, controlFill, controlActive, controlEdge, controlOff, selectedBg, selectedBorder)
+      .concat(dark.paper, dark.userBubble, dark.sunFill, dark.glassSolid);
+    for (const grey of greys) expect(grey).toMatch(/^#([0-9A-F]{2})\1\1$/);
+    for (const glass of [dark.glassTint, dark.glassEdge, dark.glassHighlight, dark.track]) expect(glass).toMatch(/^rgba\((\d+), \1, \1, /);
+    const steps = [insetBg, background, surface, surfaceL2, surfaceL3, surfaceL4].map((hex) => parseInt(hex.slice(1, 3), 16));
+    for (let i = 1; i < steps.length; i++) expect(steps[i]! - steps[i - 1]!).toBeGreaterThanOrEqual(5);
+  });
+
+  it("keeps the Evening's status words and marks readable on their badges and on every ground", () => {
+    const e = EVENING;
+    const badges = [
+      [e.statusSuccessText, e.statusSuccessBg],
+      [e.statusWarningText, e.statusWarningBg],
+      [e.statusErrorText, e.statusErrorBg],
+      [e.statusInfoText, e.statusInfoBg],
+    ] as const;
+    for (const [ink, ground] of badges) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+    for (const mark of [e.statusSuccess, e.statusWarning, e.statusError, e.statusInfo]) {
+      for (const ground of [e.background, e.surface, e.surfaceL2, e.surfaceL3, e.surfaceL4]) {
+        expect(contrast(mark, ground)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    // The faintest ink reads even on the most raised layer.
+    expect(contrast(e.textTertiary, e.surfaceL4)).toBeGreaterThanOrEqual(4.5);
+    // Ink on glass, as solid as its tint gets over the page and where no glass is drawn.
+    expect(contrast(e.textTertiary, warmChrome("dark").glassSolid)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(e.text, "#1E1E1E")).toBeGreaterThanOrEqual(7);
   });
 
   it("keeps every ink tier readable on every warm ground", () => {
@@ -70,15 +104,15 @@ describe("the warm look", () => {
     const light = warmChrome("light");
     const dark = warmChrome("dark");
     expect(light.glassTint).toMatch(/^rgba\(255, 255, 255, 0\.\d+\)$/);
-    expect(dark.glassTint).toMatch(/^rgba\(36, 34, 31, 0\.\d+\)$/);
-    expect([light.glassSolid, dark.glassSolid]).toEqual(["#FFFFFF", "#1C1A18"]);
+    expect(dark.glassTint).toMatch(/^rgba\(30, 30, 30, 0\.\d+\)$/);
+    expect([light.glassSolid, dark.glassSolid]).toEqual(["#FFFFFF", "#191919"]);
     expect([light.pillRadius, light.circle, light.capsule, light.dockHeight, light.sheetRadius]).toEqual([999, 44, 44, 54, 28]);
   });
 
   it("tints the Waiting pill with the sun only at its edge, and keeps its count readable in both lights", () => {
     const light = warmChrome("light");
     const dark = warmChrome("dark");
-    expect([light.sunFill, dark.sunFill]).toEqual(["#FFF6E4", "#1C1A18"]);
+    expect([light.sunFill, dark.sunFill]).toEqual(["#FFF6E4", "#191919"]);
     expect(contrast(light.waitingInk, light.sunFill)).toBeGreaterThanOrEqual(7);
     expect(contrast(dark.waitingInk, dark.sunFill)).toBeGreaterThanOrEqual(7);
     expect(contrast(MORNING.text, light.userBubble)).toBeGreaterThanOrEqual(7);

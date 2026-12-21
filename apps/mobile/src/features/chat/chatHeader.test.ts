@@ -51,7 +51,7 @@ describe("chatHeaderLeftState", () => {
 });
 
 describe("chatFace", () => {
-  it("draws your lead in the main room, an agent's own face in its room, one face for a thread and a huddle for a channel", () => {
+  it("draws your lead in the main room, an agent's own face in its room, and one face for a thread", () => {
     expect(chatFace({ main: true, room: 1, name: "Main" })).toEqual({ kind: "one", role: "lead", lead: true });
     expect(chatFace({ main: false, room: 7, name: "Coder", agent: { id: "coder", name: "Coder" } })).toEqual({
       kind: "one",
@@ -60,9 +60,17 @@ describe("chatFace", () => {
     });
     const thread = chatFace({ main: false, room: 40, name: "Billing PR", thread: true });
     expect(thread.kind).toBe("one");
-    const channel = chatFace({ main: false, room: 9, name: "Northstar launch" });
-    expect(channel.kind).toBe("group");
-    expect(channel.kind === "group" ? channel.roles : []).toHaveLength(3);
+  });
+
+  it("draws a channel's one bot by itself, and a huddle only of two or more bots really in it", () => {
+    const member = (agent: string) => ({ agent, mode: "active" as const, lanePolicy: "per_channel", role: "member" });
+    const channel = { main: false, room: 9, name: "Northstar launch" };
+    expect(chatFace({ ...channel, roster: [member("main")] })).toEqual({ kind: "one", role: "lead", lead: true });
+    expect(chatFace({ ...channel, roster: [member("coder")] })).toEqual({ kind: "one", role: "coder", lead: false });
+    expect(chatFace(channel)).toEqual({ kind: "one", role: "lead", lead: true });
+    expect(chatFace({ ...channel, roster: [member("main"), member("scout")] })).toEqual({ kind: "group", roles: ["lead", "scout"] });
+    const crowd = ["main", "coder", "scout", "guard"].map(member);
+    expect(chatFace({ ...channel, roster: crowd })).toEqual({ kind: "group", roles: ["lead", "coder", "scout"] });
   });
 });
 

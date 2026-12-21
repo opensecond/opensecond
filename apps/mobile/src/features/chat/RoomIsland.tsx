@@ -6,10 +6,12 @@ import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { roomIslandTone, roomThreadStep, type RoomThread } from "./roomThreads";
 
-/** The space the compact island takes at the top of a room (its pill and the air around it). */
-export const ROOM_ISLAND_CLEARANCE = 50;
-
 const PILL_HEIGHT = 34;
+/** The air above the pill, and kept clear under it. */
+const PILL_GAP = 8;
+
+/** The space the compact island takes at the top of a room until its pill is measured: the pill and the air around it. */
+export const ROOM_ISLAND_CLEARANCE = PILL_GAP + PILL_HEIGHT + PILL_GAP;
 
 export interface RoomIslandProps {
   threads: readonly RoomThread[];
@@ -19,6 +21,8 @@ export interface RoomIslandProps {
   onHide: () => void;
   /** Stop a running thread (asked first). */
   onStop: (thread: RoomThread) => void;
+  /** The space the compact island takes, as drawn (its pill grows with the text size); its open card floats, so not that. */
+  onClearanceChange?: (height: number) => void;
   /** Starts open (for previews and tests); a tap toggles it after that. */
   initiallyOpen?: boolean;
 }
@@ -37,10 +41,9 @@ function ThreadRing({ thread, state, size = 18 }: { thread: RoomThread; state?: 
 
 /**
  * A room's live agent work as a Dynamic Island: a small centered pill floating under the room's header (the lead thread,
- * its n/m and +N more) that opens into a floating card of what runs, waits on you or has just finished, each with its
- * own quick control. It hides on request, and draws nothing when nothing is live.
+ * its n/m and +N more) that opens into a floating card of what runs or waits on you, each with its own quick control. It hides on request, and draws nothing when nothing is live.
  */
-export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, initiallyOpen = false }: RoomIslandProps) {
+export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onClearanceChange, initiallyOpen = false }: RoomIslandProps) {
   const { colors, spacing, scheme } = useTheme();
   const [open, setOpen] = useState(initiallyOpen);
   if (threads.length === 0) return null;
@@ -165,6 +168,7 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, initiall
         ) : (
           <Pressable
             testID="room-island-pill"
+            onLayout={(e) => onClearanceChange?.(Math.ceil(e.nativeEvent.layout.y + e.nativeEvent.layout.height) + PILL_GAP)}
             onPress={() => toggle(true)}
             accessibilityRole="button"
             accessibilityState={{ expanded: false }}
@@ -208,9 +212,9 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, initiall
 }
 
 const styles = StyleSheet.create({
-  anchor: { alignItems: "center", paddingTop: 8 },
+  anchor: { alignItems: "center", paddingTop: PILL_GAP },
   pill: {
-    height: PILL_HEIGHT,
+    minHeight: PILL_HEIGHT,
     maxWidth: 440,
     borderRadius: PILL_HEIGHT / 2,
     borderWidth: 1,

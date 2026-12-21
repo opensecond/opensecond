@@ -90,4 +90,18 @@ describe("pinnedMessages helpers", () => {
     expect(withConnection.pinnedBarTop).toBe(44 + 42 + 38 + 52);
     expect(withConnection.topInset).toBe(44 + 42 + 38 + 52 + 36);
   });
+
+  it("starts the list below the bars and the veil's fade, whatever is stacked", () => {
+    const base = { barsTop: 110, runtimeBarHeight: 38, threadBarHeight: 50, pinnedBarHeight: 36, veilFade: 20 };
+    const bare = computeChatTopInset({ ...base, hasRuntimeBar: false, hasThreadBar: false, pinnedCount: 0 });
+    expect([bare.barsBottom, bare.topInset]).toEqual([110, 130]);
+    const island = computeChatTopInset({ ...base, hasRuntimeBar: true, hasThreadBar: true, pinnedCount: 1 });
+    expect(island.threadBarTop).toBe(148);
+    expect(island.pinnedBarTop).toBe(198);
+    expect(island.barsBottom).toBe(234);
+    expect(island.topInset).toBe(254);
+    // A pill grown by larger text moves the list down by as much.
+    const grown = computeChatTopInset({ ...base, threadBarHeight: 62, hasRuntimeBar: true, hasThreadBar: true, pinnedCount: 1 });
+    expect(grown.topInset - island.topInset).toBe(12);
+  });
 });

@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, View } from "react-native";
-import { useTheme } from "@/theme";
+import { minTap, useTheme } from "@/theme";
 import { Button, Icon, Text, type IconName } from "@/ui";
 
 function Banner({
@@ -53,36 +53,61 @@ export function PausedBanner({ onResume, resuming }: { onResume: () => void; res
   );
 }
 
-/** OpenSecond handed you the browser: one tap opens it, where you do the step and hands it back. */
-export function HandoffBanner({ line, onOpen }: { line: string; onOpen: () => void }) {
+/**
+ * OpenSecond handed you the browser: one tap opens it, where you do the step and hands it back; the × gives it back from
+ * here, for a handoff you don't want or that has gone stale.
+ */
+export function HandoffBanner({
+  line,
+  onOpen,
+  onDismiss,
+  dismissing = false,
+}: {
+  line: string;
+  onOpen: () => void;
+  onDismiss: () => void;
+  dismissing?: boolean;
+}) {
   const { colors, radius, spacing } = useTheme();
   return (
-    <Pressable
-      onPress={onOpen}
-      accessibilityRole="button"
-      accessibilityLabel={`${line}. Opens the browser`}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          gap: spacing.md,
-          padding: spacing.md,
-          borderRadius: radius.lg,
-          backgroundColor: colors.surface,
-          borderColor: colors.needsYou,
-          opacity: pressed ? 0.8 : 1,
-        },
-      ]}
+    <View
+      testID="handoff-banner"
+      style={[styles.row, { borderRadius: radius.lg, backgroundColor: colors.surface, borderColor: colors.needsYou }]}
     >
-      <Icon name="hand-left" color={colors.needsYou} weight="duotone" />
-      <Text variant="callout" weight="600" numberOfLines={2} style={styles.fill}>
-        {line}
-      </Text>
-      <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
-    </Pressable>
+      <Pressable
+        testID="handoff-open"
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`${line}. Opens the browser`}
+        style={({ pressed }) => [
+          styles.open,
+          { gap: spacing.md, paddingVertical: spacing.md, paddingLeft: spacing.md, opacity: pressed ? 0.8 : 1 },
+        ]}
+      >
+        <Icon name="hand-left" color={colors.needsYou} weight="duotone" />
+        <Text variant="callout" weight="600" numberOfLines={2} style={styles.fill}>
+          {line}
+        </Text>
+        <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
+      </Pressable>
+      <Pressable
+        testID="handoff-dismiss"
+        onPress={onDismiss}
+        disabled={dismissing}
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss: gives the browser back"
+        accessibilityState={{ disabled: dismissing, busy: dismissing }}
+        style={({ pressed }) => [styles.dismiss, { opacity: dismissing ? 0.4 : pressed ? 0.6 : 1 }]}
+      >
+        <Icon name="close" size={18} color={colors.textSecondary} />
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", borderWidth: StyleSheet.hairlineWidth },
   fill: { flex: 1 },
+  open: { flex: 1, flexDirection: "row", alignItems: "center" },
+  dismiss: { width: minTap, height: minTap, alignItems: "center", justifyContent: "center" },
 });
