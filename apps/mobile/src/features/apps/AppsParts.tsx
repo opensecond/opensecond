@@ -1,11 +1,13 @@
 import { Fragment, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
-import type { ConnectionView, SpaceView } from "@/api";
+import type { ConnectionKind, ConnectionView, SpaceView } from "@/api";
 import { useTheme, warmChrome } from "@/theme";
-import { Icon, TeammateAvatar, Text, type IconName } from "@/ui";
-import { SettingsCard, SettingsSwitch } from "@/ui/SettingsCard";
-import { accountsNote, appDot, appLine, connectionStatus, connectorIcon, localOnlyTag, type AppDot, type AppsSection } from "./model";
+import { Icon, TeammateAvatar, Text } from "@/ui";
+import { SettingsCard, SettingsLabel, SettingsSwitch } from "@/ui/SettingsCard";
+import { connectionApp, searchBrowse, type BrowseApp, type BrowseSection } from "./catalog";
+import { AppLogoTile } from "./logos/AppLogoTile";
+import { accountsNote, appDot, appLine, connectionStatus, localOnlyTag, type AppDot, type AppsSection } from "./model";
 
 /** Two glass segments, the picked one raised white: "Yours 9 | Browse", each count muted after its name. */
 export function Segments<T extends string>({
@@ -89,27 +91,6 @@ export function TextTabs<T extends string>({
   );
 }
 
-/** An app's tile: a rounded square on the card with the app's glyph (`size` 42 on Yours, 36 on Browse). */
-export function AppTile({ icon, size = 42 }: { icon: IconName; size?: number }) {
-  const { colors, scheme, warm } = useTheme();
-  return (
-    <View
-      style={[
-        styles.tile,
-        {
-          width: size,
-          height: size,
-          borderRadius: Math.round(size * 0.31),
-          backgroundColor: scheme === "dark" ? colors.surfaceL3 : colors.surfaceL2,
-          borderColor: warm.glassEdge,
-        },
-      ]}
-    >
-      <Icon name={icon} size={Math.round(size * 0.52)} color={colors.text} />
-    </View>
-  );
-}
-
 /** The 8pt dot at an app's right: green while it works, the sun while it waits on you, grey while it rests. */
 export function StatusDot({ dot, testID }: { dot: AppDot; testID?: string }) {
   const { colors, warm } = useTheme();
@@ -128,14 +109,16 @@ export function StatusDot({ dot, testID }: { dot: AppDot; testID?: string }) {
 
 /** One app's row: its tile, its name (600) and a muted note ("· 2 accounts"), its line, and the status dot. */
 function AppRow({
-  icon,
+  connector,
+  kind,
   name,
   note,
   line,
   dot,
   testID,
 }: {
-  icon: IconName;
+  connector: string;
+  kind?: ConnectionKind;
   name: string;
   note?: string | null;
   line: string;
@@ -150,7 +133,7 @@ function AppRow({
       accessible
       accessibilityLabel={[name, note?.replace(/^· /, ""), line].filter(Boolean).join(", ")}
     >
-      <AppTile icon={icon} />
+      <AppLogoTile connector={connector} kind={kind} />
       <View style={styles.appText}>
         <Text numberOfLines={1} style={[styles.appName, { color: colors.text }]}>
           {name}
@@ -214,7 +197,8 @@ export function AppsByApp({ sections }: { sections: readonly AppsSection[] }) {
         <View key={s.key}>
           <AppRow
             testID={`apps-app-${s.key}`}
-            icon={connectorIcon(s.connections[0]?.connector ?? "", s.connections[0]?.kind)}
+            connector={s.connections[0]?.connector ?? ""}
+            kind={s.connections[0]?.kind}
             name={s.title}
             note={accountsNote(s.connections.length)}
             line={appLine(s.connections)}
@@ -235,7 +219,8 @@ export function SpaceCard({ section }: { section: AppsSection }) {
         <AppRow
           key={c.id}
           testID={`apps-row-${c.id}`}
-          icon={connectorIcon(c.connector, c.kind)}
+          connector={connectionApp(c)}
+          kind={c.kind}
           name={c.label}
           note={c.account ? `· ${c.account}` : null}
           line={connectionStatus(c).text}
@@ -304,27 +289,29 @@ export function PrivacyWall({
   );
 }
 
-/** Browse's row of an app you have: its tile, name and line, then ✓ Added in green, or Connect while it waits on you. */
-export function BrowseRow({ section, onConnect }: { section: AppsSection; onConnect: () => void }) {
-  const { colors } = useTheme();
-  const waits = appDot(section.connections) === "waits";
+/**
+ * Browse's row of an app: its tile, name and line, then ✓ Added in green, Connect while an account of it waits on you, or
+ * a quiet + to add it (nothing yet while your accounts are being read).
+ */
+export function BrowseRow({ app, onConnect }: { app: BrowseApp; onConnect: () => void }) {
+  const { colors, warm } = useTheme();
   return (
-    <View testID={`apps-browse-${section.key}`} style={styles.browse}>
-      <AppTile icon={connectorIcon(section.connections[0]?.connector ?? "", section.connections[0]?.kind)} size={36} />
+    <View testID={`apps-browse-${app.id}`} style={styles.browse}>
+      <AppLogoTile connector={app.id} kind={app.kind} size={36} />
       <View style={styles.appText}>
         <Text numberOfLines={1} style={[styles.browseName, { color: colors.text }]}>
-          {section.title}
+          {app.name}
         </Text>
         <Text numberOfLines={1} style={[styles.browseLine, { color: colors.textSecondary }]}>
-          {appLine(section.connections)}
+          {app.line}
         </Text>
       </View>
-      {waits ? (
+      {app.state === "waits" ? (
         <Pressable
-          testID={`apps-connect-${section.key}`}
+          testID={`apps-connect-${app.id}`}
           onPress={onConnect}
           accessibilityRole="button"
-          accessibilityLabel={`Connect ${section.title}`}
+          accessibilityLabel={`Connect ${app.name}`}
           style={({ pressed }) => [
             styles.connect,
             { borderColor: colors.borderHeavy, backgroundColor: pressed ? colors.surfaceL3 : colors.surfaceL2 },
@@ -332,12 +319,59 @@ export function BrowseRow({ section, onConnect }: { section: AppsSection; onConn
         >
           <Text style={[styles.connectText, { color: colors.text }]}>Connect</Text>
         </Pressable>
-      ) : (
-        <View style={styles.added} accessible accessibilityLabel={`${section.title} added`}>
+      ) : app.state === "added" ? (
+        <View style={styles.added} accessible accessibilityLabel={`${app.name} added`}>
           <Icon name="checkmark" size={14} color={colors.statusSuccess} />
           <Text style={[styles.addedText, { color: colors.statusSuccess }]}>Added</Text>
         </View>
-      )}
+      ) : app.state === "available" ? (
+        <Pressable
+          testID={`apps-get-${app.id}`}
+          onPress={onConnect}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Add ${app.name}`}
+          style={({ pressed }) => [
+            styles.get,
+            { borderColor: warm.glassEdge, backgroundColor: pressed ? colors.surfaceL4 : colors.surfaceL3 },
+          ]}
+        >
+          <Icon name="add-outline" size={15} color={colors.textSecondary} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** Browse's catalog: a card per category under its name and count, or what your search left of them. */
+export function BrowseCatalog({
+  sections,
+  query,
+  onConnect,
+}: {
+  sections: readonly BrowseSection[];
+  query: string;
+  onConnect: (app: BrowseApp) => void;
+}) {
+  const found = searchBrowse(sections, query);
+  if (found.length === 0)
+    return (
+      <Text testID="apps-browse-none" tone="secondary" style={styles.none}>
+        {`No app matches “${query.trim()}”. Any app with an MCP server can be added by its address.`}
+      </Text>
+    );
+  return (
+    <View testID="apps-browse">
+      {found.map((section) => (
+        <View key={section.key}>
+          <SettingsLabel note={String(section.apps.length)}>{section.title}</SettingsLabel>
+          <SettingsCard testID={`apps-category-${section.key}`} inset={61}>
+            {section.apps.map((app) => (
+              <BrowseRow key={app.id} app={app} onConnect={() => onConnect(app)} />
+            ))}
+          </SettingsCard>
+        </View>
+      ))}
     </View>
   );
 }
@@ -387,7 +421,6 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: 20, marginTop: 15, marginBottom: 11, marginHorizontal: 8 },
   tab: { fontSize: 14.5, lineHeight: 19 },
   underline: { position: "absolute", left: 0, right: 0, bottom: -4, height: 2, borderRadius: 2 },
-  tile: { alignItems: "center", justifyContent: "center", borderWidth: 1 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   rule: { height: 1, marginLeft: 69 },
   app: { flexDirection: "row", alignItems: "center", gap: 13, height: 65, paddingLeft: 14, paddingRight: 15 },
@@ -420,8 +453,10 @@ const styles = StyleSheet.create({
   browse: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 13 },
   browseName: { fontSize: 15, lineHeight: 20, fontWeight: "600", letterSpacing: -0.27 },
   browseLine: { fontSize: 13, lineHeight: 18 },
+  none: { fontSize: 13, lineHeight: 18, paddingHorizontal: 6, marginTop: 10 },
   connect: { height: 32, borderRadius: 999, paddingHorizontal: 14, borderWidth: 1, justifyContent: "center" },
   connectText: { fontSize: 13.5, fontWeight: "600" },
+  get: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   added: { flexDirection: "row", alignItems: "center", gap: 5 },
   addedText: { fontSize: 13, fontWeight: "600" },
   spaces: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 12 },

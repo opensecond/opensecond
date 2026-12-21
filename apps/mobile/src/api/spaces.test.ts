@@ -24,10 +24,17 @@ describe("Spaces' and Apps' endpoints", () => {
     expect(server.to("/api/connections").map((r) => r.url.search)).toEqual(["", "?space=2&kind=app"]);
   });
 
+  it("reads the catalog of everything there is to connect", async () => {
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/connections/catalog", () => json(200, { space: 1, categories: [], entries: [{ id: "gmail" }] }));
+    expect((await api.spaces.catalog())?.entries.map((e) => e.id)).toEqual(["gmail"]);
+  });
+
   it("answers null, not an error, where the server is a version behind", async () => {
     const { api } = fakeApi();
     expect(await api.spaces.list()).toBeNull();
     expect(await api.spaces.connections()).toBeNull();
+    expect(await api.spaces.catalog()).toBeNull();
     expect(await api.spaces.privacyIntake()).toBeNull();
     expect(await api.spaces.externalMemory()).toBeNull();
   });

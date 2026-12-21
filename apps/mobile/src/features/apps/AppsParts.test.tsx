@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectionView } from "@/api";
+import { browseSections } from "./catalog";
 import { appName, groupConnections } from "./model";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -36,8 +37,13 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("react-native-svg", () => ({
-  default: ({ children }: Props) => <svg>{children}</svg>,
-  Path: ({ stroke }: { stroke?: string }) => <path stroke={stroke} />,
+  default: ({ children, testID }: Props) => <svg data-testid={testID}>{children}</svg>,
+  Path: ({ stroke, fill }: { stroke?: string; fill?: string }) => <path stroke={stroke} fill={fill} />,
+  Rect: ({ fill }: { fill?: string }) => <rect fill={fill} />,
+  Stop: ({ stopColor }: { stopColor?: string }) => <stop stopColor={stopColor} />,
+  ...Object.fromEntries(
+    ["Defs", "G", "LinearGradient", "Mask", "RadialGradient"].map((n) => [n, ({ children }: Props) => <g>{children}</g>]),
+  ),
 }));
 
 const colors = {
@@ -76,12 +82,13 @@ vi.mock("@/ui", () => ({
 
 vi.mock("@/ui/SettingsCard", () => ({
   SettingsCard: ({ children, testID }: Props) => <section data-testid={testID}>{children}</section>,
+  SettingsLabel: ({ children, note }: Props & { note?: string }) => <h2>{[children, note]}</h2>,
   SettingsSwitch: ({ label, value, disabled, testID }: { label: string; value: boolean; disabled?: boolean; testID?: string }) => (
     <input type="checkbox" data-testid={testID} aria-label={label} checked={value} disabled={disabled} readOnly />
   ),
 }));
 
-const { AppsByApp, BrowseRow, PrivacyWall, Segments, TextTabs } = await import("./AppsParts");
+const { AppsByApp, BrowseCatalog, PrivacyWall, Segments, SpaceCard, TextTabs } = await import("./AppsParts");
 
 const conn = (id: string, connector: string, account: string, extra: Partial<ConnectionView> = {}): ConnectionView => ({
   id,
@@ -161,16 +168,55 @@ describe("the Apps page", () => {
     expect(html).toContain('data-testid="apps-local-only"');
   });
 
-  it("marks an app you have as Added in green, and offers Connect while it waits on you", () => {
-    const [added] = groupConnections([conn("gcal", "gcal", "Personal")], null, "app");
-    const addedHtml = renderToStaticMarkup(<BrowseRow section={added!} onConnect={() => undefined} />);
-    expect(addedHtml).toContain("Added");
-    expect(addedHtml).toContain("#1F7A4D");
-    expect(addedHtml).not.toContain("Connect");
+  it("heads each app with its own logo and Desktop's name for it", () => {
+    const sections = groupConnections([conn("provider:acp", "acp", "Maya", { kind: "ai" }), conn("github", "github", "maya")], null, "app");
+    const html = renderToStaticMarkup(<AppsByApp sections={sections} />);
+    expect(html).toContain("Antigravity");
+    expect(html).not.toContain("Acp");
+    expect(html).toContain('data-testid="brand-antigravity"');
+    expect(html).toMatch(/data-testid="brand-github"><path fill="#1B1712"/); // one colour: the theme's ink
+  });
 
-    const [waiting] = groupConnections([conn("notion", "notion", "Northwind", { state: "needs_you", auth: "expired" })], null, "app");
-    const waitingHtml = renderToStaticMarkup(<BrowseRow section={waiting!} onConnect={() => undefined} />);
-    expect(waitingHtml).toContain('data-testid="apps-connect-app:notion"');
-    expect(waitingHtml).toContain("Connect");
+  it("gives an MCP server named after an app that app's logo", () => {
+    const [section] = groupConnections([conn("mcp:linear", "mcp", "Northstar", { kind: "mcp" })], null, "space");
+    expect(renderToStaticMarkup(<SpaceCard section={section!} />)).toContain('data-testid="brand-linear"');
+  });
+});
+
+describe("Browse", () => {
+  const browse = (connections: ConnectionView[] | undefined, query = "") =>
+    renderToStaticMarkup(<BrowseCatalog sections={browseSections(null, connections)} query={query} onConnect={() => undefined} />);
+
+  it("lists the whole catalog by category: what you have Added in green, the rest there to add", () => {
+    const html = browse([conn("google-calendar:1", "google-calendar", "Personal")]);
+    expect(html.match(/data-testid="apps-browse-/g)).toHaveLength(25);
+    expect(html).toContain("Mail and calendar");
+    expect(html).toContain('aria-label="Google Calendar added"');
+    expect(html).toContain("#1F7A4D");
+    expect(html).not.toContain('aria-label="Add Google Calendar"');
+    expect(html).toContain('aria-label="Add Slack"');
+    for (const brand of ["gmail", "googlecalendar", "slack", "whatsapp", "github", "figma", "claude", "openai", "antigravity", "chrome"])
+      expect(html).toContain(`data-testid="brand-${brand}"`);
+  });
+
+  it("offers Connect while an app waits on you, and says why", () => {
+    const html = browse([conn("mcp:notion", "mcp", "Northwind", { kind: "mcp", state: "needs_you", auth: "expired" })]);
+    expect(html).toContain('data-testid="apps-connect-notion"');
+    expect(html).toContain("Sign in again");
+  });
+
+  it("marks nothing until your accounts are read", () => {
+    const html = browse(undefined);
+    expect(html).toContain("Gmail");
+    expect(html).not.toContain("Added");
+    expect(html).not.toContain('aria-label="Add ');
+  });
+
+  it("searches every app, not only yours, and says so when none matches", () => {
+    const html = browse([], "calendar");
+    expect(html).toContain("Google Calendar");
+    expect(html).toContain("Outlook");
+    expect(html).not.toContain("Slack");
+    expect(browse([], "zebra")).toContain("No app matches “zebra”");
   });
 });

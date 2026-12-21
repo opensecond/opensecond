@@ -4,15 +4,23 @@ import type { InboundMemoryConfig } from "@/api";
 import { FloatingPage, SearchField, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { SpacesSwitcher } from "@/features/team/HomeParts";
 import type { RootScreenProps } from "@/navigation/types";
-import { useConnections, useExternalMemory, usePrivacyIntake, useSetExternalMemory, useSetPrivacyIntake, useSpaces } from "@/state/spaces";
+import {
+  useCatalog,
+  useConnections,
+  useExternalMemory,
+  usePrivacyIntake,
+  useSetExternalMemory,
+  useSetPrivacyIntake,
+  useSpaces,
+} from "@/state/spaces";
 import { useTheme } from "@/theme";
 import { EmptyState, GlassCircle, Loading, Text, usePullRefresh } from "@/ui";
 import { IconTile, SettingsCard, SettingsLabel, SettingsSwitch } from "@/ui/SettingsCard";
-import { AppsByApp, BrowseRow, MemorySpaces, PrivacyWall, Segments, SpaceCard, TextTabs } from "./AppsParts";
+import { AppsByApp, BrowseCatalog, MemorySpaces, PrivacyWall, Segments, SpaceCard, TextTabs } from "./AppsParts";
+import { appCount, browseSections, type BrowseApp } from "./catalog";
 import {
   APPS_GROUPINGS,
   groupConnections,
-  matchApps,
   privacyLine,
   privateChatsTitle,
   withSpaceShared,
@@ -25,7 +33,9 @@ const failed = (title: string) => (error: unknown) => Alert.alert(title, error i
 /**
  * Apps, under the floating chrome: Yours (every app account you connected, grouped by app, an app's accounts in a sand
  * table under it, or by Space with the Spaces filter) with the mint privacy wall and its Local only switch; and Browse
- * (find an app of yours, see it added or waiting to be connected, and External memory sharing with the Spaces opted in).
+ * (everything you can connect, by category: added, waiting on you or there to add, with a search over all of it, and
+ * External memory sharing with the Spaces opted in). Browse reads the server's catalog, and shows the one the app carries
+ * offline or with an older server.
  * On a server without the privacy switches, each says so and stays off.
  */
 export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
@@ -37,16 +47,21 @@ export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
   const [query, setQuery] = useState("");
   const spaces = useSpaces();
   const connections = useConnections(space);
+  // Browse marks an app added wherever it is, whichever Space By space is filtered to.
+  const everywhere = useConnections(null);
+  const catalog = useCatalog();
   const intake = usePrivacyIntake();
   const memory = useExternalMemory();
   const setIntake = useSetPrivacyIntake();
   const setMemory = useSetExternalMemory();
-  const pull = usePullRefresh(() => Promise.all([connections.refetch(), intake.refetch(), memory.refetch(), spaces.refetch()]));
+  const pull = usePullRefresh(() =>
+    Promise.all([connections.refetch(), everywhere.refetch(), catalog.refetch(), intake.refetch(), memory.refetch(), spaces.refetch()]),
+  );
 
   const list = connections.data?.connections ?? [];
   const pickedSpaces = space === null ? spaces.data?.spaces : spaces.data?.spaces.filter((s) => s.id === space);
   const sections = groupConnections(list, pickedSpaces, grouping);
-  const byApp = groupConnections(list, null, "app");
+  const browse = browseSections(catalog.data, everywhere.data === undefined ? undefined : (everywhere.data?.connections ?? []));
   const localOnly = intake.data === undefined ? null : (intake.data?.localOnly ?? null);
   const memoryConfig: InboundMemoryConfig | null = memory.data ?? null;
   const saveMemory = (config: InboundMemoryConfig) => setMemory.mutate(config, { onError: failed("Couldn't change external memory") });
@@ -55,8 +70,10 @@ export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
     setGrouping(next);
     if (next === "app") setSpace(null);
   };
-  const connectOnComputer = (name: string) =>
-    Alert.alert(`Connect ${name}`, `Finish connecting ${name} in OpenSecond on your computer. It shows as added here once it works.`);
+  const connectOnComputer = ({ name, state }: BrowseApp) =>
+    state === "waits"
+      ? Alert.alert(`Connect ${name}`, `Finish connecting ${name} in OpenSecond on your computer. It shows as added here once it works.`)
+      : Alert.alert(`Add ${name}`, `Open Apps in OpenSecond on your computer and add ${name} there. It shows as added here once it works.`);
 
   const empty =
     connections.data === null ? (
@@ -84,10 +101,10 @@ export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
         onChange={setView}
         options={[
           { value: "yours", label: "Yours", count: connections.data ? list.length : null },
-          { value: "browse", label: "Browse" },
+          { value: "browse", label: "Browse", count: appCount(browse) },
         ]}
       />
-      {connections.isPending ? (
+      {view === "yours" && connections.isPending ? (
         <View style={styles.loading}>
           <Loading label="Reading your apps" />
         </View>
@@ -131,22 +148,11 @@ export function AppsScreen({ navigation }: RootScreenProps<"Apps">) {
               testID="apps-search"
               value={query}
               onChangeText={setQuery}
-              placeholder="Search your apps"
-              accessibilityLabel="Search your apps"
+              placeholder="Search all apps"
+              accessibilityLabel="Search all apps"
             />
           </View>
-          {empty ?? (
-            <SettingsCard testID="apps-browse" style={styles.browse}>
-              {matchApps(byApp, query).map((s) => (
-                <BrowseRow key={s.key} section={s} onConnect={() => connectOnComputer(s.title)} />
-              ))}
-            </SettingsCard>
-          )}
-          {list.length > 0 && matchApps(byApp, query).length === 0 ? (
-            <Text tone="secondary" style={styles.note}>
-              {`None of your apps is called “${query.trim()}”.`}
-            </Text>
-          ) : null}
+          <BrowseCatalog sections={browse} query={query} onConnect={connectOnComputer} />
           <Text style={[styles.note, styles.foot, { color: colors.textTertiary }]}>
             New apps and MCP servers are added on your computer.
           </Text>
@@ -198,7 +204,6 @@ const styles = StyleSheet.create({
   note: { fontSize: 13, lineHeight: 18, paddingHorizontal: 6, marginTop: 10 },
   foot: { marginTop: 8 },
   search: { marginTop: 10 },
-  browse: { marginTop: 10 },
   memory: { padding: 13 },
   memoryTop: { flexDirection: "row", alignItems: "center", gap: 12 },
   memoryText: { flex: 1, minWidth: 0 },

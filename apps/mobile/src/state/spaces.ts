@@ -8,6 +8,7 @@ export const spaceKeys = {
   spaces: ["spaces"] as const,
   connections: (space: number | null) => ["connections", space] as const,
   allConnections: ["connections"] as const,
+  catalog: ["connectionsCatalog"] as const,
   privacyIntake: ["privacyIntake"] as const,
   externalMemory: ["externalMemory"] as const,
 };
@@ -24,6 +25,11 @@ export const spaceQueries = {
   connections: (endpoints: Spaces, space: number | null) => ({
     queryKey: spaceKeys.connections(space),
     queryFn: ({ signal }: { signal?: AbortSignal }) => endpoints.connections(space === null ? {} : { space }, signal),
+  }),
+  catalog: (endpoints: Spaces) => ({
+    queryKey: spaceKeys.catalog,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => endpoints.catalog(signal),
+    staleTime: 5 * 60_000,
   }),
   privacyIntake: (endpoints: Spaces) => ({
     queryKey: spaceKeys.privacyIntake,
@@ -75,6 +81,11 @@ export function useSpaces(enabled = true) {
 /** Every app account, or those usable from one Space; null from an older server. */
 export function useConnections(space: number | null, enabled = true) {
   return useQuery({ ...spaceQueries.connections(api.spaces, space), enabled });
+}
+
+/** Everything you can connect; null from an older server (Browse then shows the catalog the app carries). */
+export function useCatalog(enabled = true) {
+  return useQuery({ ...spaceQueries.catalog(api.spaces), enabled });
 }
 
 /** Local only: whether what comes in from your apps stays on your computer; null from an older server. */

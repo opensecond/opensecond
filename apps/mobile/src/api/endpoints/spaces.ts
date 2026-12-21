@@ -1,6 +1,14 @@
 import { ApiError } from "../errors";
 import type { OpenSecondHttp } from "../http";
-import type { ConnectionsPage, ImportedTeammate, InboundMemoryConfig, PrivacyIntake, SpacesPage, TeammateImport } from "../types";
+import type {
+  CatalogPage,
+  ConnectionsPage,
+  ImportedTeammate,
+  InboundMemoryConfig,
+  PrivacyIntake,
+  SpacesPage,
+  TeammateImport,
+} from "../types";
 
 /** A route this server doesn't have yet: a 404 with no reason of its own, or a 405. */
 export function isMissingRoute(error: unknown): boolean {
@@ -34,6 +42,10 @@ export function spaceEndpoints(http: OpenSecondHttp) {
       if (query.space !== undefined) params.space = String(query.space);
       if (query.kind !== undefined) params.kind = query.kind;
       return orMissing(http.get<ConnectionsPage>("/api/connections", params, { signal }));
+    },
+    /** GET /api/connections/catalog: everything you can connect, added or not; null from an older server. */
+    catalog(signal?: AbortSignal): Promise<CatalogPage | null> {
+      return orMissing(http.get<CatalogPage>("/api/connections/catalog", undefined, { signal }));
     },
     /** GET /api/privacy/intake: whether what comes in from your apps stays on your computer; null from an older server. */
     privacyIntake(signal?: AbortSignal): Promise<PrivacyIntake | null> {

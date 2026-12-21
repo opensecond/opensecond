@@ -6,10 +6,8 @@ import {
   appLine,
   appName,
   connectionStatus,
-  connectorIcon,
   groupConnections,
   localOnlyTag,
-  matchApps,
   privacyLine,
   privateChatsTitle,
   withSpaceShared,
@@ -50,6 +48,11 @@ describe("the Apps screen", () => {
     const sections = groupConnections(all, spaces, "app");
     expect(sections.map((s) => s.title)).toEqual(["GitHub", "Notion", "Slack"]);
     expect(sections.find((s) => s.title === "Slack")!.connections.map((c) => c.account)).toEqual(["acme", "family"]);
+  });
+
+  it("puts one app's accounts together however its connector is written", () => {
+    const sections = groupConnections([conn("a", "gcal", "home", [1]), conn("b", "google-calendar", "work", [1])], null, "app");
+    expect(sections.map((s) => [s.title, s.connections.length])).toEqual([["Google Calendar", 2]]);
   });
 
   it("lists everything as Your apps on a server without Spaces", () => {
@@ -98,13 +101,6 @@ describe("the Apps screen", () => {
     expect(appDot([conn("a", "slack", "x", [1], { state: "asleep" })])).toBe("quiet");
   });
 
-  it("draws each app's tile from what it is for, a kind's glyph for one it doesn't know", () => {
-    expect(connectorIcon("github")).toBe("git-branch-outline");
-    expect(connectorIcon("Slack")).toBe("hash");
-    expect(connectorIcon("claude", "ai")).toBe("sparkles-outline");
-    expect(connectorIcon("northwind")).toBe("grid-outline");
-  });
-
   it("names the private-chat apps you have on the privacy wall, else private chats at large", () => {
     expect(privateChatsTitle([{ connector: "imessage" }, { connector: "gmail" }, { connector: "whatsapp" }])).toBe("WhatsApp / iMessage");
     expect(privateChatsTitle([{ connector: "gmail" }])).toBe("Private chats");
@@ -114,13 +110,5 @@ describe("the Apps screen", () => {
     expect(localOnlyTag(true)).toBe("Local only");
     expect(localOnlyTag(false)).toMatch(/Hosted/);
     expect(localOnlyTag(null)).toMatch(/Not on this server/);
-  });
-
-  it("finds an app by its name or an account, every word", () => {
-    const apps = groupConnections(all, spaces, "app");
-    expect(matchApps(apps, "").length).toBe(3);
-    expect(matchApps(apps, "sla").map((s) => s.title)).toEqual(["Slack"]);
-    expect(matchApps(apps, "slack acme").map((s) => s.title)).toEqual(["Slack"]);
-    expect(matchApps(apps, "northwind")).toEqual([]);
   });
 });
