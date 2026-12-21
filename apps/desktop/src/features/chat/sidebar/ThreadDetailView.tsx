@@ -48,17 +48,16 @@ function PlanBar({ pct, widthPx }: { pct: number; widthPx: number }) {
   );
 }
 
+/** The plan inside a thread. Its folds start fresh per thread: key it by thread id, since resetting them in an effect undoes an early click. */
 function InlinePlanBlock({
   steps,
   isWorking,
-  threadKey,
   summaryNote,
   durationLabel,
   onOpenExternal,
 }: {
   steps: readonly ThreadPlanStepView[];
   isWorking: boolean;
-  threadKey: string;
   summaryNote?: string | null;
   durationLabel?: string | null;
   onOpenExternal: (url: string) => void;
@@ -66,12 +65,6 @@ function InlinePlanBlock({
   const [planOpen, setPlanOpen] = useState(isWorking);
   const [showEarlierDone, setShowEarlierDone] = useState(false);
   const [showUpcoming, setShowUpcoming] = useState(false);
-
-  useEffect(() => {
-    setPlanOpen(isWorking);
-    setShowEarlierDone(false);
-    setShowUpcoming(false);
-  }, [threadKey, isWorking]);
 
   if (steps.length === 0) return null;
 
@@ -933,9 +926,9 @@ export function ThreadDetailView({
                 >
                   <div className="mt-3">
                     <InlinePlanBlock
+                      key={thread.id}
                       steps={effectivePlanSteps}
                       isWorking={true}
-                      threadKey={thread.id}
                       summaryNote={thread.planSummaryNote}
                       durationLabel={thread.planDurationLabel}
                       onOpenExternal={onOpenExternal}
@@ -963,9 +956,9 @@ export function ThreadDetailView({
               {/* Waiting / Resolved: the plan folded above the teammate's summary */}
               {!isWorking && effectivePlanSteps.length > 0 && (
                 <InlinePlanBlock
+                  key={thread.id}
                   steps={effectivePlanSteps}
                   isWorking={false}
-                  threadKey={thread.id}
                   summaryNote={thread.planSummaryNote}
                   durationLabel={thread.planDurationLabel}
                   onOpenExternal={onOpenExternal}
