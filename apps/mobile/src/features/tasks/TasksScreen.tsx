@@ -20,7 +20,7 @@ import { useDebounced } from "./useDebounced";
 
 /**
  * Your own tasks, and only yours: a Quick Add bar, then Today, Upcoming, Anytime and Done (PersonalTasks). Your ember's
- * work lives in its rooms and the header's live ring; what waits on you has its own tab. The search finds any of your tasks,
+ * work lives in its rooms' Threads; what waits on you has its own tab. The search finds any of your tasks,
  * done ones too.
  */
 export function TasksScreen({ navigation }: RootScreenProps<"TaskList">) {

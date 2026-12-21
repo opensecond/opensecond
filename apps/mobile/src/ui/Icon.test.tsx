@@ -124,7 +124,7 @@ describe("Icon (Phosphor migration)", () => {
 
   it("maps every supported icon name to a valid Phosphor component that renders SVG vector geometry", () => {
     const names = Object.keys(ICON_MAP) as IconName[];
-    expect(names.length).toBe(179);
+    expect(names.length).toBe(180);
 
     for (const name of names) {
       const resolved = resolveIcon(name);

@@ -1,9 +1,12 @@
-import type { OpenSecondState, TaskStatus } from "@/api";
-import { agentWork } from "@/features/liveWork/agentWork";
+import { ASSISTANT, type AnchorThread, type Issue, type OpenSecondState, type TaskStatus } from "@/api";
+import { parseInstant } from "@/format/time";
+import { agentWork, hostRoom, taskRoom } from "@/features/liveWork/agentWork";
+import { isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
+import { plainText } from "@/ui/markdownParse";
 
-// A room's agent work: what runs now, what waits on you, and what has just finished, whatever runs it (a worker, a coding
-// session on a device, your own session). Never the backlog. It is the same list the header's live ring reads (ADR 0044),
-// only this room's. The Threads sheet lists it all; the island floating at the room's top only what is still active.
+// A room's threads, as its Threads page lists them: the agent work going on there now (whatever runs it: a worker, a coding
+// session on a device, your own session; ADR 0044's one list, only this room's), then every other thread that sits in the
+// room, at rest or closed. Never the backlog: a task nobody opened a thread on isn't one.
 
 export interface RoomThread {
   /** `task:<id>`, or `session:<id>` for a session no task covers. */
@@ -33,8 +36,6 @@ export interface RoomThread {
   threadRoom: number | null;
   lastAt: Date | null;
 }
-
-export { FINISHED_MS } from "@/features/liveWork/agentWork";
 
 /**
  * The live agent work of `room` (its tasks' threads, the tasks of its project, sessions working there): running first,
@@ -69,33 +70,7 @@ export function roomThreads(state: OpenSecondState | undefined, room: number, no
 }
 
 /**
- * What the island shows of a room's threads: only what runs now or waits on you, in the list's own order (running first).
- * What has finished stays in the room's Threads sheet; a plan with every step done counts as finished whatever its state
- * says. Empty: no island.
- */
-export function activeRoomThreads(threads: readonly RoomThread[]): RoomThread[] {
-  return threads.filter((t) => (t.running || t.waiting) && !(t.planTotal && (t.planDone ?? 0) >= t.planTotal));
-}
-
-/** The island's summary line: "2 working · 3 threads". */
-export function roomThreadsLine(threads: readonly RoomThread[]): string {
-  const running = threads.filter((t) => t.running).length;
-  const count = `${threads.length} ${threads.length === 1 ? "thread" : "threads"}`;
-  return running > 0 ? `${running} working · ${count}` : count;
-}
-
-/** A thread's line on the island: "3/7 · Write component tests", "2/4 · Waiting on you", "Editing · MacBook Pro". */
-export function roomThreadStep(
-  t: Pick<RoomThread, "planDone" | "planTotal" | "waiting" | "running" | "step" | "status"> & Partial<Pick<RoomThread, "place" | "policy">>,
-): string {
-  const plan = t.planTotal ? `${t.planDone ?? 0}/${t.planTotal}` : null;
-  const words = t.waiting ? "Waiting on you" : t.running ? (t.step ?? "Working") : t.status === "done" ? "Done" : "Ready for review";
-  const where = t.place && t.policy && t.policy !== "guarded" ? ` · ${t.place}` : "";
-  return (plan ? `${plan} · ${words}` : words) + where;
-}
-
-/**
- * A live thread's conversational subtitle in the room's floating card: leads with live/waiting status,
+ * A live thread's conversational line: leads with live/waiting status,
  * omits zeroed 0/N checklist counts, and keeps real progress quiet at the end.
  */
 export function roomThreadSummary(
@@ -114,20 +89,185 @@ export function roomThreadSummary(
   return [words, progress, where].filter(Boolean).join(" · ");
 }
 
-/** The island's dot: amber when a thread waits on you, indigo while one runs, else quiet. */
-export function roomIslandTone(threads: readonly RoomThread[]): "waiting" | "working" | "idle" {
-  if (threads.some((t) => t.waiting)) return "waiting";
-  if (threads.some((t) => t.running)) return "working";
+/** The sections of the Threads page, in its order. */
+export type ThreadGroup = "working" | "waiting" | "idle" | "resolved";
+
+export const THREAD_GROUPS: readonly { key: ThreadGroup; label: string; collapsed: boolean }[] = [
+  { key: "working", label: "Working", collapsed: false },
+  { key: "waiting", label: "Waiting on you", collapsed: false },
+  { key: "idle", label: "Idle", collapsed: false },
+  // What is closed stays out of the way until you ask for it.
+  { key: "resolved", label: "Resolved", collapsed: true },
+];
+
+/** A thread as a row of the Threads page. */
+export interface ListedThread extends RoomThread {
+  group: ThreadGroup;
+  /** Its second line: the live step, what it asks of you, or its latest word. */
+  line: string;
+  /** How many files and links it produced, its run logs left out. */
+  artifacts: number;
+}
+
+/** One line of plain words out of a note's markdown; null when nothing is left. */
+function oneLine(text: string | null | undefined): string | null {
+  const words = plainText((text ?? "").replace(/\s+/g, " "))
+    .replace(/^\s*(#{1,6}|[-*>]|\d+\.)\s+/, "")
+    .trim();
+  return words === "" ? null : words;
+}
+
+/** The last thing said on a task, unless it is only the system's own bookkeeping ("Moved to working"). */
+function lastWord(issue: Issue | undefined): string | null {
+  const last = issue?.last;
+  return last && !isSystemMoment({ text: last }) ? oneLine(last) : null;
+}
+
+/**
+ * Where a thread stands. Waiting on you comes first, as it blocks the thread; a run counts only while its plan has steps
+ * left (a finished one a stale run still claims is at rest); a finished plan nobody closed is at rest too, not resolved,
+ * so what is ready for your review isn't tucked away.
+ */
+function groupOf(t: RoomThread, issue: Issue | undefined): ThreadGroup {
+  if (t.waiting) return "waiting";
+  if (issue ? isClosed(issue) : t.status === "done" || t.status === "canceled") return "resolved";
+  if (t.running && !(t.planTotal && (t.planDone ?? 0) >= t.planTotal)) return "working";
+  // A session with no task has nothing to review: once it ends, it is over.
+  return t.finished && t.task === null ? "resolved" : "idle";
+}
+
+function isClosed(issue: Issue): boolean {
+  return issue.status === "done" || issue.status === "canceled" || issue.section === "archived";
+}
+
+function lineOf(t: RoomThread, group: ThreadGroup, issue: Issue | undefined, replies: number): string {
+  if (group === "waiting")
+    return oneLine(issue?.action) ?? oneLine(issue?.decision?.question) ?? oneLine(t.step) ?? "Waiting for your reply";
+  if (group === "working") return roomThreadSummary({ ...t, step: oneLine(t.step) });
+  const said = lastWord(issue);
+  if (said) return said;
+  if (group === "resolved") return t.status === "canceled" ? "Canceled" : issue?.section === "archived" ? "Archived" : "Done";
+  if (t.finished || (issue && planComplete(issue))) return "Ready for review";
+  if (t.step) return `Next: ${oneLine(t.step) ?? t.step}`;
+  return replies > 0 ? `${replies} ${replies === 1 ? "reply" : "replies"}` : "Not started";
+}
+
+/** The later of two times, either of them missing. */
+function later(a: Date | null, b: Date | null): Date | null {
+  return a && b ? (a > b ? a : b) : (a ?? b);
+}
+
+/** A thread at rest or closed, from its summary, its task, or both (a task closed long ago leaves the state's list). */
+function restingThread(anchor: AnchorThread | undefined, issue: Issue | undefined, threadRoom: number): RoomThread | null {
+  const task = anchor?.task ?? issue?.id;
+  if (task === undefined) return null;
+  const status = issue?.status ?? anchor?.status ?? "todo";
+  const complete = issue ? planComplete(issue) : Boolean(anchor?.planTotal) && (anchor?.planDone ?? 0) >= (anchor?.planTotal ?? 0);
+  const plan = issue?.plan && issue.plan.total > 0 ? issue.plan : null;
+  return {
+    id: `task:${task}`,
+    task,
+    session: null,
+    key: issue?.key ?? anchor?.key ?? "",
+    title: issue?.title ?? anchor?.title ?? "",
+    status,
+    policy: "guarded",
+    // A sub-thread the live list folds into its parent still says what it is doing.
+    running: issue ? threadState(issue) === "running" : anchor?.live === "running" && !complete,
+    waiting: status === "waiting" && (issue === undefined || issue.owner === ASSISTANT),
+    finished: complete && status !== "done" && status !== "canceled",
+    step: plan?.current?.title ?? issue?.live?.doing ?? null,
+    planDone: plan?.done ?? anchor?.planDone ?? null,
+    planTotal: plan?.total ?? (anchor?.planTotal || null),
+    place: null,
+    threadRoom,
+    lastAt: null,
+  };
+}
+
+/** Every thread of `room`, the newest first: its live agent work, then the threads at rest and the closed ones. */
+export function listedThreads(state: OpenSecondState | undefined, room: number, now: Date = new Date()): ListedThread[] {
+  if (!state) return [];
+  const issues = new Map((state.issues ?? []).map((t) => [t.id, t]));
+  const anchors = new Map((state.taskThreads ?? []).map((t) => [t.task, t]));
+  const threads = roomThreads(state, room, now);
+  const live = new Set(threads.map((t) => t.id));
+  // Each thread room once, with its task: from the threads' own list, else (an older server) from the tasks'.
+  const rooms = new Map<number, number>();
+  for (const t of anchors.values()) rooms.set(t.task, t.room);
+  for (const t of issues.values()) if (t.threadRoom != null && !rooms.has(t.id)) rooms.set(t.id, t.threadRoom);
+  const rows = new Map((state.rooms ?? []).map((r) => [r.id, r]));
+  for (const [task, threadRoom] of rooms) {
+    const issue = issues.get(task);
+    if (live.has(`task:${task}`) || issue?.kind === "finding") continue;
+    const host = rows.has(threadRoom) ? hostRoom(threadRoom, rows) : issue ? taskRoom(issue, state) : null;
+    // A thread opened on the room itself isn't in it.
+    if (host !== room || threadRoom === room) continue;
+    const thread = restingThread(anchors.get(task), issue, threadRoom);
+    if (thread) threads.push(thread);
+  }
+  return threads
+    .map((t): ListedThread => {
+      const issue = t.task === null || !t.id.startsWith("task:") ? undefined : issues.get(t.task);
+      const anchor = t.task === null ? undefined : anchors.get(t.task);
+      const status = issue?.status ?? (t.id.startsWith("task:") ? anchor?.status : undefined) ?? t.status;
+      const known = { ...t, status };
+      const group = groupOf(known, issue);
+      return {
+        ...known,
+        group,
+        line: lineOf(known, group, issue, anchor?.replies ?? 0),
+        artifacts: (issue?.artifacts ?? []).filter((a) => !isLogArtifact(a)).length,
+        lastAt: later(t.lastAt, later(parseInstant(issue?.updated), parseInstant(anchor?.lastAt))),
+      };
+    })
+    .sort((a, b) => (b.lastAt?.getTime() ?? 0) - (a.lastAt?.getTime() ?? 0));
+}
+
+/** A section of the Threads page: never an empty one. */
+export interface ThreadSection {
+  key: ThreadGroup;
+  label: string;
+  /** Folded until you open it. */
+  collapsed: boolean;
+  threads: ListedThread[];
+}
+
+/** The threads whose title or line has every word of `query`; all of them for an empty one. */
+export function searchThreads(threads: readonly ListedThread[], query: string): ListedThread[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return threads.filter((t) => {
+    const text = `${t.title} ${t.line}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** The threads in the page's sections: Working, Waiting on you, Idle, then Resolved, only those that have any. */
+export function threadSections(threads: readonly ListedThread[]): ThreadSection[] {
+  return THREAD_GROUPS.map((g) => ({ ...g, threads: threads.filter((t) => t.group === g.key) })).filter((g) => g.threads.length > 0);
+}
+
+/** The Threads button's dot: amber when a thread waits on you, blue while one works, none at rest. */
+export function threadsTone(threads: readonly ListedThread[]): "waiting" | "working" | "idle" {
+  if (threads.some((t) => t.group === "waiting")) return "waiting";
+  if (threads.some((t) => t.group === "working")) return "working";
   return "idle";
 }
 
-/** A live thread's key on the island: `r:<id>` while it runs, `w:<id>` while it waits on you. Finished ones have none. */
-export function liveKey(t: Pick<RoomThread, "running" | "waiting" | "task"> & { id?: string }): string | null {
-  const ref = t.task ?? t.id;
-  return t.running ? `r:${ref}` : t.waiting ? `w:${ref}` : null;
+/** How long ago a thread last moved, in as little as it takes: "now", "2m", "1h", "2d", "5w", "1y". */
+export function threadAge(at: Date | null, now: Date = new Date()): string | null {
+  if (!at) return null;
+  const minutes = Math.floor((now.getTime() - at.getTime()) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 14) return `${days}d`;
+  return days < 365 ? `${Math.floor(days / 7)}w` : `${Math.floor(days / 365)}y`;
 }
 
-/** The live keys of a room's threads. */
-export function liveKeys(threads: readonly RoomThread[]): string[] {
-  return threads.map(liveKey).filter((k): k is string => k !== null);
+/** The artifact pill's words. */
+export function artifactLabel(count: number): string {
+  return `${count} ${count === 1 ? "artifact" : "artifacts"}`;
 }

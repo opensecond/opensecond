@@ -11,7 +11,7 @@ import type { OpenSecondStatus } from "./status";
 
 /**
  * The room's title capsule in the floating top bar: a glass capsule with its teammate's face (or the channel's own icon) and the room's name (for
- * Main, the name you gave your ember); a tap lists the rooms. What OpenSecond is doing there is read out with it, and a
+ * Main, the name you gave your ember); a tap opens the conversation's settings (a thread's: its task). What OpenSecond is doing there is read out with it, and a
  * working room's face wears its blue dot. An agent's room says it is one, and who the agent works for.
  */
 export function ChatTitle({
@@ -20,6 +20,7 @@ export function ChatTitle({
   agent,
   face,
   working = false,
+  hint = "Opens this conversation's settings",
   onPress,
 }: {
   name: string;
@@ -27,6 +28,8 @@ export function ChatTitle({
   agent?: AgentRow;
   face: ChatFace;
   working?: boolean;
+  /** What a tap does, read out. */
+  hint?: string;
   onPress: () => void;
 }) {
   const { colors, warm } = useTheme();
@@ -42,7 +45,7 @@ export function ChatTitle({
         }}
         accessibilityRole="button"
         accessibilityLabel={agent ? `${name}, agent, ${caption}` : `${name}, ${status.text}`}
-        accessibilityHint="Switches rooms"
+        accessibilityHint={hint}
         hitSlop={4}
         style={({ pressed }) => [styles.fill, pressed && styles.pressed]}
       >

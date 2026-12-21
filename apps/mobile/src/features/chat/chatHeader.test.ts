@@ -71,40 +71,52 @@ describe("chatFace", () => {
 });
 
 describe("chatMenuItems", () => {
-  it("lists what the bar used to hold, counts in their labels, in the bar's order", () => {
+  const room = { agents: null, approvals: null, muted: false, links: 0 };
+
+  it("leads an agent's room with its configuration, then who is here and what it runs on, counts in the labels", () => {
     const items = chatMenuItems({
+      agent: { name: "Coder" },
       agents: { count: 3, working: 1 },
       approvals: { name: "Coder", waiting: 2 },
-      threads: true,
+      runtime: { model: "Opus 5.5 · High", device: "Workstation" },
+      context: 14,
       muted: false,
       customized: true,
       links: 4,
     });
-    expect(items.map((i) => i.id)).toEqual(["agents", "approvals", "threads", "notifications", "node", "device"]);
-    expect(items[0]!.label).toBe("Agents here (3) · 1 working");
-    expect(items[1]!.label).toBe("Coder's approvals · 2 waiting");
-    expect(items[3]!.label).toBe("Notifications (custom)");
-    expect(items[4]!.label).toBe("Node card and links (4)");
+    expect(items.map((i) => i.id)).toEqual(["agent", "agents", "approvals", "runtime", "usage", "notifications", "node", "device"]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Agent configuration (Coder)",
+      "Agents here (3) · 1 working",
+      "Coder's approvals · 2 waiting",
+      "Model & device (Opus 5.5 · High, Workstation)",
+      "Context usage (14%)",
+      "Notifications (custom)",
+      "Node card and links (4)",
+      "Run on device",
+    ]);
   });
 
-  it("holds the model, the device and the context usage, which have no strip of their own in the chat", () => {
-    const room = { agents: null, approvals: null, threads: true, muted: false, links: 0 };
-    const items = chatMenuItems({ ...room, runtime: { model: "Opus 5.5 · High", device: "Workstation" }, context: 14 });
-    expect(items.map((i) => i.id)).toEqual(["runtime", "threads", "context", "notifications", "node", "device"]);
-    expect(items[0]).toEqual({ id: "runtime", label: "Model & device (Opus 5.5 · High, Workstation)", icon: "hardware-chip-outline" });
-    expect(items[2]).toEqual({ id: "context", label: "Context usage (14%)", icon: "speedometer-outline" });
-    const limited = chatMenuItems({ ...room, runtime: { model: "Opus 5.5", device: "Home", limited: true }, context: 0 });
-    expect(limited[0]!.label).toBe("Model & device (Opus 5.5, Home, limited)");
-    expect(limited[2]!.label).toBe("Context usage (0%)");
-    // Not known yet, or hidden in the settings: no row.
-    expect(chatMenuItems({ ...room, runtime: null, context: null }).map((i) => i.id)).not.toContain("runtime");
-    expect(chatMenuItems({ ...room, context: null }).map((i) => i.id)).not.toContain("context");
+  it("leads a channel, which belongs to no one agent, with its roster", () => {
+    const items = chatMenuItems({ ...room, agents: { count: 2, working: 0 } });
+    expect(items[0]).toEqual({ id: "agents", label: "Agents here (2)", icon: "people-outline" });
+    expect(items.map((i) => i.id)).not.toContain("agent");
   });
 
-  it("leaves out the agents and approvals rows where the room has none, and says when it is muted", () => {
-    const items = chatMenuItems({ agents: null, approvals: null, threads: true, muted: true, links: 0 });
-    expect(items.map((i) => i.id)).toEqual(["threads", "notifications", "node", "device"]);
-    expect(items[1]).toEqual({ id: "notifications", label: "Notifications (muted)", icon: "notifications-off-outline" });
-    expect(items[2]!.label).toBe("Node card and links");
+  it("has no row for the threads, which have a button of their own; inside a thread the context gets one", () => {
+    expect(chatMenuItems(room).map((i) => i.id)).toEqual(["notifications", "node", "device"]);
+    expect(chatMenuItems({ ...room, thread: true })[0]).toEqual({ id: "context", label: "Pins, files and context", icon: "list-outline" });
+  });
+
+  it("leaves out what isn't known yet or was hidden, and says a limited model and a muted room", () => {
+    const limited = chatMenuItems({ ...room, runtime: { model: "Opus 5.5", device: "Home", limited: true }, context: 0, muted: true });
+    expect(limited.map((i) => i.label).slice(0, 3)).toEqual([
+      "Model & device (Opus 5.5, Home, limited)",
+      "Context usage (0%)",
+      "Notifications (muted)",
+    ]);
+    const bare = chatMenuItems({ ...room, runtime: null, context: null }).map((i) => i.id);
+    expect(bare).not.toContain("runtime");
+    expect(bare).not.toContain("usage");
   });
 });

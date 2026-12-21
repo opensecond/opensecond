@@ -77,13 +77,13 @@ describe("pinnedMessages helpers", () => {
     // An ordinary room pins nothing under its floating bar: the list starts right below the bar's fade.
     const bare = computeChatTopInset({ ...base, hasThreadBar: false, pinnedCount: 0 });
     expect([bare.barsBottom, bare.topInset]).toEqual([110, 130]);
-    const island = computeChatTopInset({ ...base, hasThreadBar: true, pinnedCount: 1 });
-    expect(island.threadBarTop).toBe(110);
-    expect(island.pinnedBarTop).toBe(160);
-    expect(island.barsBottom).toBe(196);
-    expect(island.topInset).toBe(216);
+    const pinned = computeChatTopInset({ ...base, hasThreadBar: true, pinnedCount: 1 });
+    expect(pinned.threadBarTop).toBe(110);
+    expect(pinned.pinnedBarTop).toBe(160);
+    expect(pinned.barsBottom).toBe(196);
+    expect(pinned.topInset).toBe(216);
     // A pill grown by larger text moves the list down by as much.
     const grown = computeChatTopInset({ ...base, threadBarHeight: 62, hasThreadBar: true, pinnedCount: 1 });
-    expect(grown.topInset - island.topInset).toBe(12);
+    expect(grown.topInset - pinned.topInset).toBe(12);
   });
 });
