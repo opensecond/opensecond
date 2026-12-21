@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use opensecond_api::auth::AuthReply;
 use opensecond_api::relay::{Control, Hello, Limits, MarkKind, Welcome};
 use opensecond_api::sealed::{PAIR_FINISH, PAIR_START, PairStartAnswer};
+use opensecond_core::RoomId;
 use opensecond_identity::{Base64Bytes, Host, Nonce, Role, Scheme, SecretKey, UnixMillis};
 use opensecond_sealed::pairing::DevicePairing;
 use opensecond_sealed::{AcceptKind, CloseCode, Device, DeviceConfig, DeviceEvent, StaticKey};
@@ -717,6 +718,13 @@ async fn the_client_pairs_and_is_served_through_the_relay() {
 
     let app = TestApp::with_machine().await;
     let machine = SecretKey::from_bytes(&crate::common::MACHINE_SEED);
+    // More than the size a body is gzipped from.
+    app.state
+        .talk()
+        .talk(RoomId::MAIN, "The same words again. ".repeat(1_500), None)
+        .await
+        .unwrap();
+    app.settle().await;
     let relay = Relay::start().await;
     let tasks =
         opensecond_server::sealed::start(&app.state, &relay.url(), None, REQUEST_TIMEOUT).unwrap();
@@ -728,7 +736,7 @@ async fn the_client_pairs_and_is_served_through_the_relay() {
         .unwrap();
     let route = relay.route(&machine);
     let pinned = machine.public_key();
-    let (status, tickets_kept) = tokio::task::spawn_blocking(move || {
+    let (status, tickets_kept, zipped) = tokio::task::spawn_blocking(move || {
         let identity = SecretKey::generate().unwrap();
         let tickets = std::sync::Arc::new(MemoryTickets::new());
         let static_key = StaticKey::generate(&identity, Role::Device, now()).unwrap();
@@ -759,16 +767,26 @@ async fn the_client_pairs_and_is_served_through_the_relay() {
             .unwrap();
         let bearer = HeaderValue::from_str(&format!("Bearer {}", access.expose_secret())).unwrap();
         let request = Request::new(Method::GET, "/api/auth/status".parse().unwrap())
-            .with_header(header::AUTHORIZATION, bearer);
+            .with_header(header::AUTHORIZATION, bearer.clone());
         let mut answer = transport.send(request, Timeouts::default()).unwrap();
         let mut body = String::new();
         std::io::Read::read_to_string(answer.body_mut(), &mut body).unwrap();
-        (answer.status().as_u16(), !body.is_empty())
+        let request = Request::new(Method::GET, "/api/state".parse().unwrap())
+            .with_header(header::AUTHORIZATION, bearer)
+            .with_header(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let state = transport.send(request, Timeouts::default()).unwrap();
+        let zipped = state.headers().get(header::CONTENT_ENCODING).cloned();
+        (answer.status().as_u16(), !body.is_empty(), zipped)
     })
     .await
     .unwrap();
     assert_eq!(status, 200, "the paired device is served through the relay");
     assert!(tickets_kept);
+    assert_eq!(
+        zipped.unwrap(),
+        "gzip",
+        "a big answer is gzipped inside the sealed session, for a client that takes it"
+    );
     for task in tasks {
         task.abort();
     }

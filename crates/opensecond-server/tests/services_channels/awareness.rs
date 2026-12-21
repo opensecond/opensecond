@@ -50,8 +50,8 @@ async fn each_machine_s_threads_are_a_source_down_while_its_app_cannot_be_reache
             .at
             .as_ref()
             .map(|at| at.as_str().to_owned()),
-        Some(fresh),
-        "the time of its last answered poll"
+        Some(format!("{}:00.000Z", &fresh[..16])),
+        "the minute of its last answered poll"
     );
 }
 

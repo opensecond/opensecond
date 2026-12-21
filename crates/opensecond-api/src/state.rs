@@ -246,7 +246,8 @@ pub struct State {
     /// Task thread metadata when the requested `room` is a task thread room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<crate::task_thread::ThreadMeta>,
-    /// Summary of every task thread room, ordered by activity, for the Sessions filter.
+    /// Task thread rooms at a glance, ordered by activity, for the Sessions filter: those of
+    /// `issues`, the unread ones and the newest 200.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_threads: Vec<crate::task_thread::AnchorThread>,
     /// Distilled node card for the open room or task thread, if set.

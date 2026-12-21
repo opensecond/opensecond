@@ -3508,6 +3508,15 @@
             }
           },
           {
+            "name": "slim",
+            "in": "query",
+            "description": "`1`: without what a phone reads elsewhere (findings, the assistant's task bodies) or words itself (age labels)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "if-none-match",
             "in": "header",
             "description": "The ETag of the state the client holds",
@@ -55010,7 +55019,7 @@
             "items": {
               "$ref": "#/components/schemas/AnchorThread"
             },
-            "description": "Summary of every task thread room, ordered by activity, for the Sessions filter."
+            "description": "Task thread rooms at a glance, ordered by activity, for the Sessions filter: those of\n`issues`, the unread ones and the newest 200."
           },
           "nodeCard": {
             "oneOf": [

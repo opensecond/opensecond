@@ -1,7 +1,7 @@
 //! The app's state for a room (`GET /api/state`): what it shows, built from the stores and the
 //! live values on each request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use opensecond_api as api;
@@ -11,6 +11,7 @@ use opensecond_api::state::State;
 use opensecond_api::tasks::ProjectStatus;
 use opensecond_core::message::{Author, preview};
 use opensecond_core::room_notifications::RoomNotificationPrefs;
+use opensecond_core::task::Owner;
 use opensecond_core::upload::StoredFile;
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{
@@ -48,6 +49,13 @@ const LAST_LENGTH: usize = 120;
 const SENT_A_FILE: &str = "Sent a file";
 /// Lines of the activity log in the state's `did`.
 const DID_LINES: u64 = 40;
+
+/// Threads in the state's `taskThreads` besides those of its tasks and the unread ones: the
+/// newest. A server keeps a thread per task it ever had, and the state goes out on every change.
+const THREADS_KEPT: usize = 200;
+
+/// Minutes a device's "last seen" is given in: one in use is seen again every minute.
+const SEEN_MINUTES: i64 = 10;
 
 /// Why the state could not be built.
 #[derive(Debug, thiserror::Error)]
@@ -326,7 +334,8 @@ impl StateService {
     )]
     async fn build(&self, room: RoomId) -> Result<State, StateError> {
         let now = self.clock.now();
-        let (snapshot, mut chat) = self.load_chat(room, now).await?;
+        let labelled_at = whole_minutes(now, 1);
+        let (snapshot, mut chat) = self.load_chat(room, labelled_at).await?;
         let unread = snapshot.current_unread > 0;
         let live = self.live.now(room);
         let threads = self.sections.threads.recent().await?;
@@ -393,7 +402,7 @@ impl StateService {
             tasks: self.sections.plan.jobs().await?,
             checkins: self.sections.wake.checkins().await?,
             watches: self.sections.wake.watches().await?,
-            did: self.did(now).await?,
+            did: self.did(labelled_at).await?,
             awareness: self.sections.awareness.sources(now).await?,
             context_at: self.sections.context.context_at().await?,
             my_sessions,
@@ -516,11 +525,12 @@ impl StateService {
             .fill_anchors(chat, &plan.issues)
             .await?;
         let thread = self.sections.task_threads.thread_meta(room).await?;
-        let task_threads = self
+        let mut task_threads = self
             .sections
             .task_threads
             .all_anchor_threads(&plan.issues)
             .await?;
+        keep_threads(&mut task_threads, &plan.issues);
         let rollups = self.sections.task_threads.unread_rollup_by_root().await?;
         let mut rows = self.room_rows(snapshot, plan, now);
         for row in &mut rows {
@@ -708,11 +718,57 @@ impl StateService {
                     name: Some(device.name),
                     model: Some(device.model),
                     created: Some(timestamp_to_api(device.created_at)),
-                    seen: Some(timestamp_to_api(device.seen_at)),
+                    seen: Some(timestamp_to_api(whole_minutes(
+                        device.seen_at,
+                        SEEN_MINUTES,
+                    ))),
                 })
                 .collect(),
         })
     }
+}
+
+/// The last whole `minutes` minutes at or before `at`.
+///
+/// What only says how long ago something was (an age label, when a device was last seen) is
+/// given as of these, so it all turns over together: each at its own second, a poll of an idle
+/// server would find a new state nearly every time and download it all again.
+pub(crate) fn whole_minutes(at: jiff::Timestamp, minutes: i64) -> jiff::Timestamp {
+    let second = at.as_second();
+    jiff::Timestamp::from_second(second - second.rem_euclid(minutes * 60)).unwrap_or(at)
+}
+
+/// Keeps, of every task thread (newest first), the state's tasks' own, the unread ones and the
+/// newest [`THREADS_KEPT`].
+fn keep_threads(threads: &mut Vec<api::task_thread::AnchorThread>, issues: &[api::tasks::Issue]) {
+    let listed: BTreeSet<_> = issues.iter().map(|issue| issue.id).collect();
+    let mut place = 0;
+    threads.retain(|thread| {
+        place += 1;
+        place <= THREADS_KEPT || thread.unread > 0 || listed.contains(&thread.task)
+    });
+}
+
+/// Leaves out of `state` what a phone reads elsewhere, words itself or doesn't show, so it is
+/// small and its tag changes only when something happened: each area's findings (their counts
+/// stay), the briefs of the assistant's tasks (`GET /api/tasks/{id}` has them), the age labels
+/// (every line has its `at`) and the sources' freshness.
+pub fn slim(state: &mut State) {
+    for area in &mut state.areas {
+        area.findings.unlanded.clear();
+    }
+    for issue in &mut state.issues {
+        if issue.owner == Owner::Assistant.as_str() {
+            issue.body = None;
+        }
+    }
+    for message in &mut state.chat {
+        message.time.clear();
+    }
+    for line in &mut state.did {
+        line.time.clear();
+    }
+    state.awareness.clear();
 }
 
 fn snapshot_pins(snapshot: &opensecond_db::Snapshot) -> Vec<api::chat::PinnedMessage> {
@@ -809,6 +865,45 @@ mod tests {
             agents: None,
             external_connections: None,
         }
+    }
+
+    #[test]
+    fn ages_turn_over_together_on_the_whole_minutes() {
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+        for second in ["00", "31", "59.999"] {
+            let then = at(&format!("2026-11-24T10:07:{second}Z"));
+            assert_eq!(whole_minutes(then, 1), at("2026-11-24T10:07:00Z"));
+            assert_eq!(whole_minutes(then, 10), at("2026-11-24T10:00:00Z"));
+        }
+        assert_eq!(
+            whole_minutes(at("1969-12-31T23:59:30Z"), 1),
+            at("1969-12-31T23:59:00Z")
+        );
+    }
+
+    #[test]
+    fn of_the_old_threads_the_newest_and_the_unread_are_kept() {
+        let thread = |n: i64, unread: u32| api::task_thread::AnchorThread {
+            room: api::ids::RoomId::new(n),
+            task: api::ids::TaskId::new(n),
+            key: format!("T-{n}"),
+            title: format!("Task {n}"),
+            status: api::tasks::TaskStatus::Done,
+            live: None,
+            plan_done: None,
+            plan_total: None,
+            replies: 0,
+            unread,
+            last_at: None,
+        };
+        let mut threads: Vec<_> = (1..=1_000)
+            .rev()
+            .map(|n| thread(n, u32::from(n == 7)))
+            .collect();
+        keep_threads(&mut threads, &[]);
+        assert_eq!(threads.len(), THREADS_KEPT + 1);
+        assert_eq!(threads[0].task.get(), 1_000);
+        assert_eq!(threads.last().unwrap().task.get(), 7);
     }
 
     #[test]

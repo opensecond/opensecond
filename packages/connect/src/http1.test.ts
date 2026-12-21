@@ -1,7 +1,7 @@
 import { gzipSync } from "fflate/browser";
 import { describe, expect, it } from "vitest";
 import { concatBytes, utf8Decode, utf8Encode } from "./bytes";
-import { encodeHttp1Request, executeHttp1OverStream, Http1Error } from "./http1";
+import { acceptingGzip, encodeHttp1Request, executeHttp1OverStream, Http1Error } from "./http1";
 import { YamuxSession, type YamuxStream } from "./yamux";
 
 async function runHttpPair(
@@ -105,6 +105,31 @@ describe("HTTP/1.1 codec over YamuxStream", () => {
 
     const text = await res.text();
     expect(text).toBe(utf8Decode(plain));
+  });
+
+  it("asks for gzip unless the caller names an encoding or a byte range", () => {
+    expect(acceptingGzip({ Authorization: "Bearer tok" }).get("accept-encoding")).toBe("gzip");
+    expect(acceptingGzip().get("accept-encoding")).toBe("gzip");
+    expect(acceptingGzip({ "accept-encoding": "identity" }).getAll("Accept-Encoding")).toEqual(["identity"]);
+    expect(acceptingGzip({ Range: "bytes=0-9" }).has("accept-encoding")).toBe(false);
+  });
+
+  it("reads a gzipped fixed-length body as its plain bytes, with no header left of the zipped ones", async () => {
+    const plain = JSON.stringify({ rooms: Array.from({ length: 400 }, (_, id) => ({ id, name: `Room ${id}`, unread: 0 })) });
+    const gz = gzipSync(utf8Encode(plain));
+    expect(gz.length * 5).toBeLessThan(plain.length);
+    const res = await runHttpPair(
+      async (_req, s) => {
+        const head = `HTTP/1.1 200 OK\r\nETag: W/"a"\r\nContent-Encoding: gzip\r\nContent-Length: ${gz.length}\r\n\r\n`;
+        await s.write(concatBytes(utf8Encode(head), gz));
+        s.closeWrite();
+      },
+      { target: "/api/state" },
+    );
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(res.headers.get("content-length")).toBeNull();
+    expect(res.headers.get("etag")).toBe('W/"a"');
+    expect(await res.text()).toBe(plain);
   });
 
   it("handles close-delimited responses, 204 No Content, 100 Continue, and HEAD requests", async () => {

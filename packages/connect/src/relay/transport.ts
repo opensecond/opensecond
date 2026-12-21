@@ -1,7 +1,7 @@
 import { concatBytes, type RandomBytes, defaultRandomBytes } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
 import { parseRelayUrl } from "../hosts";
-import { executeHttp1OverStream, type HeaderInit, type Http1RequestOptions, SealedHeaders, SealedResponse } from "../http1";
+import { acceptingGzip, executeHttp1OverStream, type HeaderInit, type Http1RequestOptions, SealedHeaders, SealedResponse } from "../http1";
 import { checkMachine } from "../machineId";
 import { type StaticKeyHandle } from "../signature";
 import { DevicePairing, WrongCodeError } from "../sealed/pairing";
@@ -554,7 +554,7 @@ export class SealedSessionClient {
     }, interval);
   }
 
-  /** Executes an HTTP/1.1 request over the active sealed yamux session. */
+  /** Executes an HTTP/1.1 request over the active sealed yamux session; a big answer comes gzipped and is unzipped here. */
   async fetch(
     path: string,
     init: {
@@ -582,7 +582,7 @@ export class SealedSessionClient {
         method: init.method ?? "GET",
         target: path,
         host: this.machineId,
-        headers: init.headers,
+        headers: acceptingGzip(init.headers),
         body: init.body,
         url: `${this.wsUrl}${path}`,
       };

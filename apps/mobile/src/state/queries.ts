@@ -56,7 +56,9 @@ import {
   liveStore,
   prefsStore,
   roomNotificationsStore,
+  serverKey,
   sessionStore,
+  stateSnapshot,
   talkStore,
   themeStore,
 } from "@/services";
@@ -64,15 +66,17 @@ import { delivered } from "./talk";
 import { clearPolledRoomLive, reconcilePolledState } from "./live";
 import { usePrefs, useServerInUse, useSession } from "./hooks";
 import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryKeys } from "./query";
+import { coalesced, statePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 
-const pollMs = 3_000;
-/** While failing: quiet retries a second apart. */
-const retryMs = 1_000;
+/** When the server last answered with each room's state. */
+const answeredAt = new Map<number, number>();
 
 /**
- * A room's state, polled every 3 s while the app is in front; its chat joins the room's held chat. Without a room, the
- * room on screen, followed as it changes: every page and the tab badge then read the one same state.
+ * A room's state, polled while the app is in front (every 3 s, or 15 s while the room's live stream is connected:
+ * `statePollMs`); its chat joins the room's held chat. A room shown before opens on what was last answered for it, and a
+ * new one on the names around it, while the server is asked. Without a room, the room on screen, followed as it changes:
+ * every page and the tab badge then read the one same state.
  */
 export function useOpenSecondState(asked?: number) {
   const onScreen = usePrefs((s) => s.room);
@@ -83,10 +87,23 @@ export function useOpenSecondState(asked?: number) {
     queryKey: queryKeys.state(room),
     enabled: ready,
     retry: false,
-    refetchInterval: (query) => (query.state.status === "error" ? retryMs : pollMs),
+    initialData: () => stateSnapshot.seed(room)?.state,
+    initialDataUpdatedAt: () => stateSnapshot.seed(room)?.at,
+    placeholderData: () => stateSnapshot.around(),
+    refetchInterval: (query) => {
+      const answered = answeredAt.get(room);
+      return statePollMs({
+        failing: query.state.status === "error",
+        following: liveStore.getState().following[room] === true,
+        answeredAgo: answered === undefined ? undefined : Date.now() - answered,
+      });
+    },
     queryFn: async ({ signal }): Promise<OpenSecondState> => {
       try {
+        const from = serverKey();
         const raw = await api.state.get({ room, looking: AppState.currentState === "active", signal });
+        answeredAt.set(room, Date.now());
+        if (from !== null && from === serverKey()) stateSnapshot.note(from, room, raw, api.state.tagOf(room));
         const state = reconcilePolledState(liveStore.getState(), room, raw);
         connectionStore.getState().noteSuccess();
         chatStore.getState().hold(room, state.chat);
@@ -1160,6 +1177,10 @@ export function useRoomLive(room: number) {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
+    const refresh = coalesced(() =>
+      inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries"),
+    );
+    let dropped = false;
     const clearCachedLive = () => {
       client.setQueryData<OpenSecondState>(queryKeys.state(room), (prev) => clearPolledRoomLive(room, prev));
     };
@@ -1177,13 +1198,19 @@ export function useRoomLive(room: number) {
           const before = liveStore.getState().byRoom[room] ?? null;
           if (live === null && before !== null) {
             clearCachedLive();
-            inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
+            refresh();
           }
           liveStore.getState().set(room, live);
         },
         {
           signal: controller.signal,
-          onConnection: (connected) => liveStore.getState().setFollowing(room, connected),
+          onConnection: (connected) => {
+            liveStore.getState().setFollowing(room, connected);
+            if (controller.signal.aborted) return;
+            // Dropped: asked now, which also brings the poll back to its quick pace. Back: what was said in between.
+            if (!connected || dropped) refresh();
+            dropped = !connected;
+          },
           onStreamEvent: (event) => {
             const state = liveStore.getState();
             switch (event.kind) {
@@ -1198,10 +1225,10 @@ export function useRoomLive(room: number) {
                 if (event.payload.live === null) {
                   clearCachedLive();
                   if (before !== null) {
-                    inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
+                    refresh();
                   }
                 } else if (turnChanged) {
-                  inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
+                  refresh();
                 }
                 break;
               }
@@ -1232,7 +1259,7 @@ export function useRoomLive(room: number) {
                   clearCachedLive();
                 }
                 if (handedOff || busyUserQueued) {
-                  inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
+                  refresh();
                 }
                 break;
               }
@@ -1245,7 +1272,7 @@ export function useRoomLive(room: number) {
               case "turn_end":
                 state.endTurn(room, event.payload.turn, event.payload.agentId);
                 if ((liveStore.getState().byRoom[room] ?? null) === null) clearCachedLive();
-                inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries");
+                refresh();
                 break;
             }
           },

@@ -43,6 +43,19 @@ describe("GET /api/state", () => {
     expect(server.to("/api/state").map((r) => r.headers["if-none-match"])).toEqual([undefined, undefined, '"room-1"', undefined]);
   });
 
+  it("asks for the phone's shape, and takes a state kept from an earlier run when it is unchanged", async () => {
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/state", (r) =>
+      r.headers["if-none-match"] === '"kept"' ? json(304, null, { ETag: '"kept"' }) : json(200, state(1, "new"), { ETag: '"new"' }),
+    );
+    const kept = state(1, "kept");
+    api.state.keep(1, '"kept"', kept);
+    expect(await api.state.get({ room: 1, looking: false })).toBe(kept);
+    expect(api.state.tagOf(1)).toBe('"kept"');
+    expect(api.state.tagOf(2)).toBeNull();
+    expect(server.to("/api/state")[0]!.url.searchParams.get("slim")).toBe("1");
+  });
+
   it("fails on a 304 it has nothing for", async () => {
     const { server, api } = fakeApi();
     server.on("GET", "/api/state", () => json(304, null));
