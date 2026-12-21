@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { ListedThread } from "./roomThreads";
 import type { AnchorThread, LivePlanItem, TaskProposal } from "@/api";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -8,8 +9,11 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 };
 
 type Props = { children?: ReactNode; testID?: string; accessibilityLabel?: string; style?: unknown } & Record<string, unknown>;
+const seen = vi.hoisted(() => ({ props: new Map<string, Record<string, unknown>>() }));
+const press = (testID: string) => (seen.props.get(testID)!.onPress as () => void)();
 function box(tag: "div" | "span") {
-  function Box({ children, testID, accessibilityLabel, style }: Props) {
+  function Box({ children, testID, accessibilityLabel, style, ...rest }: Props) {
+    if (testID) seen.props.set(testID, rest);
     const flat = typeof style === "function" ? (style as (s: { pressed: boolean }) => unknown)({ pressed: false }) : style;
     const Tag = tag;
     return (
@@ -21,12 +25,36 @@ function box(tag: "div" | "span") {
   return Box;
 }
 
+interface ListProps {
+  sections: { key: string; data: { id: string }[] }[];
+  renderItem: (row: { item: { id: string } }) => ReactNode;
+  renderSectionHeader: (row: { section: unknown }) => ReactNode;
+  ListHeaderComponent?: ReactNode;
+  ListEmptyComponent?: ReactNode;
+  testID?: string;
+}
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5, absoluteFill: {} },
   View: box("div"),
   Pressable: box("div"),
   ScrollView: box("div"),
+  TextInput: ({ testID, value }: { testID?: string; value?: string }) => <input data-testid={testID} defaultValue={value} />,
+  SectionList: ({ sections, renderItem, renderSectionHeader, ListHeaderComponent, ListEmptyComponent, testID }: ListProps) => (
+    <div data-testid={testID}>
+      {ListHeaderComponent}
+      {sections.length === 0 ? ListEmptyComponent : null}
+      {sections.map((section) => (
+        <section key={section.key}>
+          {renderSectionHeader({ section })}
+          {section.data.map((item) => (
+            <div key={item.id}>{renderItem({ item })}</div>
+          ))}
+        </section>
+      ))}
+    </div>
+  ),
   ActivityIndicator: () => <i data-spinner="true" />,
   Modal: ({ children, visible }: { children?: ReactNode; visible: boolean }) => (visible ? <section>{children}</section> : null),
   useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -50,6 +78,14 @@ vi.mock("react-native-reanimated", () => {
 });
 
 vi.mock("@/features/tasks/CircularProgressRing", () => ({ CircularProgressRing: () => <i data-ring="true" /> }));
+vi.mock("react-native-svg", () => {
+  const mark = (props: { testID?: string; fill?: string; children?: ReactNode }) => (
+    <i data-testid={props.testID} data-fill={props.fill}>
+      {props.children}
+    </i>
+  );
+  return { default: mark, Circle: mark, Path: mark, Rect: mark };
+});
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => undefined) }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
@@ -58,6 +94,7 @@ vi.mock("@/services", () => ({ api: { chat: { settleProposal: vi.fn() } } }));
 vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["states"] } }));
 
 vi.mock("@/theme", () => ({
+  minTap: 44,
   useTheme: () => ({
     scheme: "light",
     colors: {
@@ -70,6 +107,10 @@ vi.mock("@/theme", () => ({
       textTertiary: "#706659",
       primary: "#1B1712",
       onPrimary: "#FFFFFF",
+      controlFill: "#F3EEE5",
+      borderDefault: "#E7E1D7",
+      borderHeavy: "#D6CEC1",
+      statusWarning: "#B86A0A",
       statusSuccess: "#1F7A4D",
       statusErrorBg: "#FBE7E3",
       danger: "#C4382A",
@@ -109,9 +150,15 @@ vi.mock("@/ui", () => ({
       {right}
     </header>
   ),
-  GlassCircle: ({ testID, label, dot }: { testID?: string; label: string; dot?: boolean }) => (
-    <div data-testid={testID} aria-label={label} data-dot={dot ? "sun" : undefined} />
-  ),
+  GlassCircle: ({ testID, label, dot, onPress, children }: Props & { label: string; dot?: boolean }) => {
+    seen.props.set(testID!, { onPress });
+    return (
+      <div data-testid={testID} aria-label={label} data-dot={dot ? "sun" : undefined}>
+        {children}
+      </div>
+    );
+  },
+  floatingTopInset: (top: number) => top + 64,
   GlassPill: box("div"),
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role, state, name }: { role: string; state?: string; name: string }) => (
@@ -125,90 +172,85 @@ const { ChatTopBar } = await import("./ChatTopBar");
 vi.mock("@/features/notifications/ChannelIcon", () => ({ ChannelIcon: ({ room }: { room: number }) => <b data-channel={room} /> }));
 
 const { ChatTitle } = await import("./ChatTitle");
-const { LiveWorkRing, LIVE_RING_MAX } = await import("@/features/liveWork/LiveRing");
 const { LivePlanDock } = await import("./LivePlanDock");
 const { AnchorThreadLine } = await import("./AnchorThreadLine");
 const { ProposalCards } = await import("./ProposalCards");
-const { ThreadsContextSheet } = await import("./ThreadsContextSheet");
+const { ThreadsView } = await import("./ThreadsView");
 const { chatMenuItems } = await import("./chatHeader");
+const { openRoomThread } = await import("@/navigation/openTask");
 
 const noop = () => undefined;
 
 describe("the room's floating top bar", () => {
-  it("floats a back circle, the title capsule with the teammate's face and name, and the menu circle with its sun dot", () => {
-    const html = renderToStaticMarkup(
+  const menu = chatMenuItems({ agent: { name: "Coder" }, agents: null, approvals: null, muted: false, links: 0 });
+  const onTitle = vi.fn();
+  const onThreads = vi.fn();
+  const onMenuOpen = vi.fn();
+  const bar = (extra: Partial<ComponentProps<typeof ChatTopBar>> = {}) =>
+    renderToStaticMarkup(
       <ChatTopBar
         left={{ kind: "rooms", label: "Team", unreadCount: 3, accessibilityLabel: "Back to your team, 3 unread" }}
         onBack={noop}
         title={
           <ChatTitle
-            name="OpenSecond"
+            name="Coder"
             status={{ text: "Ready", tone: "secondary" }}
-            face={{ kind: "one", role: "lead", lead: true }}
-            onPress={noop}
+            face={{ kind: "one", role: "coder", lead: false }}
+            onPress={onTitle}
           />
         }
-        menu={chatMenuItems({ agents: null, approvals: null, threads: true, muted: false, links: 0 })}
+        right={{ kind: "threads", tone: "idle", onPress: onThreads }}
+        menu={menu}
+        menuOpen={false}
+        onMenuOpen={onMenuOpen}
         onMenu={noop}
-        waiting
+        {...extra}
       />,
     );
+
+  it("holds three controls and nothing else: back with its count, the title capsule, and the room's Threads", () => {
+    const html = bar();
     expect(html).toContain('data-testid="chat-top-bar"');
     expect(html).toContain('aria-label="Back to your team, 3 unread"');
     expect(html).toContain('data-testid="chat-back-unread"');
-    expect(html).toContain('data-testid="chat-title"');
-    expect(html).toContain('aria-label="OpenSecond, Ready"');
-    expect(html).toContain('data-role="lead"');
-    expect(html).toContain("OpenSecond");
-    expect(html).toContain('data-testid="chat-menu"');
-    expect(html).toContain('data-dot="sun"');
+    expect(html).toContain('aria-label="Coder, Ready"');
+    expect(html).toContain('data-testid="chat-threads"');
+    // No live-work ring, no floating island and no ••• beside them; the only words are the room's name and the count.
+    expect(html).not.toMatch(/live-work-ring|room-island|chat-menu/);
+    expect(html.replace(/<[^>]*>/g, "")).toBe("3Coder");
+    press("chat-threads");
+    expect(onThreads).toHaveBeenCalledOnce();
   });
 
-  it("keeps live work beside the menu to one small ring, no words to push the room's name out", () => {
-    const work = (n: number) =>
-      Array.from({ length: n }, (_, i) => ({
-        key: `task:${i}`,
-        kind: "task" as const,
-        task: i,
-        session: null,
-        title: "Clean up branches",
-        room: 1,
-        roomName: "Main",
-        threadRoom: null,
-        planDone: null,
-        planTotal: null,
-        step: "Checking every branch by hand",
-        since: null,
-      }));
-    const bar = (n: number) =>
-      renderToStaticMarkup(
-        <ChatTopBar
-          left={{ kind: "rooms", label: "Team", unreadCount: 0, accessibilityLabel: "Back to your team" }}
-          onBack={noop}
-          title={
-            <ChatTitle
-              name="Maya Run"
-              status={{ text: "Working", tone: "secondary" }}
-              face={{ kind: "one", role: "lead", lead: true }}
-              onPress={noop}
-            />
-          }
-          live={<LiveWorkRing items={work(n)} onPress={noop} />}
-          menu={[]}
-          onMenu={noop}
-          waiting={false}
-        />,
-      );
-    expect(LIVE_RING_MAX).toBeLessThanOrEqual(44);
-    const one = bar(1);
-    expect(one).toContain('data-testid="live-work-ring"');
-    expect(one).toContain(`&quot;maxWidth&quot;:${LIVE_RING_MAX}`);
-    // What it is on is read out, never drawn.
-    expect(one).toMatch(/aria-label="1 working · Checking/);
-    expect(one.replace(/<[^>]*>/g, "")).toBe("Maya Run");
-    expect(bar(3).replace(/<[^>]*>/g, "")).toBe("Maya Run3");
-    expect(bar(14).replace(/<[^>]*>/g, "")).toBe("Maya Run9+");
-    expect(bar(0)).not.toContain("live-work-ring");
+  it("dots the Threads button amber while one waits on you, blue while one works, and not at all at rest", () => {
+    const threads = (tone: "waiting" | "working" | "idle") => bar({ right: { kind: "threads", tone, onPress: noop } });
+    expect(threads("waiting")).toContain('data-testid="threads-dot-waiting" data-fill="#B86A0A"');
+    expect(threads("waiting")).toContain('aria-label="Threads, one waits on you"');
+    expect(threads("working")).toContain('data-testid="threads-dot-working" data-fill="#2F7FCB"');
+    expect(threads("idle")).not.toContain("threads-dot");
+  });
+
+  it("opens the agent's configuration and the conversation's settings from the title", () => {
+    expect(bar()).not.toContain("<ul>");
+    press("chat-title");
+    expect(onTitle).toHaveBeenCalledOnce();
+    expect(seen.props.get("chat-title")!.accessibilityHint).toBe("Opens this conversation's settings");
+    const open = bar({ menuOpen: true });
+    for (const label of ["Agent configuration (Coder)", "Notifications", "Node card and links"])
+      expect(open).toContain(`<li>${label}</li>`);
+  });
+
+  it("keeps a thread's own menu at the right inside a thread", () => {
+    const html = bar({
+      left: { kind: "threadBack", label: "Launch", accessibilityLabel: "Back to Launch" },
+      right: { kind: "menu", waiting: true },
+    });
+    expect(html).toContain('aria-label="Back to Launch"');
+    expect(html).toContain('data-testid="chat-menu"');
+    expect(html).toContain('data-dot="sun"');
+    expect(html).not.toContain("chat-threads");
+    press("chat-menu");
+    expect(onMenuOpen).toHaveBeenCalledWith(true);
   });
 
   it("puts a working room's face in its working state, and draws a channel with its own icon", () => {
@@ -299,40 +341,126 @@ describe("the in-chat choice card", () => {
   });
 });
 
-describe("the room's right sheet", () => {
-  it("opens on Context with the pinned chips, the files and the Agents discussing", () => {
-    const html = renderToStaticMarkup(
-      <ThreadsContextSheet
-        visible
-        onClose={noop}
-        threads={[]}
-        plan={null}
-        usage={null}
-        onOpenThread={noop}
-        initialTab="context"
-        roomName="Northstar launch"
-        pinned={[{ id: 1, label: "Budget cap $14k" }]}
-        files={[
-          {
-            key: "/uploads/a.pdf",
-            file: { name: "northstar-quote.pdf", url: "/uploads/a.pdf", kind: "file" },
-            line: "File · from you",
-          },
-        ]}
-        discussing={[
-          { id: "scout", name: "Scout", line: "Northwind is $3k cheaper." },
-          { id: "guard", name: "Guard", line: "Northstar is covered." },
-        ]}
-      />,
-    );
-    expect(html).toContain('data-testid="threads-context-context"');
+describe("the Threads page", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+  const thread = (task: number, extra: Partial<ListedThread>): ListedThread => ({
+    id: `task:${task}`,
+    task,
+    session: null,
+    key: String(task),
+    title: `Thread ${task}`,
+    status: "working",
+    policy: "guarded",
+    running: false,
+    waiting: false,
+    finished: false,
+    step: null,
+    planDone: null,
+    planTotal: null,
+    place: null,
+    threadRoom: 30 + task,
+    lastAt: new Date("2026-12-07T12:00:00Z"),
+    group: "idle",
+    line: "",
+    artifacts: 0,
+    ...extra,
+  });
+  const threads = [
+    thread(1, { title: "Launch page", group: "working", line: "Write the intro · 2/5", lastAt: new Date("2026-12-09T11:58:00Z") }),
+    thread(2, { title: "Pick a venue", group: "waiting", line: "Pick one of two venues in Toronto", artifacts: 62 }),
+    thread(3, { title: "Vendor shortlist", line: "Three vendors left", artifacts: 1 }),
+    thread(4, { title: "Kickoff notes", group: "resolved", line: "Sent to the team" }),
+  ];
+  const view = (extra: Partial<ComponentProps<typeof ThreadsView>> = {}) =>
+    renderToStaticMarkup(<ThreadsView visible onClose={noop} threads={threads} usage={null} onOpenThread={noop} now={now} {...extra} />);
+
+  it("heads each section with its count, in order, and keeps Resolved folded", () => {
+    const html = view();
+    expect([...html.matchAll(/data-testid="threads-section-(\w+)"/g)].map((m) => m[1])).toEqual(["working", "waiting", "idle", "resolved"]);
+    expect(html).toContain("Waiting on you · 1");
+    expect(html).toContain("Resolved · 1");
+    expect(html).not.toContain("Kickoff notes");
+    expect(seen.props.get("threads-section-idle")!.accessibilityState).toEqual({ expanded: true });
+    expect(seen.props.get("threads-section-resolved")!.accessibilityState).toEqual({ expanded: false });
+  });
+
+  it("draws each thread's mark, name, age and line", () => {
+    const html = view();
+    for (const group of ["working", "waiting", "idle"]) expect(html).toContain(`data-testid="thread-glyph-${group}"`);
+    expect(html).toContain('aria-label="Launch page, Write the intro · 2/5, 2m"');
+    expect(html).toContain('aria-label="Pick a venue, Pick one of two venues in Toronto, 2d, 62 artifacts"');
+  });
+
+  it("hangs a pill counting the artifacts from the mark, only where there are any", () => {
+    const html = view();
+    expect(html).toContain("62 artifacts");
+    expect(html).toContain("1 artifact<");
+    expect(html).toContain('data-testid="thread-connector-task:2"');
+    expect(html).not.toContain('data-testid="thread-connector-task:1"');
+    expect(html).not.toContain('data-testid="thread-artifacts-task:1"');
+  });
+
+  it("searches titles and lines, opening Resolved for its matches, and says when nothing matches", () => {
+    const html = view({ initialQuery: "kickoff" });
+    expect(html).toContain('data-testid="threads-search-input"');
+    expect(html).toContain("Kickoff notes");
+    expect(html).not.toContain("Launch page");
+    expect(view({ initialQuery: "TORONTO" })).toContain("Pick a venue");
+    expect(view({ initialQuery: "zebra" })).toContain("No threads match “zebra”.");
+    expect(view()).not.toContain("threads-search-input");
+    expect(view({ threads: [] })).toContain("No threads here yet");
+  });
+
+  it("opens a thread's conversation right from its row, and closes back to the chat", () => {
+    const onOpenThread = vi.fn();
+    const onClose = vi.fn();
+    view({ onOpenThread, onClose });
+    press("thread-row-task:2");
+    expect(onOpenThread).toHaveBeenCalledWith(threads[1]);
+    press("threads-back");
+    expect(onClose).toHaveBeenCalledOnce();
+    // The row's thread leads to its own room, never the task's page.
+    const navigation = { navigate: vi.fn(), popTo: vi.fn() };
+    const setRoom = vi.fn();
+    openRoomThread(navigation, setRoom, threads[1]!, undefined);
+    expect(setRoom).toHaveBeenCalledWith(32);
+    expect(navigation.popTo).toHaveBeenCalledWith("Tabs", { screen: "Chat", params: { room: 32 } });
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it("switches to the Context side from its title: the pinned chips, the files and the Agents discussing", () => {
+    expect(view()).toContain('aria-label="Threads"');
+    expect(seen.props.get("threads-title")!.accessibilityHint).toBe("Switches to Context");
+    const html = view({
+      initialTab: "context",
+      roomName: "Northstar launch",
+      pinned: [{ id: 1, label: "Budget cap $14k" }],
+      files: [
+        {
+          key: "/uploads/a.pdf",
+          file: { name: "northstar-quote.pdf", url: "/uploads/a.pdf", kind: "file" },
+          line: "File · from you",
+        },
+      ],
+      discussing: [
+        { id: "scout", name: "Scout", line: "Northwind is $3k cheaper." },
+        { id: "guard", name: "Guard", line: "Northstar is covered." },
+      ],
+    });
+    expect(html).toContain('data-testid="threads-context"');
+    expect(html).toContain('aria-label="Context"');
     expect(html).toContain("Pinned for Northstar launch");
     expect(html).toContain("Budget cap $14k");
     expect(html).toContain("Files in this chat");
     expect(html).toContain("northstar-quote.pdf");
-    expect(html).toContain('data-testid="context-discussing"');
     expect(html).toContain("Agents discussing");
     expect(html).toContain("Northwind is $3k cheaper.");
-    expect(html).toContain('data-testid="threads-context-close"');
+    expect(html).not.toContain("threads-search");
+  });
+
+  it("is the Context side alone inside a thread, which has no threads to switch to", () => {
+    const html = view({ threads: null });
+    expect(html).toContain('data-testid="threads-context"');
+    expect(seen.props.get("threads-title")!.disabled).toBe(true);
   });
 });

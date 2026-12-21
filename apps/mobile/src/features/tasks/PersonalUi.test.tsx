@@ -1,11 +1,7 @@
 import { createRequire } from "node:module";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ASSISTANT, OWNER, taskKey, type OpenSecondState, type Issue } from "@/api";
-import { IslandRestoreRing, RoomIsland } from "@/features/chat/RoomIsland";
-import type { RoomThread } from "@/features/chat/roomThreads";
-import { liveWork } from "@/features/liveWork/liveWork";
-import { LiveWorkRing } from "@/features/liveWork/LiveRing";
+import { OWNER, taskKey, type Issue } from "@/api";
 import { PersonalTaskRow } from "./PersonalTaskRow";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -142,110 +138,5 @@ describe("a personal task row", () => {
     const done = renderToStaticMarkup(<PersonalTaskRow task={issue(6, { status: "done" })} onOpen={noop} onToggle={noop} onMenu={noop} />);
     expect(done).toContain('data-icon="checkmark-circle"');
     expect(done).toContain('aria-label="Reopen Task 6"');
-  });
-});
-
-describe("the header's live ring", () => {
-  it("draws nothing when nothing runs", () => {
-    expect(renderToStaticMarkup(<LiveWorkRing items={[]} onPress={noop} />)).toBe("");
-  });
-
-  it("breathes and counts the running work, its words only read out", () => {
-    const state = {
-      rooms: [{ id: 1, name: "Main", unread: 0, needs: 0, busy: false, active: true }],
-      issues: [
-        issue(1, { owner: ASSISTANT, status: "working", live: { state: "running", alarm: false } }),
-        issue(2, { owner: ASSISTANT, status: "working", section: "running" }),
-      ],
-    } as OpenSecondState;
-    const html = renderToStaticMarkup(<LiveWorkRing items={liveWork(state)} onPress={noop} />);
-    expect(html).toContain('data-testid="live-work-ring"');
-    expect(html).toContain('data-dot="live"');
-    expect(html).toContain('aria-label="2 working. Shows what is running"');
-    expect(html).not.toContain(">2 working");
-  });
-});
-
-describe("the room's Dynamic Island", () => {
-  const thread = (task: number, fields: Partial<RoomThread> = {}): RoomThread => ({
-    id: `task:${task}`,
-    task,
-    session: null,
-    policy: "guarded",
-    place: null,
-    key: taskKey(task),
-    title: `Thread ${task}`,
-    status: "working",
-    running: false,
-    waiting: false,
-    finished: false,
-    step: null,
-    planDone: null,
-    planTotal: null,
-    threadRoom: null,
-    lastAt: null,
-    ...fields,
-  });
-  const threads = [
-    thread(9, { title: "Draft the launch post", running: true, planDone: 2, planTotal: 5, step: "Write the intro" }),
-    thread(10, { title: "Pick a hero image", status: "waiting", waiting: true, planDone: 1, planTotal: 3 }),
-  ];
-
-  it("draws nothing for a room with no threads", () => {
-    expect(renderToStaticMarkup(<RoomIsland threads={[]} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} />)).toBe("");
-  });
-
-  it("shows a compact pill: the lead thread, its n/m and +N", () => {
-    const html = renderToStaticMarkup(<RoomIsland threads={threads} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} />).replace(
-      /<!-- -->/g,
-      "",
-    );
-    expect(html).toContain('data-testid="room-island-pill"');
-    expect(html).toContain("Draft the launch post");
-    expect(html).toContain("2/5");
-    expect(html).toContain("+1");
-    expect(html).not.toContain("Pick a hero image");
-    // A small × on the pill hides the island out of the chat.
-    expect(html).toContain('data-testid="room-island-pill-hide"');
-  });
-
-  it("opens into a card listing every thread with its step", () => {
-    const html = renderToStaticMarkup(
-      <RoomIsland threads={threads} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} initiallyOpen />,
-    ).replace(/<!-- -->/g, "");
-    expect(html).toContain('data-testid="room-island-backdrop"');
-    expect(html).toContain('data-testid="room-island-card"');
-    expect(html).toContain('data-testid="room-island-divider"');
-    expect(html).toContain('data-testid="room-island-collapse"');
-    expect(html).toContain('data-testid="room-thread-badge"');
-    expect(html).toContain('data-icon="git-branch-outline"');
-    expect(html).toContain("Active in Launch");
-    expect(html).toContain("Write the intro · 2/5");
-    expect(html).toContain("Waiting for your reply · 1/3");
-    expect(html).not.toContain('data-testid="room-island-pill"');
-    // Each live row has its own control: Stop while it runs, Reply while it waits on you; the header can hide it all.
-    expect(html).toContain('data-testid="room-thread-stop-9"');
-    expect(html).toContain('data-testid="room-thread-review-10"');
-    expect(html).toContain(">Reply<");
-    expect(html).toContain('data-testid="room-island-hide"');
-    expect(html).toContain(">Hide<");
-    expect(html).not.toContain("Not started");
-  });
-
-  it("shows a just-finished thread with its check and no control", () => {
-    const done = thread(11, { title: "Tidy the press kit", status: "working", finished: true, planDone: 4, planTotal: 4 });
-    const html = renderToStaticMarkup(
-      <RoomIsland threads={[threads[0]!, done]} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} initiallyOpen />,
-    ).replace(/<!-- -->/g, "");
-    expect(html).toContain("Ready for review · 4/4");
-    expect(html).not.toContain('data-testid="room-thread-stop-11"');
-    expect(html).not.toContain('data-testid="room-thread-review-11"');
-  });
-
-  it("waits in the header as a ring while hidden, only when something is still live", () => {
-    expect(renderToStaticMarkup(<IslandRestoreRing threads={[thread(12, { finished: true })]} onPress={noop} />)).toBe("");
-    const html = renderToStaticMarkup(<IslandRestoreRing threads={threads} onPress={noop} />).replace(/<!-- -->/g, "");
-    expect(html).toContain('data-testid="room-island-restore"');
-    expect(html).toContain(">2<");
   });
 });

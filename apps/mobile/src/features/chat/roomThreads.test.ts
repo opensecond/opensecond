@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, taskKey, type AnchorThread, type OpenSecondState, type Issue, type RoomRow } from "@/api";
 import {
-  activeRoomThreads,
-  liveKeys,
-  roomIslandTone,
-  roomThreadStep,
+  artifactLabel,
+  listedThreads,
   roomThreadSummary,
   roomThreads,
-  roomThreadsLine,
+  searchThreads,
+  threadAge,
+  threadSections,
+  threadsTone,
+  type ListedThread,
 } from "./roomThreads";
 
 const now = new Date("2026-12-09T12:00:00Z");
@@ -58,7 +60,7 @@ describe("a room's agent threads", () => {
           live: { state: "running", alarm: false },
           plan: { done: 2, total: 5, current: { id: 1, title: "Write the intro", state: "doing" } },
         }),
-        // Done four hours ago: gone from the island.
+        // Done four hours ago: no longer live work.
         issue(21, { status: "done", updated: "2026-12-09T08:00:00Z" }),
         issue(22, { status: "working", live: { state: "running", alarm: false } }),
         issue(23, { owner: OWNER, threadRoom: 33 }),
@@ -67,7 +69,7 @@ describe("a room's agent threads", () => {
         issue(26, { threadRoom: 5, status: "done", updated: "2026-12-09T11:50:00Z" }),
         // Every step done but not marked done: ready for review.
         issue(27, { threadRoom: 5, status: "working", plan: { done: 4, total: 4 } }),
-        // Not started and paused: the backlog stays off the island.
+        // Not started and paused: the backlog isn't live work.
         issue(28, { threadRoom: 5, status: "todo", plan: { done: 0, total: 4 } }),
         issue(30, { threadRoom: 5, status: "working", plan: { done: 2, total: 4 } }),
         // A run that says it runs with every step done is finished, not running.
@@ -86,42 +88,13 @@ describe("a room's agent threads", () => {
     expect(threads[0]).toMatchObject({ running: true, finished: false, planDone: 2, planTotal: 5, threadRoom: 31 });
     expect(threads[1]).toMatchObject({ waiting: true, finished: false, threadRoom: null });
     expect(threads.slice(2).every((t) => t.finished && !t.running && !t.waiting)).toBe(true);
-    expect(roomThreadsLine(threads)).toBe("1 working · 5 threads");
-    expect(roomThreadStep(threads[0]!)).toBe("2/5 · Write the intro");
-    expect(roomThreadStep(threads[1]!)).toBe("Waiting on you");
-    expect(roomThreadStep(threads[2]!)).toBe("Done");
-    expect(roomThreadStep(threads[3]!)).toBe("4/4 · Ready for review");
-    expect(threads.map((t) => roomThreadStep(t)).join("|")).not.toContain("Not started");
-    expect(liveKeys(threads)).toEqual(["r:20", "w:25"]);
-    // A thread waiting on you turns the island amber, even while another runs.
-    expect(roomIslandTone(threads)).toBe("waiting");
-    expect(roomIslandTone(threads.slice(0, 1))).toBe("working");
-    expect(roomIslandTone(threads.slice(2))).toBe("idle");
-    // The island keeps only what runs or waits; the finished stay in the Threads sheet.
-    expect(activeRoomThreads(threads).map((t) => t.task)).toEqual([20, 25]);
-  });
-
-  it("puts nothing on the island for finished work: a finished plan never closed as done, or one a stale run still claims", () => {
-    const work = (id: number, state: string, planDone: number, planTotal: number) => ({
-      id: `task:${id}`,
-      policy: "guarded",
-      state,
-      task: id,
-      room: 5,
-      title: `Task ${id}`,
-      planDone,
-      planTotal,
-      updated: "2026-11-01T11:00:00Z",
-    });
-    const state = (executions: ReturnType<typeof work>[]) => ({ rooms: [room(5)], issues: [], executions }) as unknown as OpenSecondState;
-    const old = [work(1, "finished", 7, 7), work(2, "finished", 3, 5), work(3, "running", 7, 7), work(4, "waiting", 7, 7)];
-    expect(roomThreads(state(old), 5, now)).toHaveLength(4);
-    expect(activeRoomThreads(roomThreads(state(old), 5, now))).toEqual([]);
-    // Among them, what is under way still shows, running before waiting.
-    const mixed = [...old, work(5, "waiting", 1, 4), work(6, "queued", 0, 2), work(7, "running", 2, 6), work(8, "running", 0, 0)];
-    const shown = activeRoomThreads(roomThreads(state(mixed), 5, now));
-    expect(shown.map((t) => t.waiting)).toEqual([false, false, false, true]);
-    expect(shown.map((t) => t.task).sort()).toEqual([5, 6, 7, 8]);
+    expect(threads.map((t) => roomThreadSummary(t))).toEqual([
+      "Write the intro · 2/5",
+      "Waiting for your reply",
+      "Done",
+      "Ready for review · 4/4",
+      "Ready for review · 5/5",
+    ]);
   });
 
   it("formats conversational thread summaries without zeroed checklist counts", () => {
@@ -156,5 +129,141 @@ describe("a room's agent threads", () => {
       "Ready for review · 4/4",
     );
     expect(roomThreadSummary({ waiting: false, running: false, status: "done", step: null, planDone: null, planTotal: null })).toBe("Done");
+  });
+});
+
+describe("the Threads page's list", () => {
+  const art = (id: number, name: string, caption?: string) => ({ id, kind: "file", name, caption, url: `/api/artifacts/${id}`, at: "" });
+  const state = {
+    rooms: [
+      room(1),
+      room(5, { parent: 1 }),
+      room(31, { parent: 5, task: 20 }),
+      room(32, { parent: 5, task: 21 }),
+      room(33, { parent: 5, task: 22 }),
+      room(34, { parent: 5, task: 23 }),
+      room(35, { parent: 5, task: 24 }),
+      room(36, { parent: 5, task: 25 }),
+      room(40, { parent: 6, task: 30 }),
+    ],
+    issues: [
+      issue(20, {
+        title: "Launch page",
+        status: "working",
+        live: { state: "running", alarm: false },
+        plan: { done: 2, total: 5, current: { id: 1, title: "Write the intro", state: "doing" } },
+        updated: "2026-12-09T11:58:00Z",
+      }),
+      issue(21, {
+        title: "Pick a venue",
+        status: "waiting",
+        action: "Pick **one** of two venues in Toronto",
+        updated: "2026-12-09T10:00:00Z",
+        artifacts: [art(1, "venues.pdf"), art(2, "photos.zip"), art(3, "browser.log")],
+      }),
+      issue(22, { title: "Vendor shortlist", last: "Three vendors\n left", artifacts: [art(4, "shortlist.csv")] }),
+      issue(23, { title: "Old logo", last: "Moved to working", plan: { done: 4, total: 4 } }),
+      issue(24, { title: "Kickoff notes", status: "done", last: "Sent to the team", updated: "2026-12-07T09:00:00Z" }),
+      // A plain task with no thread of its own is the backlog, not a thread.
+      issue(26, { title: "Backlog item", status: "todo" }),
+    ],
+    taskThreads: [
+      thread(20, 31),
+      thread(21, 32, { status: "waiting", lastAt: "2026-12-09T10:30:00Z" }),
+      thread(22, 33, { lastAt: "2026-12-07T12:00:00Z" }),
+      thread(23, 34),
+      thread(24, 35, { status: "done", lastAt: "2026-12-08T09:00:00Z" }),
+      // Closed weeks ago: its task has left the state, its thread hasn't.
+      thread(25, 36, { status: "done", title: "First draft", lastAt: "2026-11-09T09:00:00Z" }),
+      thread(30, 40),
+    ],
+  } as unknown as OpenSecondState;
+  const threads = listedThreads(state, 5, now);
+  const titles = (list: readonly ListedThread[]) => list.map((t) => t.title);
+
+  it("groups every thread of the room, and only this room's: Working, Waiting on you, Idle, then Resolved, folded", () => {
+    const sections = threadSections(threads);
+    expect(sections.map((s) => [s.label, titles(s.threads), s.collapsed])).toEqual([
+      ["Working", ["Launch page"], false],
+      ["Waiting on you", ["Pick a venue"], false],
+      ["Idle", ["Old logo", "Vendor shortlist"], false],
+      ["Resolved", ["Kickoff notes", "First draft"], true],
+    ]);
+    expect(threadSections([])).toEqual([]);
+    expect(listedThreads(undefined, 5, now)).toEqual([]);
+  });
+
+  it("says each thread's live step, what it asks, or its latest word, never the system's own bookkeeping", () => {
+    expect(Object.fromEntries(threads.map((t) => [t.title, t.line]))).toEqual({
+      "Launch page": "Write the intro · 2/5",
+      "Pick a venue": "Pick one of two venues in Toronto",
+      "Vendor shortlist": "Three vendors left",
+      "Old logo": "Ready for review",
+      "Kickoff notes": "Sent to the team",
+      "First draft": "Done",
+    });
+  });
+
+  it("counts what a thread produced, without its run logs, and knows the conversation it opens", () => {
+    const venue = threads.find((t) => t.task === 21)!;
+    expect(venue).toMatchObject({ artifacts: 2, threadRoom: 32, lastAt: new Date("2026-12-09T10:30:00Z") });
+    expect(threads.find((t) => t.task === 20)).toMatchObject({ artifacts: 0, threadRoom: 31 });
+    expect(threads.find((t) => t.task === 25)).toMatchObject({ artifacts: 0, threadRoom: 36 });
+    expect([artifactLabel(1), artifactLabel(62)]).toEqual(["1 artifact", "62 artifacts"]);
+  });
+
+  it("dots the button amber while one waits on you, even with another at work, blue for work alone, and nothing at rest", () => {
+    expect(threadsTone(threads)).toBe("waiting");
+    expect(threadsTone(threads.filter((t) => t.group !== "waiting"))).toBe("working");
+    expect(threadsTone(threads.filter((t) => t.group === "idle" || t.group === "resolved"))).toBe("idle");
+    expect(threadsTone([])).toBe("idle");
+  });
+
+  it("finds threads by any words of their title or line", () => {
+    expect(titles(searchThreads(threads, "VENUE toronto"))).toEqual(["Pick a venue"]);
+    expect(titles(searchThreads(threads, "sent"))).toEqual(["Kickoff notes"]);
+    expect(searchThreads(threads, "  ")).toHaveLength(threads.length);
+    expect(searchThreads(threads, "nothing like it")).toEqual([]);
+  });
+
+  it("puts a run whose plan is finished at rest, and a session of its own that ended with the resolved", () => {
+    const work = (id: string, st: string, extra: object = {}) => ({
+      id,
+      policy: "coding",
+      state: st,
+      room: 5,
+      title: id,
+      updated: "",
+      ...extra,
+    });
+    const executions = [
+      work("task:1", "running", { task: 1, planDone: 7, planTotal: 7 }),
+      work("task:2", "queued", { task: 2, planDone: 0, planTotal: 2 }),
+      work("session:r-1", "finished", { session: "r-1" }),
+      work("session:r-2", "running", { session: "r-2", step: "Editing", place: "MacBook Pro" }),
+    ];
+    const live = listedThreads({ rooms: [room(5)], issues: [], executions } as unknown as OpenSecondState, 5, now);
+    expect(Object.fromEntries(live.map((t) => [t.id, t.group]))).toEqual({
+      "task:1": "idle",
+      "task:2": "working",
+      "session:r-1": "resolved",
+      "session:r-2": "working",
+    });
+    expect(live.find((t) => t.id === "session:r-2")!.line).toBe("Editing · MacBook Pro");
+  });
+
+  it("leaves your own waiting task at rest: only the assistant's waits on you", () => {
+    const own = {
+      ...state,
+      issues: [issue(21, { owner: OWNER, status: "waiting" })],
+      taskThreads: [thread(21, 32, { status: "waiting", replies: 2 })],
+    } as OpenSecondState;
+    expect(listedThreads(own, 5, now)).toMatchObject([{ group: "idle", line: "2 replies" }]);
+  });
+
+  it("says how long ago in as little as it takes", () => {
+    const ago = (minutes: number) => threadAge(new Date(now.getTime() - minutes * 60_000), now);
+    expect([0, 2, 60, 2 * 1440, 13 * 1440, 35 * 1440, 400 * 1440].map(ago)).toEqual(["now", "2m", "1h", "2d", "13d", "5w", "1y"]);
+    expect(threadAge(null, now)).toBeNull();
   });
 });

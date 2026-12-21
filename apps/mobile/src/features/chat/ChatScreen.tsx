@@ -65,10 +65,7 @@ import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifica
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { isUnreachable } from "@/features/connection/connectionStatus";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
-import { liveWork, uncoveredWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
-import { LiveWorkRing } from "@/features/liveWork/LiveRing";
-import { LiveWorkSheet } from "@/features/liveWork/LiveWorkSheet";
-import { openRoomThread as navigateRoomThread, openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { openRoomThread as navigateRoomThread } from "@/navigation/openTask";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
@@ -81,7 +78,6 @@ import { ChatTitle } from "./ChatTitle";
 import { ChatTopBar } from "./ChatTopBar";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
-import { ThreadsContextSheet } from "./ThreadsContextSheet";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
@@ -97,11 +93,10 @@ import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
 import { appendChatQuote, removeChatQuote } from "./quoteSelection";
 import { quoteExcerptOf, quoteOf } from "./rows";
-import { activeRoomThreads, liveKeys, roomThreads, type RoomThread } from "./roomThreads";
-import { islandStore, islandVisible, useIslandHide } from "./islandStore";
-import { IslandRestoreRing, ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland";
+import { listedThreads, threadsTone, type RoomThread } from "./roomThreads";
 import { opensecondStatus } from "./status";
 import { TaskThreadBar } from "./TaskThreadBar";
+import { ThreadsView } from "./ThreadsView";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
@@ -193,8 +188,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [pickingTarget, setPickingTarget] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
-  const [threadsContextOpen, setThreadsContextOpen] = useState(false);
-  const openThreadsContext = useCallback(() => setThreadsContextOpen(true), []);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const [threadsOpen, setThreadsOpen] = useState(false);
+  const openThreads = useCallback(() => setThreadsOpen(true), []);
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
@@ -222,52 +219,16 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     },
     [navigation],
   );
-  // Your ember's work running anywhere (the header's live ring), and this room's own agent threads (the strip on top).
-  const liveItems = useMemo(() => liveWork(data), [data]);
-  const [liveOpen, setLiveOpen] = useState(false);
-  const openLive = useCallback(() => setLiveOpen(true), []);
-  const threads = useMemo(() => (thread || !here ? [] : roomThreads(data, room)), [thread, here, data, room]);
+  // This room's threads, behind the header's Threads button; a thread has none of its own.
+  const threads = useMemo(() => (thread || !here ? [] : listedThreads(data, room)), [thread, here, data, room]);
+  const tone = useMemo(() => threadsTone(threads), [threads]);
   const runOnDevice = useCallback(
     () => navigation.navigate("RunOnDevice", thread ? { task: thread.task, title: threadIssue?.title } : undefined),
     [navigation, thread, threadIssue?.title],
   );
-  const openLiveItem = useCallback(
-    (item: LiveWorkItem) => {
-      setLiveOpen(false);
-      if (item.task != null) {
-        openTask(navigation, prefsStore.getState().setRoom, item.task, item.threadRoom ?? resolveThreadRoom(data, item.task));
-      } else if (item.session) {
-        navigation.navigate("Session", { id: item.session, title: item.title });
-      }
-    },
-    [navigation, data],
-  );
   const openRoomThread = useCallback(
     (t: RoomThread) => navigateRoomThread(navigation, prefsStore.getState().setRoom, t, data),
     [navigation, data],
-  );
-  // The island: only what runs or waits on you here; nothing at all without any, and hidden until something new goes live.
-  const islandHide = useIslandHide(room);
-  const islandThreads = useMemo(() => activeRoomThreads(threads), [threads]);
-  const islandKeys = useMemo(() => liveKeys(islandThreads), [islandThreads]);
-  const islandShown = islandThreads.length > 0 && islandVisible(islandKeys, islandHide.keys);
-  useEffect(() => {
-    // Back because something new went live: forget the hide, so it doesn't vanish again when that run ends.
-    if (islandHide.keys && islandShown) islandStore.show(room);
-  }, [islandHide.keys, islandShown, room]);
-  const hideIsland = useCallback(() => islandStore.hide(room, islandKeys), [room, islandKeys]);
-  const islandRing = useMemo(
-    () =>
-      !thread && !islandShown && islandKeys.length > 0 ? (
-        <IslandRestoreRing threads={islandThreads} onPress={() => islandStore.show(room)} />
-      ) : null,
-    [thread, islandShown, islandKeys.length, islandThreads, room],
-  );
-  // Live work has one place in the room: its island, or the task's own bar in a thread. The header adds one small ring:
-  // the hidden island's, else that of work running elsewhere.
-  const elsewhere = useMemo(
-    () => uncoveredWork(liveItems, thread ? [`task:${thread.task}`] : islandShown ? islandThreads.map((t) => t.id) : []),
-    [liveItems, thread, islandShown, islandThreads],
   );
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -353,32 +314,54 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       }),
     [room, current?.name, name, agent, thread, roomNotifPrefs.icon],
   );
+  // Who the room belongs to, to configure: its own agent, or your assistant in the main room; a channel has its roster.
+  const ownerId = agent?.id ?? (room === mainRoom ? "main" : null);
+  const ownerName = agent ? visible(agent.name) : assistant;
+  const openAgent = useCallback(
+    (a: { id: string; name: string }) => navigation.navigate("AgentDetail", { id: a.id, name: a.name }),
+    [navigation],
+  );
   const menu = useMemo(
     () =>
       chatMenuItems({
+        agent: ownerId && !thread ? { name: ownerName } : null,
         runtime,
         context: contextPercent,
         agents: rosterPill ? { count: rosterPill.count, working: rosterPill.working } : null,
         approvals: agent ? { name: visible(agent.name), waiting: agentWaiting } : null,
-        threads: true,
+        thread: thread !== null,
         muted: roomNotifMuted,
         customized: roomNotifCustomized,
         links: linksCount,
       }),
-    [runtime, contextPercent, rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
+    [ownerId, ownerName, thread, runtime, contextPercent, rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
   );
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
-      if (id === "runtime") openRuntime();
-      else if (id === "context") openContextSheet();
+      if (id === "agent" && ownerId) openAgent({ id: ownerId, name: ownerName });
+      else if (id === "runtime") openRuntime();
+      else if (id === "usage") openContextSheet();
       else if (id === "agents") openRoster();
       else if (id === "approvals" && agent) navigation.navigate("Approvals", { agent: agent.id });
-      else if (id === "threads") openThreadsContext();
+      else if (id === "context") openThreads();
       else if (id === "notifications") openRoomNotifications();
       else if (id === "node") openNodeDetails();
       else if (id === "device") runOnDevice();
     },
-    [openRuntime, openContextSheet, openRoster, agent, navigation, openThreadsContext, openRoomNotifications, openNodeDetails, runOnDevice],
+    [
+      ownerId,
+      ownerName,
+      openAgent,
+      openRuntime,
+      openContextSheet,
+      openRoster,
+      agent,
+      navigation,
+      openThreads,
+      openRoomNotifications,
+      openNodeDetails,
+      runOnDevice,
+    ],
   );
 
   // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
@@ -431,19 +414,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.state(room) }),
   });
   const applySettings = useApplySettings();
-  const stopSession = useMutation({
-    mutationFn: (id: string) => api.sessions.stop(id),
-    onError: (error) => Alert.alert("Couldn't stop it", error instanceof Error ? error.message : undefined),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.state(room) }),
-  });
-  const stopThread = useCallback(
-    (t: RoomThread) => {
-      if (t.task != null && t.id.startsWith("task:")) settings.mutate({ taskStop: t.task });
-      else if (t.session) stopSession.mutate(t.session);
-    },
-    [settings, stopSession],
-  );
-
   const send = useCallback(
     (words: string, files: ChatFile[]) => {
       if (emberLiteActive) {
@@ -495,7 +465,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
   const [threadBarHeight, setThreadBarHeight] = useState(0);
-  const [islandClearance, setIslandClearance] = useState(ROOM_ISLAND_CLEARANCE);
   const [pinnedRoom, setPinnedRoom] = useState(room);
   const [pinnedBarHeight, setPinnedBarHeight] = useState(36);
   const [pinnedSheetOpen, setPinnedSheetOpen] = useState(false);
@@ -507,12 +476,14 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     setPinnedRoom(room);
     setPinnedSheetOpen(false);
     setContextSheetOpen(false);
+    setSettingsOpen(false);
+    setThreadsOpen(false);
     setPinnedBarHeight(36);
     setJumpTarget(null);
   }
   // What the room's Context side shows: its pinned messages as chips, the files sent in it, the Agents talking now.
   const contextPinned = useMemo(() => pinnedChips(pinned), [pinned]);
-  const contextFiles = useMemo(() => (threadsContextOpen ? chatFiles(chat, noticer) : []), [threadsContextOpen, chat, noticer]);
+  const contextFiles = useMemo(() => (threadsOpen ? chatFiles(chat, noticer) : []), [threadsOpen, chat, noticer]);
   const discussing = useMemo(() => discussion(liveTurnsHere, laneAgent), [liveTurnsHere, laneAgent]);
   const jumpToPinned = useCallback((id: number) => {
     setJumpTarget((cur) => ({ id, seq: (cur?.seq ?? 0) + 1 }));
@@ -539,9 +510,9 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     barsTop: bars.top + topBar,
     hasConnectionPill: unreachable,
     connectionPillHeight,
-    hasThreadBar: Boolean(thread) || islandShown,
-    // The room's island floats; the list keeps its compact pill's clearance free, as measured, and none once it is hidden.
-    threadBarHeight: thread ? threadBarHeight : islandShown ? islandClearance : 0,
+    // Only a thread's own bar (its plan and what it asks) sits here; a room's messages start right below the top bar.
+    hasThreadBar: thread !== null,
+    threadBarHeight,
     pinnedCount: pinned.length,
     pinnedBarHeight,
     veilFade: VEIL_FADE,
@@ -619,7 +590,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
-            out of reach, thread, pins) and the island stack above its veil (31). */}
+            out of reach, a thread's plan, pins) stack above its veil (31). */}
         <ChatTopBar
           left={leftState}
           onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
@@ -631,13 +602,15 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               agent={agent}
               face={face}
               working={working}
-              onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : () => navigation.navigate("Rooms")}
+              hint={thread ? "Opens the task's details" : undefined}
+              onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : openSettings}
             />
           }
-          live={islandRing ?? <LiveWorkRing items={elsewhere} onPress={openLive} />}
+          right={thread ? { kind: "menu", waiting: agentWaiting > 0 } : { kind: "threads", tone, onPress: openThreads }}
           menu={menu}
+          menuOpen={settingsOpen}
+          onMenuOpen={setSettingsOpen}
           onMenu={onMenu}
-          waiting={agentWaiting > 0}
           below={barsBottom - barBottom}
         />
         {unreachable ? (
@@ -679,21 +652,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               onJump={jumpToPinned}
               onOpenList={() => setPinnedSheetOpen(true)}
               onHeightChange={setPinnedBarHeight}
-            />
-          </View>
-        ) : null}
-        {/* When open, the translucent backdrop scrim spans from top to bottom above the top bar (30), pinned bar (31), and composer dock (32) with no horizontal seam; when collapsed, box-none passes touches straight through. */}
-        {!thread && islandShown ? (
-          <View pointerEvents="box-none" style={{ position: "absolute", zIndex: 33, left: 0, right: 0, top: 0, bottom: 0 }}>
-            <RoomIsland
-              key={room}
-              threads={islandThreads}
-              roomName={name}
-              onOpen={openRoomThread}
-              onHide={hideIsland}
-              onStop={stopThread}
-              onClearanceChange={setIslandClearance}
-              topOffset={threadBarTop}
             />
           </View>
         ) : null}
@@ -775,6 +733,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           agents={data?.agents}
           assistant={assistant}
           working={workingHere}
+          onOpenAgent={(a) => {
+            setRosterOpen(false);
+            openAgent(a);
+          }}
           onInviteOutside={() => {
             setRosterOpen(false);
             setInvitingOutside(true);
@@ -809,26 +771,25 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             setContextSheetOpen(false);
           }}
         />
-        <ThreadsContextSheet
-          visible={threadsContextOpen}
-          onClose={() => setThreadsContextOpen(false)}
-          threads={threads}
-          plan={live?.plan}
+        <ThreadsView
+          visible={threadsOpen}
+          onClose={() => setThreadsOpen(false)}
+          threads={thread ? null : threads}
           usage={roomContext}
           agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
           onOpenThread={(t) => {
-            setThreadsContextOpen(false);
+            setThreadsOpen(false);
             openRoomThread(t);
           }}
           roomName={current?.name ?? name}
           pinned={contextPinned}
           onJumpPinned={(id) => {
-            setThreadsContextOpen(false);
+            setThreadsOpen(false);
             jumpToPinned(id);
           }}
           files={contextFiles}
           onOpenFile={(f) => {
-            setThreadsContextOpen(false);
+            setThreadsOpen(false);
             navigation.navigate("File", { path: f.file.url, name: f.file.name, kind: f.file.kind });
           }}
           discussing={discussing}
@@ -840,16 +801,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           data={here ? data : undefined}
           onClose={() => setNodeDetailsOpen(false)}
           onOpenRoom={openRoom}
-        />
-        <LiveWorkSheet
-          visible={liveOpen && liveItems.length > 0}
-          items={liveItems}
-          onClose={() => setLiveOpen(false)}
-          onOpen={openLiveItem}
-          onAllActivity={() => {
-            setLiveOpen(false);
-            navigation.navigate("Machines");
-          }}
         />
         <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={openRoom} />
         <QuoteSelectionSheet

@@ -69,36 +69,35 @@ export function chatFace(input: {
   return { kind: "channel", room: input.room, icon: input.icon ?? null };
 }
 
-/** One row of the room's menu (the ••• circle): what used to sit in the bar, now behind one glass circle. */
+/** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */
 export interface ChatMenuItem {
-  id: "runtime" | "agents" | "approvals" | "threads" | "context" | "notifications" | "node" | "device";
+  id: "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device";
   label: string;
   icon: IconName;
 }
 
-/** The room menu's rows: what it runs on first, then the rest; counts and what is picked ride in their labels. */
+/**
+ * The settings sheet's rows: who answers here first (the room's own agent, then everyone in it), then what it runs on and
+ * the rest; counts and what is picked ride in their labels.
+ */
 export function chatMenuItems(input: {
+  /** The agent the room belongs to, or your own assistant in its room: its configuration. */
+  agent?: { name: string } | null;
   /** What the room runs on: its model and its device, as picked (null: not known yet). */
   runtime?: { model: string; device: string; limited?: boolean } | null;
   /** How full its context window is, in percent; null where that isn't known, or you hid it. */
   context?: number | null;
   agents?: { count: number; working: number } | null;
   approvals?: { name: string; waiting: number } | null;
-  threads: boolean;
+  /** Inside a thread, which has no Threads button: its pins, files and context get a row. */
+  thread?: boolean;
   muted: boolean;
   /** The room's notifications differ from your defaults. */
   customized?: boolean;
   links: number;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
-  if (input.runtime) {
-    const { model, device, limited } = input.runtime;
-    items.push({
-      id: "runtime",
-      label: `Model & device (${model}, ${device}${limited ? ", limited" : ""})`,
-      icon: "hardware-chip-outline",
-    });
-  }
+  if (input.agent) items.push({ id: "agent", label: `Agent configuration (${input.agent.name})`, icon: "options-outline" });
   if (input.agents) {
     const busy = input.agents.working > 0 ? ` · ${input.agents.working} working` : "";
     items.push({ id: "agents", label: `Agents here (${input.agents.count})${busy}`, icon: "people-outline" });
@@ -107,8 +106,16 @@ export function chatMenuItems(input: {
     const waiting = input.approvals.waiting > 0 ? ` · ${input.approvals.waiting} waiting` : "";
     items.push({ id: "approvals", label: `${input.approvals.name}'s approvals${waiting}`, icon: "shield-checkmark-outline" });
   }
-  if (input.threads) items.push({ id: "threads", label: "Threads and context", icon: "list-outline" });
-  if (input.context != null) items.push({ id: "context", label: `Context usage (${input.context}%)`, icon: "speedometer-outline" });
+  if (input.runtime) {
+    const { model, device, limited } = input.runtime;
+    items.push({
+      id: "runtime",
+      label: `Model & device (${model}, ${device}${limited ? ", limited" : ""})`,
+      icon: "hardware-chip-outline",
+    });
+  }
+  if (input.thread) items.push({ id: "context", label: "Pins, files and context", icon: "list-outline" });
+  if (input.context != null) items.push({ id: "usage", label: `Context usage (${input.context}%)`, icon: "speedometer-outline" });
   items.push({
     id: "notifications",
     label: input.muted ? "Notifications (muted)" : input.customized ? "Notifications (custom)" : "Notifications",

@@ -3,7 +3,7 @@ import { parseInstant } from "@/format/time";
 import { planComplete, threadState } from "@/features/tasks/threadState";
 
 // Every piece of your ember's work, wherever it runs (a worker, a coding session on a device, your own session), as one
-// list: the header's live ring and each room's island both read it (ADR 0044). A session working on a task is that
+// list: each room's Threads page and its button's dot read it (ADR 0044). A session working on a task is that
 // task's item, shown once. The server sends the list; for an older server it is built here by the same rules.
 
 export type WorkState = "running" | "queued" | "waiting" | "finished";
@@ -40,7 +40,7 @@ const RANK: Record<WorkState, number> = { running: 0, queued: 0, waiting: 1, fin
 const text = (s: string | null | undefined): string | null => s?.trim() || null;
 
 /** The room a thread room sits in: up through thread rooms only (every top-level room's parent is Main). */
-function hostRoom(id: number, byId: Map<number, RoomRow>): number {
+export function hostRoom(id: number, byId: Map<number, RoomRow>): number {
   let at = id;
   for (let hops = 0; hops < 4; hops += 1) {
     const row = byId.get(at);

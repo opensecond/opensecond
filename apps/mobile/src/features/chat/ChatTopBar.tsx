@@ -1,8 +1,17 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
 import { ActionSheet, FloatingTopBar, GlassCircle, GlassPill, Icon, Text } from "@/ui";
 import type { ChatHeaderLeftState, ChatMenuItem } from "./chatHeader";
+import { ThreadsGlyph } from "./ThreadGlyphs";
+
+/** The circle at the right: the room's Threads with their status, or, inside a thread, that thread's own menu. */
+export type ChatTopBarRight =
+  | { kind: "threads"; tone: "waiting" | "working" | "idle"; onPress: () => void }
+  /** `waiting`: a sun dot, as something behind the menu waits on you. */
+  | { kind: "menu"; waiting: boolean };
+
+const THREADS_LABEL = { waiting: "Threads, one waits on you", working: "Threads, work going on", idle: "Threads" } as const;
 
 export interface ChatTopBarProps {
   left: ChatHeaderLeftState;
@@ -12,23 +21,22 @@ export interface ChatTopBarProps {
   onBackLong?: () => void;
   /** The title capsule: the bar keeps it between its edges, whatever they hold. */
   title: ReactNode;
-  /** Live work the room's own bars don't show, beside the menu circle: one small ring (LiveRing), never words. */
-  live?: ReactNode;
+  right: ChatTopBarRight;
+  /** The conversation's settings and actions, a sheet opened by the title capsule (inside a thread, by the menu circle). */
   menu: readonly ChatMenuItem[];
+  menuOpen: boolean;
+  onMenuOpen: (open: boolean) => void;
   onMenu: (id: ChatMenuItem["id"]) => void;
-  /** A sun dot on the menu circle: something behind it waits on you. */
-  waiting: boolean;
   /** How far under the bar the room pins more (its status, live and pinned bars): the veil holds behind them too. */
   below?: number;
 }
 
 /**
- * The room's floating top bar, as iOS 26 draws it: no bar, a glass back circle at the left, the room's title capsule in
- * the middle, and at the right one ••• circle holding the rest (model and device, agents, approvals, threads, context
- * usage, notifications, the node card, running on a device), its sun dot lit while one of them waits on you.
+ * The room's floating top bar, as iOS 26 draws it: no bar, and only ever three glass controls. Back at the left, the
+ * room's title capsule in the middle, and at the right its Threads, whose glyph wears a dot: amber while a thread waits on
+ * you, blue while one works. Inside a thread the right circle is that thread's own menu.
  */
-export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu, waiting, below }: ChatTopBarProps) {
-  const [open, setOpen] = useState(false);
+export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuOpen, onMenuOpen, onMenu, below }: ChatTopBarProps) {
   return (
     <>
       <FloatingTopBar
@@ -37,16 +45,25 @@ export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu
         left={<BackCircle state={left} onPress={onBack} onLongPress={left.kind === "rooms" ? onBackLong : undefined} />}
         center={title}
         right={
-          <View style={styles.right}>
-            {live}
-            <GlassCircle testID="chat-menu" icon="ellipsis-horizontal" label="Room menu" dot={waiting} onPress={() => setOpen(true)} />
-          </View>
+          right.kind === "threads" ? (
+            <GlassCircle testID="chat-threads" label={THREADS_LABEL[right.tone]} onPress={right.onPress}>
+              <ThreadsGlyph tone={right.tone} />
+            </GlassCircle>
+          ) : (
+            <GlassCircle
+              testID="chat-menu"
+              icon="ellipsis-horizontal"
+              label="Thread menu"
+              dot={right.waiting}
+              onPress={() => onMenuOpen(true)}
+            />
+          )
         }
       />
       <ActionSheet
-        visible={open}
-        title="This conversation"
-        onClose={() => setOpen(false)}
+        visible={menuOpen}
+        title={left.kind === "threadBack" ? "This thread" : "This conversation"}
+        onClose={() => onMenuOpen(false)}
         actions={menu.map((item) => ({ label: item.label, icon: item.icon, onPress: () => onMenu(item.id) }))}
       />
     </>
@@ -89,7 +106,6 @@ function BackCircle({ state, onPress, onLongPress }: { state: ChatHeaderLeftStat
 }
 
 const styles = StyleSheet.create({
-  right: { flexDirection: "row", alignItems: "center", gap: 8 },
   fill: { flex: 1, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.6 },
   badge: {

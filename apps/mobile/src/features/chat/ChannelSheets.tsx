@@ -311,6 +311,7 @@ export function RosterSheet({
   working,
   editable = true,
   onInviteOutside,
+  onOpenAgent,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -322,6 +323,8 @@ export function RosterSheet({
   /** The server keeps rosters, so this one can be changed; an older one's only shows who is there. */
   editable?: boolean;
   onInviteOutside?: () => void;
+  /** A tap on an Agent opens its configuration; without it the rows only say who is here. */
+  onOpenAgent?: (agent: { id: string; name: string }) => void;
 }) {
   const { colors, spacing } = useTheme();
   const client = useQueryClient();
@@ -400,6 +403,7 @@ export function RosterSheet({
                 }
                 title={name}
                 line={busy ? `Working now · ${line}` : line}
+                onPress={onOpenAgent ? () => onOpenAgent({ id: agent.agent, name }) : undefined}
                 right={
                   editable ? (
                     <Pressable

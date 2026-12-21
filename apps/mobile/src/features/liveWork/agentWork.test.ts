@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, taskKey, type OpenSecondState, type Execution, type Issue, type RoomRow, type RunnerSession } from "@/api";
-import { liveKeys, roomThreadStep, roomThreads } from "@/features/chat/roomThreads";
+import { roomThreadSummary, roomThreads } from "@/features/chat/roomThreads";
 import { agentWork } from "./agentWork";
-import { liveWork } from "./liveWork";
 
 const now = new Date("2026-12-09T12:00:00Z");
 const updated = "2026-12-09T11:00:00Z";
@@ -36,7 +35,7 @@ function session(id: string, fields: Partial<RunnerSession> = {}): RunnerSession
 const rooms = [room(1, { name: "Main" }), room(14, { name: "Website", parent: 1, project: 12 })];
 
 describe("one list of agent work (ADR 0044)", () => {
-  it("reads the server's list: the header pill and the room's island show the same work", () => {
+  it("reads the server's list: a room's threads are its part of it, running first", () => {
     const executions: Execution[] = [
       {
         id: "task:501",
@@ -76,14 +75,13 @@ describe("one list of agent work (ADR 0044)", () => {
       { id: "task:503", policy: "guarded", state: "waiting", task: 503, room: 14, title: "Asks you", updated },
     ];
     const state = { rooms, issues: [issue(501), issue(502), issue(503, { status: "waiting" })], executions } as OpenSecondState;
-    expect(liveWork(state).map((i) => i.key)).toEqual(["task:501", "task:502", "session:r-9"]);
-    const island = roomThreads(state, 14, now);
-    expect(island.map((t) => t.id)).toEqual(["task:501", "task:502", "session:r-9", "task:503"]);
-    expect(roomThreadStep(island[1]!)).toBe("Running: cargo build · Workstation");
-    expect(roomThreadStep(island[2]!)).toBe("Editing · MacBook Pro");
-    expect(roomThreadStep(island[0]!)).toBe("1/4 · Run the tests");
-    expect(island[2]).toMatchObject({ task: null, session: "r-9", running: true });
-    expect(liveKeys(island)).toEqual(["r:501", "r:502", "r:session:r-9", "w:503"]);
+    expect(agentWork(state, now).map((w) => w.state)).toEqual(["running", "running", "running", "waiting"]);
+    const threads = roomThreads(state, 14, now);
+    expect(threads.map((t) => t.id)).toEqual(["task:501", "task:502", "session:r-9", "task:503"]);
+    expect(roomThreadSummary(threads[1]!)).toBe("Running: cargo build · Workstation");
+    expect(roomThreadSummary(threads[2]!)).toBe("Editing · MacBook Pro");
+    expect(roomThreadSummary(threads[0]!)).toBe("Run the tests · 1/4");
+    expect(threads[2]).toMatchObject({ task: null, session: "r-9", running: true });
     expect(roomThreads(state, 1, now)).toEqual([]);
   });
 
