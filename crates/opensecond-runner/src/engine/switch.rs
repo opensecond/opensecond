@@ -774,6 +774,9 @@ impl Engines {
         });
         let record = owned_record.as_ref();
         let mut launch = record.map_or_else(|| launch.clone(), |r| self.as_instance(launch, r));
+        if launch.known_models.is_empty() {
+            launch.known_models = self.seen_models();
+        }
         if let Some(r) = record {
             self.apply_registry_isolation(&mut launch, r);
         }
@@ -882,6 +885,15 @@ impl Engines {
             return;
         }
         *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = models;
+    }
+
+    /// Returns a snapshot of the model ids last advertised by the ACP agent.
+    #[must_use]
+    pub fn seen_models(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The engines as the runner's info and accounts say them: each kind, whether it is set up,
