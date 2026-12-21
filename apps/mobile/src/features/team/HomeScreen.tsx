@@ -3,9 +3,11 @@ import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
+import { inBackground } from "@/log";
 import { prefsStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
-import { useActions, usePrefs } from "@/state/hooks";
+import { offlineReason } from "@/state/connection";
+import { useActions, useConnection, usePrefs, useSession } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
@@ -16,7 +18,6 @@ import {
   FloatingTopBar,
   GlassCircle,
   ListRow,
-  Loading,
   Text,
   TitleCapsule,
   WarmGlow,
@@ -24,13 +25,15 @@ import {
   usePullRefresh,
 } from "@/ui";
 import { HomeDock, HomeRowView, WaitingPill } from "./HomeParts";
-import { homeRows, partOfDay, searchRows, waitingCount, waitingSummary } from "./model";
+import { HomeStandIn } from "./HomeStates";
+import { homeRows, homeStage, partOfDay, searchRows, waitingCount, waitingSummary } from "./model";
 
 /**
  * Home: your team, under iOS 26's floating chrome. Your profile at the top left, the Space you're in as the title
  * capsule (a tap picks another), a new chat at the right; then the greeting, the Waiting pill while something waits on
  * you, your teammates (each a face from the cast) and your channels. The floating dock holds Apps and Search. There are no
- * Needs you or Tasks tabs: what waits on you is the pill and the sun dots.
+ * Needs you or Tasks tabs: what waits on you is the pill and the sun dots. The chrome is drawn whatever is known: before
+ * your team is here (or with no computer linked at all) only the list gives way, to HomeStandIn.
  */
 export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const { spacing, warm } = useTheme();
@@ -40,6 +43,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const gone = useActions(selectActionGone);
   const space = usePrefs((s) => s.space);
   const spaces = useSpaces();
+  const starting = useSession((s) => s.status === "starting");
+  const hasServer = useSession((s) => s.serverUrl !== null);
+  const offline = useConnection(offlineReason) !== null;
+  const homeName = usePrefs((s) => s.homeDeviceName) ?? "Home";
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
   const rows = useMemo(() => homeRows(state.data, gone, space), [state.data, gone, space]);
@@ -60,8 +67,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     navigation.setOptions({ headerShown: false, title: spaceName });
   }, [navigation, spaceName]);
 
-  if (state.data === undefined) return <Loading label="Reaching OpenSecond" />;
-
+  const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline });
+  const openChat = () => navigation.navigate("Chat", {});
   const top = floatingTopInset(insets.top, warm.circle);
   const dockSpace = warm.dockHeight + insets.bottom + spacing.xl;
   const header = (
@@ -83,33 +90,46 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   return (
     <View style={[styles.fill, { backgroundColor: warm.paper }]}>
       <WarmGlow />
-      <FlatList
-        testID="home-list"
-        data={shown}
-        keyExtractor={(row) => row.key}
-        renderItem={({ item }) => <HomeRowView row={item} onPress={() => navigation.navigate("Chat", { room: item.room })} />}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          query !== "" ? (
-            <View style={{ padding: spacing.xl }}>
-              <Text tone="secondary" align="center">
-                Nothing called “{query}”
-              </Text>
-            </View>
-          ) : (
-            <EmptyState
-              icon="people-outline"
-              title="Your team gathers here"
-              message="Your assistant and every teammate you add show here."
-            />
-          )
-        }
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingTop: top, paddingHorizontal: 18, paddingBottom: dockSpace }}
-        scrollIndicatorInsets={{ top, bottom: dockSpace }}
-        {...pull}
-      />
+      {stage === "ready" ? (
+        <FlatList
+          testID="home-list"
+          data={shown}
+          keyExtractor={(row) => row.key}
+          renderItem={({ item }) => <HomeRowView row={item} onPress={() => navigation.navigate("Chat", { room: item.room })} />}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            query !== "" ? (
+              <View style={{ padding: spacing.xl }}>
+                <Text tone="secondary" align="center">
+                  Nothing called “{query}”
+                </Text>
+              </View>
+            ) : (
+              <EmptyState
+                icon="people-outline"
+                title="Your team gathers here"
+                message="Your assistant and every teammate you add show here."
+              />
+            )
+          }
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={{ paddingTop: top, paddingHorizontal: 18, paddingBottom: dockSpace }}
+          scrollIndicatorInsets={{ top, bottom: dockSpace }}
+          {...pull}
+        />
+      ) : (
+        <HomeStandIn
+          stage={stage}
+          homeName={homeName}
+          top={top}
+          bottom={dockSpace}
+          onRetry={() => inBackground(state.refetch(), "HomeScreen: refetch")}
+          onLite={openChat}
+          onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
+          onDevices={() => navigation.navigate("Machines")}
+        />
+      )}
       <FloatingTopBar
         testID="home-top-bar"
         ground={warm.paper}
@@ -125,7 +145,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
             accessibilityLabel={list.length > 1 ? `Space: ${spaceName}. Pick another` : spaceName}
           />
         }
-        right={<GlassCircle testID="home-new-chat" icon="add-outline" label="New chat" onPress={() => navigation.navigate("Chat", {})} />}
+        right={<GlassCircle testID="home-new-chat" icon="add-outline" label="New chat" onPress={openChat} />}
       />
       <HomeDock query={query} onQuery={setQuery} onApps={() => navigation.navigate("Apps")} bottom={insets.bottom} />
       <ActionSheet

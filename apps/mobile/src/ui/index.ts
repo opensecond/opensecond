@@ -32,6 +32,7 @@ export { SectionHeading, type SectionHeadingProps } from "./SectionHeading";
 export { Segmented, type SegmentedProps } from "./Segmented";
 export { Sheet, type SheetButton, type SheetProps } from "./Sheet";
 export { EmptyState, ErrorState, Loading, type EmptyStateProps } from "./States";
+export { SuggestionChips, type SuggestionChipsProps } from "./SuggestionChips";
 export { Text, type TextProps, type TextTone } from "./Text";
 export { TextField, type TextFieldProps } from "./TextField";
 export { Toggle } from "./Toggle";
@@ -41,7 +42,7 @@ export { CAST_PARTS, CRESCENT, castLabel, castRoleFor, type CastState } from "./
 export { GlassPill, type GlassPillProps } from "./GlassPill";
 export { CastLineup } from "./CastLineup";
 export { GlassCircle, type GlassCircleProps } from "./GlassCircle";
-export { FloatingTopBar, floatingTopInset, type FloatingTopBarProps } from "./FloatingTopBar";
+export { FloatingTopBar, floatingBarBottom, floatingTopInset, type FloatingTopBarProps } from "./FloatingTopBar";
 export { TitleCapsule, type TitleCapsuleProps } from "./TitleCapsule";
 export { WarmGlow } from "./WarmGlow";
 export { EditorialHeading, editorialStyle, type EditorialHeadingProps } from "./Editorial";

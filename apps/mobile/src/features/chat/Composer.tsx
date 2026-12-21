@@ -8,7 +8,7 @@ import { ActionSheet, GlassPill, Icon, Text, type IconName } from "@/ui";
 import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
 import { insertMention, mentionAt, type MentionCandidate } from "./mentions";
 import { MentionList } from "./MentionList";
-import { errorBannerSurfaceStyle, uploadStripSurfaceStyle } from "./composerSurface";
+import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { QuoteView } from "./QuoteView";
 import type { Upload } from "./uploads";
 import { useDictation } from "./useDictation";
@@ -73,7 +73,7 @@ export interface TurnSend {
 /**
  * The message box as the frames float it: one 54pt glass capsule that grows with the words, + on its left, and on its
  * right dictation (start typing, then switch to speaking), then a round button: the sun with something to send, ink to
- * stop OpenSecond while it answers, ink and resting with nothing typed. While you dictate the capsule turns into the
+ * stop OpenSecond while it answers, a quiet edged disc with nothing typed. While you dictate the capsule turns into the
  * recording bar (× · waveform · clock · ↑) under a Listening pill. No band of its own around it.
  */
 export function Composer({
@@ -440,7 +440,7 @@ function SendButton({
   const stop = action === "stop";
   const send = action === "send" && !disabled;
   const off = disabled || action === "none" || action === "wait";
-  // The sun only when there is something to send; ink to stop, while files go up, and at rest.
+  const tone = sendButtonTone(send ? "send" : stop || action === "wait" ? "busy" : "rest", colors, warm);
   return (
     <Pressable
       testID="composer-send"
@@ -452,19 +452,14 @@ function SendButton({
       hitSlop={goSlop}
       style={({ pressed }) => [
         styles.send,
-        { backgroundColor: send ? (pressed ? warm.sunPressed : warm.sun) : colors.primary },
+        { backgroundColor: pressed ? tone.pressedFill : tone.fill, borderColor: tone.edge },
         pressed && !send && styles.pressed,
       ]}
     >
       {action === "wait" ? (
-        <ActivityIndicator color={colors.onPrimary} />
+        <ActivityIndicator color={tone.glyph} />
       ) : (
-        <Icon
-          name={stop ? "stop" : "arrow-up"}
-          size={stop ? 16 : 20}
-          color={send ? warm.sunInk : colors.onPrimary}
-          weight={stop ? "fill" : "bold"}
-        />
+        <Icon name={stop ? "stop" : "arrow-up"} size={stop ? 16 : 20} color={tone.glyph} weight={stop ? "fill" : "bold"} />
       )}
     </Pressable>
   );
@@ -575,7 +570,15 @@ const styles = StyleSheet.create({
   field: { flexDirection: "row", alignItems: "flex-end", minHeight: 54, paddingLeft: 8, paddingRight: 7, paddingVertical: 7 },
   input: { flex: 1, maxHeight: 140, minHeight: 40, fontSize: 16.5, lineHeight: 21, paddingTop: 9, paddingBottom: 9, paddingHorizontal: 4 },
   inline: { width: inlineSize, height: inlineSize, marginBottom: 1, alignItems: "center", justifyContent: "center" },
-  send: { width: goSize, height: goSize, marginLeft: 3, borderRadius: goSize / 2, alignItems: "center", justifyContent: "center" },
+  send: {
+    width: goSize,
+    height: goSize,
+    marginLeft: 3,
+    borderRadius: goSize / 2,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   pressed: { opacity: 0.6 },
   turnButton: { flexDirection: "row", alignItems: "center", height: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: 1 },
   hintRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 4 },

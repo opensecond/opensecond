@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { builtInTheme } from "@/theme/builtIn";
 import { contrast, paletteFrom } from "@/theme/colors";
 import { radius, spacing } from "@/theme/tokens";
+import { WARM_PRESET, warmChrome } from "@/theme/warm";
 import {
   composerFieldRadius,
   computeChatBottomInset,
@@ -10,6 +11,7 @@ import {
   quoteCardSurfaceStyle,
   replyBarSurfaceStyle,
   SCROLL_TO_BOTTOM_GAP,
+  sendButtonTone,
   uploadStripSurfaceStyle,
 } from "./composerSurface";
 
@@ -94,5 +96,31 @@ describe("computeChatBottomInset", () => {
       bottomInset: 0,
       scrollButtonBottom: SCROLL_TO_BOTTOM_GAP,
     });
+  });
+});
+
+describe("the composer's round button", () => {
+  const lights = (["light", "dark"] as const).map((scheme) => ({
+    scheme,
+    colors: paletteFrom(builtInTheme.tokens[scheme], scheme, "standard", WARM_PRESET),
+    warm: warmChrome(scheme),
+  }));
+
+  it("draws a glyph that reads in Morning and Evening, whatever it is doing", () => {
+    for (const { scheme, colors, warm } of lights) {
+      for (const state of ["send", "busy", "rest"] as const) {
+        const tone = sendButtonTone(state, colors, warm);
+        expect(contrast(tone.glyph, tone.fill), `${state} ${scheme}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("looks at rest with nothing to send: neither the sun nor the solid ink of Stop", () => {
+    for (const { scheme, colors, warm } of lights) {
+      const rest = sendButtonTone("rest", colors, warm);
+      expect([warm.sun, colors.primary], scheme).not.toContain(rest.fill);
+      expect(rest.edge, scheme).not.toBe(rest.fill);
+      expect(contrast(rest.fill, colors.primary), scheme).toBeGreaterThanOrEqual(7);
+    }
   });
 });

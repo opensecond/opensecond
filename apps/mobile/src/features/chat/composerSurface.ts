@@ -1,4 +1,5 @@
 import type { Palette } from "@/theme/colors";
+import type { WarmChrome } from "@/theme/warm";
 import type { radius as tokensRadius, spacing as tokensSpacing } from "@/theme/tokens";
 
 /** Gap between the bottom dock's top edge and the scroll-to-bottom button. */
@@ -11,6 +12,30 @@ export interface OpaqueDockSurfaceStyle {
   borderRadius: number;
   paddingHorizontal: number;
   paddingVertical: number;
+}
+
+/** What the composer's round button is doing: something to send, busy (it stops the answer, or files go up), or at rest. */
+export type SendButtonState = "send" | "busy" | "rest";
+
+export interface SendButtonTone {
+  fill: string;
+  pressedFill: string;
+  edge: string;
+  glyph: string;
+}
+
+/**
+ * The round button's colours. The sun means there is something to send, solid ink that a tap stops the answer; with
+ * nothing to send it is a quiet, edged disc whose arrow still reads, so an empty box never looks ready to go.
+ */
+export function sendButtonTone(
+  state: SendButtonState,
+  colors: Pick<Palette, "primary" | "onPrimary" | "surfaceL4" | "borderHeavy" | "textSecondary">,
+  warm: Pick<WarmChrome, "sun" | "sunPressed" | "sunInk">,
+): SendButtonTone {
+  if (state === "send") return { fill: warm.sun, pressedFill: warm.sunPressed, edge: warm.sun, glyph: warm.sunInk };
+  if (state === "busy") return { fill: colors.primary, pressedFill: colors.primary, edge: colors.primary, glyph: colors.onPrimary };
+  return { fill: colors.surfaceL4, pressedFill: colors.surfaceL4, edge: colors.borderHeavy, glyph: colors.textSecondary };
 }
 
 /** The composer capsule's corner: the house composer radius (28 in the balanced shape). */

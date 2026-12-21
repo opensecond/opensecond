@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FlatList,
   Pressable,
@@ -142,11 +142,6 @@ export function NeedsYouScreen() {
     const order: When[] = ["today", "week", "month"];
     return order.map((when) => ({ when, items: view.visibleActive.filter((it) => it.when === when) })).filter((g) => g.items.length > 0);
   }, [view.visibleActive]);
-
-  // The floating chrome is the page's own: no navigation bar over it.
-  useLayoutEffect(() => {
-    navigation.setOptions?.({ headerShown: false });
-  }, [navigation]);
 
   const top = floatingTopInset(insets.top, warm.circle);
   const dotsBand = insets.bottom + DOTS_BAND;
