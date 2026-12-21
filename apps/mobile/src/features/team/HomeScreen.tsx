@@ -1,8 +1,6 @@
-import * as Haptics from "expo-haptics";
 import { useLayoutEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
+import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { inBackground } from "@/log";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { prefsStore } from "@/services";
@@ -10,76 +8,66 @@ import { selectActionGone } from "@/state/actions";
 import { useActions, usePrefs } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
-import { toggledLight, useTheme } from "@/theme";
-import { EmptyState, Icon, ListRow, Loading, Text, usePullRefresh } from "@/ui";
-import { HomeDock, HomeRowView, SpacesSwitcher, WaitingPill } from "./HomeParts";
-import { homeRows, searchRows, waitingCount } from "./model";
+import { useTheme } from "@/theme";
+import {
+  ActionSheet,
+  EditorialHeading,
+  EmptyState,
+  FloatingTopBar,
+  GlassCircle,
+  ListRow,
+  Loading,
+  Text,
+  TitleCapsule,
+  WarmGlow,
+  floatingTopInset,
+  usePullRefresh,
+} from "@/ui";
+import { HomeDock, HomeRowView, WaitingPill } from "./HomeParts";
+import { homeRows, partOfDay, searchRows, waitingCount, waitingSummary } from "./model";
 
 /**
- * Home: your team. The Spaces switcher, the Waiting pill while something waits on you, then your teammates (each a face
- * from the cast, a sun dot on the ones waiting) and your channels; the floating dock holds Apps and Search. A tap opens
- * the conversation; the gear opens More; the sun and moon switch between Morning and Evening.
+ * Home: your team, under iOS 26's floating chrome. Your profile at the top left, the Space you're in as the title
+ * capsule (a tap picks another), a new chat at the right; then the greeting, the Waiting pill while something waits on
+ * you, your teammates (each a face from the cast) and your channels. The floating dock holds Apps and Search. There are no
+ * Needs you or Tasks tabs: what waits on you is the pill and the sun dots.
  */
 export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
-  const { colors, spacing, scheme, warm } = useTheme();
+  const { spacing, warm } = useTheme();
   const insets = useSafeAreaInsets();
   const state = useOpenSecondState();
   const pull = usePullRefresh(state.refetch);
   const gone = useActions(selectActionGone);
   const space = usePrefs((s) => s.space);
-  const look = usePrefs((s) => s.look);
   const spaces = useSpaces();
   const [query, setQuery] = useState("");
+  const [picking, setPicking] = useState(false);
   const rows = useMemo(() => homeRows(state.data, gone, space), [state.data, gone, space]);
   const shown = useMemo(() => searchRows(rows, query), [rows, query]);
   const waiting = useMemo(() => waitingCount(state.data, gone), [state.data, gone]);
+  const summary = useMemo(() => waitingSummary(rows), [rows]);
   const importSlug = teammateImportSlug(query);
-  const spaceName = spaces.data?.spaces.find((s) => s.id === space)?.name;
+  const list = spaces.data?.spaces ?? [];
+  const spaceName =
+    space === null
+      ? list.length > 1
+        ? "All Spaces"
+        : (list[0]?.name ?? "Personal")
+      : (list.find((s) => s.id === space)?.name ?? "Personal");
 
+  // The floating chrome is the page's own: no navigation bar over it.
   useLayoutEffect(() => {
-    navigation.setOptions({
-      title: spaceName ?? "Your team",
-      headerRight: () => (
-        <View style={[styles.headerButtons, { gap: spacing.lg, paddingHorizontal: spacing.md }]}>
-          {look === "warm" ? (
-            <Pressable
-              testID="home-light-switch"
-              onPress={() => {
-                inBackground(Haptics.selectionAsync(), "Home: light");
-                prefsStore.getState().setLight(toggledLight(scheme));
-              }}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel={scheme === "dark" ? "Switch to Morning" : "Switch to Evening"}
-            >
-              <Icon name={scheme === "dark" ? "sunny-outline" : "moon-outline"} size={22} color={colors.text} />
-            </Pressable>
-          ) : null}
-          <Pressable
-            testID="home-more"
-            onPress={() => navigation.navigate("More")}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="More and Settings"
-          >
-            <Icon name="settings-outline" size={22} color={colors.text} />
-          </Pressable>
-        </View>
-      ),
-    });
-  }, [navigation, colors.text, spacing.lg, spacing.md, scheme, look, spaceName]);
+    navigation.setOptions({ headerShown: false, title: spaceName });
+  }, [navigation, spaceName]);
 
   if (state.data === undefined) return <Loading label="Reaching OpenSecond" />;
 
+  const top = floatingTopInset(insets.top, warm.circle);
   const dockSpace = warm.dockHeight + insets.bottom + spacing.xl;
   const header = (
-    <View style={{ gap: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm }}>
-      <SpacesSwitcher spaces={spaces.data?.spaces} value={space} onChange={(id) => prefsStore.getState().setSpace(id)} />
-      {query === "" ? (
-        <View style={{ paddingHorizontal: spacing.lg }}>
-          <WaitingPill count={waiting} onPress={() => navigation.navigate("Waiting")} />
-        </View>
-      ) : null}
+    <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
+      <EditorialHeading testID="home-greeting" lead={`Good ${partOfDay(new Date().getHours())},`} serif="team." style={styles.greeting} />
+      {query === "" ? <WaitingPill count={waiting} summary={summary} onPress={() => navigation.navigate("Waiting")} /> : null}
       {importSlug ? (
         <ListRow
           icon="person-add-outline"
@@ -93,7 +81,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   );
 
   return (
-    <View style={[styles.fill, { backgroundColor: colors.background }]}>
+    <View style={[styles.fill, { backgroundColor: warm.paper }]}>
+      <WarmGlow />
       <FlatList
         testID="home-list"
         data={shown}
@@ -115,18 +104,52 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
             />
           )
         }
-        contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingBottom: dockSpace }}
+        contentContainerStyle={{ paddingTop: top, paddingHorizontal: 18, paddingBottom: dockSpace }}
+        scrollIndicatorInsets={{ top, bottom: dockSpace }}
         {...pull}
       />
+      <FloatingTopBar
+        testID="home-top-bar"
+        ground={warm.paper}
+        left={
+          <GlassCircle testID="home-more" icon="person-outline" label="Profile and Settings" onPress={() => navigation.navigate("More")} />
+        }
+        center={
+          <TitleCapsule
+            testID="home-space"
+            title={spaceName}
+            picker={list.length > 1}
+            onPress={list.length > 1 ? () => setPicking(true) : undefined}
+            accessibilityLabel={list.length > 1 ? `Space: ${spaceName}. Pick another` : spaceName}
+          />
+        }
+        right={<GlassCircle testID="home-new-chat" icon="add-outline" label="New chat" onPress={() => navigation.navigate("Chat", {})} />}
+      />
       <HomeDock query={query} onQuery={setQuery} onApps={() => navigation.navigate("Apps")} bottom={insets.bottom} />
+      <ActionSheet
+        visible={picking}
+        title="Show which Space?"
+        onClose={() => setPicking(false)}
+        actions={[
+          {
+            label: "All Spaces",
+            icon: space === null ? "checkmark-circle" : undefined,
+            onPress: () => prefsStore.getState().setSpace(null),
+          },
+          ...list.map((s) => ({
+            label: s.name,
+            icon: s.id === space ? ("checkmark-circle" as const) : undefined,
+            onPress: () => prefsStore.getState().setSpace(s.id),
+          })),
+        ]}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  headerButtons: { flexDirection: "row", alignItems: "center" },
+  greeting: { paddingLeft: 4 },
 });

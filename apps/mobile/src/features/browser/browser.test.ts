@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { taskKey, type BrowserInfo } from "@/api";
 import {
   address,
+  addressParts,
+  browserStatus,
+  driverName,
   handoffLine,
   isMine,
   isSecure,
@@ -11,6 +14,7 @@ import {
   site,
   statusText,
   streamStalled,
+  waitsOnYou,
   watchStream,
 } from "./browser";
 
@@ -124,5 +128,39 @@ describe("the live view's stream", () => {
     w = noteStream(w, { chunks: 3, open: false }, 4 * s);
     expect(streamStalled(w, 9 * s)).toBe(false);
     expect(streamStalled(w, 10 * s)).toBe(true);
+  });
+});
+
+describe("the live browser's status pill and address row", () => {
+  it("is sun-tinted only while it waits on you", () => {
+    expect(waitsOnYou(info({ control: "owner", device: "" }), "me")).toBe(true);
+    expect(waitsOnYou(info({ control: "owner", device: "me", handoff: "Sign in" }), "me")).toBe(true);
+    expect(waitsOnYou(info({ control: "owner", device: "me" }), "me")).toBe(false);
+    expect(waitsOnYou(info({ control: "owner", device: "ipad", handoff: "Sign in" }), "me")).toBe(false);
+    expect(browserStatus(info({ control: "owner", device: "" }), "me")).toEqual({ text: "Paused · waiting on you", tone: "waiting" });
+    expect(browserStatus(info({ control: "owner", device: "me" }), "me")).toEqual({ text: "You're driving", tone: "you" });
+    expect(browserStatus(info({ driver: "Maya" }), "me")).toEqual({ text: "Maya is driving", tone: "agent" });
+    expect(browserStatus(info(), "me")).toEqual({ text: "Watching", tone: "idle" });
+  });
+
+  it("names who drives, OpenSecond when the server names nobody", () => {
+    expect(driverName(info({ driver: "Maya" }))).toBe("Maya");
+    expect(driverName(info({ driver: "  " }))).toBe("OpenSecond");
+    expect(driverName(info())).toBe("OpenSecond");
+  });
+
+  it("splits the address into its site and the path after it", () => {
+    expect(addressParts(info({ url: "https://www.example.com/book?room=2#top" }))).toEqual({ host: "example.com", rest: "/book" });
+    expect(addressParts(info({ url: "https://example.com/" }))).toEqual({ host: "example.com", rest: "" });
+    expect(addressParts(info({ url: "https://example.com" }))).toEqual({ host: "example.com", rest: "" });
+    expect(addressParts(info({ url: "about:blank" }))).toEqual({ host: "New tab", rest: "" });
+    expect(
+      addressParts(
+        info({
+          url: "https://example.com/old",
+          tabs: [{ id: 1, title: "Rooms", url: "https://example.com/rooms/king", active: true }],
+        }),
+      ),
+    ).toEqual({ host: "example.com", rest: "/rooms/king" });
   });
 });

@@ -1,115 +1,196 @@
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAccountAuth } from "@/account/accountStatus";
-import { OWNER } from "@/api";
 import { accountConfig } from "@/config/account";
-import { statusText } from "@/features/browser/browser";
+import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
+import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { todayLists } from "@/features/tasks/model";
 import type { TabScreenProps } from "@/navigation/types";
-import { useActions } from "@/state/hooks";
+import { prefsStore } from "@/services";
+import { offlineReason } from "@/state/connection";
+import { useActions, useConnection, usePrefs } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
-import { ListRow, Screen, Section } from "@/ui";
+import { useSpaces } from "@/state/spaces";
+import { useTheme } from "@/theme";
+import { GlassCircle, GlassPill, Icon, Text } from "@/ui";
+import { SettingsCard, SettingsRow } from "@/ui/SettingsCard";
+import { DayScene, DaySwitch } from "./DayScene";
+import { homeLabel, homeState, spacesLine } from "./model";
 
 /**
- * The daily tools beside the home list: Today, your tasks, your diary, OpenSecond's browser and the rooms, then Settings (where devices, connections,
- * agents and approvals, and what your ember knows about you live) and the opensecond.ai account in builds that have it.
+ * Profile: you, under the floating chrome (Settings in the circle at the right); the Morning/Evening card, a little scene
+ * of the light showing now over the switch that keeps it; your teammates, apps, the live browser and channels, your day
+ * (Today, Tasks, Diary), Settings and the account; and, floating at the foot, your home computer and how it stands, a tap
+ * to where OpenSecond lives.
  */
 export function MoreScreen({ navigation }: TabScreenProps<"More">) {
+  const { colors, scheme, warm } = useTheme();
+  useFloatingChrome(navigation);
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const accountAuth = useAccountAuth();
   const state = useOpenSecondState();
+  const spaces = useSpaces();
   const gone = useActions((s) => s.gone);
-  // What the Today page lists, each list counted under its own name.
+  const homeDeviceName = usePrefs((s) => s.homeDeviceName);
+  const offline = useConnection(offlineReason) !== null;
+  const evening = scheme === "dark";
   const lists = todayLists(state.data, gone);
-  const todayLine =
-    lists.decide.length + lists.ranked.length === 0
-      ? "What to decide today, then OpenSecond's ranked list"
-      : `${lists.decide.length} to decide today · ${lists.ranked.length} ranked`;
+  const today = lists.decide.length + lists.ranked.length;
+  const teammates = state.data?.agents?.length ?? 0;
   const device = useBrowserDevice();
-  const browser = state.data?.browser;
-  // Handed to you, it says so as the browser page does (asked to take over, you're driving, your other device).
-  const browserLine =
-    browser?.control === OWNER
-      ? statusText(browser, device)
-      : browser?.driver != null
-        ? "OpenSecond is using it now"
-        : "Watch it, or take it over";
+  // Handed to you, the browser waits on you (the sun); otherwise it is open while Chrome is connected.
+  const browserWaits = handoffLine(state.data?.browser, device) !== null;
+  const browserOpen = state.data?.browser?.connected === true;
+  const home = homeState(offline, state.data !== undefined);
+  const subline = spacesLine((spaces.data?.spaces ?? []).map((s) => s.name));
+  const footBottom = Math.max(insets.bottom - 4, 16);
+
   return (
-    <Screen scroll>
-      <Section>
-        <ListRow
-          key="today"
-          icon="today-outline"
-          iconWeight="duotone"
-          title="Today"
-          subtitle={todayLine}
-          onPress={() => navigation.navigate("Today")}
+    <FloatingPage
+      testID="profile"
+      title="Profile"
+      onBack={() => navigation.navigate("Home")}
+      right={
+        <GlassCircle testID="profile-settings" icon="options-outline" label="Settings" onPress={() => navigation.navigate("Settings")} />
+      }
+      footSpace={52 + footBottom}
+      overlay={
+        <View pointerEvents="box-none" style={[styles.foot, { bottom: footBottom }]}>
+          <GlassPill interactive style={styles.capsule}>
+            <Pressable
+              testID="profile-home"
+              onPress={() => navigation.navigate("Machines")}
+              accessibilityRole="button"
+              accessibilityLabel={`${homeLabel(homeDeviceName, home)}. Where it lives`}
+              style={styles.capsuleRow}
+            >
+              <View
+                style={[
+                  styles.dot,
+                  { backgroundColor: home === "online" ? warm.okDot : home === "offline" ? colors.statusError : colors.textTertiary },
+                ]}
+              />
+              <Text numberOfLines={1} style={[styles.capsuleTitle, { color: colors.text }]}>
+                {homeLabel(homeDeviceName, home)}
+              </Text>
+              <Text style={[styles.capsuleNote, { color: colors.textSecondary }]}>Where it lives</Text>
+            </Pressable>
+          </GlassPill>
+        </View>
+      }
+    >
+      <View style={styles.who}>
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="Your picture"
+          style={[styles.avatar, { backgroundColor: colors.surfaceL3, borderColor: warm.glassEdge, shadowColor: warm.glassShadow }]}
+        >
+          <Icon name="person-outline" size={40} color={colors.textSecondary} />
+        </View>
+        <Text accessibilityRole="header" style={[styles.name, { color: colors.text }]}>
+          You
+        </Text>
+        {subline ? <Text style={[styles.subline, { color: colors.textSecondary }]}>{subline}</Text> : null}
+      </View>
+
+      <SettingsCard testID="profile-day" style={styles.day}>
+        <View>
+          <DayScene width={width - 34} evening={evening} />
+          <DaySwitch evening={evening} onPick={(light) => prefsStore.getState().setLight(light)} />
+        </View>
+      </SettingsCard>
+
+      <SettingsCard testID="profile-team" style={styles.group}>
+        <SettingsRow
+          key="agents"
+          variant="plain"
+          icon="people-outline"
+          title="Teammates & routines"
+          meta={teammates > 0 ? String(teammates) : undefined}
+          onPress={() => navigation.navigate("Agents")}
         />
-        <ListRow
-          key="tasks"
-          icon="checkbox-outline"
-          iconWeight="duotone"
-          title="Tasks"
-          subtitle="Your projects and their tasks"
-          onPress={() => navigation.navigate("TaskList")}
-        />
-        <ListRow
-          key="diary"
-          icon="book-outline"
-          iconWeight="duotone"
-          title="Diary"
-          subtitle="Your quick notes by day, and a few lines from Ember each evening"
-          onPress={() => navigation.navigate("Diary")}
-        />
-      </Section>
-      <Section>
-        <ListRow
+        <SettingsRow key="apps" variant="plain" icon="grid-outline" title="Apps" onPress={() => navigation.navigate("Apps")} />
+        <SettingsRow
           key="browser"
+          variant="plain"
           icon="globe-outline"
-          iconWeight="duotone"
-          title="OpenSecond's browser"
-          subtitle={browserLine}
+          title="Live browser"
+          accessibilityLabel={browserWaits ? "Live browser, waits on you" : browserOpen ? "Live browser, open" : "Live browser"}
+          meta={
+            browserWaits || browserOpen ? (
+              <View style={styles.meta}>
+                <View style={[styles.dot, { backgroundColor: browserWaits ? warm.sun : warm.okDot }]} />
+                <Text style={[styles.metaText, { color: colors.textTertiary }]}>{browserWaits ? "Yours" : "Open"}</Text>
+              </View>
+            ) : undefined
+          }
           onPress={() => navigation.navigate("Browser")}
         />
-        <ListRow
-          key="apps"
-          icon="grid-outline"
-          iconWeight="duotone"
-          title="Apps"
-          subtitle="Every app account, by Space or by app, and what stays on your computer"
-          onPress={() => navigation.navigate("Apps")}
+        <SettingsRow key="rooms" variant="plain" icon="albums-outline" title="Channels" onPress={() => navigation.navigate("Rooms")} />
+      </SettingsCard>
+
+      <SettingsCard testID="profile-day-tools" style={styles.group}>
+        <SettingsRow
+          key="today"
+          variant="plain"
+          icon="today-outline"
+          title="Today"
+          meta={today > 0 ? String(today) : undefined}
+          onPress={() => navigation.navigate("Today")}
         />
-        <ListRow
-          key="rooms"
-          icon="albums-outline"
-          iconWeight="duotone"
-          title="Channels"
-          subtitle="Your channels, threads and agents"
-          onPress={() => navigation.navigate("Rooms")}
-        />
-      </Section>
-      <Section>
-        <ListRow
+        <SettingsRow key="tasks" variant="plain" icon="checkbox-outline" title="Tasks" onPress={() => navigation.navigate("TaskList")} />
+        <SettingsRow key="diary" variant="plain" icon="book-outline" title="Diary" onPress={() => navigation.navigate("Diary")} />
+      </SettingsCard>
+
+      <SettingsCard testID="profile-settings-group" style={styles.group}>
+        <SettingsRow
           key="settings"
+          variant="plain"
           icon="settings-outline"
-          iconWeight="duotone"
           title="Settings"
-          subtitle="Devices, connections, agents & approvals, memory, and the rest"
           onPress={() => navigation.navigate("Settings")}
         />
         {accountConfig ? (
-          <ListRow
+          <SettingsRow
             key="account"
+            variant="plain"
             icon="person-circle-outline"
-            iconWeight="duotone"
             title="Account"
-            subtitle={
-              accountAuth.isSignedIn
-                ? "Your opensecond.ai account and the devices it finds"
-                : "Sign in to start with Ember Lite or find your devices"
-            }
+            meta={accountAuth.isSignedIn ? "Signed in" : "Sign in"}
             onPress={() => navigation.navigate("Account")}
           />
         ) : null}
-      </Section>
-    </Screen>
+      </SettingsCard>
+    </FloatingPage>
   );
 }
+
+const styles = StyleSheet.create({
+  who: { alignItems: "center" },
+  avatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  name: { fontSize: 25, lineHeight: 30, fontWeight: "600", letterSpacing: -0.88, marginTop: 8 },
+  subline: { fontSize: 15, lineHeight: 20 },
+  day: { marginTop: 14, borderRadius: 24 },
+  group: { marginTop: 12, borderRadius: 24 },
+  meta: { flexDirection: "row", alignItems: "center", gap: 7 },
+  metaText: { fontSize: 15, lineHeight: 20 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  foot: { position: "absolute", left: 16, right: 16 },
+  capsule: { height: 52 },
+  capsuleRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 18 },
+  capsuleTitle: { flexShrink: 1, fontSize: 15.5, lineHeight: 20, fontWeight: "600", letterSpacing: -0.2 },
+  capsuleNote: { marginLeft: "auto", fontSize: 14, lineHeight: 19 },
+});

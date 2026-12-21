@@ -32,6 +32,7 @@ import { replyingTo } from "./mentions";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
+import { useWarmChat } from "./warmChat";
 import { Welcome } from "./Welcome";
 import { MAIN_AGENT_ID } from "./liveAgents";
 import { LiveTurns } from "./WorkingGroup";
@@ -153,6 +154,7 @@ export function MessageList(props: MessageListProps) {
   } = props;
   const { colors, spacing } = useTheme();
   const reduced = useReducedMotion();
+  const warmLook = useWarmChat();
   const list = useRef<FlatList<Item>>(null);
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(false);
@@ -496,9 +498,9 @@ export function MessageList(props: MessageListProps) {
             highlighted={highlightedId === m.id}
           />
         );
-        // A generous 40pt after your turns (the list's own gap counts toward it).
+        // A generous 40pt after your turns (the list's own gap counts toward it); the warm frames keep one even rhythm.
         const content = (
-          <View style={[{ gap: spacing.xs }, m.mine && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacing.sm + 2)) }]}>
+          <View style={[{ gap: spacing.xs }, m.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacing.sm + 2)) }]}>
             {item.stamp && <Stamp date={item.stamp} />}
             <SwipeReplyRow enabled={canSwipeReplyMessage(m)} onReply={() => props.onReply(m)} reducedMotion={reduced}>
               {bubble}

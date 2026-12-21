@@ -1,4 +1,4 @@
-import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, type AudioRecorder } from "expo-audio";
 import { File } from "expo-file-system";
 import { useCallback, useRef, useState } from "react";
 import { inBackground } from "@/log";
@@ -10,7 +10,8 @@ const words = ["OpenSecond", "Claude", "Claude Code", "MCP", "PR", "PRs"];
 // Speech, not a tap: a recording smaller than this has nothing to transcribe.
 const minBytes = 2_000;
 
-const options = { ...RecordingPresets.HIGH_QUALITY, sampleRate: 16_000, numberOfChannels: 1, bitRate: 64_000 };
+// Metering on: the composer draws the levels it hears as a waveform while you speak.
+const options = { ...RecordingPresets.HIGH_QUALITY, sampleRate: 16_000, numberOfChannels: 1, bitRate: 64_000, isMeteringEnabled: true };
 
 export interface Dictation {
   listening: boolean;
@@ -21,6 +22,8 @@ export interface Dictation {
   /** The text was sent or cleared: words still on their way are dropped. */
   discard: () => void;
   clearError: () => void;
+  /** The recorder itself, for the waveform and the clock while it listens. */
+  recorder: AudioRecorder;
 }
 
 /**
@@ -84,5 +87,5 @@ export function useDictation(onText: (said: string) => void): Dictation {
     }
   }, [listening, recorder]);
 
-  return { listening, preparing, error, toggle, discard, clearError: useCallback(() => setError(null), []) };
+  return { listening, preparing, error, toggle, discard, clearError: useCallback(() => setError(null), []), recorder };
 }

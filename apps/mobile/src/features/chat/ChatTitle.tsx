@@ -4,75 +4,75 @@ import type { AgentRow } from "@/api";
 import { agentCaption } from "@/features/approvals/model";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { GlassPill, TeammateAvatar, TeammateGroupAvatar, Text } from "@/ui";
+import type { ChatFace } from "./chatHeader";
 import type { OpenSecondStatus } from "./status";
 
 /**
- * The header: the room (for Main, the name you gave your ember, else its own) and what OpenSecond is doing there; a tap lists the rooms. An agent's room is marked
- * as one, with who the agent works for beside its status.
+ * The room's title capsule in the floating top bar: a glass capsule with its teammate's face and the room's name (for
+ * Main, the name you gave your ember); a tap lists the rooms. What OpenSecond is doing there is read out with it, and a
+ * working room's face wears its blue dot. An agent's room says it is one, and who the agent works for.
  */
 export function ChatTitle({
   name,
   status,
   agent,
+  face,
+  working = false,
+  maxWidth = 230,
   onPress,
 }: {
   name: string;
   status: OpenSecondStatus;
   agent?: AgentRow;
+  face: ChatFace;
+  working?: boolean;
+  /** How wide it may grow between the bar's edge controls. */
+  maxWidth?: number;
   onPress: () => void;
 }) {
-  const { colors, spacing } = useTheme();
+  const { colors, warm } = useTheme();
   const caption = agent ? agentCaption(agent, status.text) : status.text;
+  const asleep = agent !== undefined && !agent.enabled;
   return (
-    <Pressable
-      onPress={() => {
-        inBackground(Haptics.selectionAsync(), "ChatTitle: selectionAsync");
-        onPress();
-      }}
-      accessibilityRole="button"
-      accessibilityLabel={agent ? `${name}, agent, ${caption}` : `${name}, ${status.text}`}
-      accessibilityHint="Switches rooms"
-      hitSlop={8}
-      style={({ pressed }) => [styles.title, pressed && styles.pressed]}
-    >
-      <View style={[styles.row, { gap: spacing.xs }]}>
-        {agent && (
-          <Icon
-            name="person-circle-outline"
-            size={16}
-            color={agent.enabled ? colors.accent : colors.textTertiary}
-            weight={agent.enabled ? "duotone" : "regular"}
-          />
-        )}
-        <Text variant="headline" numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={styles.shrink}>
-          {name}
-        </Text>
-        <Icon name="chevron-down" size={14} color={colors.textSecondary} />
-      </View>
-      <Text
-        variant="caption"
-        tone={agent && !agent.enabled ? "tertiary" : status.tone}
-        numberOfLines={1}
-        maxFontSizeMultiplier={barTextScale}
-        style={styles.shrink}
+    <GlassPill interactive style={{ height: warm.capsule, maxWidth }}>
+      <Pressable
+        testID="chat-title"
+        onPress={() => {
+          inBackground(Haptics.selectionAsync(), "ChatTitle: selectionAsync");
+          onPress();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={agent ? `${name}, agent, ${caption}` : `${name}, ${status.text}`}
+        accessibilityHint="Switches rooms"
+        hitSlop={4}
+        style={({ pressed }) => [styles.fill, pressed && styles.pressed]}
       >
-        {caption}
-      </Text>
-    </Pressable>
+        <View style={styles.row}>
+          {face.kind === "group" ? (
+            <TeammateGroupAvatar roles={face.roles} name={name} size={26} />
+          ) : (
+            <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : working ? "working" : "idle"} />
+          )}
+          <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.title, { color: colors.text }]}>
+            {name}
+          </Text>
+        </View>
+      </Pressable>
+    </GlassPill>
   );
 }
 
 /**
- * How far the title block grows with Dynamic Type: it lives in the 44 pt navigation bar, as UIKit's own titles do, and
- * those keep their size. The headline's 22 pt line and the caption's 16 pt one fill 44 pt at 1.15×; any larger and the
- * block spills out of the bar, off the centre the bar's buttons line up with.
+ * How far the title grows with Dynamic Type: it lives in a 44 pt capsule, as UIKit's own bar titles do, and those keep
+ * their size; a larger name would spill out of the glass.
  */
 const barTextScale = 1.15;
 
 const styles = StyleSheet.create({
-  title: { maxWidth: 210, alignItems: "center" },
-  pressed: { opacity: 0.5 },
-  row: { flexDirection: "row", alignItems: "center" },
-  shrink: { flexShrink: 1 },
+  fill: { flex: 1, justifyContent: "center" },
+  pressed: { opacity: 0.6 },
+  // The frames' capsule: 12 before the face, 18 after the name, 8 between.
+  row: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 18 },
+  title: { fontSize: 16, lineHeight: 20, fontWeight: "600", letterSpacing: -0.29, flexShrink: 1 },
 });

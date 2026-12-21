@@ -43,6 +43,7 @@ export {
 export {
   CAST_COLORS,
   CAST_ROLES,
+  EDITORIAL_SERIF,
   LIGHT_PREFERENCES,
   SUN,
   SUN_INK,

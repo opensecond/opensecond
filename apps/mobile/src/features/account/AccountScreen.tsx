@@ -1,11 +1,12 @@
 import { useAuth, useUser } from "@clerk/expo";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Linking, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DirectoryError, type DirectoryMachine } from "@/account/directory";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
-import { relative } from "@/format/time";
+import { ChoiceRow, FieldLabel, FootNote, GroupCard, IconTile, PageLightSwitch, warmSurfaces } from "@/features/auth/WarmParts";
 import { inBackground, logError } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import { accountDirectory, liteStore, sessionStore } from "@/services";
@@ -13,10 +14,23 @@ import { useSession } from "@/state/hooks";
 import { queryKeys } from "@/state/query";
 import { needsSignIn } from "@/state/session";
 import { useTheme } from "@/theme";
-import { Button, Card, ErrorState, ListRow, Loading, Screen, Section, Text } from "@/ui";
+import {
+  EditorialHeading,
+  ErrorState,
+  FloatingTopBar,
+  GlassCircle,
+  GlassPill,
+  Icon,
+  Loading,
+  Screen,
+  Text,
+  WarmGlow,
+  floatingTopInset,
+} from "@/ui";
 import { AccountSignIn } from "./AccountSignIn";
+import { computerLine, isHome } from "./computers";
 import { deleteAccount, deleteConfirmationSteps } from "./deleteAccount";
-import { NO_COMPUTER_YET_SUBTITLE, NO_COMPUTER_YET_TITLE, onboardingSkipStore } from "./onboardingGate";
+import { onboardingSkipStore } from "./onboardingGate";
 
 /** How often the list is asked for again while it is on screen: whether each machine is connected changes. */
 const refreshMs = 30_000;
@@ -31,30 +45,38 @@ const refreshMs = 30_000;
 export function AccountScreen({ route, navigation }: RootScreenProps<"Account">) {
   const { isLoaded, isSignedIn } = useAuth();
   const needsPair = useSession(needsSignIn);
+  const machinesPage = isLoaded && isSignedIn === true;
+  // The account's computers float their chrome over the page (W9.5); sign-in keeps the stack's header.
+  useLayoutEffect(() => navigation.setOptions({ headerShown: !machinesPage }), [navigation, machinesPage]);
   if (!isLoaded) return <Loading label="Reading your account…" />;
+  if (isSignedIn) return <AccountMachines reason={route.params?.reason} />;
   return (
     <Screen scroll>
-      {isSignedIn ? (
-        <AccountMachines reason={route.params?.reason} />
-      ) : (
-        <AccountSignIn
-          reason={route.params?.reason}
-          onSkipToPair={
-            needsPair
-              ? () => {
-                  onboardingSkipStore.getState().skip();
-                  navigation.goBack();
-                }
-              : undefined
-          }
-        />
-      )}
+      <AccountSignIn
+        reason={route.params?.reason}
+        onSkipToPair={
+          needsPair
+            ? () => {
+                onboardingSkipStore.getState().skip();
+                navigation.goBack();
+              }
+            : undefined
+        }
+      />
     </Screen>
   );
 }
 
+/**
+ * Signed in, "Where should OpenSecond live?": the account (and Switch, to sign out of it), the account's computers as
+ * cards (online or when last seen, a Home's helpers, Open to connect this phone to it), ways to start somewhere new, and
+ * the account's own sign-out and delete. Press and hold a computer to unlink it.
+ */
 function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite" }) {
-  const { colors, spacing } = useTheme();
+  const theme = useTheme();
+  const { colors, warm } = theme;
+  const surfaces = warmSurfaces(theme);
+  const insets = useSafeAreaInsets();
   const { getToken, signOut } = useAuth();
   const { user } = useUser();
   const client = useQueryClient();
@@ -261,98 +283,257 @@ function AccountMachines({ reason }: { reason?: "setupEnvironment" | "startLite"
     ]);
   };
 
+  const list = machines.data ?? [];
+  const fromSignIn = needsSignIn(sessionStore.getState());
+  const top = floatingTopInset(insets.top, warm.circle);
   return (
-    <>
-      {sessionStatus !== "signedIn" ? (
-        <Card accent={colors.accent}>
-          <Text variant="headline">{NO_COMPUTER_YET_TITLE}</Text>
-          <Text variant="callout" tone="secondary">
-            {NO_COMPUTER_YET_SUBTITLE}
-          </Text>
-          <Button label="Continue in Ember Lite" icon="sparkles-outline" onPress={() => liteStore.getState().enterLiteMode()} block />
-          <Button
-            label="Download OpenSecond for computer"
-            icon="download-outline"
-            variant="plain"
-            onPress={() => inBackground(Linking.openURL(OPENSECOND_DOWNLOAD_URL), "AccountScreen: download")}
-          />
-        </Card>
-      ) : null}
-      <Section
-        title="Your devices"
-        footer="Tap a Home to connect this phone to it with your account: no code needed. An older Home still asks for a code or QR code from it."
-      >
-        {machines.data?.length === 0 ? (
-          <ListRow
-            key="none"
-            icon="desktop-outline"
-            title="No devices yet"
-            subtitle="Add one from the desktop app, or with opensecond-server link."
-          />
-        ) : null}
-        {(machines.data ?? []).map((machine) => (
-          <ListRow
-            key={machine.id}
-            icon={machine.connected ? "desktop" : "desktop-outline"}
-            title={machine.name}
-            subtitle={[
-              connecting === machine.id ? "Connecting with your account…" : seenText(machine),
-              machine.id === paired ? "this phone uses it" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            onPress={pairing ? undefined : () => pairWith(machine)}
-            trailing={
-              <Button
-                label="Unlink"
-                variant="plain"
-                onPress={() => confirmUnlink(machine)}
-                accessibilityLabel={`Unlink ${machine.name} from your account`}
-              />
-            }
-          />
-        ))}
-        {machines.isPending ? <ListRow key="loading" icon="hourglass-outline" title="Asking your account…" /> : null}
-        {unlink.isError && !signedOutError ? (
-          <ListRow key="unlink-error" title={`Not unlinked: ${unlink.error.message}`} destructive />
-        ) : null}
-      </Section>
-      {machines.isError && !signedOutError ? (
-        <ErrorState message={machines.error.message} onRetry={() => inBackground(machines.refetch(), "AccountScreen: refetch")} />
-      ) : null}
-      <Section title="Account">
-        <ListRow key="email" icon="person-circle-outline" title={email ?? "Signed in"} subtitle="Your opensecond.ai account" />
-      </Section>
-      <Button label="Sign out of your account" variant="destructive" icon="log-out-outline" onPress={confirmSignOut} disabled={deleting} />
-      <Section
-        title="Danger zone"
-        tone="danger"
-        footer="Deleting your opensecond.ai account unlinks all connected devices from the directory and permanently deletes the account. Local data on your self-hosted devices stays on your computers."
-      >
-        <View key="delete-account" style={{ padding: spacing.lg, gap: spacing.md }}>
-          <Button
-            label="Delete account"
-            variant="destructive"
-            icon="trash-outline"
-            onPress={confirmDelete}
-            loading={deleting}
-            disabled={deleting}
-            block
-          />
-          {deleteError ? (
-            <Text variant="callout" tone="danger" accessibilityLiveRegion="polite">
-              {deleteError}
-            </Text>
+    <View testID="account-computers" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
+      <WarmGlow />
+      <ScrollView contentContainerStyle={{ paddingTop: top, paddingHorizontal: 20, paddingBottom: insets.bottom + 28 }}>
+        <AccountChip email={email} image={user?.hasImage ? user.imageUrl : undefined} onSwitch={confirmSignOut} />
+        <EditorialHeading lead="Where should OpenSecond" serif="live?" breakBefore size={30} style={styles.heading} />
+        <Text style={[styles.sub, { color: colors.textSecondary }]}>
+          Pick a computer already running your chats and memory, or start somewhere new.
+        </Text>
+        <FieldLabel>Your computers</FieldLabel>
+        <View style={styles.list}>
+          {list.map((machine) => (
+            <ComputerCard
+              key={machine.id}
+              machine={machine}
+              line={computerLine(machine, list, { paired, connecting })}
+              home={isHome(machine)}
+              connecting={connecting === machine.id}
+              disabled={pairing}
+              onOpen={() => pairWith(machine)}
+              onUnlink={() => confirmUnlink(machine)}
+            />
+          ))}
+          {machines.data?.length === 0 ? (
+            <GroupCard testID="account-no-computers">
+              <View style={styles.empty}>
+                <IconTile icon="desktop-outline" />
+                <View style={styles.fill}>
+                  <Text style={[styles.cardTitle, { color: colors.text }]}>No computers yet</Text>
+                  <Text style={[styles.cardLine, { color: colors.textSecondary }]}>
+                    Add one from the desktop app, or with opensecond-server link.
+                  </Text>
+                </View>
+              </View>
+            </GroupCard>
+          ) : null}
+          {machines.isPending ? (
+            <View style={styles.pending} accessible accessibilityLabel="Asking your account…">
+              <ActivityIndicator color={colors.textSecondary} />
+              <Text style={[styles.cardLine, { color: colors.textSecondary }]}>Asking your account…</Text>
+            </View>
           ) : null}
         </View>
-      </Section>
-    </>
+        {unlink.isError && !signedOutError ? (
+          <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+            {`Not unlinked: ${unlink.error.message}`}
+          </Text>
+        ) : null}
+        {machines.isError && !signedOutError ? (
+          <ErrorState message={machines.error.message} onRetry={() => inBackground(machines.refetch(), "AccountScreen: refetch")} />
+        ) : null}
+        {list.length > 0 ? (
+          <Text style={[styles.note, { color: colors.textTertiary }]}>
+            Open a Home to connect this phone to it with your account: no code needed. An older Home still asks for a code or QR code from
+            it. Press and hold a computer to unlink it.
+          </Text>
+        ) : null}
+        <FieldLabel>Start somewhere new</FieldLabel>
+        <GroupCard testID="account-start-new">
+          {sessionStatus !== "signedIn" ? (
+            <ChoiceRow
+              first
+              testID="account-lite"
+              icon="sparkles-outline"
+              title="Ember Lite on this phone"
+              subtitle="Start now: notes and tasks here, a computer later"
+              action="Start"
+              onPress={() => liteStore.getState().enterLiteMode()}
+            />
+          ) : null}
+          <ChoiceRow
+            first={sessionStatus === "signedIn"}
+            testID="account-download"
+            icon="download-outline"
+            title="Another computer"
+            subtitle="Mac, Windows, or Linux"
+            action="Get it"
+            accessibilityLabel="Download OpenSecond for computer"
+            onPress={() => inBackground(Linking.openURL(OPENSECOND_DOWNLOAD_URL), "AccountScreen: download")}
+          />
+          {fromSignIn && navigation.canGoBack() ? (
+            <ChoiceRow
+              testID="account-pair-code"
+              icon="qr-code-outline"
+              title="Pair with a code"
+              subtitle="A self-hosted computer's QR code or address"
+              action="Pair"
+              onPress={() => {
+                onboardingSkipStore.getState().skip();
+                navigation.goBack();
+              }}
+            />
+          ) : null}
+        </GroupCard>
+        <FieldLabel>Account</FieldLabel>
+        <GroupCard testID="account-own">
+          <ChoiceRow
+            first
+            testID="account-sign-out"
+            icon="log-out-outline"
+            title="Sign out of your account"
+            subtitle="This phone stays paired with its Home computer"
+            onPress={confirmSignOut}
+            disabled={deleting}
+          />
+          <ChoiceRow
+            testID="account-delete"
+            icon="trash-outline"
+            title={deleting ? "Deleting your account…" : "Delete account"}
+            subtitle="Unlinks every device, then deletes the account"
+            destructive
+            onPress={confirmDelete}
+            disabled={deleting}
+          />
+        </GroupCard>
+        {deleteError ? (
+          <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+            {deleteError}
+          </Text>
+        ) : null}
+        <Text style={[styles.note, { color: colors.textTertiary }]}>
+          Deleting your opensecond.ai account unlinks all connected devices from the directory and permanently deletes the account. Local
+          data on your self-hosted devices stays on your computers.
+        </Text>
+        <View style={styles.foot}>
+          <FootNote>Only your own devices can pair</FootNote>
+        </View>
+      </ScrollView>
+      <FloatingTopBar
+        ground={surfaces.paper}
+        left={
+          navigation.canGoBack() ? (
+            <GlassCircle testID="account-back" icon="chevron-back" label="Back" onPress={() => navigation.goBack()} />
+          ) : null
+        }
+        right={<PageLightSwitch testID="account-light" />}
+      />
+    </View>
   );
 }
 
-/** A Home keeps the account's chats; a directory before roles lists every machine as one (an empty role). */
-function isHome(machine: DirectoryMachine): boolean {
-  return (machine.role === "home" || machine.role === "") && machine.relayUrl !== "";
+/** The account at the top: its picture (or a person), its address, and Switch, which signs out of it to sign in again. */
+function AccountChip({ email, image, onSwitch }: { email: string | undefined; image: string | undefined; onSwitch: () => void }) {
+  const { colors } = useTheme();
+  const shown = email ?? "Signed in";
+  return (
+    <View style={styles.chipRow}>
+      <GlassPill interactive style={styles.chip}>
+        <Pressable
+          testID="account-switch"
+          onPress={onSwitch}
+          accessibilityRole="button"
+          accessibilityLabel={`${shown}. Switch account`}
+          style={styles.chipInner}
+        >
+          {image ? (
+            <Image source={{ uri: image }} style={styles.avatar} accessibilityIgnoresInvertColors />
+          ) : (
+            <View style={[styles.avatar, styles.avatarStandIn, { backgroundColor: colors.surfaceL3 }]}>
+              <Icon name="person-outline" size={16} color={colors.textSecondary} />
+            </View>
+          )}
+          <Text numberOfLines={1} style={[styles.chipEmail, { color: colors.text }]}>
+            {shown}
+          </Text>
+          <Text style={[styles.chipEmail, { color: colors.textTertiary }]}>·</Text>
+          <Text style={[styles.chipSwitch, { color: colors.text }]}>Switch</Text>
+        </Pressable>
+      </GlassPill>
+    </View>
+  );
+}
+
+/**
+ * One of the account's computers as a card: its icon tile, its name with a green Online chip while it is connected, its
+ * line (computerLine), and Open: an ink pill while it is online, an outline one while it is away. A tap anywhere opens it
+ * (connects this phone to it); press and hold, or the screen reader's action, unlinks it.
+ */
+function ComputerCard({
+  machine,
+  line,
+  home,
+  connecting,
+  disabled,
+  onOpen,
+  onUnlink,
+}: {
+  machine: DirectoryMachine;
+  line: string;
+  home: boolean;
+  connecting: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+  onUnlink: () => void;
+}) {
+  const theme = useTheme();
+  const { colors, warm } = theme;
+  const surfaces = warmSurfaces(theme);
+  const online = machine.connected;
+  return (
+    <Pressable
+      testID={`account-computer-${machine.id}`}
+      onPress={onOpen}
+      onLongPress={onUnlink}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={[machine.name, online ? "Online" : null, line].filter(Boolean).join(", ")}
+      accessibilityHint="Opens it on this phone"
+      accessibilityState={{ disabled, busy: connecting }}
+      accessibilityActions={[{ name: "activate" }, { name: "unlink", label: `Unlink ${machine.name} from your account` }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "unlink") onUnlink();
+        else onOpen();
+      }}
+      style={({ pressed }) => [
+        styles.computer,
+        { backgroundColor: pressed ? colors.surfaceL3 : surfaces.card, borderColor: surfaces.hairline },
+      ]}
+    >
+      <IconTile icon={home ? "desktop-outline" : "laptop-outline"} />
+      <View style={styles.fill}>
+        <View style={styles.nameRow}>
+          <Text numberOfLines={1} style={[styles.cardTitle, styles.shrink, { color: colors.text }]}>
+            {machine.name}
+          </Text>
+          {online ? (
+            <View testID="account-computer-online" style={[styles.online, { backgroundColor: warm.mintBg, borderColor: warm.mintLine }]}>
+              <View style={[styles.onlineDot, { backgroundColor: warm.okDot }]} />
+              <Text style={[styles.onlineText, { color: warm.mintInk }]}>Online</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text style={[styles.cardLine, { color: colors.textSecondary }]}>{line}</Text>
+      </View>
+      <View
+        style={[
+          styles.open,
+          online ? { backgroundColor: colors.brand } : { borderWidth: 1, borderColor: surfaces.edge, backgroundColor: surfaces.card },
+        ]}
+      >
+        {connecting ? (
+          <ActivityIndicator color={online ? colors.onBrand : colors.text} />
+        ) : (
+          <Text style={[styles.openText, { color: online ? colors.onBrand : colors.text }]}>Open</Text>
+        )}
+      </View>
+    </Pressable>
+  );
 }
 
 /** How long a busy directory asked to be left alone, from when it said so; 0 when it didn't. */
@@ -361,8 +542,40 @@ function waitLeft(error: unknown, at: number): number {
   return Math.max(0, at + error.retryAfter * 1000 - Date.now());
 }
 
-/** Connected now, or when it last was. */
-function seenText(machine: DirectoryMachine): string {
-  if (machine.connected) return "Connected";
-  return machine.lastSeen === null ? "Never connected" : `Last seen ${relative(new Date(machine.lastSeen))}`;
-}
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  shrink: { flexShrink: 1 },
+  heading: { marginTop: 18 },
+  sub: { fontSize: 15.5, lineHeight: 22.5, letterSpacing: -0.17, marginTop: 10 },
+  list: { gap: 10 },
+  said: { marginTop: 8, marginHorizontal: 6 },
+  note: { fontSize: 12.5, lineHeight: 17, marginTop: 8, marginHorizontal: 6 },
+  foot: { marginTop: 28 },
+  empty: { flexDirection: "row", alignItems: "center", gap: 13, padding: 14 },
+  pending: { flexDirection: "row", alignItems: "center", gap: 10, padding: 14 },
+  chipRow: { flexDirection: "row" },
+  chip: { height: 38 },
+  chipInner: { flex: 1, flexDirection: "row", alignItems: "center", gap: 9, paddingLeft: 4, paddingRight: 14 },
+  avatar: { width: 30, height: 30, borderRadius: 15 },
+  avatarStandIn: { alignItems: "center", justifyContent: "center" },
+  chipEmail: { fontSize: 14, fontWeight: "500", flexShrink: 1 },
+  chipSwitch: { fontSize: 14, fontWeight: "600" },
+  computer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13,
+    paddingVertical: 13,
+    paddingLeft: 14,
+    paddingRight: 13,
+    borderRadius: 22,
+    borderWidth: 1,
+  },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  cardTitle: { fontSize: 16, fontWeight: "600", letterSpacing: -0.32 },
+  cardLine: { fontSize: 13, lineHeight: 17.5, marginTop: 2 },
+  online: { flexDirection: "row", alignItems: "center", gap: 5, height: 20, paddingHorizontal: 8, borderRadius: 999, borderWidth: 1 },
+  onlineDot: { width: 6, height: 6, borderRadius: 3 },
+  onlineText: { fontSize: 11.5, fontWeight: "600" },
+  open: { height: 36, minWidth: 70, paddingHorizontal: 16, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  openText: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
+});

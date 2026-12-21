@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   scheme: "light" as "light" | "dark",
   page: null as ThemePage | null,
   themePending: null as ThemeChange | null,
+  look: "classic" as "warm" | "classic",
   saving: false,
   error: null as string | null,
   choose: vi.fn((_change: ThemeChange) => Promise.resolve()),
@@ -192,13 +193,15 @@ vi.mock("@/ui", async () => {
 });
 
 vi.mock("@/theme", async () => {
-  const [builtIn, colors, fonts, tokens] = await Promise.all([
+  const [builtIn, colors, fonts, tokens, warm] = await Promise.all([
     import("@/theme/builtIn"),
     import("@/theme/colors"),
     import("@/theme/fonts"),
     import("@/theme/tokens"),
+    import("@/theme/warm"),
   ]);
   return {
+    ...warm,
     ...builtIn,
     ...colors,
     ...fonts,
@@ -223,12 +226,18 @@ vi.mock("@/services", () => ({
 
 vi.mock("@/state/hooks", () => ({
   usePrefs: (
-    selector: (s: { themeCache: ThemePage | null; theme: ThemeChoice["appearance"]; themePending: ThemeChange | null }) => unknown,
+    selector: (s: {
+      themeCache: ThemePage | null;
+      theme: ThemeChoice["appearance"];
+      themePending: ThemeChange | null;
+      look: "warm" | "classic";
+    }) => unknown,
   ) =>
     selector({
       themeCache: state.page,
       theme: "system",
       themePending: state.themePending,
+      look: state.look,
     }),
   useThemeStore: (selector: (s: { saving: boolean; error: string | null }) => unknown) =>
     selector({
@@ -283,12 +292,20 @@ describe("Appearance Studio screen", () => {
     state.scheme = "light";
     state.page = builtInTheme;
     state.themePending = null;
+    state.look = "classic";
     state.saving = false;
     state.error = null;
     state.choose.mockClear();
     state.refresh.mockClear();
     state.pressByTestId.clear();
     state.pressByLabel.clear();
+  });
+
+  it("leaves out the chat layout choice in the warm look, where every reply is a card bubble", () => {
+    state.look = "warm";
+    const html = renderToStaticMarkup(<Appearance />);
+    expect(html).not.toContain("Chat layout");
+    expect(html).toContain("Contrast");
   });
 
   it("renders all 14 miniature preset previews in active light and dark scheme and all studio controls", () => {

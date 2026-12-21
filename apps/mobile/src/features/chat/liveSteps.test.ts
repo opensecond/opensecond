@@ -3,6 +3,10 @@ import type { LiveStep } from "@/api";
 import { resolveEmberPalette } from "./emberPalette";
 import {
   chronicleHeaderLabel,
+  groupGlyph,
+  groupMeta,
+  planHeading,
+  planRowMeta,
   resolveActivityGroups,
   stepMark,
   stepSpoken,
@@ -81,5 +85,35 @@ describe("the working line's trail", () => {
     expect(hasMarkdownBlockSyntax("```ts\nconst x = 1;")).toBe(true);
     expect(hasMarkdownBlockSyntax("$$x^2 + 1$$")).toBe(true);
     expect(hasMarkdownBlockSyntax("\\[x^2 + 1\\]")).toBe(true);
+  });
+});
+
+describe("the plan card and the tool lines", () => {
+  it("heads the plan with how far it is, and words a stopped or skipped step", () => {
+    expect(planHeading({ done: 4, total: 5, allDone: false })).toBe("Plan · 4 of 5 steps");
+    expect(planHeading({ done: 1, total: 1, allDone: true })).toBe("Plan · all 1 step done");
+    expect(planRowMeta({ status: "failed" })).toBe("Stopped");
+    expect(planRowMeta({ status: "skipped" })).toBe("Skipped");
+    expect(planRowMeta({ status: "done" })).toBeNull();
+  });
+
+  it("leads a tool line with the glyph of what it did", () => {
+    expect(groupGlyph("edit")).toBe("document-outline");
+    expect(groupGlyph("run")).toBe("terminal-outline");
+    expect(groupGlyph("search")).toBe("search-outline");
+    expect(groupGlyph("something-new")).toBe("construct-outline");
+  });
+
+  it("says how a tool line went: running, failed, the lines an edit changed, or how a command ended", () => {
+    expect(groupMeta({ status: "running" }, [])).toEqual({ text: "Running…", tone: "faint" });
+    expect(groupMeta({ status: "failed" }, [])).toEqual({ text: "Failed", tone: "danger" });
+    const edits = [
+      { detail: { files: [{ path: "proration.ts", edited: true, added: 60, removed: 10 }] } },
+      { detail: { files: [{ path: "plans.ts", edited: true, added: 4, removed: 2 }, { path: "README.md" }] } },
+    ];
+    expect(groupMeta({ status: "done" }, edits)).toEqual({ text: "+64 \u221212", tone: "faint" });
+    expect(groupMeta({ status: "done" }, [{ detail: { command: "npm test", exit: 0 } }])).toEqual({ text: "exit 0", tone: "ok" });
+    expect(groupMeta({ status: "done" }, [{ detail: { command: "npm test", exit: 1 } }])).toEqual({ text: "exit 1", tone: "danger" });
+    expect(groupMeta({ status: "done" }, [{ detail: null }])).toBeNull();
   });
 });

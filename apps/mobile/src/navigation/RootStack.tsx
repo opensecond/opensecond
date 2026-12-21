@@ -141,7 +141,7 @@ export function RootStack() {
             }}
           />
           {/* What waits on you, a card at a time, over the home list: a swipe down closes it. */}
-          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={{ title: "Waiting", presentation: "modal" }} />
+          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={{ title: "Waiting", presentation: "fullScreenModal" }} />
           <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
           <Stack.Screen

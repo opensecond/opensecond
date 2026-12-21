@@ -1,8 +1,8 @@
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useState } from "react";
-import { Linking, ScrollView, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { Linking, ScrollView, StyleSheet, View, type TextInput } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { useAccountAuth } from "@/account/accountStatus";
 import { checkServerAddress } from "@/api";
@@ -12,13 +12,9 @@ import { linkErrorText, pairingLinkBase, parsePairingLink, type PairingLink } fr
 import {
   checkMobileEnvironmentSetup,
   checkMobileLiteStart,
-  ENVIRONMENT_SETUP_SIGN_IN_MESSAGE,
-  NO_COMPUTER_YET_SUBTITLE,
-  NO_COMPUTER_YET_TITLE,
   onboardingSkipStore,
-  SKIP_TO_PAIR_LABEL,
-  SKIP_TO_PAIR_SUBTITLE,
   unpairedStartView,
+  type UnpairedStartInput,
 } from "@/features/account/onboardingGate";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
@@ -26,11 +22,31 @@ import { liteStore, sessionStore } from "@/services";
 import type { PairRole } from "@/state/session";
 import { useSession } from "@/state/hooks";
 import { useTheme } from "@/theme";
-import { Button, Card, CastLineup, Icon, KeyboardAvoider, Text, TextField } from "@/ui";
+import { FloatingTopBar, GlassCircle, Icon, KeyboardAvoider, TeammateAvatar, Text, WarmGlow, floatingTopInset } from "@/ui";
 import { codeLength, formatCode, isComplete } from "./code";
 import { Scanner } from "./Scanner";
+import {
+  CastCluster,
+  ChoiceRow,
+  FieldLabel,
+  FixRow,
+  FootNote,
+  GlassButton,
+  GroupCard,
+  InkPill,
+  OutlinePill,
+  PageLightSwitch,
+  SandCard,
+  SandField,
+  TextLink,
+  warmSurfaces,
+} from "./WarmParts";
+import { serverLabel, welcomeLine } from "./welcome";
 
 const unreachable = "Can't reach OpenSecond";
+
+/** The note at the foot of the welcome and the pairing page. */
+const privacyNote = "Only your own devices can pair";
 
 /**
  * Pairing this phone with its server: the server's address and a one-time code from it, or its pairing link, scanned
@@ -45,16 +61,18 @@ export function SignInScreen() {
 
 /**
  * Pairing with another server while signed in (Settings, Fallback server): a new server for this phone, the one it had
- * kept as its fallback ("switch"), or a fallback server beside it. Done, it goes back to Settings.
+ * kept as its fallback ("switch"), or a fallback server beside it. Done, it goes back to Settings. Its chrome floats, so
+ * the stack's header is hidden here.
  */
 export function AddServerScreen({ route, navigation }: RootScreenProps<"AddServer">) {
-  return <PairingScreen role={route.params.role} onPaired={() => navigation.goBack()} />;
+  useLayoutEffect(() => navigation.setOptions({ headerShown: false }), [navigation]);
+  return <PairingScreen role={route.params.role} onPaired={() => navigation.goBack()} onBack={() => navigation.goBack()} />;
 }
 
 const headings: Record<PairRole, { title: string; detail: string }> = {
   server: {
-    title: "Sign in to OpenSecond",
-    detail: "Pair this phone with your server: scan its pairing QR code, or type its address and a one-time code from it.",
+    title: "Pair with your server",
+    detail: "Scan its QR code, or type its address and a one-time code. Both are on your computer under Settings › Devices.",
   },
   switch: {
     title: "Move to a new server",
@@ -68,8 +86,11 @@ const headings: Record<PairRole, { title: string; detail: string }> = {
   },
 };
 
-function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => void }) {
-  const { colors, spacing } = useTheme();
+function PairingScreen({ role, onPaired, onBack }: { role: PairRole; onPaired?: () => void; onBack?: () => void }) {
+  const theme = useTheme();
+  const { colors, warm } = theme;
+  const surfaces = warmSurfaces(theme);
+  const insets = useSafeAreaInsets();
   const signIn = role === "server";
   const required = useSession((s) => s.required);
   const refused = useSession((s) => s.refused);
@@ -90,13 +111,14 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
   const [name, setName] = useState(deviceName);
   const [scanning, setScanning] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const serverField = useRef<ComponentRef<typeof TextInput>>(null);
 
   // What an earlier pairing said belongs to that one.
   useEffect(() => {
     if (!signIn) sessionStore.setState({ pairError: null });
   }, [signIn]);
 
-  const view = unpairedStartView({
+  const gate: UnpairedStartInput = {
     accountEnabled: accountConfig !== null,
     role,
     accountSignedIn: accountAuth.isSignedIn,
@@ -104,7 +126,10 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
     hasKeptServer: kept !== null,
     hasPinnedMachine: pin !== null,
     hasErrorOrRefusal: refused || startError !== null,
-  });
+  };
+  const view = unpairedStartView(gate);
+  // Pairing reached from the welcome (by skipping the account) goes back to it.
+  const backToWelcome = view === "pair" && skippedAccount && unpairedStartView({ ...gate, skippedAccount: false }) === "welcome";
 
   const openEnvironmentSetup = () => {
     const decision = checkMobileEnvironmentSetup({
@@ -133,54 +158,51 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
   };
 
   const openDownloadUrl = () => inBackground(Linking.openURL(OPENSECOND_DOWNLOAD_URL), "SignInScreen: download");
+  const top = floatingTopInset(insets.top, warm.circle);
 
   if (view === "welcome") {
     return (
-      <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]} edges={["top", "bottom"]}>
-        <ScrollView contentContainerStyle={{ padding: spacing.xl, gap: spacing.lg, flexGrow: 1, justifyContent: "center" }}>
-          <View style={{ alignItems: "center", gap: spacing.sm }}>
-            <CastLineup />
-            <Text variant="title" align="center" accessibilityRole="header">
-              Welcome to OpenSecond
+      <View testID="welcome" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
+        <WarmGlow />
+        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: top + 28, paddingBottom: insets.bottom + 22, paddingHorizontal: 24 }}>
+          <View style={styles.hero}>
+            <CastCluster testID="welcome-cast" />
+            <Text accessibilityRole="header" style={[styles.brand, { color: colors.text }]}>
+              OpenSecond
             </Text>
-            <Text tone="secondary" align="center">
-              Sign in to start with Ember Lite or connect your devices, or skip to pair an existing self-hosted computer.
+            <Text style={[styles.lede, { color: colors.textSecondary }]}>
+              Your quiet AI teammates, running on your own computer. Sign in to reach them anywhere, or pair this phone with a code.
             </Text>
+            <Text style={[styles.hi, { color: colors.textSecondary }]}>{welcomeLine(new Date().getHours())}</Text>
           </View>
-          <Card accent={colors.accent}>
-            <Text variant="headline">{NO_COMPUTER_YET_TITLE}</Text>
-            <Text variant="callout">{NO_COMPUTER_YET_SUBTITLE}</Text>
-            <Button
-              label={accountAuth.isSignedIn ? "Start in Ember Lite" : "Sign in & start in Ember Lite"}
-              icon="sparkles-outline"
-              onPress={startMobileLite}
-              block
+          <View style={styles.grow} />
+          <View style={styles.actions}>
+            <InkPill testID="welcome-sign-in" label="Sign in with opensecond.ai" onPress={openEnvironmentSetup} />
+            <GlassButton
+              testID="welcome-pair"
+              label="Pair with QR or link"
+              icon="qr-code-outline"
+              onPress={() => {
+                skipToPair();
+                setScanning(true);
+              }}
             />
-            <Button label="Download OpenSecond for computer" icon="download-outline" variant="plain" onPress={openDownloadUrl} />
-          </Card>
-          <Card>
-            <Text variant="headline">Sign in to connect your devices</Text>
-            <Text variant="callout">
-              Continue with Apple, Google, GitHub, or email: this phone connects to your Home with your account, with no pairing code.
-            </Text>
-            <Button
-              label="Sign in or create account"
-              icon="person-circle-outline"
-              variant="secondary"
-              onPress={openEnvironmentSetup}
-              block
-            />
-          </Card>
-          <Card>
-            <Text variant="headline">Already have a self-hosted computer?</Text>
-            <Text variant="callout">{SKIP_TO_PAIR_SUBTITLE}</Text>
-            <Button label={SKIP_TO_PAIR_LABEL} icon="qr-code-outline" variant="secondary" onPress={skipToPair} block />
-            <Text variant="footnote" tone="secondary">
-              A computer without an account pairs with a code or QR code from it.
-            </Text>
-          </Card>
+            <View>
+              <TextLink testID="welcome-type-code" label="Type address and code" onPress={skipToPair} />
+              <TextLink
+                testID="welcome-lite"
+                label="No computer yet? Start on this phone"
+                accessibilityLabel="No computer yet? Start in Ember Lite on this phone"
+                onPress={startMobileLite}
+              />
+            </View>
+          </View>
+          <View style={styles.foot}>
+            <FootNote>{privacyNote}</FootNote>
+          </View>
         </ScrollView>
-      </SafeAreaView>
+        <FloatingTopBar ground={surfaces.paper} right={<PageLightSwitch testID="welcome-light" />} />
+      </View>
     );
   }
 
@@ -190,6 +212,7 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
     if (ok) onPaired?.();
   };
   const pair = () => inBackground(sessionStore.getState().pair(code, name, server, role).then(paired), "SignInScreen: pair");
+  const retry = () => inBackground(sessionStore.getState().start(), "SignInScreen: start");
   const pairLink = (link: PairingLink) => {
     setScanning(false);
     setLinkError(null);
@@ -224,210 +247,288 @@ function PairingScreen({ role, onPaired }: { role: PairRole; onPaired?: () => vo
     setServer(start);
     pairLink(parsed.link);
   };
+  /** Another server than the one that refused: the address is cleared and takes the focus. */
+  const anotherServer = () => {
+    setServer("");
+    serverField.current?.focus();
+  };
+  const offNetwork = signIn && refused;
+  // Refused, with nothing new typed in: Try again asks the kept server again; a whole address and code pair instead.
+  const tryAgain = offNetwork && !ready;
+  const back = onBack ?? (backToWelcome ? () => onboardingSkipStore.getState().reset() : undefined);
+  const otherWays = signIn && (accountConfig !== null || !onPaired);
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]} edges={signIn ? ["top", "bottom"] : ["bottom"]}>
+    <View testID="pairing" style={[styles.fill, { backgroundColor: surfaces.paper }]}>
       <KeyboardAvoider>
         <ScrollView
-          contentContainerStyle={{ padding: spacing.xl, gap: spacing.lg, flexGrow: 1, justifyContent: "center" }}
+          contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: insets.bottom + 24, paddingHorizontal: 22 }}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={{ alignItems: "center", gap: spacing.sm }}>
-            {signIn ? <CastLineup /> : <Icon name="swap-horizontal" size={44} color={colors.accent} weight="duotone" />}
-            <Text variant="title" align="center" accessibilityRole="header">
-              {signIn && onPaired ? "Link a computer" : headings[role].title}
-            </Text>
-            <Text tone="secondary" align="center">
-              {signIn && onPaired
-                ? "Pair this phone with your Home computer: scan its pairing QR code, or paste a pairing link from it."
-                : headings[role].detail}
-            </Text>
-          </View>
+          <Text accessibilityRole="header" style={[styles.h1, { color: colors.text }]}>
+            {signIn && onPaired ? "Link a computer" : headings[role].title}
+          </Text>
+          <Text style={[styles.sub, { color: colors.textSecondary }]}>
+            {signIn && onPaired
+              ? "Pair this phone with your Home computer: scan its pairing QR code, paste a pairing link from it, or type its address and a code."
+              : headings[role].detail}
+          </Text>
           {signIn && pin ? <Pinned name={pin.name} /> : null}
-          {signIn && refused ? <OffNetwork /> : null}
-          {signIn && startError ? <Unreadable reason={startError} /> : null}
-          <View style={{ gap: spacing.sm }}>
-            <Button label="Scan a QR code" icon="qr-code-outline" onPress={() => setScanning(true)} loading={pairing} block />
-            <Button
-              label="Paste a pairing link"
-              icon="clipboard-outline"
-              variant="secondary"
-              onPress={() => inBackground(paste(), "SignInScreen: paste")}
-              disabled={pairing}
-              block
-            />
-            {linkError ? (
-              <Text variant="callout" tone="danger" accessibilityLiveRegion="polite">
-                {linkError}
-              </Text>
-            ) : null}
-          </View>
-          <View style={{ gap: spacing.sm }}>
-            <Text variant="footnote" weight="600" tone="secondary">
-              Server
-            </Text>
-            <TextField
-              value={server}
-              onChangeText={typeServer}
-              placeholder="https://my-server:18990"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              textContentType="URL"
-              accessibilityLabel="Server address"
-            />
-            {address.ok && address.plain ? (
-              <Text variant="footnote" tone="warning" accessibilityLiveRegion="polite">
-                Not encrypted: plain http, so the code and the sign-in cross the network as they are. Only on your own network or VPN.
-              </Text>
-            ) : null}
-            <Text variant="footnote" weight="600" tone="secondary">
-              Pairing code
-            </Text>
-            <TextField
-              value={code}
-              onChangeText={(typed) => setCode(formatCode(typed))}
-              placeholder="ABCD-EFGH"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              autoComplete="one-time-code"
-              maxLength={codeLength + 1}
-              returnKeyType="go"
-              onSubmitEditing={ready ? pair : undefined}
-              accessibilityLabel="Pairing code"
-              style={{ fontSize: 26, lineHeight: 32, letterSpacing: 4, textAlign: "center", fontWeight: "600", minHeight: 56 }}
-            />
-            <Text variant="footnote" weight="600" tone="secondary">
-              This phone’s name in OpenSecond
-            </Text>
-            <TextField
-              value={name}
-              onChangeText={setName}
-              placeholder={deviceName}
-              accessibilityLabel="This phone's name in OpenSecond"
-              maxLength={60}
-            />
-            {error ? (
-              <Text variant="callout" tone="danger" accessibilityLiveRegion="polite">
-                {error === unreachable
-                  ? `${unreachable} at ${server.trim()}. Is the address right, and is this phone on its network?`
-                  : error}
-              </Text>
-            ) : null}
-          </View>
-          <Button label="Pair" variant="secondary" onPress={pair} disabled={!ready} loading={pairing} block />
-          <Card>
-            <Text variant="headline">Getting a code</Text>
-            <Text variant="callout">
-              On a device that’s already signed in: Settings, then Pair another device. Scan the QR code it shows, or type its code.
-            </Text>
-            <Text variant="callout">On the server: its pairing command shows one, with its QR code.</Text>
-            <Text variant="footnote" tone="secondary">
-              A code reads like ABCD-EFGH, works once and for 10 minutes.
-            </Text>
-          </Card>
-          {signIn && accountConfig ? (
-            accountAuth.isSignedIn ? (
-              <Button
-                label="Connect with your account"
-                icon="person-circle-outline"
-                variant="secondary"
-                onPress={() => navigation.navigate("Account")}
-                block
+          {signIn && startError ? <Unreadable reason={startError} onRetry={retry} /> : null}
+          <View style={styles.scanRow}>
+            <View style={styles.fill}>
+              <OutlinePill
+                testID="pair-scan"
+                label="Scan QR code"
+                icon="qr-code-outline"
+                height={46}
+                onPress={() => setScanning(true)}
+                loading={pairing}
               />
+            </View>
+            <View style={styles.fill}>
+              <OutlinePill
+                testID="pair-paste"
+                label="Paste link"
+                icon="clipboard-outline"
+                height={46}
+                accessibilityLabel="Paste a pairing link"
+                onPress={() => inBackground(paste(), "SignInScreen: paste")}
+                disabled={pairing}
+              />
+            </View>
+          </View>
+          {linkError ? (
+            <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+              {linkError}
+            </Text>
+          ) : null}
+          <FieldLabel>Server address</FieldLabel>
+          <SandField
+            ref={serverField}
+            testID="pair-server"
+            icon="server-outline"
+            mono
+            value={server}
+            onChangeText={typeServer}
+            placeholder="https://my-server:18990"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            textContentType="URL"
+            accessibilityLabel="Server address"
+          />
+          {address.ok && address.plain ? (
+            <Text variant="footnote" tone="warning" accessibilityLiveRegion="polite" style={styles.said}>
+              Not encrypted: plain http, so the code and the sign-in cross the network as they are. Only on your own network or VPN.
+            </Text>
+          ) : null}
+          <FieldLabel>Pairing code</FieldLabel>
+          <SandField
+            testID="pair-code"
+            icon="lock-closed-outline"
+            mono
+            value={code}
+            onChangeText={(typed) => setCode(formatCode(typed))}
+            placeholder="ABCD-EFGH"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoComplete="one-time-code"
+            maxLength={codeLength + 1}
+            returnKeyType="go"
+            onSubmitEditing={ready ? pair : undefined}
+            accessibilityLabel="Pairing code"
+            style={styles.code}
+          />
+          <FieldLabel>This phone’s name</FieldLabel>
+          <SandField
+            testID="pair-name"
+            icon="phone-portrait-outline"
+            value={name}
+            onChangeText={setName}
+            placeholder={deviceName}
+            accessibilityLabel="This phone's name in OpenSecond"
+            maxLength={60}
+          />
+          <Text style={[styles.hint, { color: colors.textTertiary }]}>A code reads like ABCD-EFGH and works once, for 10 minutes.</Text>
+          {error ? (
+            <Text variant="callout" tone="danger" accessibilityLiveRegion="polite" style={styles.said}>
+              {error === unreachable
+                ? `${unreachable} at ${server.trim()}. Is the address right, and is this phone on its network?`
+                : error}
+            </Text>
+          ) : null}
+          {offNetwork ? <OffNetwork name={serverLabel(pin?.name, kept)} /> : null}
+          <View style={styles.grow} />
+          <View style={styles.bottom}>
+            {tryAgain ? (
+              <InkPill testID="pair-try-again" label="Try again" onPress={retry} />
             ) : (
-              <Card>
-                <Text variant="headline">Set up an environment or connect with your account</Text>
-                <Text variant="callout" tone="secondary">
-                  {ENVIRONMENT_SETUP_SIGN_IN_MESSAGE}
-                </Text>
-                <Button
-                  label="Set up environment — sign in required"
-                  icon="cloud-outline"
-                  variant="secondary"
-                  onPress={openEnvironmentSetup}
-                  block
-                />
-                <Button label="Sign in or create account" variant="plain" onPress={() => navigation.navigate("Account")} />
-              </Card>
-            )
+              <InkPill testID="pair-submit" label="Pair" onPress={pair} disabled={!ready} loading={pairing} />
+            )}
+            {offNetwork ? <TextLink testID="pair-another-server" label="Use another server" onPress={anotherServer} /> : null}
+            {!signIn || required || kept === null ? null : <TextLink testID="pair-later" label="Not now" onPress={later} />}
+          </View>
+          {otherWays ? (
+            <>
+              <FieldLabel>Other ways in</FieldLabel>
+              <GroupCard testID="pair-other-ways">
+                {accountConfig ? (
+                  accountAuth.isSignedIn ? (
+                    <ChoiceRow
+                      first
+                      icon="person-circle-outline"
+                      title="Connect with your account"
+                      subtitle="Your Home computers, with no code"
+                      action="Open"
+                      onPress={() => navigation.navigate("Account")}
+                    />
+                  ) : (
+                    <>
+                      <ChoiceRow
+                        first
+                        icon="person-circle-outline"
+                        title="Sign in or create account"
+                        subtitle="Apple, Google, GitHub, or email"
+                        action="Sign in"
+                        onPress={() => navigation.navigate("Account")}
+                      />
+                      <ChoiceRow
+                        icon="cloud-outline"
+                        title="Set up an environment"
+                        subtitle="Sign in required"
+                        action="Set up"
+                        onPress={openEnvironmentSetup}
+                      />
+                    </>
+                  )
+                ) : null}
+                {!onPaired && accountConfig ? (
+                  <ChoiceRow
+                    icon="sparkles-outline"
+                    title="Start on this phone"
+                    subtitle="Ember Lite: notes and tasks now, a computer later"
+                    action="Start"
+                    onPress={startMobileLite}
+                  />
+                ) : null}
+                {!onPaired ? (
+                  <ChoiceRow
+                    first={!accountConfig}
+                    icon="download-outline"
+                    title="Get OpenSecond for your computer"
+                    subtitle="Mac, Windows, or Linux"
+                    onPress={openDownloadUrl}
+                  />
+                ) : null}
+              </GroupCard>
+            </>
           ) : null}
-          {signIn && !onPaired ? (
-            <Card>
-              <Text variant="headline">{NO_COMPUTER_YET_TITLE}</Text>
-              <Text variant="callout" tone="secondary">
-                {NO_COMPUTER_YET_SUBTITLE}
-              </Text>
-              {accountConfig ? (
-                <Button
-                  label={accountAuth.isSignedIn ? "Start in Ember Lite" : "Sign in & start in Ember Lite"}
-                  icon="sparkles-outline"
-                  variant="secondary"
-                  onPress={startMobileLite}
-                  block
-                />
-              ) : null}
-              <Button label="Download OpenSecond for computer" icon="download-outline" variant="plain" onPress={openDownloadUrl} />
-            </Card>
+          {signIn ? (
+            <View style={styles.foot}>
+              <FootNote>{privacyNote}</FootNote>
+            </View>
           ) : null}
-          {!signIn || required || kept === null ? null : <Button label="Not now" variant="plain" onPress={later} />}
         </ScrollView>
       </KeyboardAvoider>
+      <FloatingTopBar
+        ground={surfaces.paper}
+        left={back ? <GlassCircle testID="pair-back" icon="chevron-back" label="Back" onPress={back} /> : null}
+        right={<PageLightSwitch testID="pair-light" />}
+      />
       <Scanner visible={scanning} onLink={pairLink} onClose={() => setScanning(false)} />
-    </SafeAreaView>
+    </View>
   );
 }
 
 /** A machine picked from the account: only it may answer this pairing. */
 function Pinned({ name }: { name: string }) {
-  const { colors, spacing } = useTheme();
+  const { colors } = useTheme();
   return (
-    <Card accent={colors.accent}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-        <Icon name="desktop-outline" size={22} color={colors.accent} weight="duotone" />
-        <Text variant="headline" style={{ flex: 1 }}>
-          Pairing with {name}
+    <View style={styles.card}>
+      <SandCard testID="pair-pinned">
+        <View style={styles.row}>
+          <Icon name="desktop-outline" size={22} color={colors.text} />
+          <Text style={[styles.cardTitle, styles.fill, { color: colors.text }]}>Pairing with {name}</Text>
+        </View>
+        <Text style={[styles.cardText, { color: colors.textSecondary }]}>
+          Scan its QR code or type a code from it: the pairing must prove it is that device. A Home that takes your account connects with no
+          code; one that doesn’t yet (an older version) still asks for one.
         </Text>
-      </View>
-      <Text variant="callout">
-        Scan its QR code or type a code from it: the pairing must prove it is that device. A Home that takes your account connects with no
-        code; one that doesn’t yet (an older version) still asks for one.
-      </Text>
-      <Button label="Pair with any device" variant="plain" onPress={() => sessionStore.getState().pinMachine(null)} />
-    </Card>
+        <TextLink label="Pair with any device" onPress={() => sessionStore.getState().pinMachine(null)} />
+      </SandCard>
+    </View>
   );
 }
 
 /** Secure storage failed at start: what was kept can't be read now. Reading again often works (a locked phone unlocked). */
-function Unreadable({ reason }: { reason: string }) {
+function Unreadable({ reason, onRetry }: { reason: string; onRetry: () => void }) {
   const { colors } = useTheme();
   return (
-    <Card accent={colors.warning}>
-      <Text variant="callout" accessibilityLiveRegion="polite">
-        {reason} Try again, or pair this phone again.
-      </Text>
-      <Button label="Try again" variant="secondary" onPress={() => inBackground(sessionStore.getState().start(), "SignInScreen: start")} />
-    </Card>
+    <View style={styles.card}>
+      <SandCard testID="pair-unreadable">
+        <View style={styles.row}>
+          <Icon name="warning-outline" size={20} color={colors.warning} />
+          <Text style={[styles.cardText, styles.fill, { color: colors.text }]} accessibilityLiveRegion="polite">
+            {reason} Try again, or pair this phone again.
+          </Text>
+        </View>
+        <OutlinePill label="Try again" height={40} onPress={onRetry} />
+      </SandCard>
+    </View>
   );
 }
 
-/** The server let nothing through: this phone isn't on its network as its owner. */
-function OffNetwork() {
-  const { colors, spacing } = useTheme();
+/** The server let nothing through: this phone isn't on its network as its owner. The guard says so, with two fixes. */
+function OffNetwork({ name }: { name: string }) {
+  const { colors } = useTheme();
   return (
-    <Card accent={colors.warning}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-        <Icon name="shield-outline" size={22} color={colors.warning} weight="duotone" />
-        <Text variant="headline" style={{ flex: 1 }}>
-          Not on the server’s network
-        </Text>
-      </View>
-      <Text variant="callout">
-        The server only lets in its owner’s devices on its own network. Connect this phone to it (the VPN the server uses, if any) as the
-        server’s owner, then try again.
-      </Text>
-      <Button label="Try again" variant="secondary" onPress={() => inBackground(sessionStore.getState().start(), "SignInScreen: start")} />
-    </Card>
+    <View style={styles.card}>
+      <SandCard testID="pair-refused">
+        <View style={styles.guard} accessible accessibilityLiveRegion="polite">
+          <TeammateAvatar role="guard" name="Guard" size={46} />
+          <View style={styles.fill}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{name} didn’t let this phone in</Text>
+            <Text style={[styles.cardText, { color: colors.textSecondary }]}>
+              It only lets in its owner’s devices on its own network. Nothing was shared.
+            </Text>
+          </View>
+        </View>
+        <View>
+          <FixRow
+            icon="radio-outline"
+            title="Join the same network"
+            detail="Connect this phone to the Wi-Fi (or the VPN) the server uses, as its owner, then try again."
+          />
+          <FixRow
+            icon="globe-outline"
+            title="Scan its QR code instead"
+            detail="A pairing link from it can reach it through the relay, away from its network."
+          />
+        </View>
+      </SandCard>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({ fill: { flex: 1 } });
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  grow: { flexGrow: 1, minHeight: 24 },
+  hero: { alignItems: "center", paddingHorizontal: 10 },
+  brand: { fontSize: 34, lineHeight: 40, fontWeight: "700", letterSpacing: -1.53, marginTop: 22, textAlign: "center" },
+  lede: { fontSize: 16, lineHeight: 23.5, letterSpacing: -0.18, marginTop: 10, maxWidth: 300, textAlign: "center" },
+  hi: { fontSize: 15, lineHeight: 21, letterSpacing: -0.16, marginTop: 22, maxWidth: 300, textAlign: "center" },
+  actions: { gap: 12 },
+  foot: { marginTop: 18 },
+  h1: { fontSize: 28, lineHeight: 32, fontWeight: "600", letterSpacing: -1.06, marginTop: 6 },
+  sub: { fontSize: 15, lineHeight: 21.75, letterSpacing: -0.16, marginTop: 6 },
+  scanRow: { flexDirection: "row", gap: 10, marginTop: 18 },
+  said: { marginTop: 8, marginHorizontal: 6 },
+  code: { letterSpacing: 1.6 },
+  hint: { fontSize: 12.5, lineHeight: 17, marginTop: 8, marginHorizontal: 6 },
+  bottom: { marginTop: 22, gap: 6 },
+  card: { marginTop: 18 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10 },
+  guard: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  cardTitle: { fontSize: 15.5, fontWeight: "600", letterSpacing: -0.28 },
+  cardText: { fontSize: 13.5, lineHeight: 19, marginTop: 3 },
+});

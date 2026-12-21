@@ -4,7 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { OWNER, type BrowserInfo, type BrowserInput } from "@/api";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
@@ -13,9 +13,22 @@ import { usePrefs } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
-import { ActionSheet, Icon, Text, type SheetAction } from "@/ui";
-import { BrowserBar } from "./BrowserBar";
-import { isMine, isUnclaimed, statusText } from "./browser";
+import { PillButton } from "@/features/needsYou/WaitingParts";
+import {
+  ActionSheet,
+  FloatingTopBar,
+  GlassCircle,
+  GlassPill,
+  Icon,
+  TeammateAvatar,
+  Text,
+  TitleCapsule,
+  floatingTopInset,
+  type SheetAction,
+} from "@/ui";
+import { castRoleFor } from "@/ui/cast";
+import { AddressRow, BrowserBar } from "./BrowserBar";
+import { browserStatus, driverName, isMine, isUnclaimed, waitsOnYou } from "./browser";
 import { useBrowserDevice } from "./browserDevice";
 import { DriveKeys } from "./DriveKeys";
 import { FileRequestNote } from "./FileRequestNote";
@@ -25,11 +38,13 @@ import { keyScript, pasteScript, resetZoomScript } from "./scripts";
 const idle: BrowserInfo = { connected: false, url: "", title: "", control: "agent" };
 
 /**
- * OpenSecond's browser, live: the whole screen of the Chrome on the server's machine. While an agent drives you watch; Take over gives
- * you the mouse and keyboard and the agents wait; Give back wakes OpenSecond. What OpenSecond needs you to do shows at its foot.
+ * OpenSecond's browser, live: the whole screen of the Chrome on the server's machine, as a card under iOS 26's floating
+ * chrome (back, the "● Live browser" capsule, who has it in a pill under them). While an agent drives you watch, its face
+ * badged on the page; Take over gives you the mouse and keyboard and the agents wait; Give back ("Yes, continue") wakes
+ * OpenSecond. What OpenSecond needs you to do shows at its foot, as a decision card.
  */
 export function BrowserScreen({ navigation }: RootScreenProps<"Browser">) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, spacing, warm, scheme } = useTheme();
   const room = usePrefs((s) => s.room);
   const state = useOpenSecondState(room);
   const info = state.data?.browser ?? idle;
@@ -90,116 +105,211 @@ export function BrowserScreen({ navigation }: RootScreenProps<"Browser">) {
     },
   ];
 
+  const status = browserStatus(info, device);
+  const waiting = waitsOnYou(info, device);
+  const live = info.connected && Boolean(session.data?.url);
+  const driving = info.control !== OWNER && Boolean(info.driver);
+  const who = driverName(info);
+  const whoRole = castRoleFor({ name: who, lead: who === "OpenSecond" });
+  const top = floatingTopInset(insets.top, warm.circle);
+
   return (
-    <SafeAreaView edges={["top", "bottom"]} style={[styles.fill, { backgroundColor: "#000000" }]}>
-      <StatusBar style="light" />
-      <View style={[styles.top, { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs }]}>
-        <Pressable
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Close the browser"
-          style={[styles.close, { backgroundColor: colors.surface }]}
-        >
-          <Icon name="close" color={colors.text} />
-        </Pressable>
-        <View style={[styles.pill, { gap: spacing.xs + 2, borderRadius: radius.pill, backgroundColor: colors.surface }]}>
-          <View
-            style={[
-              styles.dot,
-              { backgroundColor: info.control === OWNER ? colors.needsYou : info.driver ? colors.warning : colors.textTertiary },
-            ]}
-          />
-          <Text variant="footnote" weight="600" numberOfLines={1}>
-            {statusText(info, device)}
-          </Text>
+    <View style={[styles.fill, { backgroundColor: colors.background, paddingBottom: insets.bottom }]}>
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+      <View style={[styles.fill, { paddingTop: top }]}>
+        <View style={styles.statusRow}>
+          <StatusPill text={status.text} tone={status.tone} />
         </View>
-        <View style={styles.close} />
-      </View>
-      <View style={styles.fill}>
-        <LiveView
-          ref={web}
-          session={session.data}
-          failed={session.isError}
-          onRetry={() => inBackground(session.refetch(), "BrowserScreen: refetch session")}
-        />
-      </View>
-      {/* Everything at the foot (a refusal, the handoff note, the typing row, the address bar) stays above the keyboard,
-          which would cover it otherwise: the field you type in would be out of sight. It rides over the picture instead
-          of shrinking it, as a shorter view would have the stream resize the far screen. */}
-      <KeyboardStickyView offset={keyboardOffset}>
-        {input.error && (
-          <Pressable
-            onPress={() => input.reset()}
-            accessibilityRole="button"
-            accessibilityLabel={`${input.error.message}. Tap to hide.`}
-            style={[
-              styles.row,
-              {
-                gap: spacing.sm,
-                margin: spacing.sm,
-                marginBottom: 0,
-                padding: spacing.md,
-                borderRadius: radius.lg,
-                backgroundColor: colors.surface,
-              },
-            ]}
+        {/* The page as a card: its address row, then the live picture, with who drives it badged at its corner. */}
+        <View
+          style={[
+            styles.pageLift,
+            { borderRadius: PAGE_RADIUS, shadowColor: warm.glassShadow, shadowOpacity: scheme === "dark" ? 0.5 : 0.16 },
+          ]}
+        >
+          <View
+            testID="browser-page"
+            style={[styles.page, { borderRadius: PAGE_RADIUS, borderColor: colors.borderHeavy, backgroundColor: colors.surfaceL2 }]}
           >
-            <Icon name="alert-circle" color={colors.danger} weight="duotone" />
-            <Text variant="callout" tone="danger" style={styles.fill}>
-              {input.error.message}
-            </Text>
-          </Pressable>
-        )}
-        {(mine && info.handoff) || info.fileRequest ? (
-          <View style={{ gap: spacing.xs + 2, padding: spacing.sm }}>
-            {mine && info.handoff && (
-              <View
-                style={[styles.row, { gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface }]}
-              >
-                <Icon name="hand-left" color={colors.needsYou} weight="duotone" />
-                <Text variant="callout" weight="500" tone="needsYou" style={styles.fill}>
-                  {`OpenSecond asked you: ${info.handoff}. Give back when you're done.`}
-                </Text>
-              </View>
-            )}
-            {info.fileRequest && (
-              <FileRequestNote
-                onSent={() => inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "BrowserScreen: invalidateQueries")}
+            <AddressRow info={info} mine={mine} act={act} />
+            <View style={styles.fill}>
+              <LiveView
+                ref={web}
+                session={session.data}
+                failed={session.isError}
+                onRetry={() => inBackground(session.refetch(), "BrowserScreen: refetch session")}
               />
-            )}
+              {driving ? (
+                <View testID="browser-agent-badge" pointerEvents="none" style={styles.badge}>
+                  <TeammateAvatar role={whoRole} name={who} size={18} />
+                  <Text style={styles.badgeText}>{who}</Text>
+                </View>
+              ) : null}
+            </View>
           </View>
-        ) : null}
-        {typing && mine && (
-          <View style={{ padding: spacing.sm, backgroundColor: colors.surface }}>
-            <DriveKeys run={run} />
-          </View>
-        )}
-        <BrowserBar
-          info={info}
-          mine={mine}
-          act={act}
-          onTakeOver={takeOver}
-          typing={typing}
-          onTyping={() => setTyping((t) => !t)}
-          onPaste={() =>
-            inBackground(
-              Clipboard.getStringAsync().then((text) => text && run(pasteScript(text))),
-              "BrowserScreen: getStringAsync",
-            )
-          }
-          onShortcuts={() => setShortcuts(true)}
-        />
-      </KeyboardStickyView>
+        </View>
+        {/* Everything at the foot (a refusal, the decision card, the typing row, the controls) stays above the keyboard,
+            which would cover it otherwise: the field you type in would be out of sight. It rides over the picture instead
+            of shrinking it, as a shorter view would have the stream resize the far screen. */}
+        <KeyboardStickyView offset={keyboardOffset}>
+          {input.error && (
+            <Pressable
+              onPress={() => input.reset()}
+              accessibilityRole="button"
+              accessibilityLabel={`${input.error.message}. Tap to hide.`}
+              style={[
+                styles.row,
+                styles.footCard,
+                { gap: spacing.sm, backgroundColor: colors.surfaceL2, borderColor: colors.borderDefault, marginBottom: 0 },
+              ]}
+            >
+              <Icon name="alert-circle" color={colors.danger} weight="duotone" />
+              <Text variant="callout" tone="danger" style={styles.fill}>
+                {input.error.message}
+              </Text>
+            </Pressable>
+          )}
+          {waiting || info.fileRequest ? (
+            <View style={styles.foot}>
+              {waiting && (
+                <GlassPill testID="browser-ask" style={styles.ask}>
+                  <View style={styles.askText}>
+                    <TeammateAvatar role={whoRole} name={who} size={30} />
+                    <Text style={[styles.fill, styles.askLine, { color: colors.text }]}>
+                      <Text style={[styles.askLine, styles.bold]}>{`${who} paused.`}</Text>
+                      {info.handoff ? ` ${info.handoff}` : " It handed you the browser."}
+                    </Text>
+                  </View>
+                  <View style={styles.askActions}>
+                    {/* Only the phone that holds the browser can give it back; until then Take over claims it. */}
+                    {mine ? (
+                      <View style={styles.fill}>
+                        <PillButton
+                          label="Yes, continue"
+                          height={46}
+                          onPress={() => act({ kind: "handback" })}
+                          accessibilityLabel={`Give back: ${who} continues`}
+                        />
+                      </View>
+                    ) : (
+                      <View style={styles.fill}>
+                        <PillButton label="Take over" height={46} onPress={takeOver} />
+                      </View>
+                    )}
+                  </View>
+                </GlassPill>
+              )}
+              {info.fileRequest && (
+                <FileRequestNote
+                  onSent={() =>
+                    inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "BrowserScreen: invalidateQueries")
+                  }
+                />
+              )}
+            </View>
+          ) : null}
+          {typing && mine && (
+            <View style={[styles.footCard, { padding: spacing.sm, backgroundColor: colors.surfaceL2, borderColor: colors.borderDefault }]}>
+              <DriveKeys run={run} />
+            </View>
+          )}
+          <BrowserBar
+            info={info}
+            mine={mine}
+            act={act}
+            onTakeOver={takeOver}
+            primary={!waiting}
+            typing={typing}
+            onTyping={() => setTyping((t) => !t)}
+            onPaste={() =>
+              inBackground(
+                Clipboard.getStringAsync().then((text) => text && run(pasteScript(text))),
+                "BrowserScreen: getStringAsync",
+              )
+            }
+            onShortcuts={() => setShortcuts(true)}
+          />
+        </KeyboardStickyView>
+      </View>
       <ActionSheet visible={shortcuts} title="Shortcuts" actions={shortcutActions} onClose={() => setShortcuts(false)} />
-    </SafeAreaView>
+      <FloatingTopBar
+        testID="browser-top-bar"
+        left={<GlassCircle icon="chevron-back" label="Close the browser" onPress={() => navigation.goBack()} />}
+        center={
+          <TitleCapsule
+            title="Live browser"
+            leading={<View style={[styles.dot, { backgroundColor: live ? warm.okDot : colors.textTertiary }]} />}
+            accessibilityLabel={live ? "Live browser, live" : "Live browser"}
+          />
+        }
+      />
+    </View>
   );
 }
+
+/** The pill under the top bar that says who has the browser: sun-tinted while it waits on you, glass otherwise. */
+function StatusPill({ text, tone }: { text: string; tone: "waiting" | "you" | "agent" | "idle" }) {
+  const { colors, warm } = useTheme();
+  const dot = tone === "waiting" ? warm.sun : tone === "you" ? warm.okDot : tone === "agent" ? warm.work : colors.textTertiary;
+  const body = (
+    <View style={styles.pillRow}>
+      <View style={[styles.dot, { backgroundColor: dot }]} />
+      <Text numberOfLines={1} style={[styles.pillText, { color: tone === "waiting" ? warm.sunInk : colors.text }]}>
+        {text}
+      </Text>
+    </View>
+  );
+  if (tone === "waiting") {
+    return (
+      <View
+        testID="browser-status"
+        accessibilityLiveRegion="polite"
+        style={[styles.pill, { backgroundColor: warm.sunFill, borderColor: warm.sunLine }]}
+      >
+        {body}
+      </View>
+    );
+  }
+  return (
+    <GlassPill testID="browser-status" style={styles.glassPill}>
+      {body}
+    </GlassPill>
+  );
+}
+
+/** The page card's corner. */
+const PAGE_RADIUS = 26;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   row: { flexDirection: "row", alignItems: "center" },
-  top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  close: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6, flexShrink: 1 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
+  statusRow: { alignItems: "center", marginTop: -4, marginBottom: 10 },
+  pill: { height: 32, borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, justifyContent: "center" },
+  glassPill: { height: 32, paddingHorizontal: 12, justifyContent: "center" },
+  pillRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  pillText: { fontSize: 13, fontWeight: "600" },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  pageLift: { flex: 1, marginHorizontal: 14, shadowOffset: { width: 0, height: 14 }, shadowRadius: 22, elevation: 6 },
+  page: { flex: 1, borderWidth: 1, overflow: "hidden" },
+  badge: {
+    position: "absolute",
+    right: 10,
+    bottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 26,
+    paddingLeft: 5,
+    paddingRight: 10,
+    borderRadius: 999,
+    backgroundColor: "#1B1712",
+  },
+  badgeText: { fontSize: 13, fontWeight: "600", color: "#FFFFFF" },
+  foot: { gap: 8, paddingHorizontal: 14, paddingTop: 12 },
+  footCard: { marginHorizontal: 14, marginTop: 8, padding: 14, borderRadius: 22, borderWidth: 1 },
+  ask: { borderRadius: PAGE_RADIUS, padding: 14, gap: 12 },
+  askText: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  askLine: { fontSize: 14.5, lineHeight: 20 },
+  bold: { fontWeight: "600" },
+  askActions: { flexDirection: "row", alignItems: "center", gap: 8 },
 });

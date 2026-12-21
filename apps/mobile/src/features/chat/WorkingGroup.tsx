@@ -9,7 +9,7 @@ import { AgentEmblem, HelperChip, OverflowFace, StackedFace, TypingDots } from "
 import { helperIdentity, helperStatusWord } from "./agentSurfaces";
 import { resolveActivityGroups, visibleTrailSteps } from "./liveSteps";
 import { StreamingBubble } from "./StreamingBubble";
-import { GroupRow, Working } from "./Working";
+import { ToolLines, Working } from "./Working";
 import { groupNames, groupSpoken, groupStepCount, stackedFaces, turnPhase, type WorkingTurn } from "./workingTurns";
 
 const FACE = 24;
@@ -168,9 +168,7 @@ function AgentWork({ turn, reduced }: { turn: WorkingTurn; reduced: boolean }) {
           </Text>
         </View>
       ) : null}
-      {groups.map((group) => (
-        <GroupRow key={group.id} group={group} stepById={stepById} reduced={reduced} />
-      ))}
+      {groups.length > 0 ? <ToolLines groups={groups} stepById={stepById} reduced={reduced} /> : null}
       {turn.subagents.length > 0 ? (
         <View style={[styles.wrap, { columnGap: spacing.lg, rowGap: spacing.sm }]}>
           {turn.subagents.map((sub) => {

@@ -15,11 +15,12 @@ import Animated, {
 } from "react-native-reanimated";
 import type { LiveActivityGroup, LiveStep, LiveSubagent } from "@/api";
 import { inBackground } from "@/log";
-import { useTheme } from "@/theme";
+import { monoFont, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { HelperChip, PhaseWord } from "./AgentMarks";
 import { helperIdentity, helperStatusWord, phaseWord } from "./agentSurfaces";
-import { resolveActivityGroups, stepMark, stepSpoken, stepsWord, visibleTrailSteps } from "./liveSteps";
+import { chatCardSurface, chatInk } from "./chatCard";
+import { groupGlyph, groupMeta, resolveActivityGroups, stepMark, stepSpoken, stepsWord, visibleTrailSteps } from "./liveSteps";
 import { stepDetailSubline } from "./trace";
 
 function selectionFeedback() {
@@ -44,8 +45,9 @@ export interface WorkingProps {
 }
 
 /**
- * The working turn: one phase word beside the dotted live mark (no timer), one disclosure for the steps, helper chips
- * (hue disc + glyph + a plain status word), and grouped work activity that pre-folds as reply text starts streaming.
+ * The working turn: one phase word beside the dotted live mark (no timer), helper chips (hue disc + glyph + a plain
+ * status word), and a fold line ("› Read the billing docs · 6 steps") that opens the work as the frames' monospace tool
+ * card; it pre-folds as reply text starts streaming.
  */
 export function Working({
   doing,
@@ -58,7 +60,9 @@ export function Working({
   hasStreamText = false,
   agent = null,
 }: WorkingProps) {
-  const { spacing, colors, radius } = useTheme();
+  const theme = useTheme();
+  const { spacing, colors } = theme;
+  const ink = chatInk(theme);
   const reduced = useReducedMotion();
   const [foldState, setFoldState] = useState<{
     turnId: number | null | undefined;
@@ -83,38 +87,13 @@ export function Working({
         ? "Notes"
         : null;
 
+  // The fold line under the phase: what the turn did so far, the newest finished piece of it named.
+  const lastDone = activityGroups.findLast((g) => stepMark({ status: g.status }) === "done")?.summary;
+  const foldWords = badgeText !== null && lastDone && activityGroups.length > 0 ? `${lastDone} · ${badgeText}` : badgeText;
+
   return (
     <Animated.View layout={reduced ? undefined : LinearTransition.duration(160)} style={{ paddingVertical: spacing.xs, gap: 6 }}>
-      <View style={[styles.row, { gap: spacing.sm }]}>
-        <View style={[styles.shrink, styles.fill]}>
-          <PhaseWord label={label} agent={agent} />
-        </View>
-        {canExpand && badgeText !== null && (
-          <Pressable
-            onPress={() => {
-              selectionFeedback();
-              setFoldState((prev) => {
-                const wasOpen = prev.turnId === turnId && (!hasStreamText || prev.pinnedAfterStream) && prev.open;
-                return {
-                  turnId,
-                  open: !wasOpen,
-                  pinnedAfterStream: hasStreamText ? true : prev.turnId === turnId && prev.pinnedAfterStream,
-                };
-              });
-            }}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={`${badgeText}, ${expanded ? "hide details" : "show details"}`}
-            accessibilityState={{ expanded }}
-            style={[styles.row, { gap: 3 }]}
-          >
-            <Text variant="footnote" tone="tertiary">
-              · {badgeText}
-            </Text>
-            <Icon name={expanded ? "chevron-down" : "chevron-forward"} size={12} color={colors.textTertiary} />
-          </Pressable>
-        )}
-      </View>
+      <PhaseWord label={label} agent={agent} />
 
       {subagents.length > 0 ? (
         <View testID="working-helpers" style={[styles.wrap, { columnGap: spacing.lg, rowGap: spacing.sm }]}>
@@ -125,54 +104,88 @@ export function Working({
         </View>
       ) : null}
 
-      {expanded && canExpand ? (
-        <Animated.View
-          entering={reduced ? undefined : FadeIn.duration(150)}
-          style={[
-            styles.spineDrawer,
-            {
-              marginLeft: 8,
-              paddingLeft: 10 + spacing.sm,
-              borderLeftColor: colors.border,
-              gap: 6,
-            },
-          ]}
-          accessibilityRole="list"
+      {canExpand && foldWords !== null ? (
+        <Pressable
+          testID="working-fold"
+          onPress={() => {
+            selectionFeedback();
+            setFoldState((prev) => {
+              const wasOpen = prev.turnId === turnId && (!hasStreamText || prev.pinnedAfterStream) && prev.open;
+              return {
+                turnId,
+                open: !wasOpen,
+                pinnedAfterStream: hasStreamText ? true : prev.turnId === turnId && prev.pinnedAfterStream,
+              };
+            });
+          }}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel={`${badgeText}, ${expanded ? "hide details" : "show details"}`}
+          accessibilityState={{ expanded }}
+          style={styles.fold}
         >
+          <Icon name={expanded ? "chevron-down" : "chevron-forward"} size={14} color={colors.textTertiary} weight="bold" />
+          <Text numberOfLines={1} style={[styles.foldWords, { color: colors.textTertiary }]}>
+            {foldWords}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {expanded && canExpand ? (
+        <Animated.View entering={reduced ? undefined : FadeIn.duration(150)} style={{ gap: 8 }}>
           {hasThinkingBody ? (
-            <View
-              style={{
-                backgroundColor: colors.surfaceRaised,
-                borderRadius: radius.sm,
-                paddingHorizontal: spacing.sm,
-                paddingVertical: 6,
-              }}
-            >
+            <View style={{ backgroundColor: ink.card2, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 }}>
               <Text variant="caption" tone="secondary">
                 {thinking}
               </Text>
             </View>
           ) : null}
-          {activityGroups.map((group) => (
-            <GroupRow key={group.id} group={group} stepById={stepById} reduced={reduced} />
-          ))}
+          {activityGroups.length > 0 ? <ToolLines groups={activityGroups} stepById={stepById} reduced={reduced} /> : null}
         </Animated.View>
       ) : null}
     </Animated.View>
   );
 }
 
-/** One grouped piece of work in a drawer: its mark, its summary, and its steps behind a tap when it holds several. */
+/** The turn's work as the frames' tool card: one monospace line per piece of work, hairlines between, on a card. */
+export function ToolLines({
+  groups,
+  stepById,
+  reduced,
+}: {
+  groups: readonly LiveActivityGroup[];
+  stepById: ReadonlyMap<string, LiveStep>;
+  reduced: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <View testID="working-tools" accessibilityRole="list" style={[chatCardSurface(theme, 20), styles.tools]}>
+      {groups.map((group, i) => (
+        <GroupRow key={group.id} group={group} stepById={stepById} reduced={reduced} first={i === 0} />
+      ))}
+    </View>
+  );
+}
+
+/**
+ * One grouped piece of work as a tool line: its glyph, what it did in monospace, and at its right how it went ("+64 −12",
+ * "exit 0" in green, "Running…"); its steps behind a tap when it holds several.
+ */
 export function GroupRow({
   group,
   stepById,
   reduced,
+  first = true,
 }: {
   group: LiveActivityGroup;
   stepById: ReadonlyMap<string, LiveStep>;
   reduced: boolean;
+  /** The card's first line has no hairline above it. */
+  first?: boolean;
 }) {
-  const { spacing, colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
+  const ink = chatInk(theme);
   const [open, setOpen] = useState(false);
   const pulse = useSharedValue(1);
   const mark = stepMark({ status: group.status });
@@ -194,54 +207,49 @@ export function GroupRow({
     return () => cancelAnimation(pulse);
   }, [reduced, mark, pulse]);
 
-  const dotStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
+  const metaStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
   const childSteps = (group.stepIds ?? []).map((id) => stepById.get(id)).filter((s): s is LiveStep => s !== undefined);
   const firstStep = childSteps[0];
   const singleSubline = group.count <= 1 ? stepDetailSubline(firstStep?.detail) : null;
   const multiExpandable = group.count > 1 && childSteps.length > 0;
+  const meta = groupMeta(group, childSteps);
+  const metaColor = meta?.tone === "ok" ? colors.statusSuccess : meta?.tone === "danger" ? colors.danger : colors.textTertiary;
 
   return (
-    <View style={{ gap: 3 }}>
+    <View style={[!first && { borderTopWidth: 1, borderTopColor: ink.line }]}>
       <Pressable
         disabled={!multiExpandable}
         onPress={() => {
           selectionFeedback();
           setOpen((was) => !was);
         }}
-        style={[styles.rowStart, { gap: spacing.sm }]}
+        style={styles.toolLine}
         accessible
         accessibilityLabel={stepSpoken({ label: group.summary, status: group.status })}
       >
-        <View style={[styles.mark, { paddingTop: 4 }]}>
-          {mark === "done" ? (
-            <Icon name="checkmark" size={12} color={colors.textTertiary} />
-          ) : mark === "failed" ? (
-            <Text variant="caption" tone="danger" weight="600">
-              !
-            </Text>
-          ) : (
-            <Animated.View style={[styles.dot, { backgroundColor: colors.accent }, dotStyle]} />
-          )}
-        </View>
-        <View style={styles.shrink}>
-          <View style={[styles.row, { gap: 4 }]}>
-            <Text variant="footnote" tone={mark === "running" ? "secondary" : "tertiary"} numberOfLines={1} style={styles.shrink}>
-              {group.summary}
-            </Text>
-            {multiExpandable ? <Icon name={open ? "chevron-down" : "chevron-forward"} size={11} color={colors.textTertiary} /> : null}
-          </View>
+        <Icon name={groupGlyph(group.kind)} size={17} color={colors.textTertiary} />
+        <View style={styles.shrinkFill}>
+          <Text numberOfLines={1} style={[styles.mono, { color: mark === "failed" ? colors.danger : colors.text }]}>
+            {group.summary}
+          </Text>
           {singleSubline ? (
-            <Text variant="caption" tone="tertiary" numberOfLines={1}>
+            <Text numberOfLines={1} style={[styles.monoSub, { color: colors.textTertiary }]}>
               {singleSubline}
             </Text>
           ) : null}
         </View>
+        {meta ? (
+          <Animated.View style={mark === "running" ? metaStyle : undefined}>
+            <Text style={[styles.meta, { color: metaColor }]}>{meta.text}</Text>
+          </Animated.View>
+        ) : null}
+        {multiExpandable ? <Icon name={open ? "chevron-down" : "chevron-forward"} size={12} color={colors.textTertiary} /> : null}
       </Pressable>
 
       {open && multiExpandable ? (
-        <View style={{ paddingLeft: 12 + spacing.sm, gap: 2 }}>
+        <View style={styles.children}>
           {childSteps.map((step) => (
-            <Text key={step.id} variant="caption" tone="tertiary" numberOfLines={1}>
+            <Text key={step.id} numberOfLines={1} style={[styles.monoSub, { color: colors.textTertiary }]}>
               · {step.label}
             </Text>
           ))}
@@ -252,12 +260,15 @@ export function GroupRow({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center" },
-  rowStart: { flexDirection: "row", alignItems: "flex-start" },
-  fill: { flex: 1 },
-  shrink: { flexShrink: 1, minWidth: 0 },
-  mark: { width: 12, alignItems: "center", justifyContent: "center" },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  spineDrawer: { borderLeftWidth: StyleSheet.hairlineWidth },
   wrap: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
+  // The frames' fold line: a small chevron and the faint words of what it did.
+  fold: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", maxWidth: "100%", paddingHorizontal: 4 },
+  foldWords: { flexShrink: 1, fontSize: 14.5, lineHeight: 19 },
+  tools: { paddingHorizontal: 16 },
+  toolLine: { flexDirection: "row", alignItems: "center", gap: 11, minHeight: 47, paddingVertical: 6 },
+  shrinkFill: { flex: 1, minWidth: 0 },
+  mono: { fontFamily: monoFont, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.27 },
+  monoSub: { fontFamily: monoFont, fontSize: 12, lineHeight: 16 },
+  meta: { fontFamily: monoFont, fontSize: 13, lineHeight: 17 },
+  children: { paddingLeft: 28, paddingBottom: 8, gap: 2 },
 });

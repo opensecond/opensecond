@@ -8,33 +8,15 @@ import {
   useState,
   type ComponentRef,
   type Dispatch,
-  type ReactElement,
   type SetStateAction,
 } from "react";
-import { Alert, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
+import { Alert, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { useBottomTabBarHeight } from "react-native-bottom-tabs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import Animated, {
-  Easing,
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
-import {
-  taskKey,
-  type AgentRow,
-  type ChatFile,
-  type ChatMsg,
-  type ChatQuote,
-  type Live,
-  type OpenSecondState,
-  type ThreadMeta,
-} from "@/api";
-import { agentsByRoom, agentWaitingOnYou, visible, waitingWords } from "@/features/approvals/model";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { taskKey, type ChatFile, type ChatMsg, type ChatQuote, type Live } from "@/api";
+import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { RuntimeBar } from "@/features/ember/RuntimeBar";
@@ -77,7 +59,7 @@ import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
-import { ErrorState, Icon, Loading, Screen, Text, useBarInsets, useSeeThrough } from "@/ui";
+import { ErrorState, Loading, Screen, floatingTopInset, useBarInsets, useSeeThrough } from "@/ui";
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
@@ -89,16 +71,15 @@ import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
 import { assistantName, isBounded, rosterName } from "./channels";
-import { StackedFace } from "./AgentMarks";
-import { liveAgentLabel, workingFirst, workingRosterIds } from "./liveAgents";
-import { stackedFaces } from "./workingTurns";
+import { liveAgentLabel, workingRosterIds } from "./liveAgents";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
-import { chatHeaderLeftState, countUnreadOtherRooms } from "./chatHeader";
+import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms, type ChatMenuItem } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
-import { headerItems } from "@/navigation/headerButtons";
+import { ChatTopBar } from "./ChatTopBar";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { ThreadsContextSheet } from "./ThreadsContextSheet";
+import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
 import { setDraft } from "./composerText";
@@ -119,12 +100,14 @@ import { IslandRestoreRing, ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsla
 import { opensecondStatus } from "./status";
 import { TaskThreadBar } from "./TaskThreadBar";
 import { useSeen } from "./useSeen";
+import { WarmChat } from "./warmChat";
 
 const EMPTY_QUOTES: readonly ChatQuote[] = [];
 
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
 export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const held = usePrefs((s) => s.room);
+  const warmLook = usePrefs((s) => s.look) === "warm";
   const asked = route.params?.room;
   const room = asked ?? held;
   useEffect(() => {
@@ -316,14 +299,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   );
   const ownLiveAgent = useMemo(() => liveAgentLabel(live, agentNames), [live, agentNames]);
   const laneAgent = useCallback((lane: Live) => liveAgentLabel(lane, agentNames), [agentNames]);
-  // The pill's faces: up to three of the Channel's Agents, those working now first.
-  const rosterFaces = useMemo(
-    () => stackedFaces(workingFirst(roster, workingHere)).shown.map((a) => ({ id: a.agent, name: rosterName(a, data?.agents, assistant) })),
-    [roster, workingHere, data?.agents, assistant],
-  );
+  // The room's Agents, a row of the room menu with their count and how many work now.
   const rosterPill = useMemo(
-    () => (emberLiteActive ? null : { count: roster.length, onPress: openRoster, working: workingHere.size, faces: rosterFaces }),
-    [emberLiteActive, roster.length, openRoster, workingHere.size, rosterFaces],
+    () => (emberLiteActive ? null : { count: roster.length, working: workingHere.size }),
+    [emberLiteActive, roster.length, workingHere.size],
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
@@ -355,27 +334,38 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       ]),
     [bounded, current?.name, room, roster, queryClient],
   );
-  useChatHeader(
-    navigation,
-    name,
-    status,
-    data,
-    agent,
-    openNodeDetails,
-    linksCount,
-    openRoomNotifications,
-    roomNotifMuted,
-    roomNotifCustomized,
-    unreadOtherRooms,
-    liveItems,
-    openLive,
-    runOnDevice,
-    thread,
-    thread ? () => openRoom(thread.parent) : undefined,
-    thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : undefined,
-    islandRing,
-    rosterPill,
-    openThreadsContext,
+  // The floating chrome is the room's own (ChatTopBar, over the list): no navigation bar over the conversation.
+  useLayoutEffect(() => {
+    navigation.setOptions({ headerShown: false, title: name });
+  }, [navigation, name]);
+  const agentWaiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
+  const leftState = chatHeaderLeftState(thread, unreadOtherRooms);
+  const face = useMemo(
+    () => chatFace({ main: room === mainRoom, room, name: current?.name ?? name, agent: agent ?? null, thread: thread !== null }),
+    [room, current?.name, name, agent, thread],
+  );
+  const menu = useMemo(
+    () =>
+      chatMenuItems({
+        agents: rosterPill ? { count: rosterPill.count, working: rosterPill.working } : null,
+        approvals: agent ? { name: visible(agent.name), waiting: agentWaiting } : null,
+        threads: true,
+        muted: roomNotifMuted,
+        customized: roomNotifCustomized,
+        links: linksCount,
+      }),
+    [rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
+  );
+  const onMenu = useCallback(
+    (id: ChatMenuItem["id"]) => {
+      if (id === "agents") openRoster();
+      else if (id === "approvals" && agent) navigation.navigate("Approvals", { agent: agent.id });
+      else if (id === "threads") openThreadsContext();
+      else if (id === "notifications") openRoomNotifications();
+      else if (id === "node") openNodeDetails();
+      else if (id === "device") runOnDevice();
+    },
+    [openRoster, agent, navigation, openThreadsContext, openRoomNotifications, openNodeDetails, runOnDevice],
   );
 
   // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
@@ -481,7 +471,12 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const tabBar = useBottomTabBarHeight();
   const bars = useBarInsets();
   const seeThrough = useSeeThrough();
-  const { colors } = useTheme();
+  const { colors, warm } = useTheme();
+  const safe = useSafeAreaInsets();
+  // The floating bar's room at the top, and the composer's lift off the bottom edge: with the box's own 6 under it, 30
+  // above the screen's edge over the home indicator, as the frames float it.
+  const topBar = floatingTopInset(safe.top, warm.circle) - 8;
+  const footGap = safe.bottom > 0 ? Math.max(4, safe.bottom - 10) : 6;
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
   const [runtimeBarHeight, setRuntimeBarHeight] = useState(36);
@@ -500,6 +495,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     setPinnedBarHeight(36);
     setJumpTarget(null);
   }
+  // What the room's Context side shows: its pinned messages as chips, the files sent in it, the Agents talking now.
+  const contextPinned = useMemo(() => pinnedChips(pinned), [pinned]);
+  const contextFiles = useMemo(() => (threadsContextOpen ? chatFiles(chat, noticer) : []), [threadsContextOpen, chat, noticer]);
+  const discussing = useMemo(() => discussion(liveTurnsHere, laneAgent), [liveTurnsHere, laneAgent]);
   const jumpToPinned = useCallback((id: number) => {
     setJumpTarget((cur) => ({ id, seq: (cur?.seq ?? 0) + 1 }));
   }, []);
@@ -519,10 +518,12 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const hasRuntimeBar = Boolean(picker.data || target || showContextPill);
   const targetOfflineName = here && isTargetOffline(target) && target ? target.label : null;
   const connectionStatus = useConnectionStatus(targetOfflineName, target?.waiting === true);
-  const keyboardOffset = useMemo(() => ({ closed: 0, opened: tabBar }), [tabBar]);
-  const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom, dockHeight: dock });
+  // With the keyboard up the box sits right on it (its own 6 above), as before: the lift off the bottom edge gives way.
+  const keyboardLift = tabBar + footGap;
+  const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
+  const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
   const { runtimeBarTop, threadBarTop, pinnedBarTop, topInset } = computeChatTopInset({
-    barsTop: bars.top,
+    barsTop: bars.top + topBar,
     hasConnectionPill: connectionStatus !== null,
     connectionPillHeight,
     hasRuntimeBar,
@@ -547,693 +548,355 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     ) : undefined;
 
   return (
-    <Screen padded={false} underBars>
-      {emberLiteActive && chat === undefined ? (
-        <EmberLiteView
-          mode={hasServer ? "asleep" : "mobileFirst"}
-          homeName={homeName}
-          topInset={topInset}
-          bottomInset={bottomInset}
-          onQuickNote={() => navigation.navigate("QuickNote")}
-          onOpenDevices={() => navigation.navigate("Machines")}
-          onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
-          onOpenAccount={() => navigation.navigate("Account")}
-          onStarter={setText}
-        />
-      ) : (
-        <MessageList
-          room={room}
-          noticer={noticer}
-          chat={chat}
-          pending={pending}
-          delivered={sent}
-          working={working}
-          doing={live?.doing ?? null}
-          doingSeq={doingSeq}
-          steps={live?.steps}
-          groups={live?.groups}
-          subagents={live?.subagents}
-          liveText={live?.text ?? ""}
-          thinking={live?.thinking ?? null}
-          thinkingHeading={live?.thinkingHeading ?? thinkingHeading}
-          startedAt={live?.startedAt ?? null}
-          turnId={live?.turn ?? null}
-          handedOffId={handedOffId}
-          agent={ownLiveAgent}
-          lanes={laneTurns}
-          laneAgent={laneAgent}
-          hasEarlier={here && data?.earlier === true && !complete}
-          onLoadEarlier={() => chatStore.getState().loadEarlier(room)}
-          onReply={handleReply}
-          onQuoteText={setQuoteMsg}
-          onRetry={() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry")}
-          onLink={openLink}
-          onExplain={explain}
-          onBranch={setBranchMsg}
-          onOpenThread={openRoom}
-          pinnedIds={pinnedIds}
-          onPin={(m) => pin.mutate(m)}
-          onUnpin={(m) => unpin.mutate(m.id)}
-          jumpTarget={jumpTarget}
-          onStarter={setText}
-          onQuickReply={(words) => send(words, [])}
-          taskStatus={taskStatus}
-          keyboardOffset={tabBar}
-          insets={{ top: topInset, bottom: bottomInset }}
-          waiting={waiting}
-          mentionHandles={mentionHandles}
-        />
-      )}
-      {connectionStatus ? (
-        <View style={{ position: "absolute", left: 0, right: 0, top: bars.top }}>
-          <ConnectionPill
-            targetOfflineName={targetOfflineName}
-            targetWaiting={target?.waiting === true}
-            busy={setTarget.isPending}
-            onRetry={hasServer ? () => inBackground(state.refetch(), "ChatScreen: refetch") : undefined}
-            onServerOnce={() => setTarget.mutate({ serverOnce: true })}
-            onChangeTarget={openTarget}
-            onHeightChange={setConnectionPillHeight}
+    <WarmChat.Provider value={warmLook}>
+      <Screen padded={false} underBars>
+        {emberLiteActive && chat === undefined ? (
+          <EmberLiteView
+            mode={hasServer ? "asleep" : "mobileFirst"}
+            homeName={homeName}
+            topInset={topInset}
+            bottomInset={bottomInset}
+            onQuickNote={() => navigation.navigate("QuickNote")}
+            onOpenDevices={() => navigation.navigate("Machines")}
+            onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
+            onOpenAccount={() => navigation.navigate("Account")}
+            onStarter={setText}
           />
-        </View>
-      ) : null}
-      {hasRuntimeBar ? (
-        <View style={{ position: "absolute", left: 0, right: 0, top: runtimeBarTop }}>
-          <RuntimeBar
-            picker={picker.data}
-            providers={providers.data}
-            pools={pools.data}
-            target={target}
-            contextUsage={roomContext}
-            showContextIndicator={showContextIndicator}
-            onPress={openRuntime}
-            onPressContext={openContextSheet}
-            onHeightChange={setRuntimeBarHeight}
+        ) : (
+          <MessageList
+            room={room}
+            noticer={noticer}
+            chat={chat}
+            pending={pending}
+            delivered={sent}
+            working={working}
+            doing={live?.doing ?? null}
+            doingSeq={doingSeq}
+            steps={live?.steps}
+            groups={live?.groups}
+            subagents={live?.subagents}
+            liveText={live?.text ?? ""}
+            thinking={live?.thinking ?? null}
+            thinkingHeading={live?.thinkingHeading ?? thinkingHeading}
+            startedAt={live?.startedAt ?? null}
+            turnId={live?.turn ?? null}
+            handedOffId={handedOffId}
+            agent={ownLiveAgent}
+            lanes={laneTurns}
+            laneAgent={laneAgent}
+            hasEarlier={here && data?.earlier === true && !complete}
+            onLoadEarlier={() => chatStore.getState().loadEarlier(room)}
+            onReply={handleReply}
+            onQuoteText={setQuoteMsg}
+            onRetry={() => inBackground(talkStore.getState().retry(room), "ChatScreen: retry")}
+            onLink={openLink}
+            onExplain={explain}
+            onBranch={setBranchMsg}
+            onOpenThread={openRoom}
+            pinnedIds={pinnedIds}
+            onPin={(m) => pin.mutate(m)}
+            onUnpin={(m) => unpin.mutate(m.id)}
+            jumpTarget={jumpTarget}
+            onStarter={setText}
+            onQuickReply={(words) => send(words, [])}
+            taskStatus={taskStatus}
+            keyboardOffset={keyboardLift}
+            insets={{ top: topInset, bottom: bottomInset }}
+            waiting={waiting}
+            mentionHandles={mentionHandles}
           />
-        </View>
-      ) : null}
-      {thread ? (
-        <View style={{ position: "absolute", left: 0, right: 0, top: threadBarTop }}>
-          <TaskThreadBar
-            thread={thread}
-            stateIssue={threadIssue}
-            onStop={stop}
-            onOpenTask={() => navigation.navigate("Task", { id: thread.task, details: true })}
-            onOpenFile={(artifact) =>
-              navigation.navigate("File", {
-                path: artifact.url,
-                name: artifact.name,
-                kind: artifact.kind === "video" ? "video" : artifact.kind === "image" ? "image" : "file",
-              })
-            }
-            onHeightChange={setThreadBarHeight}
-          />
-        </View>
-      ) : null}
-      {pinned.length > 0 ? (
-        <View style={{ position: "absolute", left: 0, right: 0, top: pinnedBarTop }}>
-          <PinnedMessagesBar
-            pinned={pinned}
-            assistantName={noticer}
-            onJump={jumpToPinned}
-            onOpenList={() => setPinnedSheetOpen(true)}
-            onHeightChange={setPinnedBarHeight}
-          />
-        </View>
-      ) : null}
-      {/* Above the pinned bar, so the island's open card floats over it. */}
-      {!thread && islandShown ? (
-        <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, top: threadBarTop }}>
-          <RoomIsland key={room} threads={islandThreads} roomName={name} onOpen={openRoomThread} onHide={hideIsland} onStop={stopThread} />
-        </View>
-      ) : null}
-      {/* The message box floats over the list's end, in glass, so the conversation scrolls under it. Where nothing is
-          see-through (Android, Reduce Transparency) the dock is solid, so no message shows through its gaps. */}
-      <KeyboardStickyView
-        offset={keyboardOffset}
-        style={[
-          styles.dock,
-          { bottom: bars.bottom },
-          !seeThrough && { backgroundColor: colors.background },
-          waiting !== undefined && styles.hidden,
-        ]}
-        pointerEvents={waiting === undefined ? "auto" : "none"}
-        accessibilityElementsHidden={waiting !== undefined}
-        importantForAccessibility={waiting === undefined ? "auto" : "no-hide-descendants"}
-        onLayout={onDockLayout}
-      >
-        <View style={styles.accessory}>
-          {here && data?.on === false && <PausedBanner onResume={() => settings.mutate({ on: true })} resuming={settings.isPending} />}
-          {handoff && <HandoffBanner line={handoff} onOpen={() => navigation.navigate("Browser")} />}
-          {live?.plan && live.plan.length > 0 ? <LivePlanDock items={live.plan} /> : null}
-          {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
-          {inlineAsk ? (
-            <NeedsYouInline
-              key={inlineAsk.id}
-              approval={inlineAsk}
-              agents={data?.agents ?? []}
-              onReview={(id) => navigation.navigate("Approval", { id })}
+        )}
+        {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (connection,
+            runtime, thread, pins) and the island stack above its veil (31). */}
+        <ChatTopBar
+          left={leftState}
+          onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
+          onBackLong={() => navigation.navigate("Rooms")}
+          title={(maxWidth) => (
+            <ChatTitle
+              name={name}
+              status={status}
+              agent={agent}
+              face={face}
+              working={working}
+              maxWidth={maxWidth}
+              onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : () => navigation.navigate("Rooms")}
             />
-          ) : null}
-          {queued.length > 0 ? (
-            <QueuedTray
-              items={queued}
-              busy={settings.isPending}
-              onRunNow={(id) => settings.mutate({ queueRunNow: { room, message: id } })}
-              onCancel={(id) => settings.mutate({ queueCancel: { room, message: id } })}
-              onEdit={(id, text) => settings.mutateAsync({ queueEdit: { room, message: id, text } }).then(() => undefined)}
-            />
-          ) : null}
-        </View>
-        <Composer
-          text={text}
-          setText={setText}
-          inputRef={composerInputRef}
-          placeholder={emberLiteActive ? "Message Ember Lite…" : prompt}
-          quotes={activeQuotes}
-          onRemoveQuote={removeQuote}
-          onClearQuotes={clearQuotes}
-          dictation={data?.voice === true}
-          working={emberLiteActive ? liteSending : working}
-          busySendMode={busySendMode}
-          onStop={stop}
-          onSend={send}
-          disabled={waiting !== undefined || (emberLiteActive && liteSending)}
-          hidden={waiting !== undefined}
-          onQuickNote={() => navigation.navigate("QuickNote")}
-          mentionables={emberLiteActive ? undefined : mentionables}
-          onMentionOutside={addToRoster}
-          onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
-        />
-      </KeyboardStickyView>
-      <RosterSheet
-        visible={rosterOpen}
-        onClose={() => setRosterOpen(false)}
-        room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
-        agents={data?.agents}
-        assistant={assistant}
-        working={workingHere}
-        onInviteOutside={() => {
-          setRosterOpen(false);
-          setInvitingOutside(true);
-        }}
-      />
-      <AddExternalSheet
-        visible={invitingOutside}
-        onClose={() => setInvitingOutside(false)}
-        rooms={current ? [current] : []}
-        initialRoom={room}
-      />
-      <RuntimeSheet
-        visible={runtimeOpen}
-        room={room}
-        roomName={name}
-        targetBadge={target}
-        onClose={() => setRuntimeOpen(false)}
-        onChangeTarget={() => {
-          setRuntimeOpen(false);
-          setPickingTarget(true);
-        }}
-        onOpenPool={(poolId) => navigation.navigate("PoolEditor", { id: poolId })}
-        onOpenFailoverHistory={(params) => navigation.navigate("FailoverHistory", params)}
-      />
-      <TargetSheet visible={pickingTarget} room={room} roomName={name} onClose={() => setPickingTarget(false)} />
-      <ContextDetailSheet
-        visible={contextSheetOpen}
-        usage={roomContext}
-        onClose={() => setContextSheetOpen(false)}
-        onHide={() => {
-          applySettings.mutate({ showContextIndicator: false });
-          setContextSheetOpen(false);
-        }}
-      />
-      <ThreadsContextSheet
-        visible={threadsContextOpen}
-        onClose={() => setThreadsContextOpen(false)}
-        threads={threads}
-        plan={live?.plan}
-        usage={roomContext}
-        agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
-        onOpenThread={(t) => {
-          setThreadsContextOpen(false);
-          openRoomThread(t);
-        }}
-      />
-      <NodeDetailsSheet
-        visible={nodeDetailsOpen}
-        room={room}
-        roomName={name}
-        data={here ? data : undefined}
-        onClose={() => setNodeDetailsOpen(false)}
-        onOpenRoom={openRoom}
-      />
-      <LiveWorkSheet
-        visible={liveOpen && liveItems.length > 0}
-        items={liveItems}
-        onClose={() => setLiveOpen(false)}
-        onOpen={openLiveItem}
-        onAllActivity={() => {
-          setLiveOpen(false);
-          navigation.navigate("Machines");
-        }}
-      />
-      <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={openRoom} />
-      <QuoteSelectionSheet
-        message={quoteMsg}
-        onClose={() => setQuoteMsg(null)}
-        onQuote={(msg, excerpt) => {
-          const next = quoteExcerptOf(msg, excerpt);
-          if (next) {
-            setQuotedByRoom((all) => ({ ...all, [room]: appendChatQuote(all[room] ?? [], next) }));
-            setQuoteMsg(null);
-            requestAnimationFrame(() => composerInputRef.current?.focus());
+          )}
+          live={
+            liveItems.length > 0 || islandRing ? (
+              <View style={styles.live}>
+                {islandRing}
+                <LiveWorkPill items={liveItems} onPress={openLive} />
+              </View>
+            ) : null
           }
-        }}
-      />
-      <PinnedMessagesSheet
-        visible={pinnedSheetOpen && pinned.length > 0}
-        pinned={pinned}
-        assistantName={noticer}
-        onClose={() => setPinnedSheetOpen(false)}
-        onJump={jumpToPinned}
-        onUnpin={(id) => unpin.mutate(id)}
-      />
-    </Screen>
+          menu={menu}
+          onMenu={onMenu}
+          waiting={agentWaiting > 0}
+        />
+        {connectionStatus ? (
+          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: bars.top + topBar }}>
+            <ConnectionPill
+              targetOfflineName={targetOfflineName}
+              targetWaiting={target?.waiting === true}
+              busy={setTarget.isPending}
+              onRetry={hasServer ? () => inBackground(state.refetch(), "ChatScreen: refetch") : undefined}
+              onServerOnce={() => setTarget.mutate({ serverOnce: true })}
+              onChangeTarget={openTarget}
+              onHeightChange={setConnectionPillHeight}
+            />
+          </View>
+        ) : null}
+        {hasRuntimeBar ? (
+          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: runtimeBarTop }}>
+            <RuntimeBar
+              picker={picker.data}
+              providers={providers.data}
+              pools={pools.data}
+              target={target}
+              contextUsage={roomContext}
+              showContextIndicator={showContextIndicator}
+              onPress={openRuntime}
+              onPressContext={openContextSheet}
+              onHeightChange={setRuntimeBarHeight}
+            />
+          </View>
+        ) : null}
+        {thread ? (
+          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: threadBarTop }}>
+            <TaskThreadBar
+              thread={thread}
+              stateIssue={threadIssue}
+              onStop={stop}
+              onOpenTask={() => navigation.navigate("Task", { id: thread.task, details: true })}
+              onOpenFile={(artifact) =>
+                navigation.navigate("File", {
+                  path: artifact.url,
+                  name: artifact.name,
+                  kind: artifact.kind === "video" ? "video" : artifact.kind === "image" ? "image" : "file",
+                })
+              }
+              onHeightChange={setThreadBarHeight}
+            />
+          </View>
+        ) : null}
+        {pinned.length > 0 ? (
+          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: pinnedBarTop }}>
+            <PinnedMessagesBar
+              pinned={pinned}
+              assistantName={noticer}
+              onJump={jumpToPinned}
+              onOpenList={() => setPinnedSheetOpen(true)}
+              onHeightChange={setPinnedBarHeight}
+            />
+          </View>
+        ) : null}
+        {/* Above the pinned bar, so the island's open card floats over it. */}
+        {!thread && islandShown ? (
+          <View pointerEvents="box-none" style={{ position: "absolute", zIndex: 31, left: 0, right: 0, bottom: 0, top: threadBarTop }}>
+            <RoomIsland
+              key={room}
+              threads={islandThreads}
+              roomName={name}
+              onOpen={openRoomThread}
+              onHide={hideIsland}
+              onStop={stopThread}
+            />
+          </View>
+        ) : null}
+        {/* What scrolls under the message box fades into the page's ground at the foot, as under the top bar. */}
+        <FootVeil ground={colors.background} height={footGap + 64} />
+        {/* The message box floats over the list's end, in glass, so the conversation scrolls under it. Where nothing is
+          see-through (Android, Reduce Transparency) the dock is solid, so no message shows through its gaps. */}
+        <KeyboardStickyView
+          offset={keyboardOffset}
+          style={[
+            styles.dock,
+            { bottom: bars.bottom + footGap },
+            !seeThrough && { backgroundColor: colors.background },
+            waiting !== undefined && styles.hidden,
+          ]}
+          pointerEvents={waiting === undefined ? "auto" : "none"}
+          accessibilityElementsHidden={waiting !== undefined}
+          importantForAccessibility={waiting === undefined ? "auto" : "no-hide-descendants"}
+          onLayout={onDockLayout}
+        >
+          <View style={styles.accessory}>
+            {here && data?.on === false && <PausedBanner onResume={() => settings.mutate({ on: true })} resuming={settings.isPending} />}
+            {handoff && <HandoffBanner line={handoff} onOpen={() => navigation.navigate("Browser")} />}
+            {live?.plan && live.plan.length > 0 ? <LivePlanDock items={live.plan} onStop={working ? stop : undefined} /> : null}
+            {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
+            {inlineAsk ? (
+              <NeedsYouInline
+                key={inlineAsk.id}
+                approval={inlineAsk}
+                agents={data?.agents ?? []}
+                onReview={(id) => navigation.navigate("Approval", { id })}
+              />
+            ) : null}
+            {queued.length > 0 ? (
+              <QueuedTray
+                items={queued}
+                busy={settings.isPending}
+                onRunNow={(id) => settings.mutate({ queueRunNow: { room, message: id } })}
+                onCancel={(id) => settings.mutate({ queueCancel: { room, message: id } })}
+                onEdit={(id, text) => settings.mutateAsync({ queueEdit: { room, message: id, text } }).then(() => undefined)}
+              />
+            ) : null}
+          </View>
+          <Composer
+            text={text}
+            setText={setText}
+            inputRef={composerInputRef}
+            placeholder={emberLiteActive ? "Message Ember Lite…" : prompt}
+            quotes={activeQuotes}
+            onRemoveQuote={removeQuote}
+            onClearQuotes={clearQuotes}
+            dictation={data?.voice === true}
+            working={emberLiteActive ? liteSending : working}
+            busySendMode={busySendMode}
+            onStop={stop}
+            onSend={send}
+            disabled={waiting !== undefined || (emberLiteActive && liteSending)}
+            hidden={waiting !== undefined}
+            onQuickNote={() => navigation.navigate("QuickNote")}
+            mentionables={emberLiteActive ? undefined : mentionables}
+            onMentionOutside={addToRoster}
+            onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
+          />
+        </KeyboardStickyView>
+        <RosterSheet
+          visible={rosterOpen}
+          onClose={() => setRosterOpen(false)}
+          room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
+          agents={data?.agents}
+          assistant={assistant}
+          working={workingHere}
+          onInviteOutside={() => {
+            setRosterOpen(false);
+            setInvitingOutside(true);
+          }}
+        />
+        <AddExternalSheet
+          visible={invitingOutside}
+          onClose={() => setInvitingOutside(false)}
+          rooms={current ? [current] : []}
+          initialRoom={room}
+        />
+        <RuntimeSheet
+          visible={runtimeOpen}
+          room={room}
+          roomName={name}
+          targetBadge={target}
+          onClose={() => setRuntimeOpen(false)}
+          onChangeTarget={() => {
+            setRuntimeOpen(false);
+            setPickingTarget(true);
+          }}
+          onOpenPool={(poolId) => navigation.navigate("PoolEditor", { id: poolId })}
+          onOpenFailoverHistory={(params) => navigation.navigate("FailoverHistory", params)}
+        />
+        <TargetSheet visible={pickingTarget} room={room} roomName={name} onClose={() => setPickingTarget(false)} />
+        <ContextDetailSheet
+          visible={contextSheetOpen}
+          usage={roomContext}
+          onClose={() => setContextSheetOpen(false)}
+          onHide={() => {
+            applySettings.mutate({ showContextIndicator: false });
+            setContextSheetOpen(false);
+          }}
+        />
+        <ThreadsContextSheet
+          visible={threadsContextOpen}
+          onClose={() => setThreadsContextOpen(false)}
+          threads={threads}
+          plan={live?.plan}
+          usage={roomContext}
+          agents={roster.map((a) => rosterName(a, data?.agents, assistant))}
+          onOpenThread={(t) => {
+            setThreadsContextOpen(false);
+            openRoomThread(t);
+          }}
+          roomName={current?.name ?? name}
+          pinned={contextPinned}
+          onJumpPinned={(id) => {
+            setThreadsContextOpen(false);
+            jumpToPinned(id);
+          }}
+          files={contextFiles}
+          onOpenFile={(f) => {
+            setThreadsContextOpen(false);
+            navigation.navigate("File", { path: f.file.url, name: f.file.name, kind: f.file.kind });
+          }}
+          discussing={discussing}
+        />
+        <NodeDetailsSheet
+          visible={nodeDetailsOpen}
+          room={room}
+          roomName={name}
+          data={here ? data : undefined}
+          onClose={() => setNodeDetailsOpen(false)}
+          onOpenRoom={openRoom}
+        />
+        <LiveWorkSheet
+          visible={liveOpen && liveItems.length > 0}
+          items={liveItems}
+          onClose={() => setLiveOpen(false)}
+          onOpen={openLiveItem}
+          onAllActivity={() => {
+            setLiveOpen(false);
+            navigation.navigate("Machines");
+          }}
+        />
+        <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={openRoom} />
+        <QuoteSelectionSheet
+          message={quoteMsg}
+          onClose={() => setQuoteMsg(null)}
+          onQuote={(msg, excerpt) => {
+            const next = quoteExcerptOf(msg, excerpt);
+            if (next) {
+              setQuotedByRoom((all) => ({ ...all, [room]: appendChatQuote(all[room] ?? [], next) }));
+              setQuoteMsg(null);
+              requestAnimationFrame(() => composerInputRef.current?.focus());
+            }
+          }}
+        />
+        <PinnedMessagesSheet
+          visible={pinnedSheetOpen && pinned.length > 0}
+          pinned={pinned}
+          assistantName={noticer}
+          onClose={() => setPinnedSheetOpen(false)}
+          onJump={jumpToPinned}
+          onUnpin={(id) => unpin.mutate(id)}
+        />
+      </Screen>
+    </WarmChat.Provider>
   );
 }
 
-/**
- * The room's name and OpenSecond's status as the title (a tap lists the rooms); the sessions running now on the right. In an
- * agent's room the title says it's an agent and who it works for, and how many of its requests wait on you sit beside the
- * sessions (as every other count), opening that agent's whole list.
- */
-function useChatHeader(
-  navigation: TabScreenProps<"Chat">["navigation"],
-  name: string,
-  status: ReturnType<typeof opensecondStatus>,
-  data: OpenSecondState | undefined,
-  agent: AgentRow | undefined,
-  onNodeDetails: () => void,
-  linksCount: number,
-  onRoomNotifications: () => void,
-  roomNotifMuted: boolean,
-  roomNotifCustomized: boolean,
-  unreadOtherRooms: number,
-  liveItems: readonly LiveWorkItem[],
-  onOpenLive: () => void,
-  onRunOnDevice: () => void,
-  thread: ThreadMeta | null,
-  onBackToParent?: () => void,
-  onOpenThreadTask?: () => void,
-  islandRing?: ReactElement | null,
-  roster?: { count: number; onPress: () => void; working?: number; faces?: readonly { id: string; name: string }[] } | null,
-  onThreadsContext?: () => void,
-) {
-  const { colors, radius, spacing } = useTheme();
-  const waiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
-  // Your ember's running work sits in the live pill (gone at rest); a run on a device starts from the room it belongs to.
-  useLayoutEffect(() => {
-    // A hidden island waits here as a small ring, beside the live pill.
-    const livePill = islandRing ? (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        {islandRing}
-        <LiveWorkPill items={liveItems} onPress={onOpenLive} />
-      </View>
-    ) : (
-      <LiveWorkPill items={liveItems} onPress={onOpenLive} />
-    );
-    const runDevice = (
-      <Pressable
-        onPress={onRunOnDevice}
-        testID="room-run-on-device"
-        accessibilityRole="button"
-        accessibilityLabel="Run on device"
-        hitSlop={ios ? 8 : undefined}
-        style={ios ? { marginRight: spacing.lg } : styles.action}
-      >
-        <Icon name="laptop-outline" size={ios ? undefined : 24} color={colors.text} />
-      </Pressable>
-    );
-    const approvals = agent ? (
-      <Pressable
-        onPress={() => navigation.navigate("Approvals", { agent: agent.id })}
-        accessibilityRole="button"
-        accessibilityLabel={`${visible(agent.name)}'s approvals, ${waitingWords(waiting)}`}
-        hitSlop={ios ? 8 : undefined}
-        style={ios ? { marginRight: spacing.lg } : styles.action}
-      >
-        <Icon
-          name="shield-checkmark-outline"
-          size={ios ? undefined : 24}
-          color={colors.text}
-          weight={waiting > 0 ? "duotone" : "regular"}
-        />
-        {waiting > 0 && (
-          <View style={[ios ? styles.badge : styles.actionBadge, { backgroundColor: colors.needsYou, borderColor: colors.surface }]}>
-            <Text variant="caption" weight="600" style={[!ios && styles.badgeText, { color: colors.onFocal }]}>
-              {waiting}
-            </Text>
-          </View>
-        )}
-      </Pressable>
-    ) : null;
-    const nodeDetails = (
-      <Pressable
-        onPress={onNodeDetails}
-        accessibilityRole="button"
-        accessibilityLabel="Node card and links"
-        hitSlop={ios ? 8 : undefined}
-        style={ios ? { marginRight: spacing.lg } : styles.action}
-      >
-        <Icon name="layers-outline" size={ios ? undefined : 24} color={colors.text} weight={linksCount > 0 ? "duotone" : "regular"} />
-        {linksCount > 0 && (
-          <View style={[ios ? styles.badge : styles.actionBadge, { backgroundColor: colors.accent, borderColor: colors.surface }]}>
-            <Text variant="caption" weight="600" style={[!ios && styles.badgeText, { color: colors.onAccent }]}>
-              {linksCount}
-            </Text>
-          </View>
-        )}
-      </Pressable>
-    );
-    const threadsContext = onThreadsContext ? (
-      <Pressable
-        onPress={onThreadsContext}
-        testID="room-threads-context"
-        accessibilityRole="button"
-        accessibilityLabel="Threads and context"
-        hitSlop={ios ? 8 : undefined}
-        style={ios ? { marginRight: spacing.lg } : styles.action}
-      >
-        <Icon name="list-outline" size={ios ? undefined : 24} color={colors.text} />
-      </Pressable>
-    ) : null;
-    const roomNotifications = (
-      <Pressable
-        onPress={onRoomNotifications}
-        accessibilityRole="button"
-        accessibilityLabel={roomNotifMuted ? "Room notifications, muted" : "Room notifications"}
-        hitSlop={ios ? 8 : undefined}
-        style={ios ? { marginRight: spacing.lg } : styles.action}
-      >
-        <Icon
-          name={roomNotifMuted ? "notifications-off-outline" : "notifications-outline"}
-          size={ios ? undefined : 24}
-          color={roomNotifMuted ? colors.textTertiary : roomNotifCustomized ? colors.accent : colors.text}
-          weight={!roomNotifMuted && roomNotifCustomized ? "duotone" : "regular"}
-        />
-      </Pressable>
-    );
-    // The Agents in this Channel, as a pill with their count: a tap opens the roster sheet.
-    const busyAgents = roster?.working ?? 0;
-    const agentsLabel = roster ? `Agents in this channel, ${roster.count}${busyAgents > 0 ? `, ${busyAgents} working now` : ""}` : "";
-    const agentsPill = roster ? (
-      <Pressable
-        onPress={roster.onPress}
-        testID="room-agents-pill"
-        accessibilityRole="button"
-        accessibilityLabel={agentsLabel}
-        hitSlop={ios ? 8 : undefined}
-        style={({ pressed }) => [
-          styles.agentsPill,
-          {
-            borderColor: colors.border,
-            backgroundColor: colors.surfaceRaised,
-            borderRadius: radius.pill,
-            marginRight: ios ? spacing.md : spacing.xs,
-            opacity: pressed ? 0.72 : 1,
-          },
-        ]}
-      >
-        {roster.faces && roster.faces.length > 0 ? (
-          // Their faces overlap in clean cutouts, with no ring of their own: one quiet dot says when any of them works.
-          <View testID="room-agents-faces" style={styles.faces}>
-            {roster.faces.map((f, i) => (
-              <StackedFace key={f.id} id={f.id} name={f.name} size={18} first={i === 0} />
-            ))}
-          </View>
-        ) : (
-          <Icon name="people-outline" size={15} color={colors.text} />
-        )}
-        <Text variant="caption" weight="600" style={styles.tabular}>
-          {roster.count}
-        </Text>
-        {busyAgents > 0 ? <WorkingDot /> : null}
-      </Pressable>
-    ) : null;
-    const leftState = chatHeaderLeftState(thread && onBackToParent ? thread : null, unreadOtherRooms);
-    navigation.setOptions({
-      // The title is a button with its chevron, centred as on iOS. Android's toolbar starts a custom title at its left,
-      // where the title's own centred row (ChatTitle) left a short room name floating part way across the bar.
-      headerTitleAlign: "center",
-      headerLeft:
-        leftState.kind === "threadBack" && onBackToParent
-          ? () => (
-              <Pressable
-                onPress={onBackToParent}
-                accessibilityRole="button"
-                accessibilityLabel={leftState.accessibilityLabel}
-                hitSlop={8}
-                style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingLeft: ios ? 4 : 0 }}
-              >
-                <Icon name="chevron-back" size={18} color={colors.accent} />
-                <Text variant="callout" tone="accent" numberOfLines={1} style={{ maxWidth: 110 }}>
-                  {leftState.label}
-                </Text>
-              </Pressable>
-            )
-          : () => (
-              <Pressable
-                onPress={() => navigation.navigate("Home")}
-                onLongPress={() => navigation.navigate("Rooms")}
-                testID="chat-header-rooms-button"
-                accessibilityRole="button"
-                accessibilityLabel={leftState.accessibilityLabel}
-                accessibilityHint="Goes back to your team; a long press opens the channel switcher"
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.roomsBtn,
-                  {
-                    backgroundColor: colors.surfaceRaised,
-                    borderColor: colors.border,
-                    borderRadius: radius.pill,
-                    paddingHorizontal: spacing.sm + 2,
-                    paddingVertical: 5,
-                    marginLeft: ios ? 4 : 0,
-                    opacity: pressed ? 0.72 : 1,
-                  },
-                ]}
-              >
-                <Icon name="chevron-back" size={15} color={colors.text} />
-                <Text variant="footnote" weight="600" numberOfLines={1}>
-                  {leftState.label}
-                </Text>
-                {leftState.kind === "rooms" && leftState.unreadCount > 0 ? (
-                  <View style={[styles.roomsUnreadBadge, { backgroundColor: colors.focal }]}>
-                    <Text variant="caption" weight="600" style={[styles.badgeText, { color: colors.onFocal }]}>
-                      {leftState.unreadCount > 99 ? "99+" : leftState.unreadCount}
-                    </Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            ),
-      headerTitle: () => (
-        <ChatTitle
-          name={name}
-          status={status}
-          agent={agent}
-          onPress={thread && onOpenThreadTask ? onOpenThreadTask : () => navigation.navigate("Rooms")}
-        />
-      ),
-      // iOS 26 on: UIKit's own bar button items, centred on the bar and sized like its other controls, with UIKit's badge
-      // (headerButtons.ts). Before iOS 26 there is no glass around a custom view and no bar item badge: the view as it was.
-      ...(nativeBarItems
-        ? {
-            unstable_headerRightItems: () =>
-              headerItems(
-                [
-                  ...(roster
-                    ? [
-                        {
-                          id: "room-agents",
-                          symbol: "person.2" as const,
-                          label: agentsLabel,
-                          onPress: roster.onPress,
-                          count: roster.count,
-                          badge: { color: colors.onAccent, background: colors.accent },
-                        },
-                      ]
-                    : []),
-                  ...(agent
-                    ? [
-                        {
-                          id: "approvals",
-                          symbol: "checkmark.shield" as const,
-                          label: `${visible(agent.name)}'s approvals, ${waitingWords(waiting)}`,
-                          onPress: () => navigation.navigate("Approvals", { agent: agent.id }),
-                          count: waiting,
-                          badge: { color: colors.onFocal, background: colors.needsYou },
-                        },
-                      ]
-                    : []),
-                  ...(onThreadsContext
-                    ? [{ id: "threads-context", symbol: "sidebar.right" as const, label: "Threads and context", onPress: onThreadsContext }]
-                    : []),
-                  {
-                    id: "room-notifications",
-                    symbol: roomNotifMuted ? ("bell.slash" as const) : ("bell" as const),
-                    label: roomNotifMuted ? "Room notifications, muted" : "Room notifications",
-                    onPress: onRoomNotifications,
-                  },
-                  {
-                    id: "node-details",
-                    symbol: "rectangle.stack" as const,
-                    label: "Node card and links",
-                    onPress: onNodeDetails,
-                    count: linksCount,
-                    badge: { color: colors.onAccent, background: colors.accent },
-                  },
-                  {
-                    id: "run-on-device",
-                    symbol: "laptopcomputer" as const,
-                    label: "Run on device",
-                    onPress: onRunOnDevice,
-                  },
-                ],
-                colors.text,
-                liveItems.length > 0 || islandRing ? livePill : undefined,
-              ),
-          }
-        : {
-            headerRight: () => (
-              <View style={styles.actions}>
-                {livePill}
-                {agentsPill}
-                {approvals}
-                {threadsContext}
-                {roomNotifications}
-                {nodeDetails}
-                {runDevice}
-              </View>
-            ),
-          }),
-    });
-  }, [
-    navigation,
-    name,
-    status,
-    liveItems,
-    onOpenLive,
-    onRunOnDevice,
-    colors,
-    radius,
-    spacing,
-    agent,
-    waiting,
-    onNodeDetails,
-    linksCount,
-    onRoomNotifications,
-    roomNotifMuted,
-    roomNotifCustomized,
-    unreadOtherRooms,
-    thread,
-    onBackToParent,
-    onOpenThreadTask,
-    islandRing,
-    roster,
-    onThreadsContext,
-  ]);
-}
-
-/** One small dot in the text colour, softly breathing while an Agent in the Channel works (steady when motion is reduced). */
-function WorkingDot() {
-  const { colors } = useTheme();
-  const reduced = useReducedMotion();
-  const breath = useSharedValue(1);
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(breath);
-      breath.value = 1;
-      return;
-    }
-    breath.value = withRepeat(
-      withSequence(
-        withTiming(0.35, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
-        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
-      ),
-      -1,
-      false,
-    );
-    return () => cancelAnimation(breath);
-  }, [reduced, breath]);
-  const style = useAnimatedStyle(() => ({ opacity: breath.value }));
+/** The foot's veil: the page's ground rising from the bottom edge, so the newest messages fade out under the composer. */
+function FootVeil({ ground, height }: { ground: string; height: number }) {
   return (
-    <View testID="room-agents-working" style={styles.workingDot}>
-      <Animated.View style={[styles.workingCore, { backgroundColor: colors.text }, style]} />
+    <View pointerEvents="none" style={[styles.foot, { height }]}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="chat-foot-veil" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={ground} stopOpacity={0} />
+            <Stop offset="0.48" stopColor={ground} stopOpacity={0.78} />
+            <Stop offset="0.84" stopColor={ground} stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#chat-foot-veil)" />
+      </Svg>
     </View>
   );
 }
 
-const ios = Platform.OS === "ios";
-/** UIBarButtonItem badges, and the glass a custom header view gets wrapped in, are iOS 26's. */
-const nativeBarItems = ios && Number.parseInt(String(Platform.Version), 10) >= 26;
-
 const styles = StyleSheet.create({
-  dock: { position: "absolute", left: 0, right: 0 },
+  foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  dock: { position: "absolute", zIndex: 32, left: 0, right: 0 },
   hidden: { opacity: 0 },
-  accessory: { gap: 8, paddingHorizontal: 12 },
-  actions: { flexDirection: "row", alignItems: "center" },
-  agentsPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  tabular: { fontVariant: ["tabular-nums"] },
-  workingDot: { width: 8, height: 8, marginLeft: 2, alignItems: "center", justifyContent: "center" },
-  workingCore: { width: 6, height: 6, borderRadius: 3 },
-  faces: { flexDirection: "row", alignItems: "center", marginVertical: -3 },
-  roomsBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  roomsUnreadBadge: {
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-  badge: {
-    position: "absolute",
-    top: -6,
-    right: -10,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-  // Android's toolbar clips an action to its own bounds, so the action is Material's 48dp square with the 24dp icon in
-  // its middle, and the badge sits inside it on the icon's top end, ringed in the bar's color so it reads apart from
-  // the icon's outline.
-  action: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
-  actionBadge: {
-    position: "absolute",
-    top: 4,
-    right: 2,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 3,
-  },
-  badgeText: { fontSize: 11, lineHeight: 13, includeFontPadding: false, textAlign: "center" },
+  accessory: { gap: 8, paddingHorizontal: 16 },
+  live: { flexDirection: "row", alignItems: "center", gap: 6 },
 });

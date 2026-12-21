@@ -23,3 +23,15 @@ export function branchTitleFromText(text: string): string {
   const title = cleaned.length > 0 ? cleaned : first;
   return title.length > 80 ? `${title.slice(0, 80)}…` : title;
 }
+
+/**
+ * A thread as a quiet whisper line under its message ("Working on · Billing PR (4/5)"): the word for where it stands,
+ * then its title with its ticks when it has a plan.
+ */
+export function anchorWhisper(thread: AnchorThread): { lead: string; title: string } {
+  const running = thread.live === "running" || thread.live === "queued";
+  const lead = running ? "Working on" : thread.status === "done" ? "Finished" : "Thread";
+  const ticks =
+    thread.planDone != null && thread.planTotal != null && thread.planTotal > 0 ? ` (${thread.planDone}/${thread.planTotal})` : "";
+  return { lead, title: `${thread.title}${ticks}` };
+}

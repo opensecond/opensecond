@@ -1,65 +1,58 @@
 import { Pressable, StyleSheet, View } from "react-native";
 import type { AnchorThread } from "@/api";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
-import { formatAnchorSummary } from "./threadSummary";
+import { Icon, TeammateAvatar, Text, castRoleFor } from "@/ui";
+import { anchorWhisper, formatAnchorSummary } from "./threadSummary";
 
 export interface AnchorThreadLineProps {
   thread: AnchorThread;
+  /** Which side of the conversation its message sits on; the whisper itself is centred either way. */
   align?: "left" | "right";
   onOpen: (room: number) => void;
 }
 
 /**
- * Slack-style thread summary row displayed beneath a room message (`↳ <Title> · <state> · 3/7 · N replies`).
- * Tapping jumps directly to the task thread room.
+ * A task thread under the message that started it, as a quiet whisper in the middle of the conversation:
+ * "Working on · (face) Billing PR (4/5) ›" in small muted words, its unread count in an ink pill. A tap opens the thread.
  */
-export function AnchorThreadLine({ thread, align = "left", onOpen }: AnchorThreadLineProps) {
-  const { colors, radius, spacing } = useTheme();
+export function AnchorThreadLine({ thread, onOpen }: AnchorThreadLineProps) {
+  const { colors } = useTheme();
   const unread = (thread.unread ?? 0) > 0;
-  const running = thread.live === "running" || thread.live === "queued";
   const summary = formatAnchorSummary(thread);
+  const whisper = anchorWhisper(thread);
   return (
     <Pressable
+      testID={`anchor-thread-${thread.room}`}
       onPress={() => onOpen(thread.room)}
       accessibilityRole="button"
       accessibilityLabel={unread ? `${summary}, ${thread.unread} unread` : summary}
       accessibilityHint="Opens this task thread"
-      style={({ pressed }) => [
-        styles.row,
-        align === "right" ? styles.right : styles.left,
-        {
-          gap: spacing.xs + 2,
-          paddingHorizontal: spacing.sm + 2,
-          paddingVertical: spacing.xs + 2,
-          borderRadius: radius.md,
-          borderColor: unread ? colors.accent : colors.border,
-          backgroundColor: colors.surface,
-          opacity: pressed ? 0.7 : 1,
-        },
-      ]}
+      hitSlop={6}
+      style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
     >
-      {running ? <View style={[styles.dot, { backgroundColor: colors.running }]} /> : null}
-      <Text variant="footnote" weight={unread ? "600" : "500"} tone={unread ? "accent" : "primary"} numberOfLines={1} style={styles.shrink}>
-        {summary}
+      <Text numberOfLines={1} style={[styles.words, { color: colors.textSecondary }]}>
+        {whisper.lead}
+      </Text>
+      <TeammateAvatar role={castRoleFor({ id: thread.room, name: thread.title })} name={thread.title} size={20} />
+      <Text numberOfLines={1} style={[styles.words, styles.shrink, { color: unread ? colors.text : colors.textSecondary }]}>
+        {whisper.title}
       </Text>
       {unread ? (
-        <View style={[styles.badge, { backgroundColor: colors.accent }]}>
-          <Text variant="caption" weight="600" style={{ color: colors.onAccent }}>
+        <View style={[styles.badge, { backgroundColor: colors.text }]}>
+          <Text variant="caption" weight="600" style={{ color: colors.background }}>
             {thread.unread}
           </Text>
         </View>
       ) : null}
-      <Icon name="chevron-forward" size={13} color={colors.textTertiary} />
+      <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", borderWidth: StyleSheet.hairlineWidth, maxWidth: "92%" },
-  left: { alignSelf: "flex-start" },
-  right: { alignSelf: "flex-end" },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  // The frames' whisper: centred, 30 high, 13.5/500 muted words with a 20pt face among them.
+  row: { flexDirection: "row", alignItems: "center", alignSelf: "center", gap: 6, minHeight: 30, maxWidth: "92%" },
+  words: { fontSize: 13.5, lineHeight: 18, fontWeight: "500" },
   shrink: { flexShrink: 1 },
   badge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999 },
 });

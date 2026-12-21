@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionView, SpaceView } from "@/api";
-import { appName, connectionStatus, groupConnections, privacyLine, withSpaceShared } from "./model";
+import {
+  accountsNote,
+  appDot,
+  appLine,
+  appName,
+  connectionStatus,
+  connectorIcon,
+  groupConnections,
+  localOnlyTag,
+  matchApps,
+  privacyLine,
+  privateChatsTitle,
+  withSpaceShared,
+} from "./model";
 
 const space = (id: number, name: string): SpaceView => ({ id, name, kind: id === 1 ? "personal" : "shared", personal: id === 1 });
 const conn = (id: string, connector: string, account: string, spaces: number[], extra: Partial<ConnectionView> = {}): ConnectionView => ({
@@ -60,5 +73,54 @@ describe("the Apps screen", () => {
     expect(privacyLine("local", null)).toMatch(/newer OpenSecond/);
     expect(privacyLine("local", true)).toMatch(/on your computer only/);
     expect(privacyLine("memory", false)).toMatch(/^Off/);
+  });
+
+  it("counts an app's accounts after its name, only when there is more than one", () => {
+    expect(accountsNote(1)).toBeNull();
+    expect(accountsNote(2)).toBe("· 2 accounts");
+  });
+
+  it("gives one account its sign-in, and several how they stand together", () => {
+    expect(appLine([conn("slack:acme", "slack", "acme", [2])])).toBe("acme");
+    expect(appLine([conn("gmail", "gmail", "maya@example.com", [1], { state: "read_only" })])).toBe("maya@example.com · Read only");
+    expect(appLine([conn("slack:home", "slack", "family", [1]), conn("slack:acme", "slack", "acme", [2])])).toBe("All connected");
+    expect(
+      appLine([
+        conn("slack:home", "slack", "family", [1]),
+        conn("slack:acme", "slack", "acme", [2], { state: "needs_you", auth: "expired" }),
+      ]),
+    ).toBe("1 of 2 waits on you");
+  });
+
+  it("puts the sun on an app while an account waits, green while one works, grey while all rest", () => {
+    expect(appDot([conn("a", "slack", "x", [1]), conn("b", "slack", "y", [1], { state: "needs_you", auth: "expired" })])).toBe("waits");
+    expect(appDot([conn("a", "slack", "x", [1], { state: "paused" }), conn("b", "slack", "y", [1])])).toBe("ok");
+    expect(appDot([conn("a", "slack", "x", [1], { state: "asleep" })])).toBe("quiet");
+  });
+
+  it("draws each app's tile from what it is for, a kind's glyph for one it doesn't know", () => {
+    expect(connectorIcon("github")).toBe("git-branch-outline");
+    expect(connectorIcon("Slack")).toBe("hash");
+    expect(connectorIcon("claude", "ai")).toBe("sparkles-outline");
+    expect(connectorIcon("northwind")).toBe("grid-outline");
+  });
+
+  it("names the private-chat apps you have on the privacy wall, else private chats at large", () => {
+    expect(privateChatsTitle([{ connector: "imessage" }, { connector: "gmail" }, { connector: "whatsapp" }])).toBe("WhatsApp / iMessage");
+    expect(privateChatsTitle([{ connector: "gmail" }])).toBe("Private chats");
+  });
+
+  it("tags the wall Local only while it is on", () => {
+    expect(localOnlyTag(true)).toBe("Local only");
+    expect(localOnlyTag(false)).toMatch(/Hosted/);
+    expect(localOnlyTag(null)).toMatch(/Not on this server/);
+  });
+
+  it("finds an app by its name or an account, every word", () => {
+    const apps = groupConnections(all, spaces, "app");
+    expect(matchApps(apps, "").length).toBe(3);
+    expect(matchApps(apps, "sla").map((s) => s.title)).toEqual(["Slack"]);
+    expect(matchApps(apps, "slack acme").map((s) => s.title)).toEqual(["Slack"]);
+    expect(matchApps(apps, "northwind")).toEqual([]);
   });
 });

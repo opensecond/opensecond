@@ -13,7 +13,7 @@ import type {
 import { builtInTheme, resolveThemeOptions } from "./builtIn";
 import { paletteFrom, type Palette } from "./colors";
 import { dividerWidthFor, radiusFor, spacingFor, typeFor, type RadiusScale, type SpacingScale, type TypeScale } from "./tokens";
-import { warmChrome, type WarmChrome } from "./warm";
+import { WARM_PRESET, warmChrome, warmType, type WarmChrome } from "./warm";
 
 export interface Theme {
   scheme: "light" | "dark";
@@ -44,7 +44,7 @@ export function themeFor(
     colors: paletteFrom(tokens[scheme], scheme, options.contrast, choice?.preset),
     spacing: spacingFor(options.density),
     radius: radiusFor(options.radius),
-    type: typeFor(os, options.font),
+    type: warmType(typeFor(os, options.font), choice?.preset === WARM_PRESET),
     density: options.density,
     radiusStyle: options.radius,
     font: options.font,

@@ -95,7 +95,18 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
  * (fixed width, selectable), each file's name, size and the start of its SHA-256, a payment's amount, and the payload's
  * own hash, which the decision sends back.
  */
-export function Payload({ approval, agent, currency }: { approval: Approval; agent: AgentRow | undefined; currency?: string | null }) {
+export function Payload({
+  approval,
+  agent,
+  currency,
+  limitCents,
+}: {
+  approval: Approval;
+  agent: AgentRow | undefined;
+  currency?: string | null;
+  /** A payment's agent's monthly spending cap, shown under the amount when known. */
+  limitCents?: number | null;
+}) {
   const { colors, radius, spacing } = useTheme();
   const files = approval.files ?? [];
   const asked = parseInstant(approval.createdAt);
@@ -116,13 +127,7 @@ export function Payload({ approval, agent, currency }: { approval: Approval; age
       <Field label="To">
         <Text selectable>{visible(approval.target)}</Text>
       </Field>
-      {approval.amountCents != null && (
-        <Field label="Amount">
-          <Text variant="title" selectable>
-            {amountText(approval.amountCents, currency)}
-          </Text>
-        </Field>
-      )}
+      {approval.amountCents != null && <PaymentFacts amountCents={approval.amountCents} currency={currency} limitCents={limitCents} />}
       {approval.text != null && (
         <Field label="Exact text">
           <View style={{ backgroundColor: colors.surfaceRaised, borderRadius: radius.sm, padding: spacing.md }}>
@@ -157,6 +162,40 @@ export function Payload({ approval, agent, currency }: { approval: Approval; age
   );
 }
 
+/**
+ * A payment's facts as the hold-to-pay frames table them: the amount, then the agent's monthly limit when it has one,
+ * muted labels at the left and the figures in ink at the right, hairlines between.
+ */
+export function PaymentFacts({
+  amountCents,
+  currency,
+  limitCents,
+}: {
+  amountCents: number;
+  currency?: string | null;
+  limitCents?: number | null;
+}) {
+  const { colors } = useTheme();
+  const rows = [
+    { k: "Amount", v: amountText(amountCents, currency) },
+    ...(limitCents != null && limitCents > 0 ? [{ k: "Monthly limit", v: `${amountText(limitCents, currency)} / month` }] : []),
+  ];
+  return (
+    <View testID="payment-facts" style={[styles.facts, { borderColor: colors.borderDefault, backgroundColor: colors.background }]}>
+      {rows.map((r, i) => (
+        <View key={r.k} style={[styles.fact, { borderTopWidth: i === 0 ? 0 : 1, borderTopColor: colors.borderDefault }]}>
+          <Text variant="callout" tone="secondary">
+            {r.k}
+          </Text>
+          <Text variant="callout" weight="600" selectable style={styles.figure}>
+            {r.v}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** How it ended, or where it stands, for a request that's no longer yours to decide. */
 export function Outcome({ approval }: { approval: Approval }) {
   const decided = parseInstant(approval.decidedAt);
@@ -180,4 +219,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
   field: { gap: 2 },
   mono: { fontFamily: monoFont },
+  facts: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  fact: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 13 },
+  figure: { fontVariant: ["tabular-nums"], flexShrink: 1, textAlign: "right" },
 });

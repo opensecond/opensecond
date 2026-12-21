@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type { NeedsGroupingPreference } from "@/state/prefs";
 import { useTheme, type Palette } from "@/theme";
-import { Button, Chip, FoldRow, Icon, ListRow, Section, Segmented, Sheet, Text } from "@/ui";
-import { PROGRESS_BAR_HEIGHT, TOP_CHROME_HEIGHT, visibleDotWindow } from "./deckLayout";
+import { Button, Chip, FloatingTopBar, FoldRow, GlassCircle, Icon, ListRow, Section, Segmented, Sheet, Text, TitleCapsule } from "@/ui";
+import { PROGRESS_BAR_HEIGHT } from "./deckLayout";
 import {
   DECISION_WEIGHT_OPTIONS,
   projectPickerGroups,
@@ -71,161 +71,96 @@ export interface NeedsTopBarProps {
   onOpenProjects: () => void;
   onToggleViewMode: () => void;
   onOpenFilters: () => void;
+  /** The back circle at the left (the Waiting page closes back to Home). */
+  onBack?: () => void;
+}
+
+/** The title capsule's words: "Waiting · 3" across every project, the project's name and count while one is picked. */
+export function waitingTitle(activeProjectKey: string, activeProjectName: string, activeCount: number): string {
+  return `${activeProjectKey === "all" ? "Waiting" : activeProjectName} · ${activeCount}`;
 }
 
 /**
- * Single ~44pt compact chrome row: Project Picker pill on the left (opens Projects picker sheet),
- * crisp counter + Deck/List mode toggle + Filters button on the right.
+ * The Waiting page's floating top bar: a back circle at the left, the "● Waiting · 3" glass capsule in the middle (a tap
+ * picks a project; a picked one shows its own name and colour), and at the right the filters and the Deck/List circle.
  */
 export function NeedsTopBar({
   activeProjectKey,
   activeProjectName,
   activeCount,
-  hasBlocking,
   isFocused,
-  currentIndex,
-  totalCards,
   viewMode,
   activeFilterCount,
   onOpenProjects,
   onToggleViewMode,
   onOpenFilters,
+  onBack,
 }: NeedsTopBarProps) {
-  const { colors, radius, spacing } = useTheme();
+  const { colors, warm } = useTheme();
   const scoped = activeProjectKey !== "all";
-  const dotColor = scoped ? swatchColor(activeProjectKey, colors) : hasBlocking ? colors.danger : colors.accent;
-  const counterText = totalCards > 0 ? (viewMode === "deck" ? `${currentIndex + 1} / ${totalCards}` : String(totalCards)) : null;
-
   return (
-    <View testID="needs-top-bar" style={[styles.topBar, { paddingHorizontal: spacing.md, gap: spacing.sm }]}>
-      <Pressable
-        testID="project-picker-pill"
-        onPress={onOpenProjects}
-        accessibilityRole="button"
-        accessibilityLabel={`${activeProjectName}, ${activeCount} active. Switch project`}
-        style={({ pressed }) => [
-          styles.projectPill,
-          {
-            borderRadius: radius.pill,
-            paddingHorizontal: spacing.md,
-            backgroundColor: isFocused || scoped ? colors.selectedBg : colors.surface,
-            borderColor: isFocused || scoped ? colors.selectedBorder : colors.border,
-            opacity: pressed ? 0.8 : 1,
-          },
-        ]}
-      >
-        <View style={[styles.swatch, { backgroundColor: dotColor }]} />
-        <Text
-          variant="callout"
-          weight="600"
-          numberOfLines={1}
-          style={[styles.projectLabel, { color: isFocused || scoped ? colors.accent : colors.text }]}
-        >
-          {activeProjectName}
-        </Text>
-        <Text variant="footnote" weight="600" tone={isFocused || scoped ? "accent" : "tertiary"} style={styles.tnums}>
-          · {activeCount}
-        </Text>
-        <Icon name="chevron-down" size={12} color={isFocused || scoped ? colors.accent : colors.textSecondary} />
-      </Pressable>
-
-      <View style={[styles.topRight, { gap: spacing.xs }]}>
-        {counterText ? (
-          <Text testID="deck-counter" variant="footnote" weight="600" tone="secondary" style={styles.tnums}>
-            {counterText}
-          </Text>
-        ) : null}
-
-        <Pressable
-          testID="view-mode-toggle"
-          onPress={onToggleViewMode}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel={viewMode === "deck" ? "Switch to List view" : "Switch to Deck view"}
-          style={({ pressed }) => [
-            styles.iconButton,
-            {
-              borderRadius: radius.pill,
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-              opacity: pressed ? 0.75 : 1,
-            },
-          ]}
-        >
-          <Icon name={viewMode === "deck" ? "list-outline" : "albums-outline"} size={17} color={colors.text} />
-        </Pressable>
-
-        <Pressable
-          testID="filters-trigger"
-          onPress={onOpenFilters}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel={activeFilterCount > 0 ? `Filters, ${activeFilterCount} active` : "Filters"}
-          style={({ pressed }) => [
-            styles.iconButton,
-            {
-              borderRadius: radius.pill,
-              backgroundColor: activeFilterCount > 0 ? colors.selectedBg : colors.surface,
-              borderColor: activeFilterCount > 0 ? colors.selectedBorder : colors.border,
-              opacity: pressed ? 0.75 : 1,
-            },
-          ]}
-        >
-          <Icon name="options-outline" size={17} color={activeFilterCount > 0 ? colors.accent : colors.text} />
-          {activeFilterCount > 0 ? (
-            <View testID="filters-badge" style={[styles.badgeDot, { backgroundColor: colors.accent }]}>
-              <Text variant="caption" weight="600" style={[styles.badgeText, { color: colors.onAccent }]}>
-                {activeFilterCount}
-              </Text>
-            </View>
-          ) : null}
-        </Pressable>
-      </View>
-    </View>
+    <FloatingTopBar
+      testID="needs-top-bar"
+      left={onBack ? <GlassCircle icon="chevron-back" label="Back" onPress={onBack} testID="needs-back" /> : undefined}
+      center={
+        <TitleCapsule
+          testID="project-picker-pill"
+          title={waitingTitle(activeProjectKey, activeProjectName, activeCount)}
+          sunDot={!scoped}
+          leading={scoped ? <View style={[styles.swatch, { backgroundColor: swatchColor(activeProjectKey, colors) }]} /> : undefined}
+          picker={scoped || isFocused}
+          onPress={onOpenProjects}
+          accessibilityLabel={`${activeProjectName}, ${activeCount} active. Switch project`}
+        />
+      }
+      right={
+        <View style={styles.topRight}>
+          <View>
+            <GlassCircle
+              testID="filters-trigger"
+              icon="options-outline"
+              label={activeFilterCount > 0 ? `Filters, ${activeFilterCount} active` : "Filters"}
+              onPress={onOpenFilters}
+            />
+            {activeFilterCount > 0 ? (
+              <View
+                testID="filters-badge"
+                pointerEvents="none"
+                style={[styles.badgeDot, { backgroundColor: warm.sun, borderColor: colors.background }]}
+              >
+                <Text variant="caption" weight="600" style={[styles.badgeText, { color: warm.sunInk }]}>
+                  {activeFilterCount}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <GlassCircle
+            testID="view-mode-toggle"
+            icon={viewMode === "deck" ? "list-outline" : "albums-outline"}
+            label={viewMode === "deck" ? "Switch to List view" : "Switch to Deck view"}
+            onPress={onToggleViewMode}
+          />
+        </View>
+      }
+    />
   );
 }
 
-/** Subtle thin progress bar directly under the compact top bar. */
+/** A thin sun bar under the top bar while one project is in focus: how much of it you have handled. */
 export function DeckProgressBar({ fraction, complete = false }: { fraction: number; complete?: boolean }) {
-  const { colors } = useTheme();
+  const { colors, warm } = useTheme();
   const clamped = Math.max(0, Math.min(1, fraction));
   return (
-    <View testID="deck-progress-bar" style={[styles.progressTrack, { backgroundColor: colors.track }]}>
+    <View testID="deck-progress-bar" style={[styles.progressTrack, { backgroundColor: warm.track }]}>
       <View
         style={[
           styles.progressFill,
           {
             width: `${Math.round(clamped * 100)}%`,
-            backgroundColor: complete ? colors.done : colors.accent,
+            backgroundColor: complete ? colors.done : warm.sun,
           },
         ]}
       />
-    </View>
-  );
-}
-
-/** Subtle vertical dot rail on the right edge indicating position within the snap deck. */
-export function VerticalPageRail({ currentIndex, total }: { currentIndex: number; total: number }) {
-  const { colors } = useTheme();
-  if (total <= 1) return null;
-  const win = visibleDotWindow(currentIndex, total, 7);
-  const count = win.end - win.start;
-  return (
-    <View testID="vertical-page-rail" pointerEvents="none" style={styles.rail}>
-      {Array.from({ length: count }, (_, idx) => {
-        const active = idx === win.activeOffset;
-        return (
-          <View
-            key={win.start + idx}
-            style={[
-              styles.railDot,
-              active
-                ? { height: 14, backgroundColor: colors.accent, opacity: 1 }
-                : { height: 4, backgroundColor: colors.textTertiary, opacity: 0.45 },
-            ]}
-          />
-        );
-      })}
     </View>
   );
 }
@@ -822,53 +757,22 @@ export function ProjectClosureCard({
 const styles = StyleSheet.create({
   // The 2.5pt focal bar on a picked row's left edge, the same mark as the desktop's selected rows.
   selectedBar: { position: "absolute", left: 0, top: 8, bottom: 8, width: 2.5, borderRadius: 2 },
-  topBar: {
-    minHeight: TOP_CHROME_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  projectPill: {
-    minHeight: 34,
-    maxWidth: "62%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderWidth: 1,
-  },
-  projectLabel: { flexShrink: 1 },
-  topRight: { flexDirection: "row", alignItems: "center" },
-  iconButton: {
-    width: 34,
-    height: 34,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-  },
+  topRight: { flexDirection: "row", alignItems: "center", gap: 8 },
   badgeDot: {
     position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
   },
   badgeText: { fontSize: 10, lineHeight: 12 },
-  progressTrack: { height: PROGRESS_BAR_HEIGHT, width: "100%", overflow: "hidden" },
-  progressFill: { height: "100%" },
-  rail: {
-    position: "absolute",
-    right: 4,
-    top: 0,
-    bottom: 0,
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 4,
-  },
-  railDot: { width: 4, borderRadius: 2 },
+  progressTrack: { height: PROGRESS_BAR_HEIGHT, borderRadius: 2, overflow: "hidden" },
+  progressFill: { height: "100%", borderRadius: 2 },
   swatch: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
   quietSwatch: { opacity: 0.9 },
   tnums: { fontVariant: ["tabular-nums"] },

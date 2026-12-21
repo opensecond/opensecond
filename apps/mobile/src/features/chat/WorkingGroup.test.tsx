@@ -87,6 +87,7 @@ vi.mock("react-native-svg", () => {
 });
 
 vi.mock("@/theme", () => ({
+  monoFont: "monospace",
   useTheme: () => ({
     scheme: "dark" as const,
     chatStyle: "open" as const,
