@@ -410,6 +410,7 @@ impl AccountService {
                     policy_id: current.as_ref().and_then(|v| v.policy_id.clone()),
                     options: current.as_ref().map_or_default(|v| v.options.clone()),
                     mode: current.and_then(|v| v.mode),
+                    ..Default::default()
                 };
                 compute
                     .set_agent_brain(AgentId::MAIN.as_str(), &write)
@@ -430,6 +431,7 @@ impl AccountService {
                     policy_id: current.as_ref().and_then(|v| v.policy_id.clone()),
                     options: current.as_ref().map_or_default(|v| v.options.clone()),
                     mode: current.and_then(|v| v.mode),
+                    ..Default::default()
                 };
                 compute
                     .set_agent_brain(AgentId::MAIN.as_str(), &write)

@@ -260,6 +260,7 @@ impl PickerService {
                     policy_id: current.as_ref().and_then(|b| b.policy_id.clone()),
                     options: current.as_ref().map_or_default(|b| b.options.clone()),
                     mode: current.and_then(|b| b.mode),
+                    ..Default::default()
                 };
                 if let Err(err) = compute
                     .set_agent_brain(AgentId::MAIN.as_str(), &write)

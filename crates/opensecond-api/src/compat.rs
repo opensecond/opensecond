@@ -33,11 +33,18 @@ pub const FEATURE_INTAKE_PRIVACY: &str = "intake_privacy";
 /// is empty rather than left out ([`crate::browser::BrowserInfo::is_unclaimed`]).
 pub const FEATURE_BROWSER_HANDBACK_UNCLAIMED: &str = "browser_handback_unclaimed";
 
+/// An agent's brain has two roles, its own turns (`primary`) and the threads and task runs it
+/// starts (`work`), may run event turns at low effort
+/// ([`crate::compute::AgentBrainView::low_effort_events`]), and may stay locked to its selected
+/// provider ([`crate::compute::AgentBrainView::strict_provider`]).
+pub const FEATURE_AGENT_BRAIN_ROLES: &str = "agent_brain_roles";
+
 /// Every capability this version of the server has, as the state's `features` lists them.
 pub const FEATURES: &[&str] = &[
     FEATURE_SCOPE_ROSTERS,
     FEATURE_INTAKE_PRIVACY,
     FEATURE_BROWSER_HANDBACK_UNCLAIMED,
+    FEATURE_AGENT_BRAIN_ROLES,
 ];
 
 /// [`FEATURES`], as the state carries them.

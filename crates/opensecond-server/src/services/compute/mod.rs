@@ -4,6 +4,7 @@
 pub mod convert;
 pub mod handoff;
 mod migrate;
+pub mod roles;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,6 +35,8 @@ use crate::services::connections::catalog::Source;
 use crate::services::pools::PoolService;
 use crate::services::providers::ProviderService;
 use crate::services::runners::RunnerService;
+
+use self::roles::{AgentWork, ChatAsk, WorkResolution};
 
 /// Default policy id created by startup migration for Personal Space coding tasks.
 pub const PERSONAL_CODING_POLICY_ID: &str = "personal-coding";
@@ -109,6 +112,8 @@ pub struct ResolvedChat {
     /// Whether this room's owning agent has an explicit pinned target (`false` for inherited
     /// task threads and rooms without an explicit Brain primary override).
     pub has_own_target: bool,
+    /// Whether this agent stays locked to its configured provider without cross-provider fallback.
+    pub strict_provider: bool,
 }
 
 /// Resolved Task Worker execution directive and swarm budget for a bounded task.
@@ -145,6 +150,9 @@ pub struct WorkerComputeAsk<'a> {
     pub fence_token: Option<u64>,
     /// Targets excluded from selection (for example already failed in this turn).
     pub exclude_targets: Vec<(String, String)>,
+    /// What the task's agent runs its work on, ahead of the Space's worker policy
+    /// ([`ComputeService::resolve_agent_work`]).
+    pub work: Option<WorkResolution>,
 }
 
 /// Normalized discovered provider instance from `ProviderService` + `UsageStore`.
@@ -600,10 +608,17 @@ impl ComputeService {
         home_space: SpaceId,
         write: &AgentBrainWrite,
     ) -> Result<AgentBrain, ComputeError> {
-        let brain = convert::brain_from_write(agent_id, write)?;
-        if let Some(primary) = &brain.primary {
-            validate_target(primary)?;
-            self.ensure_target_permitted_in_space(home_space, primary)
+        let saved = self.parts.db.compute().get_brain(agent_id).await?;
+        let brain = convert::brain_from_write(agent_id, write, saved.as_ref())?;
+        // A work target the write leaves out was allowed when it was saved: where it runs
+        // checks it again.
+        let written = [
+            brain.primary.as_ref(),
+            brain.work.as_ref().filter(|_| write.work.is_some()),
+        ];
+        for target in written.into_iter().flatten() {
+            validate_target(target)?;
+            self.ensure_target_permitted_in_space(home_space, target)
                 .await?;
         }
         if let Some(policy_id) = &brain.policy_id
@@ -701,6 +716,27 @@ impl ComputeService {
         })
     }
 
+    /// Builds a strict or advisory [`ComputeDirectiveDto`] for a resolved [`AgentWork`] target.
+    #[must_use]
+    pub fn directive_for_work(
+        &self,
+        space_id: SpaceId,
+        task_id: i64,
+        profile: WorkerProfile,
+        work: &AgentWork,
+    ) -> ComputeDirectiveDto {
+        let directive = ComputeDirective {
+            directive_id: self.next_directive_id(),
+            space_id: space_id.get(),
+            actor: ActorKind::TaskWorker { profile, task_id },
+            target: work.target.clone(),
+            fence_token: None,
+            swarm_budget: None,
+            strict_directive: work.strict_provider,
+        };
+        convert::directive_to_api(&directive, None)
+    }
+
     /// Resolves Team Lead target + Brain options/mode for a chat room.
     ///
     /// # Errors
@@ -710,9 +746,25 @@ impl ComputeService {
         &self,
         room_id: RoomId,
     ) -> Result<Option<ResolvedChat>, ComputeError> {
+        self.resolve_chat(ChatAsk::of(room_id)).await
+    }
+
+    /// [`Self::resolve_room_chat`] for one turn: another agent's in the room, or one the
+    /// server's own event started.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve_room_chat`].
+    pub async fn resolve_chat(
+        &self,
+        ask: ChatAsk<'_>,
+    ) -> Result<Option<ResolvedChat>, ComputeError> {
+        let room_id = ask.room;
         let space_id = self.room_space_id(room_id).await?;
-        let agent = self.parts.db.agents().by_scope(room_id).await?;
-        let agent_id = agent.id.as_str().to_owned();
+        let agent_id = match ask.agent {
+            Some(agent) => agent.as_str().to_owned(),
+            None => self.scope_agent(room_id).await?.as_str().to_owned(),
+        };
         let brain = self.parts.db.compute().get_brain(&agent_id).await?;
         let is_task_thread = self
             .parts
@@ -722,6 +774,7 @@ impl ComputeService {
             .await?
             .is_some_and(|r| r.task.is_some());
         let has_own_target = !is_task_thread && brain.as_ref().is_some_and(|b| b.primary.is_some());
+        let strict_provider = brain.as_ref().is_some_and(|b| b.strict_provider);
         let policy = match self
             .resolve_policy_for_actor(
                 space_id,
@@ -735,13 +788,19 @@ impl ComputeService {
             Ok(policy) => Some((Some(policy.id.clone()), policy)),
             Err(ComputeError::NotFound(_)) => {
                 let inventory = self.collect_inventory().await?;
+                let primary = brain.as_ref().and_then(|b| b.primary.clone());
                 self.build_policy_from_inventory(
                     "ephemeral-chat",
                     "Ephemeral Chat",
-                    brain.as_ref().and_then(|b| b.primary.clone()),
+                    primary.clone(),
                     &inventory,
                 )
-                .map(|policy| (None, policy))
+                .map(|mut policy| {
+                    if strict_provider && let Some(primary) = primary {
+                        policy = roles::preferring(primary, policy, true);
+                    }
+                    (None, policy)
+                })
             }
             Err(other) => return Err(other),
         };
@@ -770,13 +829,11 @@ impl ComputeService {
             hysteresis: HysteresisConfig::default(),
             now_ms: now.as_millisecond(),
         };
-        let decision = select_compute(&compute_req)?;
-        let mut options = decision.selected.options.clone();
-        if let Some(b) = &brain {
-            for (k, v) in &b.options {
-                options.entry(k.clone()).or_insert_with(|| v.clone());
-            }
-        }
+        let mut decision = select_compute(&compute_req)?;
+        let (selected, options) = self
+            .settled_chat(decision.selected, brain.as_ref(), ask.event)
+            .await?;
+        decision.selected = selected;
         Ok(Some(ResolvedChat {
             agent_id,
             space_id,
@@ -785,6 +842,7 @@ impl ComputeService {
             mode: brain.and_then(|b| b.mode),
             policy_id,
             has_own_target,
+            strict_provider,
         }))
     }
 
@@ -806,15 +864,21 @@ impl ComputeService {
             Ok(policy) => policy,
             Err(ComputeError::NotFound(_)) => {
                 let inventory = self.collect_inventory().await?;
-                let model_hint = ask
-                    .task
-                    .model
-                    .as_deref()
-                    .and_then(|m| self.target_for_model_hint_public(m, &inventory));
+                let hint = ask
+                    .work
+                    .as_ref()
+                    .and_then(WorkResolution::target)
+                    .map(|work| work.target.clone())
+                    .or_else(|| {
+                        ask.task
+                            .model
+                            .as_deref()
+                            .and_then(|m| self.target_for_model_hint_public(m, &inventory))
+                    });
                 let Some(policy) = self.build_policy_from_inventory(
                     "ephemeral-worker",
                     "Ephemeral Worker",
-                    model_hint,
+                    hint,
                     &inventory,
                 ) else {
                     return Ok(None);
@@ -822,6 +886,23 @@ impl ComputeService {
                 policy
             }
             Err(other) => return Err(other),
+        };
+        let policy = match ask.work {
+            Some(WorkResolution::Target(work)) => {
+                roles::preferring(work.target, policy, work.strict_provider)
+            }
+            Some(WorkResolution::LockedDriver { driver }) => {
+                let locked = roles::restrict_driver(policy, driver);
+                if locked.tiers.is_empty() {
+                    return Err(ComputeError::Routing(
+                        RoutingError::NoPermittedTargetsInSpace {
+                            space_id: space_id.get(),
+                        },
+                    ));
+                }
+                locked
+            }
+            Some(WorkResolution::PolicyDefault) | None => policy,
         };
         let grants = self.effective_grants_for_space(space_id).await?;
         let now = self.parts.clock.now();
@@ -842,7 +923,13 @@ impl ComputeService {
             hysteresis: HysteresisConfig::default(),
             now_ms: now.as_millisecond(),
         };
-        let decision = select_compute(&compute_req)?;
+        let mut decision = select_compute(&compute_req)?;
+        if decision.selected.driver == DriverKind::Acp {
+            let listed = self.acp_ids(&decision.selected).await?;
+            let mut options = decision.selected.options.clone();
+            roles::settle(&mut decision.selected, &mut options, false, &listed);
+            decision.selected.options = options;
+        }
         let swarm_budget = decision
             .swarm
             .as_ref()
@@ -936,6 +1023,10 @@ impl ComputeService {
             primary: Some(target_with_opts),
             policy_id: Some(policy_id),
             options,
+            work: existing.as_ref().and_then(|b| b.work.clone()),
+            work_options: existing.as_ref().map_or_default(|b| b.work_options.clone()),
+            low_effort_events: existing.as_ref().is_some_and(|b| b.low_effort_events),
+            strict_provider: existing.is_some_and(|b| b.strict_provider),
             mode,
             updated_at: None,
         };
@@ -1292,28 +1383,8 @@ impl ComputeService {
             None => None,
         };
         match (brain.primary.clone(), base) {
-            (Some(primary), Some(mut base)) => {
-                let mut tiers = vec![PolicyTier {
-                    priority: 0,
-                    target: primary.clone(),
-                    opt_in_only: false,
-                }];
-                let mut p: u16 = 1;
-                for tier in base.tiers {
-                    if tier.target.device == primary.device
-                        && tier.target.instance_id == primary.instance_id
-                        && tier.target.model == primary.model
-                    {
-                        continue;
-                    }
-                    tiers.push(PolicyTier {
-                        priority: p,
-                        ..tier
-                    });
-                    p = p.saturating_add(1);
-                }
-                base.tiers = tiers;
-                Ok(base)
+            (Some(primary), Some(base)) => {
+                Ok(roles::preferring(primary, base, brain.strict_provider))
             }
             (Some(primary), None) => Ok(ComputePolicy {
                 id: format!("brain:{}", brain.agent_id),
@@ -1324,7 +1395,7 @@ impl ComputeService {
                     opt_in_only: false,
                 }],
                 max_cooldown_ms: DEFAULT_MAX_COOLDOWN_MS,
-                allow_cross_provider_handoff: true,
+                allow_cross_provider_handoff: !brain.strict_provider,
             }),
             (None, Some(base)) => Ok(base),
             (None, None) => Err(ComputeError::NotFound(format!(

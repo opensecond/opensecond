@@ -28,6 +28,20 @@ where
     Ok(value.unwrap_or_default())
 }
 
+/// For `deserialize_with` on a defaulted `Option<Option<T>>`: `null` reads as `Some(None)`, so a
+/// field written as `null` is told from one left out.
+#[expect(
+    clippy::option_option,
+    reason = "a field left out and one written as null mean different things"
+)]
+pub(crate) fn null_as_some<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 /// For `deserialize_with` on an optional text id: an empty string reads as none.
 pub(crate) fn empty_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where

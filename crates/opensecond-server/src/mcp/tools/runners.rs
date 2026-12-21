@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Tool, ToolContext, ToolError, ToolOutput};
+use crate::services::compute::roles::WorkResolution;
 use crate::services::runner_api::by;
 use crate::services::runners::{SessionId, WorkSession};
 use crate::services::tasks::{SessionMoveError, SessionTask};
@@ -529,41 +530,9 @@ impl Tool for ThreadStart {
         args: ThreadStartArgs,
     ) -> Result<ToolOutput, ToolError> {
         let runners = ctx.app.runners();
-        let Some(machine) = args
-            .machine
-            .clone()
-            .filter(|machine| !machine.is_empty())
-            .or_else(|| runners.machines().into_iter().next())
-        else {
-            return Ok(ToolOutput::text(
-                "Not started: no runner is set up on this server.",
-            ));
-        };
-        if !runners.is_runner(&machine) {
-            return Ok(ToolOutput::text(format!(
-                "Not started: no runner called {machine} (there are {}).",
-                runners.machines().join(", ")
-            )));
-        }
-        if !args.force
-            && let Err(why) = ctx
-                .app
-                .machines()
-                .can_place(&machine)
-                .await
-                .map_err(ToolError::failed)?
-        {
-            return Ok(ToolOutput::text(format!(
-                "Not started: the {} ({machine}) was skipped: {why}. Wait and try again \
-                 (machines tool), start it elsewhere with machine and cwd, or pass force: true \
-                 to start there anyway.",
-                runners.place(&machine)
-            )));
-        }
-        let Some(cwd) = args.cwd.clone().filter(|cwd| !cwd.is_empty()) else {
-            return Ok(ToolOutput::text(format!(
-                "Not started: pass cwd, the folder on {machine} the work is in."
-            )));
+        let (machine, cwd) = match pick_thread_machine(ctx, &args).await? {
+            Ok(target) => target,
+            Err(why) => return Ok(ToolOutput::text(why)),
         };
         let worktree = worktree_of(args.worktree);
         let plans = ctx.app.task_plans();
@@ -594,7 +563,19 @@ impl Tool for ThreadStart {
         if let Work::Named(task) | Work::Made(task) = work {
             meta.insert(session_meta::TASK.to_owned(), json!(task.get()));
         }
-        let model = session_model(ctx, args.model, work.task()).await?;
+        let launch = match resolve_thread_compute(
+            ctx,
+            &machine,
+            work.task(),
+            args.model,
+            args.account,
+            args.effort,
+        )
+        .await?
+        {
+            Ok(launch) => launch,
+            Err(why) => return Ok(ToolOutput::text(why)),
+        };
         let why: String = args.title.chars().take(80).collect();
         // No worker takes the task while its session is being opened, and the link is made
         // as soon as it is, not when the runner's first event comes back.
@@ -607,13 +588,13 @@ impl Tool for ThreadStart {
                     project: None,
                     title: args.title.clone(),
                     message: brief(ctx, work.task(), args.message),
-                    account: args.account.filter(|account| !account.is_empty()),
-                    model,
-                    effort: args.effort,
+                    account: launch.account,
+                    model: launch.model,
+                    effort: launch.effort,
                     worktree,
                     meta,
                     parent,
-                    compute_directive: None,
+                    compute_directive: launch.compute_directive,
                 },
                 &why,
             )
@@ -631,22 +612,151 @@ impl Tool for ThreadStart {
     }
 }
 
-/// A session's model: the one asked for, else its task's; none when neither names one (the
-/// tasks' default applies then).
-async fn session_model(
+/// Picks and checks the runner machine and working folder for `thread_start`.
+async fn pick_thread_machine(
     ctx: &ToolContext,
-    asked: Option<String>,
-    task: TaskId,
-) -> Result<Option<String>, ToolError> {
-    match asked.filter(|model| !model.is_empty()) {
-        Some(model) => Ok(Some(model)),
-        None => ctx
+    args: &ThreadStartArgs,
+) -> Result<Result<(String, String), String>, ToolError> {
+    let runners = ctx.app.runners();
+    let Some(machine) = args
+        .machine
+        .clone()
+        .filter(|machine| !machine.is_empty())
+        .or_else(|| runners.machines().into_iter().next())
+    else {
+        return Ok(Err(
+            "Not started: no runner is set up on this server.".to_owned()
+        ));
+    };
+    if !runners.is_runner(&machine) {
+        return Ok(Err(format!(
+            "Not started: no runner called {machine} (there are {}).",
+            runners.machines().join(", ")
+        )));
+    }
+    if !args.force
+        && let Err(why) = ctx
             .app
+            .machines()
+            .can_place(&machine)
+            .await
+            .map_err(ToolError::failed)?
+    {
+        return Ok(Err(format!(
+            "Not started: the {} ({machine}) was skipped: {why}. Wait and try again \
+             (machines tool), start it elsewhere with machine and cwd, or pass force: true \
+             to start there anyway.",
+            runners.place(&machine)
+        )));
+    }
+    let Some(cwd) = args.cwd.clone().filter(|cwd| !cwd.is_empty()) else {
+        return Ok(Err(format!(
+            "Not started: pass cwd, the folder on {machine} the work is in."
+        )));
+    };
+    Ok(Ok((machine, cwd)))
+}
+
+struct ThreadCompute {
+    model: Option<String>,
+    account: Option<String>,
+    effort: Option<String>,
+    compute_directive: Option<opensecond_api::compute::ComputeDirectiveDto>,
+}
+
+/// Resolves model, account, effort, and strict directive for `thread_start`, honoring explicit
+/// per-call/task overrides first and falling back to the owning agent's `work` role.
+async fn resolve_thread_compute(
+    ctx: &ToolContext,
+    machine: &str,
+    task: TaskId,
+    asked_model: Option<String>,
+    asked_account: Option<String>,
+    asked_effort: Option<String>,
+) -> Result<Result<ThreadCompute, String>, ToolError> {
+    let explicit_model = asked_model.filter(|m| !m.is_empty());
+    let explicit_account = asked_account.filter(|a| !a.is_empty());
+    let task_model = if explicit_model.is_none() {
+        ctx.app
             .tasks()
             .model_of(task)
             .await
-            .map_err(ToolError::failed),
+            .map_err(ToolError::failed)?
+    } else {
+        None
+    };
+    let mut out = ThreadCompute {
+        model: explicit_model.clone().or_else(|| task_model.clone()),
+        account: explicit_account.clone(),
+        effort: asked_effort.clone(),
+        compute_directive: None,
+    };
+    if explicit_model.is_some() || explicit_account.is_some() || task_model.is_some() {
+        return Ok(Ok(out));
     }
+
+    let compute = ctx.app.compute();
+    let runners = ctx.app.runners();
+    let (task_agent, task_space) = compute.task_agent_and_space(task).await.unwrap_or((
+        opensecond_core::agents::AgentId::MAIN,
+        opensecond_core::SpaceId::PERSONAL,
+    ));
+    let agent = if ctx.runner {
+        task_agent
+    } else {
+        compute
+            .scope_agent(ctx.room)
+            .await
+            .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+    };
+    let resolved = match compute
+        .resolve_agent_work(&agent, Some(ctx.room), machine)
+        .await
+    {
+        Ok(resolved) => resolved,
+        Err(why) => return Ok(Err(format!("Not started: {why}"))),
+    };
+    match resolved {
+        WorkResolution::Target(agent_work) => {
+            let chosen_model = if agent_work.target.driver
+                == opensecond_core::compute::DriverKind::Acp
+                && let Some(level) = asked_effort.as_deref()
+            {
+                let acp_models = runners.engines(machine).acp_models;
+                opensecond_core::providers::models::acp_model_at(
+                    &agent_work.target.model,
+                    Some(level),
+                    &acp_models,
+                )
+            } else {
+                agent_work.target.model.clone()
+            };
+            out.model = Some(chosen_model.clone());
+            out.account = agent_work.account();
+            out.effort = asked_effort.or_else(|| agent_work.effort());
+            if agent_work.strict_provider {
+                let mut directive_work = agent_work;
+                directive_work.target.model = chosen_model;
+                out.compute_directive = Some(compute.directive_for_work(
+                    task_space,
+                    task.get(),
+                    opensecond_core::compute::WorkerProfile::Coding,
+                    &directive_work,
+                ));
+            }
+        }
+        WorkResolution::LockedDriver { driver } => {
+            if driver == opensecond_core::compute::DriverKind::Acp
+                && !runners.runs_acp(machine).await
+            {
+                return Ok(Err(format!(
+                    "Not started: agent `{agent}` is locked to provider `acp`, which is not available on `{machine}`."
+                )));
+            }
+        }
+        WorkResolution::PolicyDefault => {}
+    }
+    Ok(Ok(out))
 }
 
 /// What the runner is asked for `thread_start`'s `worktree`: `true` for one of its own, a branch

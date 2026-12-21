@@ -655,6 +655,8 @@ impl ClaudeAssistant {
     async fn room_compute(
         &self,
         room: RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+        is_event: bool,
         chosen: &RoomChoice,
     ) -> (
         Option<String>,
@@ -669,7 +671,14 @@ impl ClaudeAssistant {
         let Some(compute) = self.compute.get() else {
             return (None, None, preferred);
         };
-        let resolved = match compute.resolve_room_chat(room).await {
+        let resolved = match compute
+            .resolve_chat(crate::services::compute::roles::ChatAsk {
+                room,
+                agent,
+                event: is_event,
+            })
+            .await
+        {
             Ok(Some(resolved)) => resolved,
             Ok(None) => return (None, None, preferred),
             Err(error) => {
@@ -984,7 +993,9 @@ impl ClaudeAssistant {
             handover = Some(RETIRED_PREFACE);
         }
         let chosen = self.chosen(room);
-        let (compute_effort, compute_mode, pinned) = self.room_compute(room, &chosen).await;
+        let (compute_effort, compute_mode, pinned) = self
+            .room_compute(room, turn.lane.agent(), turn.is_event, &chosen)
+            .await;
         let target_account = match pinned {
             Some(account) => Some(account),
             None => self.best_auto_account(&[], kept.account.as_deref()).await,

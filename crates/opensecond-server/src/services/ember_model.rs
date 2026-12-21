@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use opensecond_core::agents::AgentId;
 use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind as ComputeDriverKind};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::{Clock, RoomId};
@@ -15,6 +16,7 @@ use opensecond_db::{DbError, MessageStore, PrefStore, RoomStore, SettingStore};
 use serde::{Deserialize, Serialize};
 
 use crate::services::claude::ClaudeAssistant;
+use crate::services::compute::roles::ChatAsk;
 use crate::services::compute::{ComputeError, ComputeService};
 use crate::services::providers::SERVER_DEVICE;
 
@@ -207,6 +209,29 @@ struct Health {
     told: HashMap<Provider, Vec<RoomId>>,
 }
 
+/// Resolved model choice for a single chat turn, including whether its agent locks the provider.
+#[derive(Clone, Debug)]
+pub struct TurnModel {
+    /// Selected provider/model/account for the turn.
+    pub choice: ModelChoice,
+    /// Whether the room's owning agent explicitly pinned this target.
+    pub has_own_target: bool,
+    /// Whether cross-provider fallback is disallowed for this turn.
+    pub strict_provider: bool,
+}
+
+/// Error returned when resolving a single turn's model.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum TurnModelError {
+    /// Storage failed while reading compute configuration.
+    #[error("database error")]
+    Database(#[from] DbError),
+    /// The agent is locked to a provider that currently has no permitted healthy target.
+    #[error("{0}")]
+    ProviderLocked(String),
+}
+
 /// Internal room model resolver and runtime engine availability tracker.
 #[derive(Clone)]
 pub struct EmberModels {
@@ -394,6 +419,48 @@ impl EmberModels {
             }
         }
         Ok(self.default().await?.map(|choice| (choice, false)))
+    }
+
+    /// Resolves the effective model for a single turn in `room`, honoring `agent`, event-turn
+    /// low-effort clamping, and `strict_provider` locks.
+    ///
+    /// # Errors
+    ///
+    /// [`TurnModelError::Database`] on storage failure, or [`TurnModelError::ProviderLocked`]
+    /// when the agent is locked to a provider with no permitted available target.
+    pub async fn of_turn(
+        &self,
+        room: RoomId,
+        agent: Option<&AgentId>,
+        event: bool,
+    ) -> Result<Option<TurnModel>, TurnModelError> {
+        if let Some(compute) = self.inner.compute.get() {
+            match compute.resolve_chat(ChatAsk { room, agent, event }).await {
+                Ok(Some(resolved)) => {
+                    return Ok(Some(TurnModel {
+                        choice: self.choice_from_resolved(&resolved),
+                        has_own_target: resolved.has_own_target,
+                        strict_provider: resolved.strict_provider,
+                    }));
+                }
+                Err(ComputeError::Database(db)) => return Err(TurnModelError::Database(db)),
+                Err(ComputeError::Routing(err)) => {
+                    if compute
+                        .agent_strict_provider(room, agent)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        return Err(TurnModelError::ProviderLocked(err.to_string()));
+                    }
+                }
+                Ok(None) | Err(_) => {}
+            }
+        }
+        Ok(self.default().await?.map(|choice| TurnModel {
+            choice,
+            has_own_target: false,
+            strict_provider: false,
+        }))
     }
 
     fn choice_from_resolved(

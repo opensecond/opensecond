@@ -277,7 +277,7 @@ pub struct SpaceComputeWrite {
 pub struct AgentBrainView {
     /// Agent identifier (`"main"`, etc.).
     pub agent_id: String,
-    /// Optional explicit primary compute target bound to this Team Lead.
+    /// Optional explicit primary compute target of this agent's own turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<ComputeTargetDto>,
     /// Optional fallback policy id evaluated after or instead of `primary`.
@@ -286,6 +286,19 @@ pub struct AgentBrainView {
     /// Driver-specific default options (`effort`, `thinking`, ...).
     #[serde(default)]
     pub options: BTreeMap<String, String>,
+    /// Optional target of the threads and task runs this agent starts; left out, the Space's
+    /// worker policy picks one for each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ComputeTargetDto>,
+    /// Driver-specific default options of `work`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub work_options: BTreeMap<String, String>,
+    /// Whether a turn the server's own event started runs at low effort, when the model takes one.
+    #[serde(default)]
+    pub low_effort_events: bool,
+    /// Whether this agent stays locked to its configured provider and never falls back to another driver.
+    #[serde(default)]
+    pub strict_provider: bool,
     /// Optional runtime access mode requested for this Team Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AccessMode>,
@@ -312,6 +325,29 @@ pub struct AgentBrainWrite {
     #[serde(default)]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub options: BTreeMap<String, String>,
+    /// Target of the threads and task runs this agent starts: `null` leaves each to the Space's
+    /// worker policy, left out keeps what is saved.
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_util::null_as_some",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<ComputeTargetDto>))]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub work: Option<Option<ComputeTargetDto>>,
+    /// Driver-specific default options of `work`; left out keeps what is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub work_options: Option<BTreeMap<String, String>>,
+    /// Whether a turn the server's own event started runs at low effort; left out keeps what is
+    /// saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub low_effort_events: Option<bool>,
+    /// Whether this agent stays locked to its configured provider; left out keeps what is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub strict_provider: Option<bool>,
     /// Optional runtime access mode requested for this Team Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]

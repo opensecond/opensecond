@@ -228,6 +228,10 @@ impl ComputeService {
                 primary: brain_primary,
                 policy_id: created_chat_policy.then(|| PERSONAL_CHAT_POLICY_ID.to_owned()),
                 options: brain_options,
+                work: None,
+                work_options: BTreeMap::new(),
+                low_effort_events: false,
+                strict_provider: false,
                 mode: brain_mode,
                 updated_at: None,
             };

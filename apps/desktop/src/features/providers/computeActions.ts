@@ -64,6 +64,10 @@ export function previewAgentBrain(agentId: string): AgentBrainView {
     primary: PREVIEW_POLICIES[0]!.tiers[0]!.target,
     policyId: "default-balanced",
     options: { effort: "medium" },
+    work: null,
+    workOptions: {},
+    lowEffortEvents: false,
+    strictProvider: false,
     mode: "auto-edits",
   };
 }
@@ -135,6 +139,8 @@ export async function saveAgentBrain(src: ProvidersSource, agentId: string, writ
   const owner = ownerOf(src);
   syncComputeOwner(owner);
   const c = src.preview ? null : src.client;
+  const snap = getComputeSnapshot();
+  const prev = snap.agentBrains[agentId];
   const saved: AgentBrainView = c
     ? await c.putAgentBrain(agentId, write)
     : {
@@ -142,10 +148,13 @@ export async function saveAgentBrain(src: ProvidersSource, agentId: string, writ
         primary: write.primary ?? null,
         policyId: write.policyId ?? null,
         options: write.options ?? {},
+        work: write.work !== undefined ? write.work : (prev?.work ?? null),
+        workOptions: write.workOptions ?? prev?.workOptions ?? {},
+        lowEffortEvents: write.lowEffortEvents ?? prev?.lowEffortEvents ?? false,
+        strictProvider: write.strictProvider ?? prev?.strictProvider ?? false,
         mode: write.mode ?? null,
         updatedAt: new Date().toISOString(),
       };
-  const snap = getComputeSnapshot();
   if (snap.owner === owner) {
     emitCompute({
       agentBrains: { ...snap.agentBrains, [agentId]: saved },

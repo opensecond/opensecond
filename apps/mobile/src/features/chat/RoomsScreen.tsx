@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Alert, Pressable, SectionList, StyleSheet, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import type { AgentRow, RoomRow } from "@/api";
+import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { isRoomMuted } from "@/features/notifications/model";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge";
@@ -80,6 +81,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const [creating, setCreating] = useState(false);
   const [inviting, setInviting] = useState<number | undefined | null>(null);
   const [roster, setRoster] = useState<RoomRow | null>(null);
+  const [configAgent, setConfigAgent] = useState<{ id: string; name: string; room: number } | null>(null);
   const client = useQueryClient();
   const change = useMutation({
     mutationFn: (projectSet: { id: number; status: string; pausedUntil?: string }) => api.settings.apply({ projectSet }),
@@ -310,11 +312,24 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
         room={roster ?? undefined}
         agents={state.data.agents}
         assistant={assistant}
+        onOpenAgent={(a) => {
+          const targetRoom = roster?.id ?? room;
+          setRoster(null);
+          setConfigAgent({ ...a, room: targetRoom });
+        }}
         onInviteOutside={() => {
           const id = roster?.id;
           setRoster(null);
           setInviting(id);
         }}
+      />
+      <AgentConfigSheet
+        visible={configAgent !== null}
+        agentId={configAgent?.id ?? "main"}
+        agentName={configAgent?.name ?? assistant}
+        room={configAgent?.room ?? room}
+        onClose={() => setConfigAgent(null)}
+        onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
       />
     </Screen>
   );

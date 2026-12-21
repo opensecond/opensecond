@@ -27,6 +27,7 @@ const EFFORT_OPTIONS = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra" },
 ];
 
 const COST_OPTIONS: { value: CostClassDto; label: string }[] = [
@@ -59,6 +60,11 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
   const [primaryKey, setPrimaryKey] = useState("");
   const [model, setModel] = useState("");
   const [costClass, setCostClass] = useState<CostClassDto>("included_quota");
+  const [workKey, setWorkKey] = useState("");
+  const [workModel, setWorkModel] = useState("");
+  const [workEffort, setWorkEffort] = useState("");
+  const [lowEffortEvents, setLowEffortEvents] = useState(false);
+  const [strictProvider, setStrictProvider] = useState(false);
   const [policyId, setPolicyId] = useState("");
   const [mode, setMode] = useState<AccessMode | "">("");
   const [effort, setEffort] = useState("");
@@ -77,6 +83,16 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
       setModel("");
       setCostClass("included_quota");
     }
+    if (savedBrain?.work) {
+      setWorkKey(`${savedBrain.work.device}/${savedBrain.work.instanceId}`);
+      setWorkModel(savedBrain.work.model);
+    } else {
+      setWorkKey("");
+      setWorkModel("");
+    }
+    setWorkEffort(savedBrain?.workOptions?.effort ?? "");
+    setLowEffortEvents(Boolean(savedBrain?.lowEffortEvents));
+    setStrictProvider(Boolean(savedBrain?.strictProvider));
     setPolicyId(savedBrain?.policyId ?? "");
     setMode(savedBrain?.mode ?? "");
     setEffort(savedBrain?.options?.effort ?? "");
@@ -84,8 +100,12 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
   }, [agent.id, savedBrain]);
 
   const selectedInstance = instances.find((i) => instanceKey(i) === primaryKey) ?? null;
+  const selectedWorkInstance = instances.find((i) => instanceKey(i) === workKey) ?? null;
   const ungranted = Boolean(
-    primaryKey && spaceCompute?.explicitGrants && !(spaceCompute.grants ?? []).some((g) => `${g.device}/${g.instanceId}` === primaryKey),
+    (primaryKey &&
+      spaceCompute?.explicitGrants &&
+      !(spaceCompute.grants ?? []).some((g) => `${g.device}/${g.instanceId}` === primaryKey)) ||
+    (workKey && spaceCompute?.explicitGrants && !(spaceCompute.grants ?? []).some((g) => `${g.device}/${g.instanceId}` === workKey)),
   );
 
   const handleSave = async () => {
@@ -109,10 +129,31 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
               supportsGuardedGate: true,
             }
           : null;
+      const workOptions: Record<string, string> = {};
+      if (workEffort) workOptions.effort = workEffort;
+      const [fallbackWorkDevice, fallbackWorkInstance] = workKey ? workKey.split("/") : ["", ""];
+      const work =
+        workKey && workModel.trim()
+          ? {
+              device: selectedWorkInstance?.device ?? fallbackWorkDevice ?? "server",
+              instanceId: selectedWorkInstance?.id ?? fallbackWorkInstance ?? workKey,
+              driver: selectedWorkInstance?.driver ?? savedBrain?.work?.driver ?? "claude",
+              continuationFamily: selectedWorkInstance?.continuationFamily ?? savedBrain?.work?.continuationFamily ?? "claude",
+              model: workModel.trim(),
+              options: workOptions,
+              costClass,
+              supportsNativeSwarm: savedBrain?.work?.supportsNativeSwarm ?? selectedWorkInstance?.driver === "claude",
+              supportsGuardedGate: true,
+            }
+          : null;
       const saved = await saveAgentBrain(src, agent.id, {
         primary,
         policyId: policyId || null,
         options,
+        work,
+        workOptions,
+        lowEffortEvents,
+        strictProvider,
         mode: mode ? mode : null,
       });
       pushToast({ title: `Saved Brain for ${agent.name}`, tone: "success" });
@@ -137,6 +178,11 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
     ...instances.map((i) => ({ value: instanceKey(i), label: `${i.label} (${i.device})` })),
     ...(primaryKey && !selectedInstance ? [{ value: primaryKey, label: primaryKey }] : []),
   ];
+  const workInstanceOptions = [
+    { value: "", label: "Space worker policy (default)" },
+    ...instances.map((i) => ({ value: instanceKey(i), label: `${i.label} (${i.device})` })),
+    ...(workKey && !selectedWorkInstance ? [{ value: workKey, label: workKey }] : []),
+  ];
   const policyOptions = [{ value: "", label: "Space default" }, ...compute.policies.map((p) => ({ value: p.id, label: p.label }))];
 
   return (
@@ -149,27 +195,88 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
         {savedBrain?.policyId && <Badge tone="neutral">Policy: {savedBrain.policyId}</Badge>}
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <Select label="Primary target" value={primaryKey} onChange={setPrimaryKey} options={instanceOptions} />
-        <div data-testid="agent-brain-policy-select">
-          <Select label="Fallback policy" value={policyId} onChange={setPolicyId} options={policyOptions} />
+      <div className="flex flex-col gap-2">
+        <span className="text-caption font-semibold text-[var(--eh-text-muted)]">Chat &amp; Orchestration</span>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <Select label="Primary target" value={primaryKey} onChange={setPrimaryKey} options={instanceOptions} />
+          <div data-testid="agent-brain-policy-select">
+            <Select label="Fallback policy" value={policyId} onChange={setPolicyId} options={policyOptions} />
+          </div>
         </div>
+
+        {primaryKey && (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Input
+              data-testid="agent-brain-model-input"
+              label="Primary model"
+              inputSize="sm"
+              monospace
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="e.g. gemini-helium"
+            />
+            <Select label="Cost class" value={costClass} onChange={(v) => setCostClass(v)} options={COST_OPTIONS} />
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <Select label="Access mode" value={mode} onChange={(v) => setMode(v)} options={MODE_OPTIONS} />
+          <Select label="Thinking / Effort" value={effort} onChange={setEffort} options={EFFORT_OPTIONS} />
+          <Input
+            label="Thinking option"
+            inputSize="sm"
+            value={thinking}
+            onChange={(e) => setThinking(e.target.value)}
+            placeholder="Optional"
+          />
+        </div>
+
+        <label className="flex items-start gap-2 text-caption text-[var(--eh-text)]">
+          <input
+            type="checkbox"
+            data-testid="agent-brain-low-effort-events"
+            className="mt-0.5"
+            checked={lowEffortEvents}
+            onChange={(e) => setLowEffortEvents(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">Fast background checks</span>
+            <span className="block text-[var(--eh-text-muted)]">Use Low thinking on quiet watch &amp; event checks</span>
+          </span>
+        </label>
       </div>
 
-      {primaryKey && (
+      <div className="flex flex-col gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
+        <span className="text-caption font-semibold text-[var(--eh-text-muted)]">Threads &amp; Deep Work</span>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <Select label="Work target" value={workKey} onChange={setWorkKey} options={workInstanceOptions} />
+          {workKey && <Select label="Work thinking / effort" value={workEffort} onChange={setWorkEffort} options={EFFORT_OPTIONS} />}
+        </div>
+        {workKey && (
           <Input
-            data-testid="agent-brain-model-input"
-            label="Primary model"
+            data-testid="agent-brain-work-model-input"
+            label="Work model"
             inputSize="sm"
             monospace
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="e.g. claude-sonnet-4-5"
+            value={workModel}
+            onChange={(e) => setWorkModel(e.target.value)}
+            placeholder="e.g. gemini-neon"
           />
-          <Select label="Cost class" value={costClass} onChange={(v) => setCostClass(v)} options={COST_OPTIONS} />
-        </div>
-      )}
+        )}
+        <label className="flex items-start gap-2 text-caption text-[var(--eh-text)]">
+          <input
+            type="checkbox"
+            data-testid="agent-brain-strict-provider"
+            className="mt-0.5"
+            checked={strictProvider}
+            onChange={(e) => setStrictProvider(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">Stay on selected provider</span>
+            <span className="block text-[var(--eh-text-muted)]">Never fall back to another AI provider</span>
+          </span>
+        </label>
+      </div>
 
       {ungranted && (
         <div className="flex items-center gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-warn-soft)] px-2.5 py-1.5 text-caption text-[var(--eh-warn)]">
@@ -177,18 +284,6 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
           <span>Not granted to {spaceName} — save will require a Space compute grant.</span>
         </div>
       )}
-
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <Select label="Access mode" value={mode} onChange={(v) => setMode(v)} options={MODE_OPTIONS} />
-        <Select label="Effort" value={effort} onChange={setEffort} options={EFFORT_OPTIONS} />
-        <Input
-          label="Thinking option"
-          inputSize="sm"
-          value={thinking}
-          onChange={(e) => setThinking(e.target.value)}
-          placeholder="Optional"
-        />
-      </div>
 
       {error && (
         <p data-testid="agent-brain-error" className="text-caption text-[var(--eh-danger)]">
@@ -202,7 +297,7 @@ export default function AgentBrainEditor({ agent, spaceName, onSaved }: AgentBra
           variant="secondary"
           data-testid="agent-brain-save"
           loading={saving}
-          disabled={Boolean(primaryKey && !model.trim())}
+          disabled={Boolean((primaryKey && !model.trim()) || (workKey && !workModel.trim()))}
           onClick={() => {
             handleSave().catch(() => undefined);
           }}

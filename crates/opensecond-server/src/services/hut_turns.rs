@@ -509,6 +509,8 @@ impl HutAssistant {
         let (session_id, turn_id, applied, started_fresh) = self
             .dispatch_turn(
                 room,
+                turn.lane.agent(),
+                turn.is_event,
                 &machine,
                 &pinned.cwd,
                 pinned.worktree,
@@ -633,6 +635,8 @@ impl HutAssistant {
     async fn dispatch_turn(
         &self,
         room: RoomId,
+        agent: Option<&opensecond_core::agents::AgentId>,
+        is_event: bool,
         machine: &str,
         cwd: &str,
         worktree: bool,
@@ -644,16 +648,46 @@ impl HutAssistant {
         token: &str,
         permission: Option<Permission>,
     ) -> Result<(String, String, Applied, bool), HutError> {
-        let (model, effort, account) = if let Some(compute) = self.compute.get()
-            && let Ok(Some(resolved)) = compute.resolve_room_chat(room).await
-        {
-            let target = resolved.decision.selected;
-            let is_acp = target.driver == ComputeDriverKind::Acp;
-            let effort = (!is_acp)
-                .then(|| resolved.options.get(models::REASONING).cloned())
-                .flatten();
-            let account = (!is_acp).then_some(target.instance_id);
-            (Some(target.model), effort, account)
+        let (model, effort, account) = if let Some(compute) = self.compute.get() {
+            match compute
+                .resolve_chat(crate::services::compute::roles::ChatAsk {
+                    room,
+                    agent,
+                    event: is_event,
+                })
+                .await
+            {
+                Ok(Some(resolved)) => {
+                    let target = resolved.decision.selected;
+                    let is_acp = target.driver == ComputeDriverKind::Acp;
+                    let effort = (!is_acp)
+                        .then(|| resolved.options.get(models::REASONING).cloned())
+                        .flatten();
+                    let account = (!is_acp).then_some(target.instance_id);
+                    (Some(target.model), effort, account)
+                }
+                Err(crate::services::compute::ComputeError::Routing(err))
+                    if compute
+                        .agent_strict_provider(room, agent)
+                        .await
+                        .unwrap_or(false) =>
+                {
+                    return Err(HutError::Msg(err.to_string()));
+                }
+                Ok(None) | Err(_) => {
+                    let choice = self.parts.models.of(room).await?.map(|(c, _)| c);
+                    let model = choice.as_ref().map(|c| c.model.clone());
+                    let is_claude = choice
+                        .as_ref()
+                        .is_none_or(|c| c.provider == Provider::Claude);
+                    let account = if is_claude {
+                        choice.and_then(|c| c.account)
+                    } else {
+                        None
+                    };
+                    (model, None, account)
+                }
+            }
         } else {
             let choice = self.parts.models.of(room).await?.map(|(c, _)| c);
             let model = choice.as_ref().map(|c| c.model.clone());
@@ -2291,6 +2325,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Run tests".to_owned(),
             from_owner: true,
+            is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
@@ -2384,6 +2419,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: text.to_owned(),
             from_owner: true,
+            is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
@@ -2507,6 +2543,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Fix bug".to_owned(),
             from_owner: true,
+            is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,
@@ -2640,6 +2677,7 @@ mod tests {
             stopping: CancellationToken::new(),
             prompt: "Make report".to_owned(),
             from_owner: true,
+            is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: None,
             fresh_session: false,

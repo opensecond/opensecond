@@ -382,6 +382,21 @@ impl ComputeStore {
             key: format!("agent_brains.{}.options_json", brain.agent_id),
             source: e,
         })?;
+        let work_json = brain
+            .work
+            .as_ref()
+            .map(|target| {
+                serde_json::to_string(target).map_err(|e| DbError::Setting {
+                    key: format!("agent_brains.{}.work_json", brain.agent_id),
+                    source: e,
+                })
+            })
+            .transpose()?;
+        let work_options_json =
+            serde_json::to_string(&brain.work_options).map_err(|e| DbError::Setting {
+                key: format!("agent_brains.{}.work_options_json", brain.agent_id),
+                source: e,
+            })?;
         let mode = brain.mode.map(|m| m.word().to_owned());
 
         agent_brain::Entity::insert(agent_brain::ActiveModel {
@@ -389,6 +404,10 @@ impl ComputeStore {
             primary_json: Set(primary_json),
             policy_id: Set(brain.policy_id.clone()),
             options_json: Set(options_json),
+            work_json: Set(work_json),
+            work_options_json: Set(work_options_json),
+            low_effort_events: Set(brain.low_effort_events),
+            strict_provider: Set(brain.strict_provider),
             mode: Set(mode),
             updated_at: Set(now_ms),
         })
@@ -398,6 +417,10 @@ impl ComputeStore {
                     agent_brain::Column::PrimaryJson,
                     agent_brain::Column::PolicyId,
                     agent_brain::Column::OptionsJson,
+                    agent_brain::Column::WorkJson,
+                    agent_brain::Column::WorkOptionsJson,
+                    agent_brain::Column::LowEffortEvents,
+                    agent_brain::Column::StrictProvider,
                     agent_brain::Column::Mode,
                     agent_brain::Column::UpdatedAt,
                 ])
@@ -577,6 +600,21 @@ fn brain_from_row(row: agent_brain::Model) -> Result<AgentBrain, DbError> {
             column: "agent_brains.options_json",
             value: row.options_json.clone(),
         })?;
+    let work: Option<ComputeTarget> = row
+        .work_json
+        .as_deref()
+        .map(|raw| {
+            serde_json::from_str(raw).map_err(|_| DbError::CorruptValue {
+                column: "agent_brains.work_json",
+                value: raw.to_owned(),
+            })
+        })
+        .transpose()?;
+    let work_options: BTreeMap<String, String> = serde_json::from_str(&row.work_options_json)
+        .map_err(|_| DbError::CorruptValue {
+            column: "agent_brains.work_options_json",
+            value: row.work_options_json.clone(),
+        })?;
     let mode = row
         .mode
         .as_deref()
@@ -592,6 +630,10 @@ fn brain_from_row(row: agent_brain::Model) -> Result<AgentBrain, DbError> {
         primary,
         policy_id: row.policy_id,
         options,
+        work,
+        work_options,
+        low_effort_events: row.low_effort_events,
+        strict_provider: row.strict_provider,
         mode,
         updated_at: Some(row.updated_at),
     })

@@ -10,6 +10,8 @@ import type {
   PoliciesRequest,
   TrustedRequestersPage,
 } from "../types/agents";
+import type { AgentBrainView, AgentBrainWrite } from "../types/compute";
+import { isMissingRoute } from "./spaces";
 
 export function agentEndpoints(http: OpenSecondHttp) {
   return {
@@ -29,6 +31,19 @@ export function agentEndpoints(http: OpenSecondHttp) {
     /** PUT /api/agents/{id}/policies: replaces an agent's approval policies. */
     replacePolicies(id: string, request: PoliciesRequest): Promise<AgentPage> {
       return http.put<AgentPage>(`/api/agents/${encodeURIComponent(id)}/policies`, request);
+    },
+    /** GET /api/agents/{id}/brain: reads an agent's two-role model configuration; null on older servers. */
+    async brain(id: string, signal?: AbortSignal): Promise<AgentBrainView | null> {
+      try {
+        return await http.get<AgentBrainView>(`/api/agents/${encodeURIComponent(id)}/brain`, undefined, { signal });
+      } catch (error) {
+        if (isMissingRoute(error)) return null;
+        throw error;
+      }
+    },
+    /** PUT /api/agents/{id}/brain: updates an agent's two-role model configuration. */
+    setBrain(id: string, body: AgentBrainWrite): Promise<AgentBrainView> {
+      return http.put<AgentBrainView>(`/api/agents/${encodeURIComponent(id)}/brain`, body);
     },
     /** GET /api/approvers: every external approver. */
     async approvers(signal?: AbortSignal): Promise<Approver[]> {

@@ -142,10 +142,23 @@ async fn compute_store_agent_brains_and_health_ledger_round_trip() {
         )),
         policy_id: Some("lead-fallback".to_owned()),
         options: BTreeMap::from([("effort".to_owned(), "medium".to_owned())]),
+        work: Some(sample_target(
+            "workstation",
+            "claude-2",
+            DriverKind::Claude,
+            "claude-opus-4-6",
+        )),
+        work_options: BTreeMap::from([("effort".to_owned(), "high".to_owned())]),
+        low_effort_events: true,
+        strict_provider: true,
         mode: Some(RuntimeMode::Auto),
         updated_at: None,
     };
     let saved_brain = store.set_brain(&brain, t2).await.unwrap();
+    assert_eq!(saved_brain.work, brain.work);
+    assert_eq!(saved_brain.work_options, brain.work_options);
+    assert!(saved_brain.low_effort_events);
+    assert!(saved_brain.strict_provider);
     assert_eq!(saved_brain.mode, Some(RuntimeMode::Auto));
     assert_eq!(store.list_brains().await.unwrap().len(), 1);
     assert!(store.is_policy_in_use("lead-fallback").await.unwrap());

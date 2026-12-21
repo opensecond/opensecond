@@ -23292,7 +23292,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ComputeTargetDto",
-                "description": "Optional explicit primary compute target bound to this Team Lead."
+                "description": "Optional explicit primary compute target of this agent's own turns."
               },
               {
                 "type": "null"
@@ -23315,6 +23315,35 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTargetDto",
+                "description": "Optional target of the threads and task runs this agent starts; left out, the Space's\nworker policy picks one for each."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workOptions": {
+            "type": "object",
+            "description": "Driver-specific default options of `work`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "lowEffortEvents": {
+            "type": "boolean",
+            "description": "Whether a turn the server's own event started runs at low effort, when the model takes one."
+          },
+          "strictProvider": {
+            "type": "boolean",
+            "description": "Whether this agent stays locked to its configured provider and never falls back to another driver."
           },
           "mode": {
             "oneOf": [
@@ -23371,6 +23400,44 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTargetDto",
+                "description": "Target of the threads and task runs this agent starts: `null` leaves each to the Space's\nworker policy, left out keeps what is saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workOptions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Driver-specific default options of `work`; left out keeps what is saved.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "lowEffortEvents": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a turn the server's own event started runs at low effort; left out keeps what is\nsaved."
+          },
+          "strictProvider": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this agent stays locked to its configured provider; left out keeps what is saved."
           },
           "mode": {
             "oneOf": [
