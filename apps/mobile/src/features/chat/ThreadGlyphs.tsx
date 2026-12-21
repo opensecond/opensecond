@@ -44,7 +44,7 @@ export function ThreadsGlyph({ tone, size = 24 }: { tone: "waiting" | "working" 
   );
 }
 
-/** Where a thread stands, as a mark: a turning ring, the amber eclipse, a ring of dots, or a tick in a ring. */
+/** Where a thread stands, as a mark: a turning ring, the amber eclipse, a ring of dots, or a tick cut out of a disc. */
 export function ThreadGlyph({ group }: { group: ThreadGroup }) {
   const theme = useTheme();
   const { colors, warm } = theme;
@@ -62,11 +62,11 @@ export function ThreadGlyph({ group }: { group: ThreadGroup }) {
   if (group === "resolved") {
     return (
       <Svg testID="thread-glyph-resolved" {...box}>
-        <Circle cx={10} cy={10} r={9} stroke={colors.textTertiary} strokeWidth={1.6} fill="none" />
+        <Circle cx={10} cy={10} r={9} fill={colors.textTertiary} />
         <Path
-          d="M6.4 10.3 L8.9 12.8 L13.7 7.5"
-          stroke={colors.textTertiary}
-          strokeWidth={1.8}
+          d="M6.3 10.3 L8.8 12.8 L13.8 7.4"
+          stroke={colors.background}
+          strokeWidth={2}
           strokeLinecap="round"
           strokeLinejoin="round"
           fill="none"
