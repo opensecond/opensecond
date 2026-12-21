@@ -49,6 +49,13 @@ export class SealedHeaders {
     this.entriesList.push([name, value]);
   }
 
+  delete(name: string): void {
+    const lower = name.toLowerCase();
+    for (let i = this.entriesList.length - 1; i >= 0; i -= 1) {
+      if (this.entriesList[i]![0].toLowerCase() === lower) this.entriesList.splice(i, 1);
+    }
+  }
+
   has(name: string): boolean {
     const lower = name.toLowerCase();
     return this.entriesList.some(([k]) => k.toLowerCase() === lower);
@@ -104,6 +111,16 @@ export class Http1Error extends Error {
 function encodeRequestBody(body: Uint8Array | string | null | undefined): Uint8Array | null {
   if (body === null || body === undefined) return null;
   return typeof body === "string" ? utf8Encode(body) : body;
+}
+
+/**
+ * `init` asking for a gzipped answer, as a browser's or a phone's own HTTP stack does: the answer is unzipped as it is
+ * read. Left as it is when the caller names an encoding itself, or asks for a byte range (which counts the plain bytes).
+ */
+export function acceptingGzip(init?: HeaderInit | SealedHeaders | readonly [string, string][]): SealedHeaders {
+  const headers = new SealedHeaders(init);
+  if (!headers.has("accept-encoding") && !headers.has("range")) headers.set("Accept-Encoding", "gzip");
+  return headers;
 }
 
 /** Encodes a single HTTP/1.1 request head (with `Host` and `Connection: close`) + optional body bytes. */
@@ -415,6 +432,12 @@ export async function executeHttp1OverStream(
         queue.fail(err instanceof Error ? err : new Http1Error("Stream body error"));
       });
     }
+  }
+
+  if (isGzip && !noBody) {
+    // They describe the bytes on the wire, not the ones the caller reads (as fetch has it).
+    headers.delete("content-encoding");
+    headers.delete("content-length");
   }
 
   return new SealedResponse({

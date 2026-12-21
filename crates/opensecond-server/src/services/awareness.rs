@@ -13,6 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use opensecond_api::wake::{AwarenessSource, SourceState};
 
 use crate::convert::timestamp_to_api;
+use crate::services::state::whole_minutes;
 use crate::services::threads::{ThreadError, ThreadService};
 
 /// A source whose last successful look is older than this is stale.
@@ -76,7 +77,8 @@ fn source(
         id: machine.to_owned(),
         name: format!("Coding threads on {machine}"),
         detail: format!("{threads} thread{plural}"),
-        at: at.map(timestamp_to_api),
+        // To the minute: a poll of the machine every few seconds isn't news.
+        at: at.map(|at| timestamp_to_api(whole_minutes(at, 1))),
         error,
         state,
     }

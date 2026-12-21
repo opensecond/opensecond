@@ -1,3 +1,4 @@
+import { gzipSync } from "fflate/browser";
 import { describe, expect, it } from "vitest";
 import { concatBytes, utf8Decode, utf8Encode } from "../bytes";
 import { decodeBase64Url, encodeBase64Url } from "../encoding";
@@ -205,6 +206,40 @@ describe("SealedSessionClient relay transport", () => {
     const parsedTicket = JSON.parse(server.ticketsSeen[0]!) as { type?: string };
     expect(parsedTicket.type).toBe("ticket");
     client2.close();
+  });
+
+  it("asks the machine for gzip and reads the answer unzipped", async () => {
+    const nowMs = 1_800_000_000_000;
+    const key = generateEd25519Key();
+    const machineId = machineIdOf(key.publicKey);
+    const plain = JSON.stringify({ text: "The same words again and again. ".repeat(2_000) });
+    const zipped = gzipSync(utf8Encode(plain));
+    const asked: string[] = [];
+    const server = wireMachineServer({
+      machineSeed: key.seed,
+      machineId,
+      relayDomain: "relay.example",
+      nowMs,
+      onHttp: async (reqText, stream) => {
+        const takesGzip = /^accept-encoding: .*gzip/im.test(reqText);
+        asked.push(takesGzip ? "gzip" : "plain");
+        const body = takesGzip ? zipped : utf8Encode(plain);
+        const encoding = takesGzip ? "Content-Encoding: gzip\r\n" : "";
+        await stream.write(concatBytes(utf8Encode(`HTTP/1.1 200 OK\r\n${encoding}Content-Length: ${body.length}\r\n\r\n`), body));
+        stream.closeWrite();
+      },
+    });
+    const client = new SealedSessionClient({
+      relayUrl: `wss://relay.example/v1/sealed/${machineId}`,
+      getStaticKey: () => generateStaticKey(generateEd25519Key().seed, "device", nowMs),
+      webSocketFactory: server.factory,
+      now: () => nowMs,
+    });
+    expect(await (await client.fetch("/api/state")).text()).toBe(plain);
+    const whole = await client.fetch("/api/state", { headers: { "Accept-Encoding": "identity" } });
+    expect(await whole.text()).toBe(plain);
+    expect(asked).toEqual(["gzip", "plain"]);
+    client.close();
   });
 
   it("handles drain control message with seamless background handoff", async () => {

@@ -1,0 +1,226 @@
+import { createStore } from "zustand/vanilla";
+import type { ChatMsg, OpenSecondState } from "@/api";
+import { inBackground } from "@/log";
+
+/** Rooms whose own part of the state is kept: the ones most recently on screen. */
+export const keptRooms = 8;
+/** The longest snapshot written, in characters: past it the oldest rooms are left out. */
+export const snapshotLimit = 4_000_000;
+/** A change is written this long after the first one not yet on disk (and at once when the app leaves the screen). */
+export const writeAfterMs = 60_000;
+/** What the snapshot holds changed shape: an older one is left alone. */
+const version = 1;
+
+/** Where the snapshot is kept: one text, replaced whole. */
+export interface SnapshotStorage {
+  read: () => Promise<string | null>;
+  write: (text: string) => Promise<void>;
+  remove: () => Promise<void>;
+}
+
+/** The fields of a state that are the open room's; the rest is everyone's, the same from any room. */
+const roomFields = [
+  "room",
+  "busy",
+  "live",
+  "unread",
+  "chat",
+  "earlier",
+  "roomTarget",
+  "roomNotifications",
+  "roomContext",
+  "thread",
+  "nodeCard",
+  "nodeLinks",
+  "pinned",
+  "queued",
+  "t3Running",
+] as const satisfies readonly (keyof OpenSecondState)[];
+type RoomPart = Pick<OpenSecondState, (typeof roomFields)[number]>;
+
+interface KeptRoom {
+  /** When the server last answered with it. */
+  at: number;
+  part: RoomPart;
+}
+
+interface Snapshot {
+  version: number;
+  /** Whose it is: the server and this phone's sign-in on it. */
+  server: string;
+  /** The last state answered, whole, with its tag: an unchanged one needn't come again after a launch. */
+  state: OpenSecondState;
+  etag: string | null;
+  at: number;
+  /** Each kept room's part, the most recent last. */
+  rooms: [number, KeptRoom][];
+}
+
+/** The room a state is for, without what is over by the time it is shown again: a turn, a queue, unread answers. */
+function partOf(state: OpenSecondState): RoomPart {
+  const part = Object.fromEntries(roomFields.filter((key) => key in state).map((key) => [key, state[key]])) as unknown as RoomPart;
+  return { ...part, busy: false, live: null, unread: false, queued: [] };
+}
+
+/** `state` as it may be shown from disk: what was running when it was written may have ended long since. */
+function atRest(state: OpenSecondState): OpenSecondState {
+  return {
+    ...state,
+    ...(state.agentsNow ? { agentsNow: [] } : {}),
+    ...(state.executions ? { executions: [] } : {}),
+    ...(state.rooms ? { rooms: state.rooms.map((row) => ({ ...row, busy: false, doing: null, working: [] })) } : {}),
+  };
+}
+
+export interface StateSnapshotDeps {
+  storage: SnapshotStorage;
+  now?: () => number;
+  timers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+}
+
+export interface RestoredState {
+  state: OpenSecondState;
+  etag: string | null;
+  /** Each kept room's chat. */
+  chats: [number, ChatMsg[]][];
+}
+
+/**
+ * The last state the server answered, for the app to open on: a room shown before shows again at once, at launch and on
+ * switching to it, while the state is asked for again behind it. Kept in memory as it comes and written now and then.
+ */
+export function createStateSnapshot({ storage, now = Date.now, timers = globalThis }: StateSnapshotDeps) {
+  const ready = createStore<{ ready: boolean }>()(() => ({ ready: false }));
+  let server: string | null = null;
+  let latest: { state: OpenSecondState; raw: OpenSecondState; etag: string | null; at: number } | null = null;
+  const rooms = new Map<number, KeptRoom>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let dirty = false;
+  // One write or removal at a time, in order: a removal never loses to a write begun before it.
+  let disk: Promise<void> = Promise.resolve();
+  const onDisk = (work: () => Promise<void>): Promise<void> => {
+    disk = disk.then(work).catch(() => undefined);
+    return disk;
+  };
+
+  const forget = () => {
+    if (timer !== undefined) timers.clearTimeout(timer);
+    timer = undefined;
+    dirty = false;
+    server = null;
+    latest = null;
+    rooms.clear();
+  };
+
+  const text = (): string | null => {
+    if (server === null || latest === null) return null;
+    const kept = [...rooms.entries()];
+    for (;;) {
+      const snapshot: Snapshot = { version, server, state: latest.raw, etag: latest.etag, at: latest.at, rooms: kept };
+      const written = JSON.stringify(snapshot);
+      if (written.length <= snapshotLimit) return written;
+      if (kept.length === 0) return null;
+      kept.splice(0, Math.ceil(kept.length / 2));
+    }
+  };
+
+  function flush(): Promise<void> {
+    if (timer !== undefined) timers.clearTimeout(timer);
+    timer = undefined;
+    if (!dirty) return disk;
+    dirty = false;
+    const written = text();
+    return onDisk(() => (written === null ? storage.remove() : storage.write(written)));
+  }
+
+  return {
+    /** Read from disk, or found to have nothing: until then the app doesn't know what it can open on. */
+    ready,
+
+    /** Reads what is on disk for `asked` (null: signed in nowhere). Another server's, or an unreadable one, is removed. */
+    async restore(asked: string | null): Promise<RestoredState | null> {
+      try {
+        const kept = await storage.read();
+        if (kept === null || latest !== null) return null;
+        const snapshot = JSON.parse(kept) as Snapshot;
+        if (snapshot.version !== version || snapshot.server !== asked) {
+          await onDisk(() => storage.remove());
+          return null;
+        }
+        server = asked;
+        latest = { state: atRest(snapshot.state), raw: snapshot.state, etag: snapshot.etag, at: snapshot.at };
+        for (const [room, part] of snapshot.rooms) rooms.set(room, part);
+        return {
+          state: snapshot.state,
+          etag: snapshot.etag,
+          chats: snapshot.rooms.map(([room, { part }]) => [room, part.chat]),
+        };
+      } catch {
+        forget();
+        await onDisk(() => storage.remove());
+        return null;
+      } finally {
+        ready.setState({ ready: true });
+      }
+    },
+
+    /** Keeps a state `from` answered for its `room`, with its tag. */
+    note(from: string, room: number, state: OpenSecondState, etag: string | null): void {
+      if (from !== server) forget();
+      if (latest?.raw === state) return;
+      server = from;
+      const at = now();
+      latest = { state, raw: state, etag, at };
+      rooms.delete(room);
+      rooms.set(room, { at, part: partOf(state) });
+      for (const oldest of rooms.keys()) {
+        if (rooms.size <= keptRooms) break;
+        rooms.delete(oldest);
+      }
+      dirty = true;
+      timer ??= timers.setTimeout(() => inBackground(flush(), "stateSnapshot: write"), writeAfterMs);
+    },
+
+    /** The state to open `room` on, and when it was the server's: undefined for a room not kept. */
+    seed(room: number): { state: OpenSecondState; at: number } | undefined {
+      const kept = rooms.get(room);
+      return latest && kept ? { state: { ...latest.state, ...kept.part }, at: kept.at } : undefined;
+    },
+
+    /**
+     * What to show around a room never opened, until it answers: the rooms, tasks and names of the last state, with nothing
+     * of the room that state was for (its `room` still says which).
+     */
+    around(): OpenSecondState | undefined {
+      if (latest === null) return undefined;
+      return {
+        ...latest.state,
+        busy: false,
+        live: null,
+        unread: false,
+        chat: [],
+        earlier: false,
+        roomTarget: null,
+        roomNotifications: null,
+        roomContext: null,
+        thread: null,
+        nodeCard: null,
+        nodeLinks: [],
+        pinned: [],
+        queued: [],
+        t3Running: [],
+      };
+    },
+
+    /** Writes what isn't on disk yet: the app is leaving the screen, and may not come back. */
+    flush,
+
+    /** Forgets it all, here and on disk: signed out, or another server. */
+    clear(): Promise<void> {
+      forget();
+      return onDisk(() => storage.remove());
+    },
+  };
+}
+
+export type StateSnapshot = ReturnType<typeof createStateSnapshot>;

@@ -1,7 +1,8 @@
 //! `GET /api/state?room=`: everything the app shows for a room, with an `ETag`.
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use opensecond_api::error::ErrorBody;
@@ -12,6 +13,20 @@ use opensecond_core::{ETag, RoomId};
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{RoomParam, Viewer};
+use crate::services::state::slim;
+
+/// Whether a request asks for the slim state.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct Shape {
+    slim: Option<String>,
+}
+
+impl Shape {
+    /// `slim=1`; anything else is the whole state, as it is without it.
+    fn is_slim(&self) -> bool {
+        self.slim.as_deref() == Some("1")
+    }
+}
 
 /// The state of a room. Sent back in `If-None-Match`, its `ETag` gets 304 while it is unchanged.
 #[utoipa::path(
@@ -21,6 +36,11 @@ use crate::extract::{RoomParam, Viewer};
     security(("bearer" = [])),
     params(
         RoomQuery,
+        (
+            "slim" = Option<String>, Query,
+            description = "`1`: without what a phone reads elsewhere (findings, the assistant's \
+                           task bodies) or words itself (age labels)"
+        ),
         (
             "if-none-match" = Option<String>, Header,
             description = "The ETag of the state the client holds"
@@ -55,6 +75,7 @@ pub(super) async fn state(
     State(app): State<AppState>,
     Viewer(viewer): Viewer,
     RoomParam(asked): RoomParam,
+    shape: Result<Query<Shape>, QueryRejection>,
     request: HeaderMap,
 ) -> Result<Response, ApiError> {
     if let Some(looking) = looking_at(&request) {
@@ -62,7 +83,10 @@ pub(super) async fn state(
             .looking(app.state().resolve(Some(looking)).await?);
     }
     let room = app.state().resolve(asked).await?;
-    let state = app.state().state_for(room, viewer).await?;
+    let mut state = app.state().state_for(room, viewer).await?;
+    if shape.is_ok_and(|Query(shape)| shape.is_slim()) {
+        slim(&mut state);
+    }
     let body = serde_json::to_vec(&state).map_err(ApiError::Encode)?;
     let tag = ETag::of(&body);
     let tag_header = HeaderValue::from_str(tag.as_str()).map_err(|_| ApiError::Internal)?;

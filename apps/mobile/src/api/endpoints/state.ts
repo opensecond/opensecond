@@ -22,7 +22,8 @@ export function stateEndpoints(http: OpenSecondHttp) {
       const headers: Record<string, string> = {};
       if (last) headers["If-None-Match"] = last.etag;
       if (looking) headers[LOOKING_HEADER] = String(room);
-      const response = await http.send("/api/state", { query: { room }, headers, timeoutMs: 30_000, signal });
+      // The phone's shape: without what it reads elsewhere or words itself. An older server sends the whole state.
+      const response = await http.send("/api/state", { query: { room, slim: 1 }, headers, timeoutMs: 30_000, signal });
       if (response.status === 304 && last) return last.state;
       const body = await http.readBody(response);
       if (!response.ok || body === undefined) throw new ApiError(response.status, reasonOf(body) ?? `HTTP ${response.status}`, body);
@@ -31,6 +32,14 @@ export function stateEndpoints(http: OpenSecondHttp) {
       if (etag) held.set(room, { etag, state });
       else held.delete(room);
       return state;
+    },
+    /** The tag of the state held for `room`, when the server gave one. */
+    tagOf(room: number): string | null {
+      return held.get(room)?.etag ?? null;
+    },
+    /** Holds a state kept from an earlier run with its tag: unchanged on the server, it needn't come again. */
+    keep(room: number, etag: string, state: OpenSecondState): void {
+      if (!held.has(room)) held.set(room, { etag, state });
     },
     /** Forgets the tags, so the next answer is whole (after signing in again). */
     reset(): void {

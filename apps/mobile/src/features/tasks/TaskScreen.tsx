@@ -97,9 +97,11 @@ export function TaskScreen({ route, navigation }: RootScreenProps<"Task">) {
     seen.current = updated;
     if (!first) inBackground(refetch(), "TaskScreen: refetch");
   }, [updated, refetch]);
-  // The state's live fields; the page's own (history, runs, subtasks), and its artifacts when the state has none. The
-  // page is fetched again whenever the state says the task changed.
-  const task: Issue | undefined = fromState ? { ...fromState, artifacts: fromState.artifacts ?? full?.artifacts } : full;
+  // The state's live fields; the page's own (history, runs, subtasks), and its artifacts and brief when the state has
+  // none. The page is fetched again whenever the state says the task changed.
+  const task: Issue | undefined = fromState
+    ? { ...fromState, artifacts: fromState.artifacts ?? full?.artifacts, body: fromState.body ?? full?.body }
+    : full;
   const key = task?.key;
   const title = task?.title;
   const [menuOpen, setMenuOpen] = useState(false);

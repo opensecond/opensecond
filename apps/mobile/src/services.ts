@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
-import { File, UploadType } from "expo-file-system";
+import { File, Paths, UploadType } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
@@ -48,6 +48,7 @@ import { createPrefsStore } from "@/state/prefs";
 import { queryClient, queryKeys } from "@/state/query";
 import { createRoomNotificationsStore } from "@/state/roomNotifications";
 import { createSessionStore } from "@/state/session";
+import { createStateSnapshot } from "@/state/stateSnapshot";
 import { createSyncQueueStore } from "@/state/syncQueue";
 import { createTalkStore } from "@/state/talk";
 import { createThemeStore } from "@/state/theme";
@@ -155,9 +156,45 @@ export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const needsUiStore = createNeedsUiStore();
 
+// The last state the server answered, to open on (src/state/stateSnapshot.ts). In the cache folder: it is only a copy, is
+// kept out of the phone's backups, and is past what AsyncStorage holds in one entry on Android.
+const snapshotFile = () => new File(Paths.cache, "opensecond-state.json");
+export const stateSnapshot = createStateSnapshot({
+  storage: {
+    read: async () => {
+      const file = snapshotFile();
+      return file.exists ? file.text() : null;
+    },
+    write: async (text) => {
+      const file = snapshotFile();
+      file.create({ overwrite: true });
+      await file.write(text);
+    },
+    remove: async () => {
+      const file = snapshotFile();
+      if (file.exists) file.delete();
+    },
+  },
+});
+
+/** The server in use and this phone's sign-in on it: whose a kept state is. Null when signed in nowhere. */
+export function serverKey({ status, serverUrl, device, fallback } = sessionStore.getState()): string | null {
+  if (fallbackStore.getState().using === "fallback") return fallback?.signedIn ? `fallback ${fallback.url}` : null;
+  return status === "signedIn" && serverUrl !== null ? `server ${serverUrl} ${device ?? ""}` : null;
+}
+
+/** Opens the app on the last state kept for this server; called once, as the kept sign-in is read. */
+async function restoreState(): Promise<void> {
+  const kept = await stateSnapshot.restore(serverKey());
+  if (kept === null) return;
+  if (kept.etag !== null) api.state.keep(kept.state.room, kept.etag, kept.state);
+  for (const [room, chat] of kept.chats) chatStore.getState().hold(room, chat);
+}
+
 /** What was fetched from one server says nothing about the other's: dropped, and fetched again from the one in use. */
 function serverChanged(): void {
   api.state.reset();
+  inBackground(stateSnapshot.clear(), "services: clear state snapshot");
   chatStore.setState({ chats: {}, complete: {} });
   liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
   roomNotificationsStore.getState().reset();
@@ -175,6 +212,17 @@ sessionStore.subscribe((now, before) => {
   const using = fallbackStore.getState().using;
   const words = (s: typeof now) => (using === "server" ? s.speaksDialect : s.fallback?.speaksDialect);
   if (hasWireDialect && words(now) !== words(before)) serverChanged();
+});
+// Another server, or another sign-in on the same one, before the first answer: nothing of the last one is shown for it.
+sessionStore.subscribe((now, before) => {
+  if (before.status === "signedIn" && serverKey(now) !== serverKey(before)) {
+    inBackground(stateSnapshot.clear(), "services: clear state snapshot");
+  }
+});
+const stopWaiting = sessionStore.subscribe((now) => {
+  if (now.status === "starting") return;
+  stopWaiting();
+  inBackground(restoreState(), "services: restore state");
 });
 export const pushStore = createPushStore({
   platform: expoPush,
@@ -275,6 +323,7 @@ sessionStore.subscribe((now, before) => {
   }
 });
 AppState.addEventListener("change", (state) => {
+  if (state === "background") inBackground(stateSnapshot.flush(), "services: write state snapshot");
   if (state !== "active") return;
   sendWaitingNotes();
   flushWaitingCaptures();
@@ -286,6 +335,7 @@ sessionStore.subscribe((now, before) => {
     liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
     roomNotificationsStore.getState().reset();
     needsUiStore.getState().reset();
+    chatStore.setState({ chats: {}, complete: {} });
     queryClient.clear();
     diaryStore.getState().forgetServer();
   }

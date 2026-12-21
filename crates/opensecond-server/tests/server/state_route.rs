@@ -208,6 +208,67 @@ async fn a_big_state_is_gzipped_for_a_client_that_takes_it() {
 }
 
 #[tokio::test]
+async fn an_idle_state_changes_at_most_once_a_minute_and_a_slim_one_hardly_at_all() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    for text in ["one", "two", "three"] {
+        app.state
+            .talk()
+            .talk(RoomId::MAIN, text.to_owned(), None)
+            .await
+            .unwrap();
+        app.settle().await;
+        app.clock.advance(jiff::SignedDuration::from_secs(17));
+    }
+    let mut whole = std::collections::BTreeSet::new();
+    let mut slim = std::collections::BTreeSet::new();
+    // Five minutes of polls, 3 s apart.
+    for _ in 0..100 {
+        for (query, tags) in [("room=1", &mut whole), ("room=1&slim=1", &mut slim)] {
+            let answer = app
+                .call(Call::get("/api/state").query(query).token(&session))
+                .await;
+            tags.insert(answer.header("etag").to_owned());
+        }
+        app.clock.advance(jiff::SignedDuration::from_secs(3));
+    }
+    // Once a minute, and once more for the device's "last seen" (to ten minutes).
+    assert!(whole.len() <= 7, "{} tags in five minutes", whole.len());
+    assert!(slim.len() <= 2, "{} slim tags in five minutes", slim.len());
+}
+
+#[tokio::test]
+async fn a_slim_state_leaves_out_what_a_phone_reads_elsewhere() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    app.state
+        .talk()
+        .talk(RoomId::MAIN, "hello".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    let read = async |query: &str| -> State {
+        app.call(Call::get("/api/state").query(query).token(&session))
+            .await
+            .read_as()
+    };
+    let whole = read("room=1").await;
+    let slim = read("room=1&slim=1").await;
+    assert!(whole.chat.iter().all(|m| m.time == "now"));
+    assert!(slim.chat.iter().all(|m| m.time.is_empty()));
+    let texts = |state: &State| -> Vec<_> {
+        state
+            .chat
+            .iter()
+            .map(|m| (m.id, m.text.clone(), m.at.clone()))
+            .collect()
+    };
+    assert_eq!(texts(&slim), texts(&whole));
+    // Anything but `1` is the whole state.
+    assert_eq!(read("room=1&slim=no").await.chat, whole.chat);
+}
+
+#[tokio::test]
 async fn legacy_looking_header_marks_the_room_on_screen_too() {
     let app = TestApp::new().await;
     let session = app.sign_in().await;

@@ -17,12 +17,12 @@ the contract models so far. The apps call a conversation a channel; the API call
   don't know.
 - **Times** are text: an instant is JavaScript's `toISOString()` (`2026-11-24T21:57:53.410Z`, UTC,
   always milliseconds); a day is `2026-11-24`. They sort as text. A chat message's `time` is a
-  relative label (`now`, `4m`, `3h`, `2d`) as of when the server answered.
+  relative label (`now`, `4m`, `3h`, `2d`) as of the minute the server answered in.
 - **Numbers.** A floating-point value that happens to be whole may be written `1` or `1.0`:
   both are one JSON number, and a reader takes either.
 - **Compression.** A body over 16 KiB is gzipped when the request has `Accept-Encoding: gzip`
   (`Content-Encoding: gzip`, `Vary: Accept-Encoding`). The state is 1 to 2 MB of JSON, ~150 KB
-  gzipped.
+  gzipped. The same holds inside a sealed session: `packages/connect` asks for gzip and unzips.
 - **Rooms.** Main is room `1`. A `room` (query or body) that is missing, not a positive integer, or
   not one of the person's own rooms means Main. There is no error for an unknown room.
 
@@ -460,6 +460,13 @@ request and fingerprints it:
   front of the device (a phone app in the foreground; a desktop app frontmost with input in the last
   few minutes). The server marks the room looked at; for the next 10 seconds that room's replies
   don't push to the phone, since they are being read. It changes nothing in the answer.
+- **`?slim=1`** (the phone app): the same state without what a phone reads elsewhere or words itself.
+  `areas[].findings.unlanded` is empty (the counts stay), the assistant's tasks have no `body`
+  (`GET /api/tasks/{id}` has it), `time` is empty in `chat` and `did` (each has its `at`) and
+  `awareness` is empty, so the tag changes only when something happened. Older servers ignore it and
+  send the whole state.
+- So that a quiet state keeps its tag, `auth.devices[].seen` is to the ten minutes and an `awareness`
+  source's `at` to the minute.
 - 401 `{ signIn: true }` in enforce mode without a session.
 
 `chat`, `earlier`, `unread`, `busy` and `live` are the requested room's; the rest is everyone's.
@@ -511,7 +518,7 @@ request and fingerprints it:
 | `assistantAccount` | `AssistantAccount` | the account the assistant runs on (`on`), the person's `pin`, `mode` (`auto`, `pinned`), `pinOut`, `rooms` |
 | `roomTarget` | `TargetBadge?` | the open room's execution target (`{ label, machine?, folder?, online, own, waiting? }`) beside its model |
 | `thread` | `ThreadMeta?` | task thread metadata when `room` is a task thread (`{ room, parent, parentName, task, anchor?, anchorPreview?, running }`) |
-| `taskThreads` | `AnchorThread[]` | summary of every task thread room, ordered by activity, for the Sessions filter |
+| `taskThreads` | `AnchorThread[]` | task thread rooms at a glance, ordered by activity, for the Sessions filter: those of `issues`, the unread ones and the newest 200 |
 | `nodeCard` | `NodeCard?` | distilled card summary (`<= 1 500` chars) for `room`, if written |
 | `nodeLinks` | `NodeLink[]` | sideways links (`depends_on`, `informs`, `relates_to`) connected to `room` |
 | `apiVersion` | int | the contract version the server speaks (older servers leave it out: `1`) |

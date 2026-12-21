@@ -13,7 +13,16 @@ import { inBackground } from "@/log";
 import { RootStack, linking } from "@/navigation/RootStack";
 import { navigationTheme } from "@/navigation/theme";
 import { foregroundEvery } from "@/health/sharing";
-import { actionsStore, fallbackStore, healthStore, mobileTransport, pushStore, refreshConnectRoutes, sessionStore } from "@/services";
+import {
+  actionsStore,
+  fallbackStore,
+  healthStore,
+  mobileTransport,
+  pushStore,
+  refreshConnectRoutes,
+  sessionStore,
+  stateSnapshot,
+} from "@/services";
 import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
 import { queryClient } from "@/state/query";
@@ -64,6 +73,8 @@ export default function App() {
   const light = usePrefs((s) => s.light);
   const page = useMemo(() => currentTheme({ themeCache, theme }), [themeCache, theme]);
   const shown = useMemo(() => shownTheme(page, { look, light }), [page, look, light]);
+  // What the app opens on is read before its first screen, so that screen is the conversation and not a spinner.
+  const restored = useStore(stateSnapshot.ready, (s) => s.ready);
   // Until secure storage is read, nothing knows yet whether to show sign-in or the app; until Reduce Transparency is,
   // whether its bars and message box may be see-through.
   const starting = useSession((s) => s.status === "starting");
@@ -75,7 +86,7 @@ export default function App() {
           <AccountProvider>
             <LiteTokenSync />
             <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
-              {starting || !transparencyKnown ? null : <Navigation />}
+              {starting || !restored || !transparencyKnown ? null : <Navigation />}
             </ThemeProvider>
           </AccountProvider>
         </QueryClientProvider>

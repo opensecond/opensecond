@@ -269,7 +269,7 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
           try {
             return await executeOverRelay(fallback.session, url, init);
           } catch (relayErr) {
-            mgr.reportRelayFailure(fallback.route.url);
+            if (!init.signal?.aborted) mgr.reportRelayFailure(fallback.route.url);
             throw relayErr;
           }
         }
@@ -280,7 +280,8 @@ export function createMobileTransport(options: MobileTransportOptions): MobileTr
     try {
       return await executeOverRelay(route.session, url, init);
     } catch (relayErr) {
-      mgr.reportRelayFailure(route.route.url);
+      // A request the app gave up on (a room left, a newer poll) says nothing about the route: it stays in use.
+      if (!init.signal?.aborted) mgr.reportRelayFailure(route.route.url);
       throw relayErr;
     }
   };
