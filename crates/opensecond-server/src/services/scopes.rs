@@ -138,9 +138,12 @@ impl ScopeSnapshot {
         });
         // The owner is the one person in every Space for now.
         let owner = owner_subject().ok()?;
-        let members = self.metas.values().map(|m| (m.space, owner.clone()));
-        match Audience::build_with_agents(nodes, members.collect::<Vec<_>>(), self.agents.values())
-        {
+        let spaces: BTreeSet<SpaceId> = self.metas.values().map(|m| m.space).collect();
+        let members: Vec<(SpaceId, _)> = spaces
+            .into_iter()
+            .map(|space| (space, owner.clone()))
+            .collect();
+        match Audience::build_with_agents(nodes, members, self.agents.values()) {
             Ok(audience) => Some(audience),
             Err(error) => {
                 tracing::warn!(%error, "the Scopes' audience could not be built");

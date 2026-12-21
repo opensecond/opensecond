@@ -542,6 +542,18 @@ impl NodeService {
             .map_or_default(|input| opensecond_core::tree::assemble_context(&input, &budget)))
     }
 
+    /// Builds one [`opensecond_core::scope::Audience`] snapshot for reuse across multiple
+    /// containment and visibility checks in the same operation.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub(crate) async fn audience(
+        &self,
+    ) -> Result<Option<opensecond_core::scope::Audience>, DbError> {
+        Ok(self.inner.scopes.snapshot().await?.audience())
+    }
+
     /// What [`Self::assemble_start_context`] assembles for `room` within `budget`, before it is
     /// written out: its cards one by one (each with when it changed), the anchor chain and the
     /// recents; none when `room` is not known. The same isolation applies.
@@ -553,6 +565,32 @@ impl NodeService {
         &self,
         room: RoomId,
         budget: Budget,
+    ) -> Result<Option<ContextInput>, DbError> {
+        self.start_context_input_inner(room, budget, AudienceMode::Load)
+            .await
+    }
+
+    /// Like [`Self::start_context_input`], reusing a pre-built `audience` snapshot so callers
+    /// avoid rebuilding it multiple times in one operation.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading SQLite fails.
+    pub(crate) async fn start_context_input_with_audience(
+        &self,
+        room: RoomId,
+        budget: Budget,
+        audience: Option<&opensecond_core::scope::Audience>,
+    ) -> Result<Option<ContextInput>, DbError> {
+        self.start_context_input_inner(room, budget, AudienceMode::Reuse(audience))
+            .await
+    }
+
+    async fn start_context_input_inner(
+        &self,
+        room: RoomId,
+        budget: Budget,
+        audience_mode: AudienceMode<'_>,
     ) -> Result<Option<ContextInput>, DbError> {
         let Some(current) = self.inner.rooms.get(room).await? else {
             return Ok(None);
@@ -585,9 +623,16 @@ impl NodeService {
             }));
         }
 
-        self.connected_context_input(&current, &rooms, &tree, recent_messages, budget)
-            .await
-            .map(Some)
+        self.connected_context_input(
+            &current,
+            &rooms,
+            &tree,
+            recent_messages,
+            budget,
+            audience_mode,
+        )
+        .await
+        .map(Some)
     }
 
     async fn connected_context_input(
@@ -597,6 +642,7 @@ impl NodeService {
         tree: &RoomTree,
         recent_messages: Vec<ContextMessage>,
         budget: Budget,
+        audience_mode: AudienceMode<'_>,
     ) -> Result<ContextInput, DbError> {
         let room = current.id;
         let room_map: BTreeMap<RoomId, Room> = rooms.iter().cloned().map(|r| (r.id, r)).collect();
@@ -645,7 +691,10 @@ impl NodeService {
             linked_cards,
             recent_messages,
         };
-        self.contain(room, &mut input).await?;
+        match audience_mode {
+            AudienceMode::Reuse(audience) => apply_containment(room, &mut input, audience),
+            AudienceMode::Load => self.contain(room, &mut input).await?,
+        }
         Ok(input)
     }
 
@@ -655,30 +704,8 @@ impl NodeService {
     /// be built), everything but its own is left out.
     async fn contain(&self, room: RoomId, input: &mut ContextInput) -> Result<(), DbError> {
         let snapshot = self.inner.scopes.snapshot().await?;
-        let Some(audience) = snapshot.audience() else {
-            input.parent_card = None;
-            input.main_card = None;
-            input.linked_cards.clear();
-            input.anchor_chain.clear();
-            return Ok(());
-        };
-        let keep = |card: &Option<CardEntry>| {
-            card.as_ref()
-                .is_some_and(|c| audience.contains(room, c.room))
-        };
-        if !keep(&input.parent_card) {
-            input.parent_card = None;
-        }
-        if !keep(&input.main_card) {
-            input.main_card = None;
-        }
-        input
-            .linked_cards
-            .retain(|linked| audience.contains(room, linked.card.room));
-        if audience.has_guests(room) {
-            let anchor = input.anchor_chain.pop();
-            input.anchor_chain = anchor.into_iter().collect();
-        }
+        let audience = snapshot.audience();
+        apply_containment(room, input, audience.as_ref());
         Ok(())
     }
 
@@ -1146,4 +1173,40 @@ fn message_to_context(msg: &Message) -> ContextMessage {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+enum AudienceMode<'a> {
+    Load,
+    Reuse(Option<&'a opensecond_core::scope::Audience>),
+}
+
+fn apply_containment(
+    room: RoomId,
+    input: &mut ContextInput,
+    audience: Option<&opensecond_core::scope::Audience>,
+) {
+    let Some(audience) = audience else {
+        input.parent_card = None;
+        input.main_card = None;
+        input.linked_cards.clear();
+        input.anchor_chain.clear();
+        return;
+    };
+    let keep = |card: &Option<CardEntry>| {
+        card.as_ref()
+            .is_some_and(|c| audience.contains(room, c.room))
+    };
+    if !keep(&input.parent_card) {
+        input.parent_card = None;
+    }
+    if !keep(&input.main_card) {
+        input.main_card = None;
+    }
+    input
+        .linked_cards
+        .retain(|linked| audience.contains(room, linked.card.room));
+    if audience.has_guests(room) {
+        let anchor = input.anchor_chain.pop();
+        input.anchor_chain = anchor.into_iter().collect();
+    }
 }
