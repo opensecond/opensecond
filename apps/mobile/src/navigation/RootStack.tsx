@@ -140,8 +140,14 @@ export function RootStack() {
               contentStyle: { backgroundColor: Platform.OS === "ios" ? "transparent" : colors.surface },
             }}
           />
-          {/* What waits on you, a card at a time, over the home list: a swipe down closes it. */}
-          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={{ title: "Waiting", presentation: "fullScreenModal" }} />
+          {/* What waits on you, a card at a time, over the home list. A modal that floats its own chrome hides the stack's
+              header here, never with setOptions: on iOS a modal's header is part of how it is presented, and one hidden
+              after that stays on screen above the floating bar (RootStack.test.tsx holds every such modal to it). */}
+          <Stack.Screen
+            name="Waiting"
+            component={NeedsYouScreen}
+            options={{ title: "Waiting", presentation: "fullScreenModal", headerShown: false }}
+          />
           <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps" }} />
           <Stack.Screen
@@ -178,6 +184,7 @@ export function RootStack() {
             options={({ route }) => ({
               title: route.params.role === "server" ? "Link a computer" : "Pair with a device",
               presentation: "modal",
+              headerShown: false,
             })}
           />
           <Stack.Screen

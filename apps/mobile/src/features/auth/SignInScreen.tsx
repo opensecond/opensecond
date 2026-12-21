@@ -1,7 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
-import { Linking, ScrollView, StyleSheet, View, type TextInput } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Linking, Platform, ScrollView, StyleSheet, View, type TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { useAccountAuth } from "@/account/accountStatus";
@@ -62,11 +62,10 @@ export function SignInScreen() {
 /**
  * Pairing with another server while signed in (Settings, Fallback server): a new server for this phone, the one it had
  * kept as its fallback ("switch"), or a fallback server beside it. Done, it goes back to Settings. Its chrome floats, so
- * the stack's header is hidden here.
+ * RootStack hides the stack's header for it.
  */
 export function AddServerScreen({ route, navigation }: RootScreenProps<"AddServer">) {
-  useLayoutEffect(() => navigation.setOptions({ headerShown: false }), [navigation]);
-  return <PairingScreen role={route.params.role} onPaired={() => navigation.goBack()} onBack={() => navigation.goBack()} />;
+  return <PairingScreen role={route.params.role} onPaired={() => navigation.goBack()} onBack={() => navigation.goBack()} sheet />;
 }
 
 const headings: Record<PairRole, { title: string; detail: string }> = {
@@ -86,7 +85,18 @@ const headings: Record<PairRole, { title: string; detail: string }> = {
   },
 };
 
-function PairingScreen({ role, onPaired, onBack }: { role: PairRole; onPaired?: () => void; onBack?: () => void }) {
+/** The gap over the floating bar in an iOS page sheet: the sheet starts below the status bar, so no safe area is left. */
+const SHEET_TOP = 12;
+
+interface PairingScreenProps {
+  role: PairRole;
+  onPaired?: () => void;
+  onBack?: () => void;
+  /** Shown as a page sheet over the app (AddServer), not as the whole screen. */
+  sheet?: boolean;
+}
+
+function PairingScreen({ role, onPaired, onBack, sheet = false }: PairingScreenProps) {
   const theme = useTheme();
   const { colors, warm } = theme;
   const surfaces = warmSurfaces(theme);
@@ -158,7 +168,9 @@ function PairingScreen({ role, onPaired, onBack }: { role: PairRole; onPaired?: 
   };
 
   const openDownloadUrl = () => inBackground(Linking.openURL(OPENSECOND_DOWNLOAD_URL), "SignInScreen: download");
-  const top = floatingTopInset(insets.top, warm.circle);
+  // The insets are the window's, the status bar's included, even in a sheet that starts below it.
+  const insetTop = sheet && Platform.OS === "ios" ? SHEET_TOP : insets.top;
+  const top = floatingTopInset(insetTop, warm.circle);
 
   if (view === "welcome") {
     return (
@@ -262,6 +274,7 @@ function PairingScreen({ role, onPaired, onBack }: { role: PairRole; onPaired?: 
       <KeyboardAvoider>
         <ScrollView
           contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: insets.bottom + 24, paddingHorizontal: 22 }}
+          scrollIndicatorInsets={{ top }}
           keyboardShouldPersistTaps="handled"
         >
           <Text accessibilityRole="header" style={[styles.h1, { color: colors.text }]}>
@@ -432,6 +445,7 @@ function PairingScreen({ role, onPaired, onBack }: { role: PairRole; onPaired?: 
       </KeyboardAvoider>
       <FloatingTopBar
         ground={surfaces.paper}
+        insetTop={insetTop}
         left={back ? <GlassCircle testID="pair-back" icon="chevron-back" label="Back" onPress={back} /> : null}
         right={<PageLightSwitch testID="pair-light" />}
       />

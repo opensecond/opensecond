@@ -63,6 +63,7 @@ export function Button({
           backgroundColor: pressed && !inactive ? pressedFill : fill,
           borderRadius: radius.pill,
           paddingHorizontal: spacing.xl,
+          paddingVertical: spacing.sm,
           gap: spacing.sm,
         },
         block && styles.block,
@@ -74,7 +75,7 @@ export function Button({
       ) : (
         <View style={[styles.row, { gap: spacing.sm }]}>
           {icon && <Icon name={icon} size={18} color={toneColor} />}
-          <Text variant="headline" style={{ color: toneColor }}>
+          <Text variant="headline" align="center" style={[styles.label, { color: toneColor }]}>
             {label}
           </Text>
         </View>
@@ -87,4 +88,6 @@ const styles = StyleSheet.create({
   base: { minHeight: minTap, alignItems: "center", justifyContent: "center" },
   block: { alignSelf: "stretch" },
   row: { flexDirection: "row", alignItems: "center" },
+  // A label too long for one line wraps inside the pill instead of running out of it.
+  label: { flexShrink: 1 },
 });

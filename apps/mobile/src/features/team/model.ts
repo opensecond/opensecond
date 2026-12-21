@@ -32,6 +32,20 @@ export interface HomeRow {
   space: number | null;
 }
 
+/** What Home has to show: your team, or why not (still reaching it, no computer linked, or yours out of reach). */
+export type HomeStage = "ready" | "loading" | "noServer" | "offline";
+
+/**
+ * Which of them it is. With no server the state is never asked for, so waiting on it would never end; what was read
+ * before stays on screen while your computer sleeps.
+ */
+export function homeStage(s: { hasState: boolean; starting: boolean; hasServer: boolean; offline: boolean }): HomeStage {
+  if (s.hasState) return "ready";
+  if (s.starting) return "loading";
+  if (!s.hasServer) return "noServer";
+  return s.offline ? "offline" : "loading";
+}
+
 /** The longest a waiting line gets on a row before it is cut with an ellipsis. */
 export const WAITING_PREVIEW_MAX = 60;
 

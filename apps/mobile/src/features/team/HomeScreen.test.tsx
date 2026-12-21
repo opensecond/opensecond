@@ -1,0 +1,181 @@
+import { createRequire } from "node:module";
+import type { ReactElement, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
+  renderToStaticMarkup: (element: ReactElement) => string;
+};
+
+type Props = { children?: ReactNode; testID?: string } & Record<string, unknown>;
+
+const world = vi.hoisted(() => ({
+  state: undefined as unknown,
+  session: { status: "signedIn", serverUrl: "https://home.example.com" as string | null },
+  offline: null as string | null,
+  refetch: vi.fn(async () => undefined),
+  /** Each button and circle drawn, by its label, so a test can press it. */
+  press: new Map<string, () => void>(),
+}));
+
+vi.mock("react-native", () => {
+  const View = ({ children, testID }: Props) => <div data-testid={testID}>{children}</div>;
+  return {
+    StyleSheet: { create: <T,>(s: T) => s },
+    View,
+    ScrollView: View,
+    FlatList: ({ testID, data, ListEmptyComponent }: Props & { data: unknown[]; ListEmptyComponent: ReactNode }) => (
+      <div data-testid={testID}>{data.length === 0 ? ListEmptyComponent : data.length}</div>
+    ),
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
+vi.mock("@/theme", () => ({
+  useTheme: () => ({ spacing: { sm: 8, md: 12, xl: 24 }, warm: { circle: 44, dockHeight: 54, paper: "#FFFFFF" } }),
+}));
+vi.mock("@/log", () => ({ inBackground: vi.fn() }));
+vi.mock("@/services", () => ({ prefsStore: { getState: () => ({ setSpace: vi.fn() }) } }));
+vi.mock("@/state/actions", () => ({ selectActionGone: () => new Set<number>() }));
+vi.mock("@/state/connection", () => ({ offlineReason: () => world.offline }));
+vi.mock("@/state/hooks", () => ({
+  useActions: (pick: () => unknown) => pick(),
+  useConnection: (pick: () => unknown) => pick(),
+  usePrefs: (pick: (s: unknown) => unknown) => pick({ space: null, homeDeviceName: "Studio" }),
+  useSession: (pick: (s: unknown) => unknown) => pick(world.session),
+}));
+vi.mock("@/state/queries", () => ({ useOpenSecondState: () => ({ data: world.state, refetch: world.refetch }) }));
+vi.mock("@/state/spaces", () => ({ useSpaces: () => ({ data: undefined }) }));
+vi.mock("@/ui", () => {
+  const pressable = ({ label, testID, onPress }: { label: string; testID?: string; onPress: () => void }) => {
+    world.press.set(label, onPress);
+    return (
+      <button data-testid={testID} aria-label={label}>
+        {label}
+      </button>
+    );
+  };
+  return {
+    ActionSheet: () => null,
+    Button: pressable,
+    GlassCircle: pressable,
+    EditorialHeading: () => null,
+    EmptyState: ({ title, message, action }: { title: string; message: string; action?: ReactNode }) => (
+      <section>
+        <h2>{title}</h2>
+        <p>{message}</p>
+        {action}
+      </section>
+    ),
+    FloatingTopBar: ({ left, center, right, testID }: Props & Record<"left" | "center" | "right", ReactNode>) => (
+      <header data-testid={testID}>
+        {left}
+        {center}
+        {right}
+      </header>
+    ),
+    ListRow: () => null,
+    Loading: ({ label }: { label: string }) => <i role="progressbar">{label}</i>,
+    Text: ({ children }: Props) => <span>{children}</span>,
+    TitleCapsule: ({ title, testID }: { title: string; testID?: string }) => <b data-testid={testID}>{title}</b>,
+    WarmGlow: () => null,
+    floatingTopInset: (top: number, circle: number) => top + circle,
+    usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
+  };
+});
+vi.mock("./HomeParts", () => ({
+  HomeDock: ({ onApps }: { onApps: () => void }) => {
+    world.press.set("Apps", onApps);
+    return <nav data-testid="home-dock" />;
+  },
+  HomeRowView: () => null,
+  WaitingPill: () => null,
+}));
+
+const { HomeScreen } = await import("./HomeScreen");
+const { homeStage } = await import("./model");
+
+const navigate = vi.fn();
+function draw(): string {
+  world.press.clear();
+  const props = { navigation: { navigate, setOptions: vi.fn() }, route: { key: "Home", name: "Home" } };
+  return renderToStaticMarkup(<HomeScreen {...(props as unknown as Parameters<typeof HomeScreen>[0])} />);
+}
+function press(label: string) {
+  const onPress = world.press.get(label);
+  expect(onPress, `a "${label}" button`).toBeDefined();
+  onPress!();
+}
+
+/** The ways off Home that are there whatever it shows. */
+function expectChrome(html: string) {
+  for (const id of ["home-top-bar", "home-more", "home-space", "home-new-chat", "home-dock"]) expect(html).toContain(`data-testid="${id}"`);
+  press("Profile and Settings");
+  expect(navigate).toHaveBeenLastCalledWith("More");
+  press("New chat");
+  expect(navigate).toHaveBeenLastCalledWith("Chat", {});
+  press("Apps");
+  expect(navigate).toHaveBeenLastCalledWith("Apps");
+}
+
+beforeEach(() => {
+  navigate.mockClear();
+  world.refetch.mockClear();
+  world.state = undefined;
+  world.session = { status: "signedIn", serverUrl: "https://home.example.com" };
+  world.offline = null;
+});
+
+describe("Home before your team is here", () => {
+  it("keeps its chrome over the spinner while OpenSecond is being reached", () => {
+    const html = draw();
+    expect(html).toContain("Reaching OpenSecond");
+    expectChrome(html);
+  });
+
+  it("with no computer linked, never spins: it offers Ember Lite and linking one, under the same chrome", () => {
+    world.session = { status: "signedOut", serverUrl: null };
+    const html = draw();
+    expect(html).not.toContain("progressbar");
+    expect(html).toContain('data-testid="home-noServer"');
+    expectChrome(html);
+    press("Open Ember Lite");
+    expect(navigate).toHaveBeenLastCalledWith("Chat", {});
+    press("Link a computer");
+    expect(navigate).toHaveBeenLastCalledWith("AddServer", { role: "server" });
+  });
+
+  it("with your computer out of reach, says it is asleep, with a retry and the ways on", () => {
+    world.offline = "Can't reach OpenSecond";
+    const html = draw();
+    expect(html).not.toContain("progressbar");
+    expect(html).toContain("Studio is asleep");
+    expectChrome(html);
+    press("Try again");
+    expect(world.refetch).toHaveBeenCalledOnce();
+    press("Open Ember Lite");
+    expect(navigate).toHaveBeenLastCalledWith("Chat", {});
+    press("Devices");
+    expect(navigate).toHaveBeenLastCalledWith("Machines");
+  });
+
+  it("keeps the list it has read when your computer falls asleep later", () => {
+    world.state = {};
+    world.offline = "Can't reach OpenSecond";
+    const html = draw();
+    expect(html).toContain('data-testid="home-list"');
+    expect(html).not.toContain("asleep");
+    expectChrome(html);
+  });
+});
+
+describe("homeStage", () => {
+  const base = { hasState: false, starting: false, hasServer: true, offline: false };
+  it("waits for the saved sign-in before it says there is no computer", () => {
+    expect(homeStage({ ...base, starting: true, hasServer: false })).toBe("loading");
+    expect(homeStage({ ...base, hasServer: false })).toBe("noServer");
+  });
+  it("is offline only with a computer linked and nothing read from it", () => {
+    expect(homeStage({ ...base, offline: true })).toBe("offline");
+    expect(homeStage({ ...base, hasServer: false, offline: true })).toBe("noServer");
+    expect(homeStage({ ...base, hasState: true, offline: true })).toBe("ready");
+  });
+});

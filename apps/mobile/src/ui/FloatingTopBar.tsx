@@ -13,41 +13,77 @@ export interface FloatingTopBarProps {
   right?: ReactNode;
   /** The ground the veil fades from (the page's background). */
   ground?: string;
+  /** The safe area above the bar, where the page's own isn't the screen's (a page sheet starts below the status bar). */
+  insetTop?: number;
+  /** How far under the bar the page pins more of its own (the chat's status pills): the veil holds behind them too. */
+  below?: number;
   testID?: string;
 }
 
-/** How far a page's content starts below the top of the screen, under a floating top bar: the safe area, the bar, a gap. */
+/** Where a floating top bar ends: the safe area, then its circles. */
+export function floatingBarBottom(top: number, circle = 44): number {
+  return top + 4 + circle;
+}
+
+/** How far a page's content starts below the top of the screen, under a floating top bar: the bar, then a gap. */
 export function floatingTopInset(top: number, circle = 44): number {
-  return top + 4 + circle + 12;
+  return floatingBarBottom(top, circle) + 16;
+}
+
+/** How far the veil takes to fade out, below the last thing that floats. */
+const VEIL_FADE = 20;
+/** What the veil still hides at the foot of the floating pieces: enough that no word reads through the gaps between them. */
+const VEIL_HOLD = 0.94;
+
+export interface TopVeil {
+  height: number;
+  stops: readonly { offset: number; opacity: number }[];
+}
+
+/**
+ * The veil under a floating top bar: solid behind the status bar, held behind the bar's pills (and what the page pins
+ * `below` them), then gone within a short fade, so a page at rest starts clear of it and a scrolled one melts into it.
+ */
+export function topVeil(top: number, circle = 44, below = 0): TopVeil {
+  const foot = floatingBarBottom(top, circle) + Math.max(0, below);
+  const height = foot + VEIL_FADE;
+  return {
+    height,
+    stops: [
+      { offset: top / height, opacity: 1 },
+      { offset: foot / height, opacity: VEIL_HOLD },
+      { offset: (foot + VEIL_FADE * 0.35) / height, opacity: 0.62 },
+      { offset: (foot + VEIL_FADE * 0.7) / height, opacity: 0.18 },
+      { offset: 1, opacity: 0 },
+    ],
+  };
 }
 
 /**
  * iOS 26's floating top bar: no bar at all, just glass circles at the edges and a title capsule in the middle, over a
  * soft veil of the page's own ground so what scrolls under them fades instead of colliding with them.
  */
-export function FloatingTopBar({ left, center, right, ground, testID }: FloatingTopBarProps) {
+export function FloatingTopBar({ left, center, right, ground, insetTop, below = 0, testID }: FloatingTopBarProps) {
   const { colors, warm, spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const bg = ground ?? colors.background;
-  const veil = floatingTopInset(insets.top, warm.circle) + 8;
+  const top = insetTop ?? insets.top;
+  const veil = topVeil(top, warm.circle, below);
   return (
-    <View testID={testID} pointerEvents="box-none" style={[styles.wrap, { height: veil }]}>
+    <View testID={testID} pointerEvents="box-none" style={[styles.wrap, { height: veil.height }]}>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Svg width="100%" height="100%">
           <Defs>
             <LinearGradient id="top-veil" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0.08" stopColor={bg} stopOpacity={1} />
-              <Stop offset="0.46" stopColor={bg} stopOpacity={0.78} />
-              <Stop offset="1" stopColor={bg} stopOpacity={0} />
+              {veil.stops.map((stop) => (
+                <Stop key={stop.offset} offset={stop.offset} stopColor={bg} stopOpacity={stop.opacity} />
+              ))}
             </LinearGradient>
           </Defs>
           <Rect width="100%" height="100%" fill="url(#top-veil)" />
         </Svg>
       </View>
-      <View
-        pointerEvents="box-none"
-        style={[styles.row, { top: insets.top + 4, height: warm.circle, left: spacing.lg, right: spacing.lg }]}
-      >
+      <View pointerEvents="box-none" style={[styles.row, { top: top + 4, height: warm.circle, left: spacing.lg, right: spacing.lg }]}>
         <View style={styles.edge}>{left}</View>
         <View pointerEvents="box-none" style={styles.center}>
           {center}

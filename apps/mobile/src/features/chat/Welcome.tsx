@@ -1,7 +1,7 @@
 import { StyleSheet, View } from "react-native";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { useTheme } from "@/theme";
-import { Button, Face, Text } from "@/ui";
+import { Face, SuggestionChips, Text } from "@/ui";
 
 const starters = ["What should I look at today?", "What did you do while I was away?", "Check on the build in an hour"];
 
@@ -15,11 +15,7 @@ export function Welcome({ onStarter }: { onStarter: (text: string) => void }) {
       <Text tone="secondary" align="center" style={styles.line}>
         OpenSecond watches your work and speaks up when something matters.
       </Text>
-      <View style={{ gap: spacing.sm }}>
-        {starters.map((s) => (
-          <Button key={s} label={s} variant="secondary" onPress={() => onStarter(s)} />
-        ))}
-      </View>
+      <SuggestionChips suggestions={starters} onPick={onStarter} />
     </View>
   );
 }

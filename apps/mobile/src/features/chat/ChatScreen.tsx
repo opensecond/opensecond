@@ -59,7 +59,7 @@ import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
-import { ErrorState, Loading, Screen, floatingTopInset, useBarInsets, useSeeThrough } from "@/ui";
+import { ErrorState, Loading, Screen, floatingBarBottom, useBarInsets, useSeeThrough } from "@/ui";
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
@@ -475,7 +475,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const safe = useSafeAreaInsets();
   // The floating bar's room at the top, and the composer's lift off the bottom edge: with the box's own 6 under it, 30
   // above the screen's edge over the home indicator, as the frames float it.
-  const topBar = floatingTopInset(safe.top, warm.circle) - 8;
+  const barBottom = floatingBarBottom(safe.top, warm.circle);
+  const topBar = barBottom + 4;
   const footGap = safe.bottom > 0 ? Math.max(4, safe.bottom - 10) : 6;
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
@@ -634,6 +635,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           menu={menu}
           onMenu={onMenu}
           waiting={agentWaiting > 0}
+          below={topInset - barBottom}
         />
         {connectionStatus ? (
           <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: bars.top + topBar }}>

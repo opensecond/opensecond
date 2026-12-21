@@ -18,6 +18,8 @@ export interface ChatTopBarProps {
   onMenu: (id: ChatMenuItem["id"]) => void;
   /** A sun dot on the menu circle: something behind it waits on you. */
   waiting: boolean;
+  /** How far under the bar the room pins more (its status, runtime and pinned bars): the veil holds behind them too. */
+  below?: number;
 }
 
 /**
@@ -25,7 +27,7 @@ export interface ChatTopBarProps {
  * the middle, and at the right one ••• circle holding what the bar used to (agents, approvals, threads, notifications,
  * the node card, running on a device), its sun dot lit while one of them waits on you.
  */
-export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu, waiting }: ChatTopBarProps) {
+export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu, waiting, below }: ChatTopBarProps) {
   const { spacing, warm } = useTheme();
   const { width } = useWindowDimensions();
   const [open, setOpen] = useState(false);
@@ -41,6 +43,7 @@ export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu
     <>
       <FloatingTopBar
         testID="chat-top-bar"
+        below={below}
         left={<BackCircle state={left} onPress={onBack} onLongPress={left.kind === "rooms" ? onBackLong : undefined} />}
         center={title(titleWidth)}
         right={

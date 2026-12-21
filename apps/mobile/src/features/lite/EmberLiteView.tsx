@@ -9,7 +9,7 @@ import { liteStore, syncQueueStore } from "@/services";
 import { useDiary, useLite, useSyncQueue } from "@/state/hooks";
 import { pendingSyncCount, type QueuedCaptureItem } from "@/state/syncQueue";
 import { useTheme } from "@/theme";
-import { Button, Card, Face, Icon, Markdown, Section, Text, TextField } from "@/ui";
+import { Button, Card, Face, Icon, Markdown, Section, SuggestionChips, Text, TextField } from "@/ui";
 
 export interface EmberLiteViewProps {
   mode: "mobileFirst" | "asleep";
@@ -77,12 +77,13 @@ export function EmberLiteView({
     <ScrollView
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
-        paddingTop: topInset + spacing.md,
+        paddingTop: topInset + spacing.xl,
         paddingBottom: bottomInset + spacing.xl,
         paddingHorizontal: spacing.lg,
         gap: spacing.lg,
         flexGrow: 1,
       }}
+      scrollIndicatorInsets={{ top: topInset, bottom: bottomInset }}
     >
       <View style={[styles.hero, { gap: spacing.sm }]}>
         <Face size={60} tint={tint} />
@@ -177,17 +178,11 @@ export function EmberLiteView({
       ) : null}
 
       {messages.length === 0 ? (
-        <View style={{ gap: spacing.sm }}>
+        <View style={{ gap: spacing.md }}>
           <Text variant="caption" tone="tertiary" style={{ textAlign: "center" }}>
             Stateless chat · nothing saved after you clear or close
           </Text>
-          {onStarter ? (
-            <View style={{ gap: spacing.xs }}>
-              {STARTERS.map((starter) => (
-                <Button key={starter} label={starter} variant="secondary" onPress={() => onStarter(starter)} />
-              ))}
-            </View>
-          ) : null}
+          {onStarter ? <SuggestionChips suggestions={STARTERS} onPick={onStarter} /> : null}
         </View>
       ) : (
         <View style={{ gap: spacing.md }}>
