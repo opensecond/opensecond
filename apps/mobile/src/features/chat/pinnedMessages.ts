@@ -46,8 +46,6 @@ export interface ChatTopInsetParams {
   barsTop: number;
   hasConnectionPill?: boolean;
   connectionPillHeight?: number;
-  hasThreadBar: boolean;
-  threadBarHeight: number;
   pinnedCount: number;
   pinnedBarHeight: number;
   /** How far the top bar's veil takes to fade out under the last bar: the list starts below it. */
@@ -56,9 +54,7 @@ export interface ChatTopInsetParams {
 
 export interface ChatTopInsetLayout {
   effectiveConnectionHeight: number;
-  effectiveThreadHeight: number;
   effectivePinnedHeight: number;
-  threadBarTop: number;
   pinnedBarTop: number;
   /** Where the last of the floating bars ends: the veil holds down to here. */
   barsBottom: number;
@@ -69,16 +65,12 @@ export interface ChatTopInsetLayout {
 /** Computes floating bar positions and cumulative list `topInset` without overlapping messages. */
 export function computeChatTopInset(params: ChatTopInsetParams): ChatTopInsetLayout {
   const effectiveConnectionHeight = params.hasConnectionPill ? Math.max(params.connectionPillHeight || 36, 32) : 0;
-  const effectiveThreadHeight = params.hasThreadBar ? params.threadBarHeight : 0;
   const effectivePinnedHeight = params.pinnedCount > 0 ? Math.max(params.pinnedBarHeight || 36, 36) : 0;
-  const threadBarTop = params.barsTop + effectiveConnectionHeight;
-  const pinnedBarTop = threadBarTop + effectiveThreadHeight;
+  const pinnedBarTop = params.barsTop + effectiveConnectionHeight;
   const barsBottom = pinnedBarTop + effectivePinnedHeight;
   return {
     effectiveConnectionHeight,
-    effectiveThreadHeight,
     effectivePinnedHeight,
-    threadBarTop,
     pinnedBarTop,
     barsBottom,
     topInset: barsBottom + (params.veilFade ?? 0),

@@ -27,7 +27,7 @@ export interface ChatTopBarProps {
   menuOpen: boolean;
   onMenuOpen: (open: boolean) => void;
   onMenu: (id: ChatMenuItem["id"]) => void;
-  /** How far under the bar the room pins more (its status, live and pinned bars): the veil holds behind them too. */
+  /** How far under the bar the room pins more (its connection and pinned bars): the veil holds behind them too. */
   below?: number;
 }
 

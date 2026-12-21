@@ -95,7 +95,6 @@ import { appendChatQuote, removeChatQuote } from "./quoteSelection";
 import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedThreads, threadsTone, type RoomThread } from "./roomThreads";
 import { opensecondStatus } from "./status";
-import { TaskThreadBar } from "./TaskThreadBar";
 import { ThreadsView } from "./ThreadsView";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
@@ -321,6 +320,12 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     (a: { id: string; name: string }) => navigation.navigate("AgentDetail", { id: a.id, name: a.name }),
     [navigation],
   );
+  // A thread's plan, files and question live on its task's page, a tap away; nothing of them is pinned over the chat.
+  const threadTask = thread?.task;
+  const openTaskDetails = useCallback(() => {
+    if (threadTask !== undefined) navigation.navigate("Task", { id: threadTask, details: true });
+  }, [navigation, threadTask]);
+  const taskAsks = thread !== null && threadIssue?.status === "waiting";
   const menu = useMemo(
     () =>
       chatMenuItems({
@@ -329,16 +334,30 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         context: contextPercent,
         agents: rosterPill ? { count: rosterPill.count, working: rosterPill.working } : null,
         approvals: agent ? { name: visible(agent.name), waiting: agentWaiting } : null,
-        thread: thread !== null,
+        thread: thread ? { asks: taskAsks } : null,
         muted: roomNotifMuted,
         customized: roomNotifCustomized,
         links: linksCount,
       }),
-    [ownerId, ownerName, thread, runtime, contextPercent, rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
+    [
+      ownerId,
+      ownerName,
+      thread,
+      taskAsks,
+      runtime,
+      contextPercent,
+      rosterPill,
+      agent,
+      agentWaiting,
+      roomNotifMuted,
+      roomNotifCustomized,
+      linksCount,
+    ],
   );
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
-      if (id === "agent" && ownerId) openAgent({ id: ownerId, name: ownerName });
+      if (id === "task") openTaskDetails();
+      else if (id === "agent" && ownerId) openAgent({ id: ownerId, name: ownerName });
       else if (id === "runtime") openRuntime();
       else if (id === "usage") openContextSheet();
       else if (id === "agents") openRoster();
@@ -349,6 +368,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       else if (id === "device") runOnDevice();
     },
     [
+      openTaskDetails,
       ownerId,
       ownerName,
       openAgent,
@@ -464,7 +484,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const footGap = safe.bottom > 0 ? Math.max(4, safe.bottom - 10) : 6;
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
-  const [threadBarHeight, setThreadBarHeight] = useState(0);
   const [pinnedRoom, setPinnedRoom] = useState(room);
   const [pinnedBarHeight, setPinnedBarHeight] = useState(36);
   const [pinnedSheetOpen, setPinnedSheetOpen] = useState(false);
@@ -506,13 +525,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const keyboardLift = tabBar + footGap;
   const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
   const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
-  const { threadBarTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
+  const { pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
     barsTop: bars.top + topBar,
     hasConnectionPill: unreachable,
     connectionPillHeight,
-    // Only a thread's own bar (its plan and what it asks) sits here; a room's messages start right below the top bar.
-    hasThreadBar: thread !== null,
-    threadBarHeight,
     pinnedCount: pinned.length,
     pinnedBarHeight,
     veilFade: VEIL_FADE,
@@ -590,7 +606,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
-            out of reach, a thread's plan, pins) stack above its veil (31). */}
+            out of reach, pins) stack above its veil (31). */}
         <ChatTopBar
           left={leftState}
           onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
@@ -603,10 +619,10 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               face={face}
               working={working}
               hint={thread ? "Opens the task's details" : undefined}
-              onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : openSettings}
+              onPress={thread ? openTaskDetails : openSettings}
             />
           }
-          right={thread ? { kind: "menu", waiting: agentWaiting > 0 } : { kind: "threads", tone, onPress: openThreads }}
+          right={thread ? { kind: "menu", waiting: agentWaiting > 0 || taskAsks } : { kind: "threads", tone, onPress: openThreads }}
           menu={menu}
           menuOpen={settingsOpen}
           onMenuOpen={setSettingsOpen}
@@ -623,24 +639,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               onServerOnce={() => setTarget.mutate({ serverOnce: true })}
               onChangeTarget={openTarget}
               onHeightChange={setConnectionPillHeight}
-            />
-          </View>
-        ) : null}
-        {thread ? (
-          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: threadBarTop }}>
-            <TaskThreadBar
-              thread={thread}
-              stateIssue={threadIssue}
-              onStop={stop}
-              onOpenTask={() => navigation.navigate("Task", { id: thread.task, details: true })}
-              onOpenFile={(artifact) =>
-                navigation.navigate("File", {
-                  path: artifact.url,
-                  name: artifact.name,
-                  kind: artifact.kind === "video" ? "video" : artifact.kind === "image" ? "image" : "file",
-                })
-              }
-              onHeightChange={setThreadBarHeight}
             />
           </View>
         ) : null}

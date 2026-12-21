@@ -1,0 +1,217 @@
+import { createRequire } from "node:module";
+import type { ReactElement, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createStore } from "zustand";
+import type { Issue, OpenSecondState, PinnedMessage, ThreadMeta } from "@/api";
+
+const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
+  renderToStaticMarkup: (element: ReactElement) => string;
+};
+
+type Props = Record<string, unknown>;
+const shown = vi.hoisted(() => ({ props: new Map<string, Record<string, unknown>>(), state: undefined as unknown }));
+
+/** A piece of the room that isn't under test: it only notes that it was drawn, and with what. */
+function piece(name: string) {
+  return function Piece(props: Props) {
+    shown.props.set(name, props);
+    return <i data-piece={name} />;
+  };
+}
+
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  StyleSheet: { create: <T,>(s: T) => s },
+  View: ({ children, style }: { children?: ReactNode; style?: unknown }) => <div data-style={JSON.stringify(style)}>{children}</div>,
+}));
+vi.mock("react-native-bottom-tabs", () => ({ useBottomTabBarHeight: () => 0 }));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardStickyView: ({ children }: { children?: ReactNode }) => <footer>{children}</footer>,
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) }));
+vi.mock("react-native-svg", () => {
+  const none = () => null;
+  return { default: none, Defs: none, LinearGradient: none, Rect: none, Stop: none };
+});
+vi.mock("@tanstack/react-query", () => ({
+  useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+vi.mock("@/config", () => ({ mainRoom: 1 }));
+vi.mock("@/log", () => ({ inBackground: vi.fn() }));
+vi.mock("@/navigation/links", () => ({ useOpenLink: () => vi.fn() }));
+vi.mock("@/theme", () => ({ useTheme: () => ({ colors: { background: "#0C0C0C" }, warm: { circle: 44, capsule: 44 } }) }));
+vi.mock("@/ui", () => ({
+  ErrorState: piece("ErrorState"),
+  Loading: piece("Loading"),
+  Screen: ({ children }: { children?: ReactNode }) => <main>{children}</main>,
+  VEIL_FADE: 20,
+  floatingBarBottom: (top: number, circle: number) => top + 4 + circle,
+  useBarInsets: () => ({ top: 0, bottom: 0 }),
+  useSeeThrough: () => true,
+}));
+vi.mock("@/ui/cast", () => ({ castRoleFor: () => "coder" }));
+vi.mock("@/state/hooks", async () => {
+  const { createLiveStore } = await import("@/state/live");
+  const live = createLiveStore();
+  const holding = (state: object) => {
+    const store = createStore(() => state);
+    return (select: (s: unknown) => unknown) => select(store.getState());
+  };
+  return {
+    useActiveAgentIds: () => new Set<string>(),
+    useLiveTurns: () => [],
+    useChat: holding({ chats: { 40: [] }, complete: {} }),
+    useConnection: () => null,
+    useFallback: holding({ using: "primary" }),
+    useLite: holding({ mobileFirstMode: false, sending: false }),
+    useLive: (select: (s: unknown) => unknown) => select(live.getState()),
+    usePrefs: holding({ room: 40, look: "warm", homeDeviceName: null }),
+    useRoomNotificationsStore: () => ({}),
+    useSession: holding({ serverUrl: "https://opensecond.example" }),
+    useTalk: holding({ pending: {} }),
+  };
+});
+vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["states"], state: (room: number) => ["state", room] } }));
+vi.mock("@/state/roomNotifications", () => ({ selectRoomNotificationPrefs: vi.fn() }));
+vi.mock("@/features/notifications/model", () => ({ isDefaultRoomNotificationPrefs: () => true, isRoomMuted: () => false }));
+vi.mock("@/state/queries", () => {
+  const change = () => ({ mutate: vi.fn(), isPending: false });
+  const nothing = () => ({ data: undefined });
+  return {
+    useApplySettings: change,
+    useOpenSecondState: () => ({ data: shown.state, isError: false, refetch: vi.fn() }),
+    useMessagePin: () => ({ pin: change(), unpin: change() }),
+    usePicker: nothing,
+    usePools: nothing,
+    useProviders: nothing,
+    useRoomLive: vi.fn(),
+    useSetRoomTarget: change,
+  };
+});
+vi.mock("@/services", () => ({
+  api: {},
+  chatStore: {},
+  liteStore: {},
+  talkStore: {},
+  prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },
+}));
+vi.mock("@/features/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
+vi.mock("@/features/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/features/ember/RuntimeSheet", () => ({ RuntimeSheet: () => null }));
+vi.mock("@/features/ember/TargetSheet", () => ({ TargetSheet: () => null }));
+vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: piece("ConnectionPill"), useConnectionStatus: () => null }));
+vi.mock("@/features/lite/EmberLiteView", () => ({ EmberLiteView: piece("EmberLiteView"), LiteRepliesTray: piece("LiteRepliesTray") }));
+vi.mock("./Banners", () => ({ HandoffBanner: piece("HandoffBanner"), PausedBanner: piece("PausedBanner") }));
+vi.mock("./BranchSheet", () => ({ BranchSheet: () => null }));
+vi.mock("./ChannelSheets", () => ({ AddExternalSheet: () => null, RosterSheet: () => null }));
+vi.mock("./ChatTitle", () => ({ ChatTitle: piece("ChatTitle") }));
+vi.mock("./ChatTopBar", () => ({
+  ChatTopBar: ({ title, ...props }: Props & { title: ReactNode }) => {
+    shown.props.set("ChatTopBar", props);
+    return <header>{title}</header>;
+  },
+}));
+vi.mock("./Composer", () => ({ Composer: piece("Composer") }));
+vi.mock("./ContextDetailSheet", () => ({ ContextDetailSheet: () => null }));
+vi.mock("./LivePlanDock", () => ({ LivePlanDock: piece("LivePlanDock") }));
+vi.mock("./MessageList", () => ({ MessageList: piece("MessageList") }));
+vi.mock("./NeedsYouInline", () => ({ NeedsYouInline: piece("NeedsYouInline") }));
+vi.mock("./NodeDetailsSheet", () => ({ NodeDetailsSheet: () => null }));
+vi.mock("./PinnedMessagesBar", () => ({ PinnedMessagesBar: piece("PinnedMessagesBar") }));
+vi.mock("./PinnedMessagesSheet", () => ({ PinnedMessagesSheet: () => null }));
+vi.mock("./QueuedTray", () => ({ QueuedTray: piece("QueuedTray") }));
+vi.mock("./QuoteSelectionSheet", () => ({ QuoteSelectionSheet: () => null }));
+vi.mock("./ThreadsView", () => ({ ThreadsView: () => null }));
+vi.mock("./useSeen", () => ({ useSeen: vi.fn() }));
+
+const { ChatScreen } = await import("./ChatScreen");
+
+const thread: ThreadMeta = { room: 40, task: 12, parent: 2, parentName: "Launch", anchor: 9, running: true };
+const issue = { id: 12, key: "NS-12", title: "Launch page", status: "working", plan: { done: 3, total: 8 } } as unknown as Issue;
+const navigate = vi.fn();
+
+/** Draws the thread's room; gives the pieces on the page in order, with the props each was drawn with in `shown`. */
+function open({ asks = false, pinned = [] }: { asks?: boolean; pinned?: PinnedMessage[] } = {}) {
+  shown.state = {
+    room: 40,
+    thread,
+    rooms: [],
+    pinned,
+    issues: [asks ? { ...issue, status: "waiting" } : issue],
+  } as unknown as OpenSecondState;
+  const props = { route: { params: { room: 40 } }, navigation: { navigate, setOptions: vi.fn(), setParams: vi.fn() } };
+  const html = renderToStaticMarkup(<ChatScreen {...(props as unknown as Parameters<typeof ChatScreen>[0])} />);
+  return { html, pieces: [...html.matchAll(/data-piece="(\w+)"/g)].map((m) => m[1]) };
+}
+const drawn = <T,>(name: string) => shown.props.get(name) as T;
+const listTop = () => drawn<{ insets: { top: number } }>("MessageList").insets.top;
+const topBar = () =>
+  drawn<{
+    below: number;
+    left: { kind: string; label: string };
+    right: { kind: string; waiting: boolean };
+    menu: { id: string; label: string }[];
+    onMenu: (id: string) => void;
+    onBack: () => void;
+  }>("ChatTopBar");
+// The status bar (59), the bar's own gap and circle (4 + 44), then the air under it (4).
+const UNDER_BAR = 59 + 4 + 44 + 4;
+
+describe("an open thread's conversation", () => {
+  beforeEach(() => {
+    shown.props.clear();
+    navigate.mockClear();
+  });
+
+  it("holds the messages, the three-control bar and the message box, with no plan pinned over the chat", () => {
+    const { html, pieces } = open();
+    expect(pieces).toEqual(["MessageList", "ChatTitle", "Composer"]);
+    // Nothing else floats under the top bar.
+    expect(html).not.toContain("&quot;zIndex&quot;:31");
+    expect(topBar().left).toMatchObject({ kind: "threadBack", label: "Launch" });
+    expect(topBar().right).toEqual({ kind: "menu", waiting: false });
+    topBar().onBack();
+    expect(navigate).toHaveBeenCalledWith("Chat", { room: 2 });
+  });
+
+  it("starts the messages right below the top bar and its veil's fade", () => {
+    open();
+    expect(listTop()).toBe(UNDER_BAR + 20);
+    expect(topBar().below).toBe(4);
+  });
+
+  it("moves them down only for messages pinned in the thread", () => {
+    const { html, pieces } = open({ pinned: [{ id: 5, text: "Ship on Tuesday", mine: true }] as unknown as PinnedMessage[] });
+    expect(pieces).toEqual(["MessageList", "ChatTitle", "PinnedMessagesBar", "Composer"]);
+    expect(html).toContain(`&quot;top&quot;:${UNDER_BAR}`);
+    expect(listTop()).toBe(UNDER_BAR + 36 + 20);
+  });
+
+  it("opens the task's details from the title", () => {
+    open();
+    drawn<{ onPress: () => void }>("ChatTitle").onPress();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("Task", { id: 12, details: true });
+  });
+
+  it("opens the task's details from the thread's menu, its first row", () => {
+    open();
+    const { menu, onMenu } = topBar();
+    expect(menu[0]).toMatchObject({ id: "task", label: "Task details & plan" });
+    onMenu("task");
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("Task", { id: 12, details: true });
+  });
+
+  it("dots the menu and says so in its row while the task waits on your answer", () => {
+    open({ asks: true });
+    expect(topBar().right.waiting).toBe(true);
+    expect(topBar().menu[0]!.label).toBe("Task details & plan · waits on you");
+  });
+
+  it("keeps Stop in the message box while the thread's turn runs", () => {
+    open();
+    const box = drawn<{ working: boolean; onStop: unknown }>("Composer");
+    expect(box.working).toBe(true);
+    expect(box.onStop).toBeTypeOf("function");
+  });
+});

@@ -71,7 +71,7 @@ export function chatFace(input: {
 
 /** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */
 export interface ChatMenuItem {
-  id: "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device";
+  id: "task" | "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device";
   label: string;
   icon: IconName;
 }
@@ -89,14 +89,20 @@ export function chatMenuItems(input: {
   context?: number | null;
   agents?: { count: number; working: number } | null;
   approvals?: { name: string; waiting: number } | null;
-  /** Inside a thread, which has no Threads button: its pins, files and context get a row. */
-  thread?: boolean;
+  /**
+   * Inside a thread: its task's page (the plan, files and any question) leads, and as it has no Threads button its pins,
+   * files and context get a row too. `asks`: the task waits on your answer.
+   */
+  thread?: { asks: boolean } | null;
   muted: boolean;
   /** The room's notifications differ from your defaults. */
   customized?: boolean;
   links: number;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
+  if (input.thread) {
+    items.push({ id: "task", label: `Task details & plan${input.thread.asks ? " · waits on you" : ""}`, icon: "checkbox-outline" });
+  }
   if (input.agent) items.push({ id: "agent", label: `Agent configuration (${input.agent.name})`, icon: "options-outline" });
   if (input.agents) {
     const busy = input.agents.working > 0 ? ` · ${input.agents.working} working` : "";
