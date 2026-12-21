@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { RoomRow } from "@/api/types.ts";
-import { ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tooltip, type MenuEntry } from "@/design-system/index.ts";
+import { CastTile, ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tooltip, type MenuEntry } from "@/design-system/index.ts";
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
@@ -19,7 +19,8 @@ import {
   type ChannelShow,
   type ChannelSort,
 } from "./channels.ts";
-import { AssistantMark, SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
+import { castRoleFor } from "./castRole.ts";
+import { SB_HEAD_BUTTON, SbAvatar, SbRow, SbSection, readGroupOpen, writeGroupOpen } from "./sidebarParts.tsx";
 import { isPaused } from "./sidebarRooms.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -340,7 +341,7 @@ export function ChannelsSections({
                   data-working={busy ? "true" : undefined}
                   label={agent.name}
                   title={doing}
-                  leading={isMainAgent ? <AssistantMark /> : <SbAvatar>{agent.name.slice(0, 1).toUpperCase()}</SbAvatar>}
+                  leading={<CastTile role={castRoleFor(agent)} size={20} radius={6} />}
                   trailing={
                     isMainAgent ? (
                       <span className="text-micro text-[var(--eh-text-faint)]">yours</span>

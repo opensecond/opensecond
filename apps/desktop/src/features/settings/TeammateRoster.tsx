@@ -55,7 +55,7 @@ export function TeammateRoster({ agents, selectedId, onSelect, onNew, spaceLabel
                 <TeammateAvatar
                   role={role}
                   state={!agent.enabled ? "resting" : status.tone === "waiting" ? "waiting" : "idle"}
-                  size={32}
+                  size={36}
                   decorative
                 />
               </span>

@@ -28,6 +28,7 @@
     "@bottom-tabs/react-navigation": "1.5.0",
     "@clerk/expo": "~4.17.6",
     "@clerk/expo-passkeys": "~2.2.8",
+    "@opensecond/bot-icons": "workspace:*",
     "@opensecond/connect": "workspace:*",
     "@opensecond/tool-lines": "workspace:*",
     "@expo/vector-icons": "^15.0.2",

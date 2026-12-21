@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CastTile, Icon, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmDot, WarmPage } from "@/design-system/warm/Warm.tsx";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
+import { castRoleFor } from "@/features/shell/castRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { AddTeammatePanel, type AddTab } from "./AddTeammatePanel.tsx";
@@ -114,7 +115,7 @@ export function TeammatesPage() {
         {
           id,
           name: teammateName,
-          role: "scout",
+          role: castRoleFor({ id, name: teammateName }),
           line: drafted ? DEMO_DRAFT.detail : (persona ?? "New teammate"),
           status: { tone: "quiet", text: "Getting to know you" },
           footer: "New",

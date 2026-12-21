@@ -1,11 +1,27 @@
+import { useId } from "react";
 import { View } from "react-native";
-import Svg, { Circle, G, Path } from "react-native-svg";
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from "react-native-svg";
+import {
+  BOT_BODY_GRADIENT_GEOMETRY,
+  BOT_BODY_RADIUS,
+  BOT_CAST,
+  BOT_FACE_INK,
+  BOT_FACE_SPARK,
+  botGradients,
+  resolveBotIcon,
+  type BotHairstyleCode,
+} from "@opensecond/bot-icons";
 import { useTheme, type CastRole } from "@/theme";
-import { mix } from "@/theme/colors";
-import { CAST_MIDDLE, CAST_PARTS, CRESCENT, FACE_SIDE, castLabel, type CastState } from "./cast";
+import { FACE_SIDE, castLabel, type CastState } from "./cast";
 
 export interface TeammateAvatarProps {
   role: CastRole;
+  /** Optional hairstyle code override (`A1`–`E5`); defaults to the role's signature style. */
+  hairstyle?: BotHairstyleCode;
+  /** Optional preset ID (legacy or design role name, starter preset, or combined token). */
+  preset?: string | null;
+  /** Shows the two round hands resting at the bottom edge of the disc. */
+  hands?: boolean;
   /** Its name, read out with what it's doing. */
   name: string;
   state?: CastState;
@@ -16,7 +32,7 @@ export interface TeammateAvatarProps {
   testID?: string;
 }
 
-/** What a face is drawn from: its role's colour, the shade its cut-outs take, the ink of its eyes, and whether it sleeps. */
+/** What a face is drawn from: its role's colour, hair accent colour, the ink of its eyes, and whether it sleeps. */
 export interface FaceInk {
   fill: string;
   deep: string;
@@ -24,31 +40,84 @@ export interface FaceInk {
   asleep: boolean;
 }
 
+function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "") || "tm";
+}
+
 /**
- * The one place a teammate's character is drawn, whole and centred in a FACE_SIDE square around the origin: the mark's
- * disc in its role's colour, its crescents cut a shade deeper behind it, and two eyes (shut while it sleeps). Everything else about a face (its size, its words,
- * its waiting dot and lead star) lives in TeammateAvatar around it, so another character can take this function's
- * place without anything that shows a teammate changing.
+ * The one place a teammate's official character is drawn, whole and centred in a FACE_SIDE square around the origin:
+ * shaded circular disc, official hairstyle path behind it, two eyes (shut while it sleeps), and optional round hands.
  */
-export function CastFace({ role, ink }: { role: CastRole; ink: FaceInk }) {
-  const middle = CAST_MIDDLE[role];
+export function CastFace({
+  role,
+  ink,
+  hairstyle,
+  hands = false,
+  centered = true,
+}: {
+  role: CastRole;
+  ink: FaceInk;
+  hairstyle?: BotHairstyleCode;
+  hands?: boolean;
+  /** Translates the silhouette's visual midpoint to the origin (disable when using the native `-52 -61 104 104` viewBox). */
+  centered?: boolean;
+}) {
+  const uid = sanitizeId(useId());
+  const resolved = resolveBotIcon({ role, hairstyle });
+  const gradients = botGradients(ink.fill, ink.deep);
+  const [bodyTop, bodyMid, bodyBot] = gradients.body;
+  const [hairTop, hairBot] = gradients.hair;
+  const [handTop, handBot] = gradients.hands;
+  const middle = resolved.hairstyle.center;
+  const transform = centered ? `translate(${-middle.x} ${-middle.y})` : undefined;
+
   return (
-    <G transform={`translate(${-middle.x} ${-middle.y})`}>
-      {CAST_PARTS[role].map((transform) => (
-        <Path key={transform} d={CRESCENT} fill={ink.deep} transform={transform} />
-      ))}
-      <Circle r={35} fill={ink.fill} />
-      <Path d={CRESCENT} fill={ink.deep} opacity={0.35} transform="rotate(58) translate(-28)" />
+    <G transform={transform}>
+      <Defs>
+        <RadialGradient
+          id={`${uid}-body`}
+          cx={BOT_BODY_GRADIENT_GEOMETRY.cx}
+          cy={BOT_BODY_GRADIENT_GEOMETRY.cy}
+          rx={BOT_BODY_GRADIENT_GEOMETRY.r}
+          ry={BOT_BODY_GRADIENT_GEOMETRY.r}
+          fx={BOT_BODY_GRADIENT_GEOMETRY.cx}
+          fy={BOT_BODY_GRADIENT_GEOMETRY.cy}
+        >
+          <Stop offset="0" stopColor={bodyTop} />
+          <Stop offset="0.5" stopColor={bodyMid} />
+          <Stop offset="1" stopColor={bodyBot} />
+        </RadialGradient>
+        <LinearGradient id={`${uid}-hair`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={hairTop} />
+          <Stop offset="1" stopColor={hairBot} />
+        </LinearGradient>
+        {hands ? (
+          <LinearGradient id={`${uid}-hand`} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={handTop} />
+            <Stop offset="1" stopColor={handBot} />
+          </LinearGradient>
+        ) : null}
+      </Defs>
+      <Path d={resolved.hairstyle.path} fill={`url(#${uid}-hair)`} />
+      <Circle r={BOT_BODY_RADIUS} fill={`url(#${uid}-body)`} />
       {ink.asleep ? (
         <Path d="M-17 -2Q-11.5 4 -6 -2M6 -2Q11.5 4 17 -2" stroke={ink.eye} strokeWidth={3.2} strokeLinecap="round" fill="none" />
       ) : (
         <G>
-          <Circle cx={-11.5} cy={-2} r={5.6} fill={ink.eye} />
-          <Circle cx={11.5} cy={-2} r={5.6} fill={ink.eye} />
-          <Circle cx={-13.2} cy={-4.6} r={1.9} fill="#FFFFFF" />
-          <Circle cx={9.8} cy={-4.6} r={1.9} fill="#FFFFFF" />
+          <Ellipse cx={-11.5} cy={-2} rx={5.2} ry={6.6} fill={ink.eye} />
+          <Ellipse cx={-13.2} cy={-4.6} rx={1.86} ry={1.86} fill={BOT_FACE_SPARK} />
+          <Ellipse cx={11.5} cy={-2} rx={5.2} ry={6.6} fill={ink.eye} />
+          <Ellipse cx={9.8} cy={-4.6} rx={1.86} ry={1.86} fill={BOT_FACE_SPARK} />
         </G>
       )}
+      {hands ? (
+        <G>
+          <Ellipse cx={-19} cy={30} rx={7.1} ry={6.8} fill={BOT_FACE_INK} opacity={0.09} />
+          <Ellipse cx={-19} cy={28} rx={6.8} ry={6.8} fill={`url(#${uid}-hand)`} />
+          <Ellipse cx={19} cy={30} rx={7.1} ry={6.8} fill={BOT_FACE_INK} opacity={0.09} />
+          <Ellipse cx={19} cy={28} rx={6.8} ry={6.8} fill={`url(#${uid}-hand)`} />
+        </G>
+      ) : null}
     </G>
   );
 }
@@ -58,11 +127,21 @@ export function CastFace({ role, ink }: { role: CastRole; ink: FaceInk }) {
  * it works a blue one, and your own lead's ink star. Drawn in react-native-svg, so it is crisp at every size and in both
  * lights.
  */
-export function TeammateAvatar({ role, name, state = "idle", size = 40, lead = false, testID }: TeammateAvatarProps) {
+export function TeammateAvatar({
+  role,
+  hairstyle,
+  preset,
+  hands = false,
+  name,
+  state = "idle",
+  size = 40,
+  lead = false,
+  testID,
+}: TeammateAvatarProps) {
   const { warm, colors } = useTheme();
-  const fill = warm.cast[role];
-  // Warm ink reads on every member's colour, in both lights.
-  const ink: FaceInk = { fill, deep: mix("#000000", fill, 0.22), eye: warm.sunInk, asleep: state === "sleep" };
+  const resolved = resolveBotIcon({ role, hairstyle, preset });
+  const member = BOT_CAST[resolved.role];
+  const ink: FaceInk = { fill: warm.cast[resolved.role] ?? member.disc, deep: member.deep, eye: BOT_FACE_INK, asleep: state === "sleep" };
   return (
     <View
       testID={testID}
@@ -72,7 +151,7 @@ export function TeammateAvatar({ role, name, state = "idle", size = 40, lead = f
       style={{ width: size, height: size, opacity: ink.asleep ? 0.6 : 1 }}
     >
       <Svg width={size} height={size} viewBox={`${-FACE_SIDE / 2} ${-FACE_SIDE / 2} ${FACE_SIDE} ${FACE_SIDE}`}>
-        <CastFace role={role} ink={ink} />
+        <CastFace role={resolved.role} ink={ink} hairstyle={resolved.style} hands={hands} />
         {state === "waiting" ? (
           <Circle testID="teammate-waiting-dot" cx={34} cy={-34} r={11} fill={warm.sun} stroke={colors.background} strokeWidth={4} />
         ) : null}

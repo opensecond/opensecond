@@ -337,8 +337,9 @@ describe("MessageList grouped working row", () => {
     expect(said(screen.getByTestId("working-group-label"))).toBe("Research Analyst & Release Ops");
     expect(said(screen.getByTestId("working-group-steps"))).toBe("· 3");
     const faces = within(screen.getByTestId("working-group-faces"));
-    expect(faces.getByTestId("agent-emblem-analyst").textContent).toBe("RA");
-    expect(faces.getByTestId("agent-emblem-release-ops").textContent).toBe("RO");
+    expect(faces.getByTestId("agent-emblem-analyst")).toHaveAttribute("data-role", "scout");
+    expect(faces.getByTestId("agent-emblem-analyst").querySelector("svg path[data-part='hair']")).not.toBeNull();
+    expect(faces.getByTestId("agent-emblem-release-ops").querySelector("svg path[data-part='hair']")).not.toBeNull();
     // Stacked circles take no breathing ring, so nothing crosses inside the overlap.
     expect(screen.getByTestId("working-group-faces").querySelector('[data-slot="agent-ring"]')).toBeNull();
     expect(pill).toHaveAttribute("aria-expanded", "false");
@@ -365,7 +366,7 @@ describe("MessageList grouped working row", () => {
     const faces = screen.getByTestId("working-group-faces");
     expect(faces.querySelectorAll('[data-testid^="agent-emblem-"]')).toHaveLength(3);
     expect(within(faces).getByTestId("working-group-more").textContent).toBe("+1");
-    expect(within(faces).getByTestId("agent-emblem-designer").textContent).toBe("DL");
+    expect(within(faces).getByTestId("agent-emblem-designer").querySelector("svg path[data-part='hair']")).not.toBeNull();
     expect(within(faces).queryByTestId("agent-emblem-writer")).not.toBeInTheDocument();
   });
 

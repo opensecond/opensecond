@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute } from "@/app/routes.ts";
-import { DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
+import { CastTile, DropdownMenu, Icon, Tooltip } from "@/design-system/index.ts";
 import { useIsFirstChat } from "@/features/onboarding/firstChat.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -8,7 +8,6 @@ import { SystemHealthPopover } from "./SystemHealthPopover.tsx";
 import { ChannelsSections } from "./ChannelsSections.tsx";
 import {
   AppsGridPlusIcon,
-  AssistantMark,
   NAV_ICON,
   NavRow,
   SB_HEAD_BUTTON,
@@ -177,7 +176,7 @@ export function WorkspaceSidebar({ isMac }: WorkspaceSidebarProps) {
               data-testid="sidebar-nav-home"
               label={firstRunAssistantLabel}
               selected={mainChannelRoom ? inRoom(mainRoomId) : false}
-              leading={<AssistantMark />}
+              leading={<CastTile role="lead" size={20} radius={6} />}
               waiting={needsCount}
               onReviewWaiting={() => navigateTo({ kind: "needs" })}
               onClick={() => store.getState().selectRoom(mainRoomId)}

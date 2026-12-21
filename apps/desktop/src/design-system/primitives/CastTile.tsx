@@ -1,24 +1,28 @@
 import type { CSSProperties } from "react";
-import { TEAMMATE_CAST, type TeammateRole } from "../theme/cast.ts";
+import { TEAMMATE_CAST, type BotHairstyle, type BotHairstyleCode, type TeammateRole } from "../theme/cast.ts";
 import { cn } from "../utils/cn.ts";
 import { TeammateAvatar, type TeammateState } from "./TeammateAvatar.tsx";
 
 /**
- * How wide each character's face sits in its tile, as a share of the tile (W1): the Coder's wide crescents fill more of
- * it, the Scout's tall one less.
+ * Optical height share of a character inside a square tile: all official silhouettes share a centered r=35 disc and
+ * ~86-unit height, so one uniform scale frames every role evenly.
  */
-const FACE_SHARE: Readonly<Record<TeammateRole, number>> = { lead: 0.7, coder: 0.8, scout: 0.6, everyday: 0.68, guard: 0.66 };
-/** The drawing is 128 wide around a 92-wide face, with its disc a little left of the middle. */
-const DRAWING_PER_FACE = 128 / 92;
-const DISC_NUDGE = 8 / 92;
+const SINGLE_HEIGHT_SHARE = 0.82;
+const CHARACTER_HEIGHT_UNITS = 86;
+const DRAWING_WIDTH = 128;
+const OPTICAL_CENTER_Y = -8.5;
+const VIEW_BOX_MIN_Y = -72;
 
-function facePlacement(tile: number, share: number, cx = 0.5, cy = 0.5): CSSProperties {
-  const face = tile * share;
-  const drawing = face * DRAWING_PER_FACE;
+function facePlacement(tile: number, heightShare: number, cx = 0.5, cy = 0.5): { style: CSSProperties; width: number } {
+  const scale = (tile * heightShare) / CHARACTER_HEIGHT_UNITS;
+  const width = DRAWING_WIDTH * scale;
   return {
-    position: "absolute",
-    left: `${tile * cx + face * DISC_NUDGE - drawing / 2}px`,
-    top: `${tile * cy - (drawing * 72) / 128}px`,
+    width,
+    style: {
+      position: "absolute",
+      left: `${tile * cx - (DRAWING_WIDTH / 2) * scale}px`,
+      top: `${tile * cy - (OPTICAL_CENTER_Y - VIEW_BOX_MIN_Y) * scale}px`,
+    },
   };
 }
 
@@ -29,6 +33,8 @@ export function castTileBackground(role: TeammateRole): string {
 
 export interface CastTileProps {
   role: TeammateRole;
+  hairstyle?: BotHairstyle | BotHairstyleCode;
+  hands?: boolean;
   state?: TeammateState;
   /** The tile's side in px. */
   size?: number;
@@ -47,6 +53,8 @@ export interface CastTileProps {
  */
 export function CastTile({
   role,
+  hairstyle,
+  hands,
   state = "idle",
   size = 40,
   radius,
@@ -55,7 +63,7 @@ export function CastTile({
   className,
   "data-testid": testId,
 }: CastTileProps) {
-  const face = size * FACE_SHARE[role];
+  const placement = facePlacement(size, SINGLE_HEIGHT_SHARE);
   return (
     <span
       data-testid={testId}
@@ -63,11 +71,13 @@ export function CastTile({
       style={{ width: size, height: size, borderRadius: radius ?? Math.round(size * 0.3), background: castTileBackground(role) }}
       className={cn("relative inline-block shrink-0 overflow-hidden", className)}
     >
-      <span style={facePlacement(size, FACE_SHARE[role])}>
+      <span style={placement.style}>
         <TeammateAvatar
           role={role}
+          hairstyle={hairstyle}
+          hands={hands}
           state={state}
-          size={face * DRAWING_PER_FACE}
+          size={placement.width}
           name={name}
           decorative={decorative}
           data-testid={testId ? `${testId}-face` : undefined}
@@ -77,16 +87,16 @@ export function CastTile({
   );
 }
 
-/** Where each face sits in a group tile of two or three, and how wide (W1). */
+/** Where each face sits in a group tile of two or three, and its height share. */
 const GROUP_LAYOUT: Readonly<Record<2 | 3, readonly { cx: number; cy: number; share: number }[]>> = {
   2: [
-    { cx: 0.32, cy: 0.36, share: 0.5 },
-    { cx: 0.68, cy: 0.64, share: 0.5 },
+    { cx: 0.33, cy: 0.37, share: 0.52 },
+    { cx: 0.67, cy: 0.65, share: 0.52 },
   ],
   3: [
-    { cx: 0.5, cy: 0.3, share: 0.49 },
-    { cx: 0.28, cy: 0.68, share: 0.44 },
-    { cx: 0.72, cy: 0.68, share: 0.44 },
+    { cx: 0.5, cy: 0.32, share: 0.48 },
+    { cx: 0.27, cy: 0.68, share: 0.45 },
+    { cx: 0.73, cy: 0.68, share: 0.45 },
   ],
 };
 
@@ -113,10 +123,10 @@ export function CastGroupTile({
     >
       {shown.map((role, i) => {
         const at = layout[i]!;
-        const share = at.share * (FACE_SHARE[role] / FACE_SHARE.lead);
+        const placement = facePlacement(size, at.share, at.cx, at.cy);
         return (
-          <span key={`${role}-${i}`} style={facePlacement(size, share, at.cx, at.cy)}>
-            <TeammateAvatar role={role} size={size * share * DRAWING_PER_FACE} decorative />
+          <span key={`${role}-${i}`} style={placement.style}>
+            <TeammateAvatar role={role} size={placement.width} decorative />
           </span>
         );
       })}

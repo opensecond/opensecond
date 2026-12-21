@@ -1,3 +1,4 @@
+import { BOT_CAST, BOT_CAST_ROLES, type BotCastRole } from "@opensecond/bot-icons";
 import type { Appearance } from "@/api";
 import type { QuietTones } from "./quiet";
 import type { TypeScale } from "./tokens";
@@ -37,14 +38,26 @@ export const SUN = "#FFB84D";
 export const SUN_PRESSED = "#FFA92B";
 export const SUN_INK = "#1B1712";
 
-/** The five members of the cast, each cut from the mark's disc and crescent, each in its own colour. */
-export type CastRole = "lead" | "coder" | "scout" | "everyday" | "guard";
-export const CAST_ROLES: readonly CastRole[] = ["lead", "coder", "scout", "everyday", "guard"];
+/** The five members of the cast, matching the official OpenSecond character set and palette. */
+export type CastRole = BotCastRole;
+export const CAST_ROLES: readonly CastRole[] = BOT_CAST_ROLES;
 
-/** The cast's colours: gold, sky blue, violet, coral and emerald, a shade deeper in the Morning so they hold on paper. */
+/** The cast's official colours: gold, sky blue, violet, coral and emerald, kept consistent in both lights. */
 export const CAST_COLORS: Readonly<Record<"light" | "dark", Readonly<Record<CastRole, string>>>> = {
-  light: { lead: "#E9A13B", coder: "#3F8FDB", scout: "#7F69DE", everyday: "#DD5A4C", guard: "#1F9A6A" },
-  dark: { lead: "#F2B44E", coder: "#4A9FE8", scout: "#8F78EE", everyday: "#F0705F", guard: "#4CC38A" },
+  light: {
+    lead: BOT_CAST.lead.disc,
+    coder: BOT_CAST.coder.disc,
+    scout: BOT_CAST.scout.disc,
+    everyday: BOT_CAST.everyday.disc,
+    guard: BOT_CAST.guard.disc,
+  },
+  dark: {
+    lead: BOT_CAST.lead.disc,
+    coder: BOT_CAST.coder.disc,
+    scout: BOT_CAST.scout.disc,
+    everyday: BOT_CAST.everyday.disc,
+    guard: BOT_CAST.guard.disc,
+  },
 };
 
 /** Morning: white cards on warm paper (#F8F6F2), warm ink, hairlines of the ink at a tenth (the mobile frames' wash). */

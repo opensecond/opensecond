@@ -1,5 +1,5 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Icon, LivingEmberMark, cn } from "@/design-system/index.ts";
+import { CastTile, Icon, cn } from "@/design-system/index.ts";
 import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
 import {
   activeMention,
@@ -151,12 +151,8 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
                 <Icon name="user-plus" className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" />
               ) : c.kind === "person" ? (
                 <Icon name="user" className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" />
-              ) : c.agentId === "main" ? (
-                <LivingEmberMark size={16} state="idle" />
               ) : (
-                <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--eh-control-fill)] text-micro font-semibold">
-                  {c.label.slice(0, 1).toUpperCase()}
-                </span>
+                <CastTile role={castRoleFor({ id: c.agentId ?? c.label, name: c.label })} size={20} radius={6} />
               )}
               <span className="min-w-0 flex-1 truncate text-list font-medium">{c.label}</span>
               <span className="shrink-0 truncate text-caption text-[var(--eh-text-muted)]">{c.detail}</span>

@@ -38,7 +38,18 @@ export { TextField, type TextFieldProps } from "./TextField";
 export { Toggle } from "./Toggle";
 export { usePullRefresh } from "./usePullRefresh";
 export { CastFace, TeammateAvatar, type FaceInk, type TeammateAvatarProps } from "./TeammateAvatar";
-export { CAST_PARTS, CRESCENT, castLabel, castRoleFor, type CastState } from "./cast";
+export {
+  CAST_MIDDLE,
+  CAST_STYLES,
+  CRESCENT,
+  FACE_SIDE,
+  castLabel,
+  castRoleFor,
+  facePlacement,
+  type BotHairstyle,
+  type BotHairstyleCode,
+  type CastState,
+} from "./cast";
 export { GlassPill, type GlassPillProps } from "./GlassPill";
 export { CastLineup } from "./CastLineup";
 export { GlassCircle, type GlassCircleProps } from "./GlassCircle";
