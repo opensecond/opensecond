@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
 import { ActionSheet, FloatingTopBar, GlassCircle, GlassPill, Icon, Text } from "@/ui";
 import type { ChatHeaderLeftState, ChatMenuItem } from "./chatHeader";
@@ -10,9 +10,9 @@ export interface ChatTopBarProps {
   onBack: () => void;
   /** A long press on back (outside a thread) opens the channel switcher. */
   onBackLong?: () => void;
-  /** The title capsule, given the width it may take between the edges. */
-  title: (maxWidth: number) => ReactNode;
-  /** Live work running anywhere, beside the menu circle (the live pill, the island's ring); nothing at rest. */
+  /** The title capsule: the bar keeps it between its edges, whatever they hold. */
+  title: ReactNode;
+  /** Live work the room's own bars don't show, beside the menu circle: one small ring (LiveRing), never words. */
   live?: ReactNode;
   menu: readonly ChatMenuItem[];
   onMenu: (id: ChatMenuItem["id"]) => void;
@@ -28,26 +28,16 @@ export interface ChatTopBarProps {
  * the node card, running on a device), its sun dot lit while one of them waits on you.
  */
 export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu, waiting, below }: ChatTopBarProps) {
-  const { spacing, warm } = useTheme();
-  const { width } = useWindowDimensions();
   const [open, setOpen] = useState(false);
-  const [rightWidth, setRightWidth] = useState(warm.circle);
-  const onRight = (e: LayoutChangeEvent) => {
-    const next = Math.ceil(e.nativeEvent.layout.width);
-    setRightWidth((was) => (was === next ? was : next));
-  };
-  // The capsule is centred on the screen, so it may reach as far as the wider edge leaves it, less a gap on each side.
-  const side = Math.max(warm.circle, rightWidth);
-  const titleWidth = Math.max(120, Math.min(260, width - 2 * (spacing.lg + side + 8)));
   return (
     <>
       <FloatingTopBar
         testID="chat-top-bar"
         below={below}
         left={<BackCircle state={left} onPress={onBack} onLongPress={left.kind === "rooms" ? onBackLong : undefined} />}
-        center={title(titleWidth)}
+        center={title}
         right={
-          <View onLayout={onRight} style={styles.right}>
+          <View style={styles.right}>
             {live}
             <GlassCircle testID="chat-menu" icon="ellipsis-horizontal" label="Room menu" dot={waiting} onPress={() => setOpen(true)} />
           </View>

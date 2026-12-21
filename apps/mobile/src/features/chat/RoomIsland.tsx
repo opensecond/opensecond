@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Alert, LayoutAnimation, Pressable, StyleSheet, View } from "react-native";
+import { LiveRing } from "@/features/liveWork/LiveRing";
 import { LiveDot } from "@/features/sessions/StatusMark";
 import { CircularProgressRing, type RingState } from "@/features/tasks/CircularProgressRing";
 import { useTheme } from "@/theme";
@@ -256,30 +257,19 @@ const styles = StyleSheet.create({
  * progress, amber when one waits on you). One tap brings the island back.
  */
 export function IslandRestoreRing({ threads, onPress }: { threads: readonly RoomThread[]; onPress: () => void }) {
-  const { colors } = useTheme();
   const live = threads.filter((t) => t.running || t.waiting);
   const lead = live[0];
   if (!lead) return null;
   const waiting = live.some((t) => t.waiting);
   return (
-    <Pressable
+    <LiveRing
       testID="room-island-restore"
+      done={lead.planDone ?? 0}
+      total={lead.planTotal ?? 0}
+      state={waiting ? "waiting" : "running"}
+      count={live.length}
+      label={`Show this room's live work, ${live.length} ${live.length === 1 ? "thread" : "threads"}`}
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Show this room's live work, ${live.length} ${live.length === 1 ? "thread" : "threads"}`}
-      hitSlop={8}
-      style={[ringStyles.restore, { borderColor: colors.borderDefault, backgroundColor: colors.surfaceL1 }]}
-    >
-      <ThreadRing thread={lead} state={waiting ? "waiting" : undefined} size={16} />
-      {live.length > 1 ? (
-        <Text variant="caption" weight="600" tone="secondary" style={styles.count}>
-          {live.length}
-        </Text>
-      ) : null}
-    </Pressable>
+    />
   );
 }
-
-const ringStyles = StyleSheet.create({
-  restore: { flexDirection: "row", alignItems: "center", gap: 4, height: 28, borderRadius: 14, borderWidth: 1, paddingHorizontal: 6 },
-});

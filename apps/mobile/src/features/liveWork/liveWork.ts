@@ -2,7 +2,7 @@ import type { OpenSecondState } from "@/api";
 import { span } from "@/format/time";
 import { agentWork } from "./agentWork";
 
-// What your ember is working on right now, across every room: the running work behind the header's live pill. Only work
+// What your ember is working on right now, across every room: the running work behind the header's live ring. Only work
 // that is running counts; at rest there is nothing, and the pill is gone.
 
 export interface LiveWorkItem {
@@ -55,13 +55,18 @@ export function liveWork(state: OpenSecondState | undefined): LiveWorkItem[] {
     });
 }
 
+/** The running work a room's own bars don't already show (`shown`: their keys), so the header never says it twice. */
+export function uncoveredWork(items: readonly LiveWorkItem[], shown: readonly string[]): LiveWorkItem[] {
+  return items.filter((item) => !shown.includes(item.key));
+}
+
 /** `text` cut to `most` characters with an ellipsis. */
 export function truncate(text: string, most: number): string {
   const clean = text.trim();
   return clean.length <= most ? clean : `${clean.slice(0, Math.max(most - 1, 1)).trimEnd()}…`;
 }
 
-/** The pill's words: none at rest; "1 working · <step>" for one; "3 working" for more. */
+/** The work in a few words: none at rest; "1 working · <step>" for one; "3 working" for more. */
 export function liveWorkLabel(items: readonly LiveWorkItem[], stepChars = 22): string | null {
   if (items.length === 0) return null;
   const only = items.length === 1 ? items[0] : undefined;

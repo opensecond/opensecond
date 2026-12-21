@@ -5,7 +5,7 @@ import { ASSISTANT, OWNER, taskKey, type OpenSecondState, type Issue } from "@/a
 import { IslandRestoreRing, RoomIsland } from "@/features/chat/RoomIsland";
 import type { RoomThread } from "@/features/chat/roomThreads";
 import { liveWork } from "@/features/liveWork/liveWork";
-import { LiveWorkPill } from "@/features/liveWork/LiveWorkPill";
+import { LiveWorkRing } from "@/features/liveWork/LiveRing";
 import { PersonalTaskRow } from "./PersonalTaskRow";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -140,12 +140,12 @@ describe("a personal task row", () => {
   });
 });
 
-describe("the live pill", () => {
+describe("the header's live ring", () => {
   it("draws nothing when nothing runs", () => {
-    expect(renderToStaticMarkup(<LiveWorkPill items={[]} onPress={noop} />)).toBe("");
+    expect(renderToStaticMarkup(<LiveWorkRing items={[]} onPress={noop} />)).toBe("");
   });
 
-  it("breathes and counts the running work", () => {
+  it("breathes and counts the running work, its words only read out", () => {
     const state = {
       rooms: [{ id: 1, name: "Main", unread: 0, needs: 0, busy: false, active: true }],
       issues: [
@@ -153,10 +153,11 @@ describe("the live pill", () => {
         issue(2, { owner: ASSISTANT, status: "working", section: "running" }),
       ],
     } as OpenSecondState;
-    const html = renderToStaticMarkup(<LiveWorkPill items={liveWork(state)} onPress={noop} />);
-    expect(html).toContain('data-testid="live-work-pill"');
+    const html = renderToStaticMarkup(<LiveWorkRing items={liveWork(state)} onPress={noop} />);
+    expect(html).toContain('data-testid="live-work-ring"');
     expect(html).toContain('data-dot="live"');
-    expect(html).toContain("2 working");
+    expect(html).toContain('aria-label="2 working. Shows what is running"');
+    expect(html).not.toContain(">2 working");
   });
 });
 

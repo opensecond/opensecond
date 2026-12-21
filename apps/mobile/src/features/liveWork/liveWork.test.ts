@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, taskKey, type OpenSecondState, type Issue, type RoomRow, type RunnerSession } from "@/api";
-import { liveWork, liveWorkLabel, liveWorkLine, truncate } from "./liveWork";
+import { liveWork, liveWorkLabel, liveWorkLine, truncate, uncoveredWork } from "./liveWork";
 
 function issue(id: number, fields: Partial<Issue> = {}): Issue {
   return {
@@ -93,6 +93,14 @@ describe("live agent work", () => {
     expect(items[0]).toMatchObject({ kind: "session", room: 1, roomName: "Main", step: "Pruning", task: null });
     expect(liveWorkLabel(items)).toBe("3 working");
     expect(liveWorkLine(task, new Date("2026-12-09T10:00:00Z"))).toBe("3/7 · Write the tests · 30 min");
+    // What the room's island already shows is not said again in the header.
+    expect(uncoveredWork(items, ["task:10", "task:11"]).map((i) => i.key)).toEqual(["session:r-b"]);
+    expect(
+      uncoveredWork(
+        items,
+        items.map((i) => i.key),
+      ),
+    ).toEqual([]);
   });
 
   it("names the step when only one thing runs", () => {

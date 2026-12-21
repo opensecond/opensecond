@@ -4,34 +4,6 @@ import { minTap, useTheme } from "@/theme";
 import { Icon, Sheet, Text } from "@/ui";
 import { liveWorkLabel, liveWorkLine, type LiveWorkItem } from "./liveWork";
 
-/**
- * The top bar's live pill: a small capsule beside the room menu, on the bar's card ground with its hairline, a breathing
- * progress ring and "2 working" while your ember runs work anywhere. With nothing running it draws nothing at all.
- */
-export function LiveWorkPill({ items, onPress }: { items: readonly LiveWorkItem[]; onPress: () => void }) {
-  const { colors } = useTheme();
-  const label = liveWorkLabel(items, 16);
-  if (!label) return null;
-  return (
-    <Pressable
-      testID="live-work-pill"
-      onPress={onPress}
-      hitSlop={6}
-      accessibilityRole="button"
-      accessibilityLabel={`${label}. Shows what is running`}
-      style={({ pressed }) => [
-        styles.pill,
-        { backgroundColor: colors.surface, borderColor: colors.borderDefault, shadowColor: colors.shadow, opacity: pressed ? 0.72 : 1 },
-      ]}
-    >
-      <CircularProgressRing done={items[0]?.planDone ?? 0} total={items[0]?.planTotal ?? 0} state="running" size={16} />
-      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.label, { color: colors.text }]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 export interface LiveWorkSheetProps {
   visible: boolean;
   items: readonly LiveWorkItem[];
@@ -103,23 +75,6 @@ export function LiveWorkSheet({ visible, items, onClose, onOpen, onAllActivity, 
 }
 
 const styles = StyleSheet.create({
-  // As tall as the title capsule's words, round, lifted a little like the glass beside it.
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    height: 36,
-    maxWidth: 150,
-    paddingLeft: 10,
-    paddingRight: 12,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    shadowOpacity: 0.12,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 3,
-  },
-  label: { flexShrink: 1, fontSize: 13.5, lineHeight: 18, fontWeight: "600" },
   row: { minHeight: minTap, flexDirection: "row", alignItems: "center" },
   text: { flex: 1, gap: 1 },
   footer: { alignItems: "center" },

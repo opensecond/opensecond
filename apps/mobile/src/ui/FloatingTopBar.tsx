@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useTheme } from "@/theme";
@@ -7,7 +7,7 @@ import { useTheme } from "@/theme";
 export interface FloatingTopBarProps {
   /** The circle (or picture) at the left edge: back, or your profile. */
   left?: ReactNode;
-  /** The title capsule in the middle. */
+  /** The title capsule in the middle: centred on the screen while it fits, and never wider than the edges leave it. */
   center?: ReactNode;
   /** The circle (or switch) at the right edge. */
   right?: ReactNode;
@@ -65,6 +65,32 @@ export function topVeil(top: number, circle = 44, below = 0): TopVeil {
   };
 }
 
+/** The air kept between the title and what is at each edge. */
+export const EDGE_GAP = 8;
+
+/**
+ * The padding that centres the title on the screen in the room the edges leave it: the narrower edge's side takes up the
+ * difference. A title too wide for that gets the whole room instead, off-centre but whole. Either way it stays in the
+ * room, so it can't reach an edge; widths not measured yet (null) only leave it centred in the room.
+ */
+export function titleCentering(widths: { row: number | null; left: number | null; right: number | null; title: number | null }): {
+  paddingLeft: number;
+  paddingRight: number;
+} {
+  const { row, left, right, title } = widths;
+  const none = { paddingLeft: 0, paddingRight: 0 };
+  if (row === null || left === null || right === null || title === null) return none;
+  // Less a point: a title cut to fit exactly is measured rounded to the pixel, and it is the cut one that needs the room.
+  if (title > row - 2 * (Math.max(left, right) + EDGE_GAP) - 1) return none;
+  return { paddingLeft: Math.max(0, right - left), paddingRight: Math.max(0, left - right) };
+}
+
+/** A view's laid-out width, null until it is measured. */
+function useWidth(): [number | null, (e: LayoutChangeEvent) => void] {
+  const [width, setWidth] = useState<number | null>(null);
+  return [width, (e) => setWidth(e.nativeEvent.layout.width)];
+}
+
 /**
  * iOS 26's floating top bar: no bar at all, just glass circles at the edges and a title capsule in the middle, over a
  * soft veil of the page's own ground so what scrolls under them fades instead of colliding with them.
@@ -75,6 +101,11 @@ export function FloatingTopBar({ left, center, right, ground, insetTop, below = 
   const bg = ground ?? colors.background;
   const top = insetTop ?? insets.top;
   const veil = topVeil(top, warm.circle, below);
+  const [row, onRow] = useWidth();
+  const [leftWidth, onLeft] = useWidth();
+  const [rightWidth, onRight] = useWidth();
+  const [titleWidth, onTitle] = useWidth();
+  const centering = titleCentering({ row, left: leftWidth, right: rightWidth, title: titleWidth });
   return (
     <View testID={testID} pointerEvents="box-none" style={[styles.wrap, { height: veil.height }]}>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -89,12 +120,23 @@ export function FloatingTopBar({ left, center, right, ground, insetTop, below = 
           <Rect width="100%" height="100%" fill="url(#top-veil)" />
         </Svg>
       </View>
-      <View pointerEvents="box-none" style={[styles.row, { top: top + 4, height: warm.circle, left: spacing.lg, right: spacing.lg }]}>
-        <View style={styles.edge}>{left}</View>
-        <View pointerEvents="box-none" style={styles.center}>
-          {center}
+      <View
+        testID="top-bar-row"
+        onLayout={onRow}
+        pointerEvents="box-none"
+        style={[styles.row, { top: top + 4, height: warm.circle, left: spacing.lg, right: spacing.lg }]}
+      >
+        <View testID="top-bar-left" onLayout={onLeft} style={styles.edge}>
+          {left}
         </View>
-        <View style={[styles.edge, styles.right]}>{right}</View>
+        <View testID="top-bar-center" pointerEvents="box-none" style={[styles.center, centering]}>
+          <View testID="top-bar-title" onLayout={onTitle} pointerEvents="box-none" style={styles.title}>
+            {center}
+          </View>
+        </View>
+        <View testID="top-bar-right" onLayout={onRight} style={[styles.edge, styles.right]}>
+          {right}
+        </View>
       </View>
     </View>
   );
@@ -102,8 +144,10 @@ export function FloatingTopBar({ left, center, right, ground, insetTop, below = 
 
 const styles = StyleSheet.create({
   wrap: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 30 },
-  row: { position: "absolute", flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  edge: { minWidth: 44, zIndex: 2 },
+  // The three sit side by side: the edges keep their own width and the title has what is left, so none can cover another.
+  row: { position: "absolute", flexDirection: "row", alignItems: "center" },
+  edge: { minWidth: 44, flexShrink: 0 },
   right: { alignItems: "flex-end" },
-  center: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
+  center: { flex: 1, minWidth: 0, marginHorizontal: EDGE_GAP, alignItems: "center", justifyContent: "center" },
+  title: { maxWidth: "100%" },
 });

@@ -2,7 +2,7 @@ import type { OpenSecondState, TaskStatus } from "@/api";
 import { agentWork } from "@/features/liveWork/agentWork";
 
 // A room's agent work: what runs now, what waits on you, and what has just finished, whatever runs it (a worker, a coding
-// session on a device, your own session). Never the backlog. It is the same list the header's live pill reads (ADR 0044),
+// session on a device, your own session). Never the backlog. It is the same list the header's live ring reads (ADR 0044),
 // only this room's. The Threads sheet lists it all; the island floating at the room's top only what is still active.
 
 export interface RoomThread {

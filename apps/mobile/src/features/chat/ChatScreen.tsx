@@ -64,8 +64,9 @@ import { ErrorState, Loading, Screen, VEIL_FADE, floatingBarBottom, useBarInsets
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
-import { liveWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
-import { LiveWorkPill, LiveWorkSheet } from "@/features/liveWork/LiveWorkPill";
+import { liveWork, uncoveredWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
+import { LiveWorkRing } from "@/features/liveWork/LiveRing";
+import { LiveWorkSheet } from "@/features/liveWork/LiveWorkSheet";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
@@ -214,7 +215,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     },
     [navigation],
   );
-  // Your ember's work running anywhere (the header's live pill), and this room's own agent threads (the strip on top).
+  // Your ember's work running anywhere (the header's live ring), and this room's own agent threads (the strip on top).
   const liveItems = useMemo(() => liveWork(data), [data]);
   const [liveOpen, setLiveOpen] = useState(false);
   const openLive = useCallback(() => setLiveOpen(true), []);
@@ -257,6 +258,12 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         <IslandRestoreRing threads={islandThreads} onPress={() => islandStore.show(room)} />
       ) : null,
     [thread, islandShown, islandKeys.length, islandThreads, room],
+  );
+  // Live work has one place in the room: its island, or the task's own bar in a thread. The header adds one small ring:
+  // the hidden island's, else that of work running elsewhere.
+  const elsewhere = useMemo(
+    () => uncoveredWork(liveItems, thread ? [`task:${thread.task}`] : islandShown ? islandThreads.map((t) => t.id) : []),
+    [liveItems, thread, islandShown, islandThreads],
   );
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -615,25 +622,17 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           left={leftState}
           onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
           onBackLong={() => navigation.navigate("Rooms")}
-          title={(maxWidth) => (
+          title={
             <ChatTitle
               name={name}
               status={status}
               agent={agent}
               face={face}
               working={working}
-              maxWidth={maxWidth}
               onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : () => navigation.navigate("Rooms")}
             />
-          )}
-          live={
-            liveItems.length > 0 || islandRing ? (
-              <View style={styles.live}>
-                {islandRing}
-                <LiveWorkPill items={liveItems} onPress={openLive} />
-              </View>
-            ) : null
           }
+          live={islandRing ?? <LiveWorkRing items={elsewhere} onPress={openLive} />}
           menu={menu}
           onMenu={onMenu}
           waiting={agentWaiting > 0}
@@ -912,5 +911,4 @@ const styles = StyleSheet.create({
   dock: { position: "absolute", zIndex: 32, left: 0, right: 0 },
   hidden: { opacity: 0 },
   accessory: { gap: 8, paddingHorizontal: 16 },
-  live: { flexDirection: "row", alignItems: "center", gap: 6 },
 });
