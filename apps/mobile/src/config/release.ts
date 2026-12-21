@@ -1,6 +1,6 @@
-// Tag-driven release build numbers and versions (ADR 0032). Release builds pass OPENSECOND_BUILD and OPENSECOND_VERSION
-// from `cargo xtask release android` / `release ios` (derived from the git tag), while local development builds omit
-// them and fall back to the local constants below.
+// Release build numbers and versions (docs/releasing.md). Release builds pass OPENSECOND_BUILD and OPENSECOND_VERSION
+// from `cargo xtask release android` / `release ios`: the git tag's (shared, or the phones' own), or given apart, so the
+// build need not be the version's own number. Local development builds omit them and fall back to the constants below.
 //
 // Dependency-free, so `app.config.ts` can load it directly under Node's TypeScript stripping.
 

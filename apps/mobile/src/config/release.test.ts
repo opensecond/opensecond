@@ -99,6 +99,16 @@ describe("readReleaseBuild", () => {
     expect(() => readReleaseBuild({ OPENSECOND_VERSION: "v0.1.0-alpha.6" })).toThrow(/omit the leading 'v'/);
   });
 
+  it("takes a build number apart from the version's own, as a phone release from main has", () => {
+    expect(readReleaseBuild({ OPENSECOND_BUILD: "10025", OPENSECOND_VERSION: "0.1.0-alpha.21" })).toEqual({
+      version: "0.1.0",
+      fullVersion: "0.1.0-alpha.21",
+      androidVersionCode: 10_025,
+      iosBuildNumber: "10025",
+      fromEnv: true,
+    });
+  });
+
   it("combines OPENSECOND_BUILD and OPENSECOND_VERSION for tag-driven release builds", () => {
     expect(readReleaseBuild({ OPENSECOND_BUILD: "10006", OPENSECOND_VERSION: "0.1.0-alpha.6" })).toEqual({
       version: "0.1.0",

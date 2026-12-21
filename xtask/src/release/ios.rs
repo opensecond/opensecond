@@ -1,6 +1,6 @@
-//! `cargo xtask release ios`: archives, exports, verifies and optionally uploads a synced iOS
-//! TestFlight `.ipa` from a clean checkout of a release tag (`OPENSECOND_VERSION`,
-//! `OPENSECOND_BUILD`, `APPLE_TEAM_ID`).
+//! `cargo xtask release ios`: archives, exports, verifies and optionally uploads an iOS
+//! TestFlight `.ipa` from a clean checkout of a release tag, a mobile tag or a commit of `main`
+//! (`OPENSECOND_VERSION`, `OPENSECOND_BUILD`, `APPLE_TEAM_ID`).
 
 use std::fmt;
 use std::fs;
@@ -16,13 +16,11 @@ use crate::bundle_macos::plist::{Value as PlistValue, document as plist_document
 use crate::bundle_macos::tool;
 use crate::cmd;
 use crate::files::remove_dir_if_present;
-use crate::release::git::check_tag_checkout;
 use crate::release::mobile::{
     MOBILE_APP_ID, TESTFLIGHT_MAX_NOTES, absolutize, artifact_name, artifact_summary_lines,
     default_out_dir, handle_release_notes, mobile_dir, release_env, write_artifact_and_sha256,
 };
-use crate::release::release_tag;
-use crate::release::tag::Tag;
+use crate::release::mobile_release::{MobileRelease, ReleaseSource};
 use crate::say;
 use crate::workspace::Workspace;
 
@@ -46,9 +44,9 @@ const KNOWN_EXPORT_METHODS: [&str; 5] = [
 /// Options of `cargo xtask release ios`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub(crate) struct IosArgs {
-    /// The release tag, e.g. v0.1.0-alpha.6. The checkout must be exactly at it.
-    #[arg(long)]
-    pub(crate) tag: String,
+    /// What to build: a release tag, or a commit of main with its version.
+    #[command(flatten)]
+    pub(crate) source: ReleaseSource,
 
     /// Apple Developer Team ID (10 alphanumeric characters) used to sign the archive.
     #[arg(long, value_name = "ID", env = "APPLE_TEAM_ID")]
@@ -77,7 +75,7 @@ pub(crate) struct IosArgs {
     pub(crate) out_dir: Option<PathBuf>,
 
     /// Extract and print TestFlight release notes ("What to Test", up to 4,000 chars) from
-    /// `docs/releases/<tag>.md`.
+    /// `docs/releases/<name>.md`.
     #[arg(long)]
     pub(crate) notes: bool,
 
@@ -152,8 +150,8 @@ impl fmt::Debug for UploadCredentials {
 /// Checked inputs for archiving, exporting, verifying and optionally uploading an iOS build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IosPlan {
-    /// The release tag.
-    pub(crate) tag: Tag,
+    /// What it is released as.
+    pub(crate) release: MobileRelease,
     /// Apple Developer Team ID.
     pub(crate) team_id: String,
     /// Xcode scheme name.
@@ -186,7 +184,7 @@ impl IosArgs {
     ///
     /// Fails when team ID, scheme, configuration, export method, or `--upload` credentials are
     /// invalid or incomplete.
-    pub(crate) fn plan(&self, tag: &Tag) -> anyhow::Result<IosPlan> {
+    pub(crate) fn plan(&self, release: &MobileRelease) -> anyhow::Result<IosPlan> {
         let team_id = self.team_id.trim().to_owned();
         ensure!(
             !team_id.is_empty() && team_id.bytes().all(|b| b.is_ascii_alphanumeric()),
@@ -214,7 +212,7 @@ impl IosArgs {
             None
         };
         Ok(IosPlan {
-            tag: *tag,
+            release: *release,
             team_id,
             scheme,
             configuration,
@@ -453,20 +451,20 @@ fn pnpm_program() -> &'static str {
 }
 
 fn apply_release_env(command: &mut Command, plan: &IosPlan) {
-    for (key, value) in release_env(&plan.tag) {
+    for (key, value) in release_env(&plan.release) {
         command.env(key, value);
     }
     command.env("APPLE_TEAM_ID", &plan.team_id);
 }
 
-/// Verifies `Info.plist` JSON output (`plutil -convert json -o -`) against `tag` and
+/// Verifies `Info.plist` JSON output (`plutil -convert json -o -`) against `release` and
 /// `ai.opensecond.mobile`.
 ///
 /// # Errors
 ///
 /// Fails when JSON cannot be parsed or bundle ID, short version, build number, or
-/// `OpenSecondVersion` disagrees with `tag`.
-pub(crate) fn verify_ios_plist_json(json: &str, tag: &Tag) -> anyhow::Result<()> {
+/// `OpenSecondVersion` disagrees with `release`.
+pub(crate) fn verify_ios_plist_json(json: &str, release: &MobileRelease) -> anyhow::Result<()> {
     let plist: serde_json::Value =
         serde_json::from_str(json).context("parsing Info.plist JSON from plutil")?;
     let expect_str = |key: &str, expected: &str| -> anyhow::Result<()> {
@@ -480,9 +478,9 @@ pub(crate) fn verify_ios_plist_json(json: &str, tag: &Tag) -> anyhow::Result<()>
         Ok(())
     };
     expect_str("CFBundleIdentifier", MOBILE_APP_ID)?;
-    expect_str("CFBundleShortVersionString", &tag.base())?;
-    expect_str("CFBundleVersion", &tag.build().to_string())?;
-    expect_str("OpenSecondVersion", &tag.version())?;
+    expect_str("CFBundleShortVersionString", &release.base())?;
+    expect_str("CFBundleVersion", &release.build().to_string())?;
+    expect_str("OpenSecondVersion", &release.version())?;
     Ok(())
 }
 
@@ -539,7 +537,7 @@ pub(crate) fn extract_ipa_info_plist(ipa_path: &Path) -> anyhow::Result<Vec<u8>>
     Ok(bytes)
 }
 
-fn verify_ipa(ipa_path: &Path, scratch_dir: &Path, tag: &Tag) -> anyhow::Result<()> {
+fn verify_ipa(ipa_path: &Path, scratch_dir: &Path, release: &MobileRelease) -> anyhow::Result<()> {
     let bytes = extract_ipa_info_plist(ipa_path)?;
     let temp_plist = scratch_dir.join("extracted-Info.plist");
     fs::write(&temp_plist, &bytes).with_context(|| format!("writing {}", temp_plist.display()))?;
@@ -548,7 +546,7 @@ fn verify_ipa(ipa_path: &Path, scratch_dir: &Path, tag: &Tag) -> anyhow::Result<
             .args(["-convert", "json", "-o", "-"])
             .arg(&temp_plist),
     )?;
-    verify_ios_plist_json(&json, tag)
+    verify_ios_plist_json(&json, release)
 }
 
 fn find_xcworkspace(ios_dir: &Path, scheme: &str) -> anyhow::Result<PathBuf> {
@@ -597,14 +595,14 @@ fn find_exported_ipa(export_dir: &Path) -> anyhow::Result<PathBuf> {
 ///
 /// # Errors
 ///
-/// Fails when not on macOS, git tag verification fails, or Xcode archiving/exporting/verification
+/// Fails when not on macOS, checkout verification fails, or Xcode archiving/exporting/verification
 /// fails.
 pub(crate) fn run(args: &IosArgs) -> anyhow::Result<()> {
     require_macos_ios()?;
-    let tag = release_tag(&args.tag)?;
-    let plan = args.plan(&tag)?;
+    let release = args.source.release()?;
+    let plan = args.plan(&release)?;
     let workspace = Workspace::discover()?;
-    check_tag_checkout(&tag, workspace.root())?;
+    release.check_checkout(workspace.root())?;
     execute(&plan, &workspace)
 }
 
@@ -639,8 +637,8 @@ pub(crate) fn execute(plan: &IosPlan, workspace: &Workspace) -> anyhow::Result<(
 
     say(&format!(
         "Building iOS IPA for {} (build {}, scheme {})",
-        plan.tag.version(),
-        plan.tag.build(),
+        plan.release.version(),
+        plan.release.build(),
         plan.scheme
     ));
     cmd::run(&mut prebuild_command(&mobile, &plan))?;
@@ -653,7 +651,7 @@ pub(crate) fn execute(plan: &IosPlan, workspace: &Workspace) -> anyhow::Result<(
         .target()
         .join("mobile-work")
         .join("ios")
-        .join(plan.tag.name());
+        .join(plan.release.name());
     remove_dir_if_present(&work)?;
     fs::create_dir_all(&work).with_context(|| format!("creating {}", work.display()))?;
 
@@ -676,18 +674,18 @@ pub(crate) fn execute(plan: &IosPlan, workspace: &Workspace) -> anyhow::Result<(
     ))?;
 
     let built_ipa = find_exported_ipa(&export_dir)?;
-    verify_ipa(&built_ipa, &work, &plan.tag)?;
+    verify_ipa(&built_ipa, &work, &plan.release)?;
 
     let out_dir = match &plan.out_dir {
         Some(dir) => absolutize(dir)?,
         None => default_out_dir(workspace),
     };
-    let name = artifact_name(&plan.tag, "ios", "ipa");
+    let name = artifact_name(&plan.release, "ios", "ipa");
     let written = write_artifact_and_sha256(&built_ipa, &out_dir, &name)?;
-    super::emit(&artifact_summary_lines(&written, &plan.tag));
+    super::emit(&artifact_summary_lines(&written, &plan.release));
     handle_release_notes(
         workspace.root(),
-        &plan.tag,
+        &plan.release,
         &out_dir,
         "ios",
         TESTFLIGHT_MAX_NOTES,
@@ -705,8 +703,8 @@ pub(crate) fn execute(plan: &IosPlan, workspace: &Workspace) -> anyhow::Result<(
         )?;
         say(&format!(
             "Uploaded {} (build {}) to TestFlight",
-            plan.tag.version(),
-            plan.tag.build()
+            plan.release.version(),
+            plan.release.build()
         ));
     }
     Ok(())
@@ -727,11 +725,11 @@ mod tests {
     };
     use crate::cli::{Cli, Task};
     use crate::cmd::describe;
-    use crate::release::tag::Tag;
+    use crate::release::mobile_release::{MobileRelease, shared};
     use crate::release::{ReleaseArgs, Step};
 
-    fn tag(name: &str) -> Tag {
-        Tag::parse(name).unwrap()
+    fn tag(name: &str) -> MobileRelease {
+        shared(name)
     }
 
     fn parse(args: &[&str]) -> Result<IosArgs, clap::Error> {

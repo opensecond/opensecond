@@ -8,8 +8,9 @@
 //! - `mac` is the Mac's part: it builds, signs and notarizes the macOS assets on the Mac whose
 //!   Keychain holds the Developer ID identity, uploads them to the draft release and starts the
 //!   publish stage.
-//! - `android`, `ios` and `mobile` build synced phone releases (`OpenSecond-<version>-android.aab`
-//!   and `OpenSecond-<version>-ios.ipa`) from a clean checkout of the release tag.
+//! - `android`, `ios` and `mobile` build phone releases (`OpenSecond-<version>-android.aab` and
+//!   `OpenSecond-<version>-ios.ipa`) from a clean checkout: of the shared release tag, of a mobile
+//!   tag (`mobile-vX.Y.Z-alpha.N`), or of `main` with `--version` (and `--build`).
 
 mod account;
 mod android;
@@ -19,6 +20,7 @@ mod ios;
 mod keygen;
 mod mac;
 mod mobile;
+mod mobile_release;
 pub(crate) mod notes;
 pub(crate) mod tag;
 mod tools;
@@ -138,16 +140,16 @@ pub(crate) enum Step {
     /// upload them again, and start the release workflow's publish stage. Runs on macOS only.
     Mac(MacArgs),
 
-    /// Build, sign and verify the Android Play `.aab` for a release tag (`OPENSECOND_VERSION`,
-    /// `OPENSECOND_BUILD`), writing `OpenSecond-<version>-android.aab` and its `.sha256`.
+    /// Build, sign and verify the Android Play `.aab` for a release tag, a mobile
+    /// tag or a commit of main (`OPENSECOND_VERSION`, `OPENSECOND_BUILD`), writing `OpenSecond-<version>-android.aab` and its `.sha256`.
     Android(AndroidArgs),
 
     /// Archive, export, verify and optionally upload the iOS TestFlight `.ipa` for a release
-    /// tag (`OPENSECOND_VERSION`, `OPENSECOND_BUILD`, `APPLE_TEAM_ID`), writing
+    /// tag, a mobile tag or a commit of main (`OPENSECOND_VERSION`, `OPENSECOND_BUILD`, `APPLE_TEAM_ID`), writing
     /// `OpenSecond-<version>-ios.ipa` and its `.sha256`. Runs on macOS only.
     Ios(Box<IosArgs>),
 
-    /// Build synced mobile releases (`android` and `ios`) for a release tag in sequence.
+    /// Build both phones' releases (`android` and `ios`) from one tag or commit, in sequence.
     Mobile(Box<MobileArgs>),
 }
 

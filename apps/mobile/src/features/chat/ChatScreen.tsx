@@ -73,7 +73,7 @@ import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
-import { assistantName, isBounded, rosterName } from "./channels";
+import { agentsHere, assistantName, isBounded, keepsRosters, rosterName, rosterOf } from "./channels";
 import { liveAgentLabel, workingRosterIds } from "./liveAgents";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms, type ChatMenuItem } from "./chatHeader";
@@ -277,7 +277,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const [invitingOutside, setInvitingOutside] = useState(false);
   const openRoster = useCallback(() => setRosterOpen(true), []);
   const queryClient = useQueryClient();
-  const roster = useMemo(() => current?.agents ?? [], [current?.agents]);
+  const roster = useMemo(() => rosterOf(current, agent?.id), [current, agent?.id]);
   const assistant = assistantName(data);
   const guests = useMemo(
     () => current?.externalConnections ?? (data?.externalConnections ?? []).filter((c) => c.room === room),
@@ -305,8 +305,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const laneAgent = useCallback((lane: Live) => liveAgentLabel(lane, agentNames), [agentNames]);
   // The room's Agents, a row of the room menu with their count and how many work now.
   const rosterPill = useMemo(
-    () => (emberLiteActive ? null : { count: roster.length, working: workingHere.size }),
-    [emberLiteActive, roster.length, workingHere.size],
+    () => (emberLiteActive || !current ? null : { count: agentsHere(roster, workingHere), working: workingHere.size }),
+    [emberLiteActive, current, roster, workingHere],
   );
   const bounded = thread !== null || (current ? isBounded(current) : false);
   const addToRoster = useCallback(
@@ -773,7 +773,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         <RosterSheet
           visible={rosterOpen}
           onClose={() => setRosterOpen(false)}
-          room={current ? { ...current, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
+          room={current ? { ...current, agents: roster, kind: bounded ? "bounded" : (current.kind ?? "ongoing") } : undefined}
+          editable={keepsRosters(data)}
           agents={data?.agents}
           assistant={assistant}
           working={workingHere}

@@ -81,6 +81,7 @@ vi.mock("@/ui", () => {
     usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
   };
 });
+vi.mock("@/features/connection/UpdateNotice", () => ({ UpdateNotice: () => null }));
 vi.mock("./HomeParts", () => ({
   HomeDock: ({ onApps }: { onApps: () => void }) => {
     world.press.set("Apps", onApps);

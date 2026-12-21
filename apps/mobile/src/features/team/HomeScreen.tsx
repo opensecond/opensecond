@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { checkCompatibility } from "@/api";
+import { UpdateNotice } from "@/features/connection/UpdateNotice";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { inBackground } from "@/log";
@@ -74,6 +76,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const header = (
     <View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
       <EditorialHeading testID="home-greeting" lead={`Good ${partOfDay(new Date().getHours())},`} serif="team." style={styles.greeting} />
+      <UpdateNotice compatibility={checkCompatibility(state.data)} />
       {query === "" ? <WaitingPill count={waiting} summary={summary} onPress={() => navigation.navigate("Waiting")} /> : null}
       {importSlug ? (
         <ListRow

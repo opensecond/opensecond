@@ -54,6 +54,7 @@ pub mod calls;
 pub mod chat;
 pub mod choices;
 pub mod chrome;
+pub mod compat;
 pub mod compute;
 pub mod connect;
 pub mod connection_catalog;

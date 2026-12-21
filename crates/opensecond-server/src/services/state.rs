@@ -424,6 +424,9 @@ impl StateService {
             busy_send_mode: Some(busy_send_mode),
             room_context,
             show_context_indicator: Some(show_context_indicator),
+            api_version: api::compat::API_VERSION,
+            min_api_version: api::compat::MIN_CLIENT_API_VERSION,
+            features: api::compat::features(),
         })
     }
 

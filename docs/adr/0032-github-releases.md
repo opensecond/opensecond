@@ -79,6 +79,10 @@ reads GitHub's public API, with no credential, and verifies every payload as bef
   `cargo xtask release ios --tag <tag>` (macOS), and `cargo xtask release mobile --tag <tag>` build,
   sign, and verify the Google Play `.aab` and TestFlight `.ipa` from a clean checkout of the same
   tag using local upload keystores and Apple credentials; no mobile store credential is kept in GitHub.
+- **The phones may also release on their own**, from a `mobile-vX.Y.Z[-…]` tag or a commit of `main`
+  with `--version` and `--build`, so a phone fix doesn't wait for a server and desktop release. The
+  workflow's `v*` filter doesn't match these tags. Their build number must be above that of every
+  release tag the commit contains (docs/releasing.md).
 
 ADR 0005's trust section stands for Apple's credentials: the Developer ID identity never leaves
 the Mac's Keychain, and no Apple credential (certificate, API key, password) is a GitHub secret.
@@ -162,5 +166,7 @@ updater also checks the installer's Authenticode signature (docs/releasing.md).
 - The update key is in GitHub; its exposure is limited to the tag-only publish stage, and
   macOS's own checks don't depend on it.
 - There is no `CHANGELOG.md`: the release notes are only as good as the pull request titles.
-- The phones keep their store channels (ADR 0005 section 6) while sharing the exact tag version and
-  build number via `cargo xtask release android`, `release ios`, and `release mobile`.
+- The phones keep their store channels (ADR 0005 section 6), sharing the tag's version and build
+  number via `cargo xtask release android`, `release ios`, and `release mobile`, or releasing on
+  their own numbers. Clients and servers therefore meet at different ages, and go by the API's
+  versions and features (docs/api.md), never by equal release numbers.

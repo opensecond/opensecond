@@ -1,5 +1,6 @@
-//! `cargo xtask release android`: builds, signs and verifies a synced Android Play `.aab` from
-//! a clean checkout of a release tag (`OPENSECOND_VERSION`, `OPENSECOND_BUILD`).
+//! `cargo xtask release android`: builds, signs and verifies an Android Play `.aab` from a
+//! clean checkout of a release tag, a mobile tag or a commit of `main` (`OPENSECOND_VERSION`,
+//! `OPENSECOND_BUILD`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -12,13 +13,11 @@ use clap::Args;
 use zip::ZipArchive;
 
 use crate::cmd;
-use crate::release::git::check_tag_checkout;
 use crate::release::mobile::{
     MOBILE_APP_ID, PLAY_MAX_NOTES, absolutize, artifact_name, artifact_summary_lines,
     default_out_dir, handle_release_notes, mobile_dir, release_env, write_artifact_and_sha256,
 };
-use crate::release::release_tag;
-use crate::release::tag::Tag;
+use crate::release::mobile_release::{MobileRelease, ReleaseSource};
 use crate::say;
 use crate::workspace::Workspace;
 
@@ -35,9 +34,9 @@ const ANDROID_XML_NS: &str = "http://schemas.android.com/apk/res/android";
 /// Options of `cargo xtask release android`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub(crate) struct AndroidArgs {
-    /// The release tag, e.g. v0.1.0-alpha.6. The checkout must be exactly at it.
-    #[arg(long)]
-    pub(crate) tag: String,
+    /// What to build: a release tag, or a commit of main with its version.
+    #[command(flatten)]
+    pub(crate) source: ReleaseSource,
 
     /// Path to the Android upload keystore `.properties` file (`storeFile`, `storePassword`,
     /// `keyAlias`, `keyPassword`).
@@ -61,7 +60,7 @@ pub(crate) struct AndroidArgs {
     pub(crate) out_dir: Option<PathBuf>,
 
     /// Extract and print Google Play release notes (up to 500 chars) from
-    /// `docs/releases/<tag>.md`.
+    /// `docs/releases/<name>.md`.
     #[arg(long)]
     pub(crate) notes: bool,
 }
@@ -69,8 +68,8 @@ pub(crate) struct AndroidArgs {
 /// Checked inputs for building and verifying a signed Android release `.aab`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AndroidPlan {
-    /// The release tag.
-    pub(crate) tag: Tag,
+    /// What it is released as.
+    pub(crate) release: MobileRelease,
     /// Upload keystore `.properties` file path.
     pub(crate) keystore_properties: PathBuf,
     /// Optional Firebase `google-services.json` path.
@@ -89,7 +88,7 @@ impl AndroidArgs {
     /// # Errors
     ///
     /// Fails when paths are empty or `--abis` contains unknown, empty or duplicate ABIs.
-    pub(crate) fn plan(&self, tag: &Tag) -> anyhow::Result<AndroidPlan> {
+    pub(crate) fn plan(&self, release: &MobileRelease) -> anyhow::Result<AndroidPlan> {
         ensure!(
             !self.keystore_properties.as_os_str().is_empty(),
             "OPENSECOND_ANDROID_KEYSTORE_PROPERTIES (--keystore-properties) cannot be empty"
@@ -101,7 +100,7 @@ impl AndroidArgs {
             .cloned();
         let abis = parse_abis(&self.abis)?;
         Ok(AndroidPlan {
-            tag: *tag,
+            release: *release,
             keystore_properties: self.keystore_properties.clone(),
             google_services,
             abis,
@@ -254,7 +253,7 @@ fn jarsigner_program() -> PathBuf {
 }
 
 fn apply_release_env(command: &mut Command, plan: &AndroidPlan) {
-    for (key, value) in release_env(&plan.tag) {
+    for (key, value) in release_env(&plan.release) {
         command.env(key, value);
     }
     command.env(
@@ -267,15 +266,18 @@ fn apply_release_env(command: &mut Command, plan: &AndroidPlan) {
 }
 
 /// Verifies that the generated `android/app/build.gradle` contains the expected `versionCode`
-/// and `versionName` for `tag`.
+/// and `versionName` for `release`.
 ///
 /// # Errors
 ///
-/// Fails when either field is missing or disagrees with `tag`.
-pub(crate) fn verify_generated_gradle(gradle_contents: &str, tag: &Tag) -> anyhow::Result<()> {
-    let expected_code = tag.build().to_string();
-    let expected_name_double = format!("\"{}\"", tag.base());
-    let expected_name_single = format!("'{}'", tag.base());
+/// Fails when either field is missing or disagrees with `release`.
+pub(crate) fn verify_generated_gradle(
+    gradle_contents: &str,
+    release: &MobileRelease,
+) -> anyhow::Result<()> {
+    let expected_code = release.build().to_string();
+    let expected_name_double = format!("\"{}\"", release.base());
+    let expected_name_single = format!("'{}'", release.base());
 
     let has_version_code = gradle_contents.lines().any(|line| {
         let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -294,7 +296,7 @@ pub(crate) fn verify_generated_gradle(gradle_contents: &str, tag: &Tag) -> anyho
     ensure!(
         has_version_name,
         "generated android/app/build.gradle does not contain `versionName \"{}\"`",
-        tag.base()
+        release.base()
     );
     Ok(())
 }
@@ -578,14 +580,14 @@ fn skip_field(wire: u64, bytes: &[u8]) -> anyhow::Result<&[u8]> {
 }
 
 /// Verifies that the built `.aab` at `aab_path` has `base/manifest/AndroidManifest.xml` matching
-/// `tag` and `ai.opensecond.mobile`, and native libraries matching `expected_abis` with no extras.
+/// `release` and `ai.opensecond.mobile`, and native libraries matching `expected_abis` with no extras.
 ///
 /// # Errors
 ///
 /// Fails when the archive cannot be read, the manifest mismatches, or native ABIs diverge.
 pub(crate) fn verify_aab(
     aab_path: &Path,
-    tag: &Tag,
+    release: &MobileRelease,
     expected_abis: &[String],
 ) -> anyhow::Result<()> {
     let file =
@@ -610,18 +612,18 @@ pub(crate) fn verify_aab(
         manifest.package
     );
     ensure!(
-        manifest.version_code == tag.build(),
+        manifest.version_code == release.build(),
         "AAB android:versionCode is {}, expected {} for {}",
         manifest.version_code,
-        tag.build(),
-        tag.name()
+        release.build(),
+        release.name()
     );
     ensure!(
-        manifest.version_name == tag.base(),
+        manifest.version_name == release.base(),
         "AAB android:versionName is `{}`, expected `{}` for {}",
         manifest.version_name,
-        tag.base(),
-        tag.name()
+        release.base(),
+        release.name()
     );
 
     let mut found_abis = BTreeSet::new();
@@ -651,13 +653,13 @@ pub(crate) fn verify_aab(
 ///
 /// # Errors
 ///
-/// Fails when git tag verification, prebuild, Gradle build, signing check, or AAB verification
+/// Fails when checkout verification, prebuild, Gradle build, signing check, or AAB verification
 /// fails.
 pub(crate) fn run(args: &AndroidArgs) -> anyhow::Result<()> {
-    let tag = release_tag(&args.tag)?;
-    let plan = args.plan(&tag)?;
+    let release = args.source.release()?;
+    let plan = args.plan(&release)?;
     let workspace = Workspace::discover()?;
-    check_tag_checkout(&tag, workspace.root())?;
+    release.check_checkout(workspace.root())?;
     execute(&plan, &workspace)
 }
 
@@ -700,8 +702,8 @@ pub(crate) fn execute(plan: &AndroidPlan, workspace: &Workspace) -> anyhow::Resu
 
     say(&format!(
         "Building Android AAB for {} (build {}, ABIs: {})",
-        plan.tag.version(),
-        plan.tag.build(),
+        plan.release.version(),
+        plan.release.build(),
         plan.abis.join(",")
     ));
     cmd::run(&mut prebuild_command(&mobile, &plan))?;
@@ -710,7 +712,7 @@ pub(crate) fn execute(plan: &AndroidPlan, workspace: &Workspace) -> anyhow::Resu
     let gradle_file = android_dir.join("app").join("build.gradle");
     let gradle_contents = fs::read_to_string(&gradle_file)
         .with_context(|| format!("reading {}", gradle_file.display()))?;
-    verify_generated_gradle(&gradle_contents, &plan.tag)?;
+    verify_generated_gradle(&gradle_contents, &plan.release)?;
 
     cmd::run(&mut gradle_bundle_command(&android_dir, &plan))?;
 
@@ -729,18 +731,18 @@ pub(crate) fn execute(plan: &AndroidPlan, workspace: &Workspace) -> anyhow::Resu
 
     let verified = cmd::capture(&mut jarsigner_verify_command(&built_aab))?;
     verify_jarsigner_output(&verified.combined(), verified.status.success())?;
-    verify_aab(&built_aab, &plan.tag, &plan.abis)?;
+    verify_aab(&built_aab, &plan.release, &plan.abis)?;
 
     let out_dir = match &plan.out_dir {
         Some(dir) => absolutize(dir)?,
         None => default_out_dir(workspace),
     };
-    let name = artifact_name(&plan.tag, "android", "aab");
+    let name = artifact_name(&plan.release, "android", "aab");
     let written = write_artifact_and_sha256(&built_aab, &out_dir, &name)?;
-    super::emit(&artifact_summary_lines(&written, &plan.tag));
+    super::emit(&artifact_summary_lines(&written, &plan.release));
     handle_release_notes(
         workspace.root(),
-        &plan.tag,
+        &plan.release,
         &out_dir,
         "android",
         PLAY_MAX_NOTES,
@@ -765,11 +767,11 @@ mod tests {
     use crate::cli::{Cli, Task};
     use crate::cmd::describe;
     use crate::release::mobile::MOBILE_APP_ID;
-    use crate::release::tag::Tag;
+    use crate::release::mobile_release::{MobileRelease, shared};
     use crate::release::{ReleaseArgs, Step};
 
-    fn tag(name: &str) -> Tag {
-        Tag::parse(name).unwrap()
+    fn tag(name: &str) -> MobileRelease {
+        shared(name)
     }
 
     fn parse(args: &[&str]) -> Result<AndroidArgs, clap::Error> {

@@ -17,9 +17,10 @@ steps, each of which checks the one before it:
 5. **Live**: the release page lists everything, `opensecond.ai/releases/v1/` serves the new channel
    feeds within a few minutes (`max-age=300`), and the apps on its channel find it.
 
-Synced phone builds for Google Play and TestFlight cut from the exact same tag with
-`cargo xtask release android --tag <tag>`, `release ios --tag <tag>`, or `release mobile --tag <tag>`,
-so every server, desktop, Android, and iOS build shares one version and build number (`1000N`).
+Phone builds for Google Play and TestFlight are made with `cargo xtask release android`,
+`release ios` or `release mobile`. They can be cut from the same tag, so that every platform shares
+one version and build number, or [on their own](#phones-on-their-own) from a mobile tag or a commit
+of `main`, without a server and desktop release.
 
 ## Versions
 
@@ -137,16 +138,53 @@ says so and skips it. `--no-publish` stops before starting the publish stage.
 `apps/mobile/app.config.ts` (`apps/mobile/src/config/release.ts`) reads `OPENSECOND_BUILD` and
 `OPENSECOND_VERSION` directly from the environment:
 
-- `OPENSECOND_BUILD` sets both Android `versionCode` and iOS `CFBundleVersion` to the exact ADR 0032
-  build number (`1000N`, e.g. `10006` for `v0.1.0-alpha.6`), with no per-release edit to `app.config.ts`.
+- `OPENSECOND_BUILD` sets both Android `versionCode` and iOS `CFBundleVersion`: the version's ADR 0032
+  build number (e.g. `10006` for `0.1.0-alpha.6`) or the one given with `--build`, with no per-release
+  edit to `app.config.ts`.
 - `OPENSECOND_VERSION` provides the plain `X.Y.Z` store marketing version (`CFBundleShortVersionString`,
   Android `versionName`, since App Store Connect rejects pre-release suffixes there) and sets
   `OpenSecondVersion` in iOS `Info.plist`.
 - Leaving `OPENSECOND_BUILD` unset keeps safe local development fallbacks; invalid values fail config
   evaluation immediately.
 
-Mobile store artifacts are built locally from a clean checkout of the release tag (never uploaded to
-GitHub Releases):
+Mobile store artifacts are built locally from a clean checkout (never uploaded to GitHub Releases).
+
+### Phones on their own
+
+What to build is one of:
+
+| Options | Builds | Version and build number |
+| --- | --- | --- |
+| `--tag v0.1.0-alpha.20` | the shared release tag | the tag's, as on every platform |
+| `--tag mobile-v0.1.0-alpha.21` | a tag for the phones only | the tag's; `X.Y.Z` need not be the workspace's |
+| `--version 0.1.0-alpha.21` | the checked-out commit of `main`, untagged | the version's |
+
+`--build N` with any of them sets the build number (iOS `CFBundleVersion`, Android `versionCode`)
+apart from the version, for example to upload a version again.
+
+```sh
+git switch main && git pull --ff-only
+git tag -a mobile-v0.1.0-alpha.21 -m "OpenSecond for phones 0.1.0 alpha 21"
+git push origin mobile-v0.1.0-alpha.21
+git switch --detach mobile-v0.1.0-alpha.21
+cargo xtask release mobile --tag mobile-v0.1.0-alpha.21 --notes
+```
+
+- The release workflow runs on `v*` tags only, so a mobile tag starts no server or desktop release.
+- The commit must be on `main`, which the command fetches to check. It doesn't wait for CI: check
+  that `ci-ok` passed on the commit first.
+- The stores only take a rising build number, so it must be above that of every `v*` and `mobile-v*`
+  tag the commit contains. The command can't see a number that was only given with `--build`: raise
+  it past the last upload yourself, or the store refuses it.
+- Shared and mobile tags draw on the same numbers. Once a mobile release is ahead, a shared tag with
+  a lower number still releases the server and desktop, but its phone build needs a mobile tag or
+  `--build` (the command warns).
+- Notes come from `docs/releases/<tag>.md` (`docs/releases/mobile-v0.1.0-alpha.21.md`; the same name
+  for `--version 0.1.0-alpha.21`). An artifact whose build number isn't its version's own has the
+  number in its name (`OpenSecond-0.1.0-alpha.21-build.10025-ios.ipa`).
+
+Phones and servers of different ages work together through the API's versions and features
+([api.md](api.md#versions-and-features)), not through equal release numbers.
 
 ### Android (Google Play AAB)
 
@@ -196,7 +234,7 @@ cargo xtask release mobile --tag v0.1.0-alpha.6 --notes
 ```
 
 `release mobile` validates enabled targets up front and runs `android` then `ios` from the same clean
-tag checkout (pass `--skip-ios` off macOS or `--skip-android` when building iOS only).
+checkout (pass `--skip-ios` off macOS or `--skip-android` when building iOS only).
 
 ## The assets
 

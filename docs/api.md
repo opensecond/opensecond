@@ -514,6 +514,24 @@ request and fingerprints it:
 | `taskThreads` | `AnchorThread[]` | summary of every task thread room, ordered by activity, for the Sessions filter |
 | `nodeCard` | `NodeCard?` | distilled card summary (`<= 1 500` chars) for `room`, if written |
 | `nodeLinks` | `NodeLink[]` | sideways links (`depends_on`, `informs`, `relates_to`) connected to `room` |
+| `apiVersion` | int | the contract version the server speaks (older servers leave it out: `1`) |
+| `minApiVersion` | int | the lowest contract version it still serves a client of (left out: `1`) |
+| `features` | string[] | its capabilities by name (left out: none named) |
+
+#### Versions and features
+
+Servers and apps are released separately, so a client reads what the server can do instead of
+comparing release numbers (`opensecond_api::compat`):
+
+- `apiVersion` rises only when the contract changes in a way older clients can't read; a new field,
+  route or feature doesn't change it. A client whose own version is below `minApiVersion` is too
+  old; a server whose `apiVersion` is below the lowest the client reads is too old. In either case
+  the client asks for an update and keeps working as far as it can.
+- `features` names each capability a client may need to ask about: `scope_rosters` (each room's row
+  has its `agents`, and `PUT /api/rooms/{id}/agents` replaces them), `intake_privacy`
+  (`/api/privacy/intake`) and `browser_handback_unclaimed` (`browser.device` is `""` while a
+  handed-over browser has no device yet). A client skips a name it doesn't know, and does without a
+  feature that isn't named. A capability's name never changes meaning.
 
 **Rows** (each type's docs in `opensecond-api` list every field):
 
@@ -1881,9 +1899,11 @@ is, as the body of directory.md's `POST /v1/machines`, with its own account toke
 
 ### GET /health
 
-`{ "ok": true, "lag": { "ms", "p95_1m", "max_1m", "p95_5m", "max_5m" } }` (`Health`), without
-sign-in: the server answers, and how late its runtime is, in whole milliseconds (the latest
-sample, then the 95th percentile and the longest of the last minute and of the last five).
+`{ "ok": true, "lag": { "ms", "p95_1m", "max_1m", "p95_5m", "max_5m" }, "apiVersion",
+"minApiVersion" }` (`Health`), without sign-in: the server answers, how late its runtime is, in
+whole milliseconds (the latest sample, then the 95th percentile and the longest of the last minute
+and of the last five), and the contract versions it speaks ([Versions and
+features](#versions-and-features)).
 
 ### GET /api/loop
 

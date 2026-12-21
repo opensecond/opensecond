@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { checkCompatibility } from "@/api/compat.ts";
 import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
@@ -9,6 +10,7 @@ import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
+import { CompatibilityBanner } from "@/features/shell/CompatibilityBanner.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
@@ -124,6 +126,8 @@ export function WorkspaceShell({
     store.getState().selectRoom(mainRoom?.id ?? 1);
   };
 
+  const openUpdatesPane = () => store.getState().navigate({ kind: "settings", pane: "updates" });
+
   const outletProps = {
     isMac,
     onStartHut,
@@ -187,7 +191,8 @@ export function WorkspaceShell({
             );
             const page = (
               <>
-                <UpdateBanner onOpenUpdatesPane={() => store.getState().navigate({ kind: "settings", pane: "updates" })} />
+                <CompatibilityBanner compatibility={checkCompatibility(state)} onOpenUpdatesPane={openUpdatesPane} />
+                <UpdateBanner onOpenUpdatesPane={openUpdatesPane} />
                 <FileViewerHost>
                   <RouteErrorBoundary key={routeKey(panelRoute)} routeLabel={routeTitle(panelRoute, state)} onBackToMain={handleBackToMain}>
                     <RouteOutlet route={panelRoute} {...outletProps} />

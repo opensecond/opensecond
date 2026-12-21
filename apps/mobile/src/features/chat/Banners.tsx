@@ -2,7 +2,8 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { minTap, useTheme } from "@/theme";
 import { Button, Icon, Text, type IconName } from "@/ui";
 
-function Banner({
+/** A quiet card over the page: an icon, a title and a line, and what to do about it. */
+export function Banner({
   icon,
   color,
   title,

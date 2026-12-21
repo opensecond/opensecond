@@ -8,8 +8,9 @@ use opensecond_api::health::{Health, LoopReport};
 use crate::app::AppState;
 use crate::extract::Viewer;
 
-/// Whether the server answers: `{ ok: true, lag }`. No sign-in, so a supervisor or a load
-/// balancer can ask; it says nothing about anyone's data.
+/// Whether the server answers, and the contract versions it speaks: `{ ok: true, lag,
+/// apiVersion, minApiVersion }`. No sign-in, so a supervisor or a load balancer can ask; it says
+/// nothing about anyone's data.
 #[utoipa::path(
     get,
     path = "/health",

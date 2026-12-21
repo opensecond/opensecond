@@ -272,6 +272,16 @@ pub struct State {
     /// defaults to `true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_context_indicator: Option<bool>,
+    /// The contract version the server speaks ([`crate::compat`]); 1 from an older server.
+    #[serde(default = "crate::compat::unstated")]
+    pub api_version: u32,
+    /// The lowest contract version it still serves a client of; 1 from an older server.
+    #[serde(default = "crate::compat::unstated")]
+    pub min_api_version: u32,
+    /// The server's capabilities by name ([`crate::compat::FEATURES`]); a client skips a name it
+    /// doesn't know. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 impl State {

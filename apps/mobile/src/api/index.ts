@@ -82,6 +82,15 @@ export {
   type Slot,
 } from "./server";
 export { createHealthCheck, healthTimeoutMs, type HealthCheck } from "./health";
+export {
+  CLIENT_API_VERSION,
+  MIN_SERVER_API_VERSION,
+  checkCompatibility,
+  hasFeature,
+  type Compatibility,
+  type Feature,
+  type ServerHandshake,
+} from "./compat";
 export { ApiError, StorageError } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";

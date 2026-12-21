@@ -2,7 +2,7 @@
 
 use opensecond_api::health::{Health, LoopReport};
 
-use crate::support::assert_round_trip;
+use crate::support::{assert_round_trip, fixture, from_value};
 
 #[test]
 fn the_health_check_round_trips() {
@@ -10,6 +10,17 @@ fn the_health_check_round_trips() {
     assert!(health.ok);
     assert_eq!(health.lag.max_5m, 61);
     assert_eq!(health.lag.p95_1m, 2);
+    assert_eq!((health.api_version, health.min_api_version), (1, 1));
+}
+
+#[test]
+fn an_older_server_s_health_check_is_version_one() {
+    let mut body = fixture("health.json");
+    let fields = body.as_object_mut().unwrap();
+    fields.remove("apiVersion");
+    fields.remove("minApiVersion");
+    let health: Health = from_value(body);
+    assert_eq!((health.api_version, health.min_api_version), (1, 1));
 }
 
 #[test]

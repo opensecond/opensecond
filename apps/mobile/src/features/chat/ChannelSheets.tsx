@@ -309,6 +309,7 @@ export function RosterSheet({
   agents,
   assistant,
   working,
+  editable = true,
   onInviteOutside,
 }: {
   visible: boolean;
@@ -318,6 +319,8 @@ export function RosterSheet({
   assistant: string;
   /** The roster's Agents running a live turn in this Channel now: a breathing ring marks each. */
   working?: ReadonlySet<string>;
+  /** The server keeps rosters, so this one can be changed; an older one's only shows who is there. */
+  editable?: boolean;
   onInviteOutside?: () => void;
 }) {
   const { colors, spacing } = useTheme();
@@ -398,28 +401,32 @@ export function RosterSheet({
                 title={name}
                 line={busy ? `Working now · ${line}` : line}
                 right={
-                  <Pressable
-                    onPress={() => change(roster.filter((r) => r.agent !== agent.agent))}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${name}`}
-                    hitSlop={8}
-                  >
-                    <Text tone="danger" variant="footnote">
-                      Remove
-                    </Text>
-                  </Pressable>
+                  editable ? (
+                    <Pressable
+                      onPress={() => change(roster.filter((r) => r.agent !== agent.agent))}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${name}`}
+                      hitSlop={8}
+                    >
+                      <Text tone="danger" variant="footnote">
+                        Remove
+                      </Text>
+                    </Pressable>
+                  ) : undefined
                 }
               />
-              <Segmented
-                accessibilityLabel={`${name}'s mode`}
-                value={modeOf(agent)}
-                onChange={(mode) => change(roster.map((r) => (r.agent === agent.agent ? { ...r, mode } : r)))}
-                options={MODES}
-              />
+              {editable && (
+                <Segmented
+                  accessibilityLabel={`${name}'s mode`}
+                  value={modeOf(agent)}
+                  onChange={(mode) => change(roster.map((r) => (r.agent === agent.agent ? { ...r, mode } : r)))}
+                  options={MODES}
+                />
+              )}
             </View>
           );
         })}
-        {adding ? (
+        {!editable ? null : adding ? (
           others.length === 0 ? (
             <Text variant="footnote" tone="tertiary">
               Every agent in this Space is already here.
