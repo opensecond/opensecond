@@ -48,8 +48,20 @@ export function CircularProgressRing({ done, total, state, size = 18, accessibil
   const c = 2 * Math.PI * r;
   const fraction = ringFraction(done, total, state);
   const color = state === "waiting" ? colors.statusWarning : state === "idle" ? colors.textTertiary : colors.focal;
-  const label = accessibilityLabel ?? (total > 0 ? `${Math.min(done, total)} of ${total} steps` : state === "done" ? "Done" : "Working");
+  const label =
+    accessibilityLabel ??
+    (total > 0
+      ? `${Math.min(done, total)} of ${total} steps`
+      : state === "done"
+        ? "Done"
+        : state === "waiting"
+          ? "Waiting on you"
+          : state === "idle"
+            ? "Not started"
+            : "Working");
   const check = size * 0.28;
+  const dotR = Math.max(2.5, size * 0.18);
+  const waitingRing = state === "waiting" && fraction === 0;
   const mid = size / 2;
   const arc = (
     <Svg width={size} height={size}>
@@ -71,7 +83,16 @@ export function CircularProgressRing({ done, total, state, size = 18, accessibil
   return (
     <View accessible accessibilityRole="progressbar" accessibilityLabel={label} style={{ width: size, height: size }}>
       <Svg width={size} height={size} testID="progress-ring" data-state={state} data-fraction={fraction.toFixed(2)}>
-        <Circle cx={mid} cy={mid} r={r} stroke={colors.borderDefault} strokeWidth={stroke} fill="none" />
+        <Circle
+          cx={mid}
+          cy={mid}
+          r={r}
+          stroke={waitingRing ? color : colors.borderDefault}
+          strokeOpacity={waitingRing ? 0.55 : 1}
+          strokeWidth={stroke}
+          fill={state === "waiting" ? (colors.statusWarningBg ?? "none") : "none"}
+        />
+        {state === "waiting" ? <Circle testID="progress-ring-waiting" cx={mid} cy={mid} r={dotR} fill={color} /> : null}
         {state === "done" ? (
           <>
             <Circle cx={mid} cy={mid} r={r} stroke={color} strokeWidth={stroke} fill="none" />

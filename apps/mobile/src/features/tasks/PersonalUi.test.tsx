@@ -78,9 +78,13 @@ vi.mock("@/theme", () => ({
       statusWarning: "#F5C46B",
       track: "#222222",
       surfaceL1: "#111111",
+      surfaceL2: "#191919",
       shadow: "#000000",
       controlFill: "#222222",
+      controlActive: "#292929",
+      controlEdge: "#353535",
       borderLight: "#222222",
+      borderHeavy: "#3C3C3C",
       statusWarningBg: "#3A2A10",
       statusWarningText: "#F5C46B",
     },
@@ -208,7 +212,10 @@ describe("the room's Dynamic Island", () => {
     const html = renderToStaticMarkup(
       <RoomIsland threads={threads} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} initiallyOpen />,
     ).replace(/<!-- -->/g, "");
+    expect(html).toContain('data-testid="room-island-backdrop"');
     expect(html).toContain('data-testid="room-island-card"');
+    expect(html).toContain('data-testid="room-island-divider"');
+    expect(html).toContain('data-testid="room-island-collapse"');
     expect(html).toContain("Active in Launch");
     expect(html).toContain("2/5 · Write the intro");
     expect(html).toContain("1/3 · Waiting on you");

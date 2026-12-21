@@ -685,9 +685,9 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             />
           </View>
         ) : null}
-        {/* Above the pinned bar, so the island's open card floats over it. */}
+        {/* When open, the translucent backdrop scrim spans from top to bottom above the top bar (30), pinned bar (31), and composer dock (32) with no horizontal seam; when collapsed, box-none passes touches straight through. */}
         {!thread && islandShown ? (
-          <View pointerEvents="box-none" style={{ position: "absolute", zIndex: 31, left: 0, right: 0, bottom: 0, top: threadBarTop }}>
+          <View pointerEvents="box-none" style={{ position: "absolute", zIndex: 33, left: 0, right: 0, top: 0, bottom: 0 }}>
             <RoomIsland
               key={room}
               threads={islandThreads}
@@ -696,6 +696,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               onHide={hideIsland}
               onStop={stopThread}
               onClearanceChange={setIslandClearance}
+              topOffset={threadBarTop}
             />
           </View>
         ) : null}

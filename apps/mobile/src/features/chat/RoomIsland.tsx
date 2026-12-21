@@ -24,14 +24,16 @@ export interface RoomIslandProps {
   onStop: (thread: RoomThread) => void;
   /** The space the compact island takes, as drawn (its pill grows with the text size); its open card floats, so not that. */
   onClearanceChange?: (height: number) => void;
+  /** Distance from the top of the screen to anchor the pill/card while letting the open backdrop scrim cover the full screen cleanly. */
+  topOffset?: number;
   /** Starts open (for previews and tests); a tap toggles it after that. */
   initiallyOpen?: boolean;
 }
 
 function Dot({ tone }: { tone: "waiting" | "working" | "idle" }) {
   const { colors } = useTheme();
-  if (tone === "idle") return <View style={[styles.dot, { backgroundColor: colors.textTertiary }]} />;
-  return <LiveDot color={tone === "waiting" ? colors.statusWarning : colors.focal} />;
+  if (tone === "working") return <LiveDot color={colors.focal} />;
+  return <View style={[styles.dot, { backgroundColor: tone === "waiting" ? colors.statusWarning : colors.textTertiary }]} />;
 }
 
 /** A thread's ring: its steps done, amber while it waits on you. */
@@ -44,7 +46,16 @@ function ThreadRing({ thread, state, size = 18 }: { thread: RoomThread; state?: 
  * A room's live agent work as a Dynamic Island: a small centered pill floating under the room's header (the lead thread,
  * its n/m and +N more) that opens into a floating card of what runs or waits on you, each with its own quick control. It hides on request, and draws nothing when nothing is live.
  */
-export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onClearanceChange, initiallyOpen = false }: RoomIslandProps) {
+export function RoomIsland({
+  threads,
+  roomName,
+  onOpen,
+  onHide,
+  onStop,
+  onClearanceChange,
+  topOffset = 0,
+  initiallyOpen = false,
+}: RoomIslandProps) {
   const { colors, spacing, scheme } = useTheme();
   const [open, setOpen] = useState(initiallyOpen);
   if (threads.length === 0) return null;
@@ -65,11 +76,26 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onCleara
       { text: "Cancel", style: "cancel" },
       { text: "Stop", style: "destructive", onPress: () => onStop(t) },
     ]);
-  const lift = {
-    backgroundColor: colors.surfaceL1,
-    borderColor: colors.borderDefault,
+  const dark = scheme === "dark";
+  const padX = spacing.lg ?? 16;
+  const surface = colors.surfaceL2 ?? colors.surfaceL1;
+  const cardBorder = dark ? (colors.borderHeavy ?? colors.borderDefault) : colors.borderDefault;
+  const pillBorder = dark ? (colors.controlEdge ?? colors.borderDefault) : colors.borderDefault;
+  const dividerColor = dark ? colors.borderDefault : colors.borderLight;
+  const chipFill = dark ? (colors.controlActive ?? colors.controlFill) : colors.controlFill;
+  const scrimColor = dark ? "rgba(0, 0, 0, 0.56)" : "rgba(0, 0, 0, 0.24)";
+  const reviewBorder = dark ? "rgba(228, 181, 88, 0.38)" : "rgba(184, 106, 10, 0.32)";
+  const cardLift = {
+    backgroundColor: surface,
+    borderColor: cardBorder,
     shadowColor: colors.shadow,
-    shadowOpacity: scheme === "dark" ? 0.45 : 0.12,
+    shadowOpacity: dark ? 0.65 : 0.16,
+  };
+  const pillLift = {
+    backgroundColor: surface,
+    borderColor: pillBorder,
+    shadowColor: colors.shadow,
+    shadowOpacity: dark ? 0.5 : 0.12,
   };
 
   return (
@@ -80,89 +106,115 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onCleara
           accessibilityRole="button"
           accessibilityLabel="Close"
           onPress={() => toggle(false)}
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, { backgroundColor: scrimColor }]}
         />
       ) : null}
-      <View pointerEvents="box-none" style={[styles.anchor, { paddingHorizontal: spacing.md }]}>
+      <View pointerEvents="box-none" style={[styles.anchor, { marginTop: topOffset, paddingHorizontal: spacing.md }]}>
         {open ? (
-          <View testID="room-island-card" style={[styles.card, lift]}>
-            <Pressable
-              onPress={() => toggle(false)}
-              accessibilityRole="button"
-              accessibilityLabel="Collapse"
-              style={[styles.head, { gap: spacing.sm, paddingHorizontal: spacing.md }]}
-            >
-              <Dot tone={tone} />
-              <Text variant="footnote" weight="600" numberOfLines={1} style={styles.shrink}>
-                Active in {roomName}
-              </Text>
-              <Text variant="footnote" tone="tertiary" style={styles.count}>
-                {threads.length}
-              </Text>
-              <View style={styles.flex} />
+          <View testID="room-island-card" style={[styles.card, cardLift]}>
+            <View style={[styles.head, { paddingHorizontal: padX, gap: spacing.sm }]}>
               <Pressable
-                testID="room-island-hide"
-                onPress={hide}
+                onPress={() => toggle(false)}
                 accessibilityRole="button"
-                accessibilityLabel="Hide"
-                hitSlop={8}
-                style={[styles.hide, { backgroundColor: colors.controlFill }]}
+                accessibilityLabel="Collapse"
+                style={[styles.headMain, { gap: spacing.sm }]}
               >
-                <Icon name="close" size={13} color={colors.textSecondary} />
-                <Text variant="caption" weight="600" tone="secondary">
-                  Hide
+                <Dot tone={tone} />
+                <Text variant="footnote" weight="600" numberOfLines={1} style={styles.shrink}>
+                  Active in {roomName}
                 </Text>
+                <View testID="room-island-count" style={[styles.countBadge, { backgroundColor: chipFill }]}>
+                  <Text variant="caption" weight="600" tone="secondary" style={styles.count}>
+                    {threads.length}
+                  </Text>
+                </View>
               </Pressable>
-              <Icon name="chevron-up" size={16} color={colors.textTertiary} />
-            </Pressable>
-            <View style={[styles.list, { borderTopColor: colors.borderLight }]}>
-              {threads.map((t) => (
+              <View style={styles.headActions}>
                 <Pressable
-                  key={t.id}
-                  testID={`room-thread-${t.task ?? t.session}`}
-                  onPress={() => {
-                    setOpen(false);
-                    onOpen(t);
-                  }}
+                  testID="room-island-hide"
+                  onPress={hide}
                   accessibilityRole="button"
-                  accessibilityLabel={`${t.title}, ${roomThreadStep(t)}`}
-                  accessibilityHint="Opens the task thread"
-                  style={({ pressed }) => [styles.row, { gap: spacing.sm, paddingHorizontal: spacing.md, opacity: pressed ? 0.7 : 1 }]}
+                  accessibilityLabel="Hide"
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.hide, { backgroundColor: chipFill, opacity: pressed ? 0.72 : 1 }]}
                 >
-                  <View style={styles.rowDot}>
-                    <ThreadRing thread={t} />
-                  </View>
-                  <View style={[styles.flex, { gap: 3 }]}>
-                    <Text variant="callout" numberOfLines={1}>
-                      {t.title}
-                    </Text>
-                    <Text variant="caption" tone="secondary" numberOfLines={1}>
-                      {roomThreadStep(t)}
-                    </Text>
-                  </View>
-                  {t.running || t.waiting ? (
-                    <Pressable
-                      testID={t.running ? `room-thread-stop-${t.task ?? t.session}` : `room-thread-review-${t.task ?? t.session}`}
-                      onPress={() => {
-                        if (t.running) stop(t);
-                        else {
-                          setOpen(false);
-                          onOpen(t);
-                        }
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t.running ? `Stop ${t.title}` : `Review ${t.title}`}
-                      hitSlop={6}
-                      style={[styles.control, { borderColor: t.running ? colors.borderDefault : colors.statusWarning }]}
-                    >
-                      <Text variant="caption" weight="600" style={t.running ? undefined : { color: colors.statusWarningText }}>
-                        {t.running ? "Stop" : "Review"}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
-                  )}
+                  <Text variant="caption" weight="600" tone="secondary">
+                    Hide
+                  </Text>
                 </Pressable>
+                <Pressable
+                  testID="room-island-collapse"
+                  onPress={() => toggle(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Collapse"
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.collapseBtn, { backgroundColor: chipFill, opacity: pressed ? 0.72 : 1 }]}
+                >
+                  <Icon name="chevron-up" size={14} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+            </View>
+            <View style={[styles.list, { borderTopColor: dividerColor }]}>
+              {threads.map((t, index) => (
+                <View key={t.id}>
+                  {index > 0 ? (
+                    <View
+                      testID="room-island-divider"
+                      style={[styles.divider, { backgroundColor: dividerColor, marginHorizontal: padX }]}
+                    />
+                  ) : null}
+                  <Pressable
+                    testID={`room-thread-${t.task ?? t.session}`}
+                    onPress={() => {
+                      setOpen(false);
+                      onOpen(t);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t.title}, ${roomThreadStep(t)}`}
+                    accessibilityHint="Opens the task thread"
+                    style={({ pressed }) => [styles.row, { gap: spacing.md, paddingHorizontal: padX, opacity: pressed ? 0.72 : 1 }]}
+                  >
+                    <View testID="room-thread-indicator" style={styles.rowIndicator}>
+                      <ThreadRing thread={t} size={20} />
+                    </View>
+                    <View style={[styles.flex, styles.rowText]}>
+                      <Text variant="callout" weight="500" numberOfLines={1}>
+                        {t.title}
+                      </Text>
+                      <Text variant="caption" tone="secondary" numberOfLines={1}>
+                        {roomThreadStep(t)}
+                      </Text>
+                    </View>
+                    {t.running || t.waiting ? (
+                      <Pressable
+                        testID={t.running ? `room-thread-stop-${t.task ?? t.session}` : `room-thread-review-${t.task ?? t.session}`}
+                        onPress={() => {
+                          if (t.running) stop(t);
+                          else {
+                            setOpen(false);
+                            onOpen(t);
+                          }
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.running ? `Stop ${t.title}` : `Review ${t.title}`}
+                        hitSlop={6}
+                        style={({ pressed }) => [
+                          styles.control,
+                          t.running
+                            ? { backgroundColor: chipFill, borderColor: pillBorder }
+                            : { backgroundColor: colors.statusWarningBg, borderColor: reviewBorder },
+                          pressed && { opacity: 0.72 },
+                        ]}
+                      >
+                        <Text variant="caption" weight="600" style={t.running ? undefined : { color: colors.statusWarningText }}>
+                          {t.running ? "Stop" : "Review"}
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
+                    )}
+                  </Pressable>
+                </View>
               ))}
             </View>
           </View>
@@ -174,7 +226,7 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onCleara
             accessibilityRole="button"
             accessibilityState={{ expanded: false }}
             accessibilityLabel={`Active in ${roomName}: ${lead.title}${more > 0 ? `, and ${more} more` : ""}`}
-            style={[styles.pill, lift, { gap: spacing.sm }]}
+            style={[styles.pill, pillLift, { gap: spacing.sm }]}
           >
             <ThreadRing thread={lead} state={tone === "waiting" ? "waiting" : undefined} />
             <Text variant="footnote" weight="500" numberOfLines={1} style={styles.shrink}>
@@ -188,7 +240,7 @@ export function RoomIsland({ threads, roomName, onOpen, onHide, onStop, onCleara
               </View>
             ) : null}
             {more > 0 ? (
-              <View testID="room-island-more" style={[styles.more, { backgroundColor: colors.controlFill }]}>
+              <View testID="room-island-more" style={[styles.more, { backgroundColor: chipFill }]}>
                 <Text variant="caption" weight="600" tone="secondary" style={styles.count}>
                   +{more}
                 </Text>
@@ -233,20 +285,35 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     overflow: "hidden",
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 24,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 12 },
+    shadowRadius: 28,
+    elevation: 12,
   },
-  head: { minHeight: 44, flexDirection: "row", alignItems: "center" },
+  head: { minHeight: 48, paddingVertical: 10, flexDirection: "row", alignItems: "center" },
+  headMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
+  countBadge: { minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" },
   list: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
-  row: { minHeight: 56, paddingVertical: 8, flexDirection: "row", alignItems: "center" },
-  rowDot: { alignSelf: "flex-start", paddingTop: 2 },
+  divider: { height: StyleSheet.hairlineWidth },
+  row: { minHeight: 60, paddingVertical: 12, flexDirection: "row", alignItems: "center" },
+  rowIndicator: { width: 22, height: 22, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  rowText: { minWidth: 0, gap: 2 },
   dot: { width: 8, height: 8, margin: 3, borderRadius: 4 },
   progress: { flexDirection: "row", alignItems: "center", gap: 6 },
   more: { borderRadius: 999, paddingHorizontal: 6 },
-  hide: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  hide: { height: 28, borderRadius: 14, paddingHorizontal: 11, alignItems: "center", justifyContent: "center" },
+  collapseBtn: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   pillHide: { marginLeft: 2, paddingLeft: 4 },
-  control: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 3 },
+  control: {
+    minHeight: 30,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
   flex: { flex: 1 },
   shrink: { flexShrink: 1 },
   count: { fontVariant: ["tabular-nums"] },

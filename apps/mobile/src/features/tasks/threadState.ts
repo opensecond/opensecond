@@ -58,11 +58,11 @@ export function threadPrimary(task: Pick<Issue, "status" | "live" | "plan" | "de
   }
 }
 
-/** The ring's fill: done of total, at least a sliver while it's alive so it never looks stopped. */
+/** The ring's fill: done of total, at least a sliver while running so it never looks stopped; waiting shows only real progress. */
 export function ringFraction(done: number, total: number, state: "running" | "waiting" | "done" | "idle"): number {
   if (state === "done") return 1;
   const f = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
-  return state === "running" || state === "waiting" ? Math.max(f, 0.12) : f;
+  return state === "running" ? Math.max(f, 0.12) : f;
 }
 
 /** The ring state a thread shows. */
