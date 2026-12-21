@@ -702,8 +702,8 @@ impl HutAssistant {
             (model, None, account)
         };
         let _ = &self.prefs;
-        let system = self.room_system_prompt(room).await?;
         let Some(id) = existing_id else {
+            let system = self.room_system_prompt(room).await?;
             let (sid, tid) = self
                 .open_and_send(
                     room,
@@ -825,6 +825,7 @@ impl HutAssistant {
             )),
             Err(RunnerError::Refused(_)) => {
                 self.clear_room_context(room).await;
+                let system = self.room_system_prompt(room).await?;
                 let (sid, tid) = self
                     .open_and_send(
                         room,
@@ -1900,6 +1901,7 @@ mod tests {
     struct FakeHutRunner {
         calls: Mutex<Vec<(String, String, Option<Value>)>>,
         drop_stream: AtomicBool,
+        refuse_next_send: AtomicBool,
         turn_seq: AtomicUsize,
         last_answer: Mutex<String>,
         files: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -1910,6 +1912,7 @@ mod tests {
             Self {
                 calls: Mutex::default(),
                 drop_stream: AtomicBool::new(drop_stream),
+                refuse_next_send: AtomicBool::new(false),
                 turn_seq: AtomicUsize::new(0),
                 last_answer: Mutex::new("All fixed on workstation!".to_owned()),
                 files: Mutex::default(),
@@ -1971,6 +1974,9 @@ mod tests {
                         Ok(json!({ "id": "sess-demo-1", "turn": format!("sess-demo-1:{n}") }))
                     }
                     ("POST", "/sessions/sess-demo-1/send") => {
+                        if self.refuse_next_send.swap(false, Ordering::Relaxed) {
+                            return Err(RunnerError::Refused("session expired".to_owned()));
+                        }
                         let n = self.turn_seq.fetch_add(1, Ordering::Relaxed) + 1;
                         Ok(
                             json!({ "ok": true, "turn": format!("sess-demo-1:{n}"), "queued": false }),
@@ -2784,5 +2790,97 @@ mod tests {
         assert!(rows[0].fresh_session);
         assert_eq!(rows[0].tool_outputs, 1);
         assert!(ctx_service.take_turn(room).is_some());
+    }
+
+    #[derive(Debug, Default)]
+    struct CountingAssistant {
+        prompt_calls: AtomicUsize,
+    }
+
+    impl Assistant for CountingAssistant {
+        fn respond(
+            &self,
+            _turn: Turn,
+            _live: LiveSink,
+        ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn can_think(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+
+        fn room_prompt(&self, _room: RoomId) -> BoxFuture<'_, Result<Option<String>, DbError>> {
+            self.prompt_calls.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(Some("static system prompt".to_owned())) })
+        }
+    }
+
+    #[tokio::test]
+    async fn existing_session_skips_room_system_prompt_until_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let now = Timestamp::from_second(1_770_000_000).unwrap();
+        let clock = Arc::new(MutableClock(Mutex::new(now)));
+        let runner = Arc::new(FakeHutRunner::new(false));
+        let (service, _targets, room, live) = setup_huts(&db, runner.clone(), clock).await;
+        let counting = Arc::new(CountingAssistant::default());
+        let assistant_trait: Arc<dyn Assistant> = counting.clone();
+        service.use_assistant(Arc::downgrade(&assistant_trait));
+
+        let make_turn = |text: &'static str| {
+            let messages = db.messages();
+            async move {
+                let said = messages
+                    .append(
+                        NewMessage {
+                            room,
+                            author: Author::User,
+                            text: text.to_owned(),
+                            reply_to: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .unwrap();
+                Turn {
+                    room,
+                    said,
+                    history: Vec::new(),
+                    files: Vec::new(),
+                    stopping: CancellationToken::new(),
+                    prompt: text.to_owned(),
+                    from_owner: true,
+                    is_event: false,
+                    interrupt: CancellationToken::new(),
+                    agent_token: None,
+                    fresh_session: false,
+                    lane: crate::services::agent_turns::SessionLane::own(room),
+                }
+            }
+        };
+
+        // First turn opens a fresh session and builds the system prompt once.
+        service
+            .respond(make_turn("First").await, LiveSink::new(live.clone(), room))
+            .await
+            .unwrap();
+        assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 1);
+
+        // Continuing the existing session skips rebuilding the system prompt.
+        service
+            .respond(make_turn("Second").await, LiveSink::new(live.clone(), room))
+            .await
+            .unwrap();
+        assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 1);
+
+        // When send_existing is refused and a replacement session opens, rebuild once.
+        runner.refuse_next_send.store(true, Ordering::Relaxed);
+        service
+            .respond(make_turn("Third").await, LiveSink::new(live, room))
+            .await
+            .unwrap();
+        assert_eq!(counting.prompt_calls.load(Ordering::Relaxed), 2);
     }
 }

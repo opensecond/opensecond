@@ -8,6 +8,7 @@
 //! and whether one Scope's content may go into another Scope's session (audience containment).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use opensecond_rebac::{
@@ -505,7 +506,8 @@ pub struct ScopeNode {
 #[derive(Clone, Debug)]
 pub struct Audience {
     access: SpaceAccess,
-    viewers: BTreeMap<RoomId, BTreeSet<SubjectRef>>,
+    subjects: BTreeSet<SubjectRef>,
+    viewers: BTreeMap<RoomId, OnceLock<BTreeSet<SubjectRef>>>,
     guests: BTreeSet<RoomId>,
     meta: BTreeMap<RoomId, ScopeMeta>,
     bound_agents: BTreeSet<AgentId>,
@@ -546,21 +548,22 @@ impl Audience {
         let nodes: Vec<ScopeNode> = nodes.into_iter().collect();
         let mut access = SpaceAccess::new()?;
         let bound_agents = bind_agents_in_access(&mut access, agents)?;
-        let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
+        let rels = ScopeRelations::new()?;
+        let owner = owner_subject().map_err(RebacError::from)?;
         let mut adds = Vec::new();
         let spaces: BTreeSet<SpaceId> = nodes.iter().map(|n| n.meta.space).collect();
         for space in &spaces {
             adds.push(TupleKey::new(
                 space_object(*space).map_err(RebacError::from)?,
-                rel(REL_OWNER)?,
-                owner_subject().map_err(RebacError::from)?,
+                rels.owner.clone(),
+                owner.clone(),
             ));
         }
-        let mut subjects = BTreeSet::from([owner_subject().map_err(RebacError::from)?]);
+        let mut subjects = BTreeSet::from([owner]);
         for (space, member) in space_members {
             adds.push(TupleKey::new(
                 space_object(space).map_err(RebacError::from)?,
-                rel(REL_MEMBER)?,
+                rels.member.clone(),
                 member.clone(),
             ));
             subjects.insert(member);
@@ -568,13 +571,17 @@ impl Audience {
         let ids: BTreeSet<RoomId> = nodes.iter().map(|n| n.meta.room).collect();
         let mut guests = BTreeSet::new();
         for node in &nodes {
-            collect_node_tuples(node, &ids, &mut adds, &mut subjects, &mut guests)?;
+            collect_node_tuples(node, &ids, &rels, &mut adds, &mut subjects, &mut guests)?;
         }
         access.write_tuples(adds, [])?;
-        let viewers = collect_scope_viewers(&access, &nodes, &subjects)?;
+        let viewers = nodes
+            .iter()
+            .map(|n| (n.meta.room, OnceLock::new()))
+            .collect();
         let meta = nodes.into_iter().map(|n| (n.meta.room, n.meta)).collect();
         Ok(Self {
             access,
+            subjects,
             viewers,
             guests,
             meta,
@@ -588,10 +595,32 @@ impl Audience {
         &self.access
     }
 
+    fn compute_viewers(&self, scope: RoomId) -> BTreeSet<SubjectRef> {
+        let mut seen = BTreeSet::new();
+        let (Ok(can_view), Ok(object), Ok(eval)) = (
+            RelationName::new(REL_SCOPE_CAN_VIEW),
+            scope_ref(scope),
+            self.access.evaluator(),
+        ) else {
+            return seen;
+        };
+        for subject in &self.subjects {
+            if eval
+                .check(self.access.store(), subject, &can_view, &object, None)
+                .is_ok_and(|outcome| outcome.allowed)
+            {
+                seen.insert(subject.clone());
+            }
+        }
+        seen
+    }
+
     /// Everyone who can view `scope`; none for a Scope it doesn't know.
     #[must_use]
     pub fn viewers(&self, scope: RoomId) -> Option<&BTreeSet<SubjectRef>> {
-        self.viewers.get(&scope)
+        self.viewers
+            .get(&scope)
+            .map(|cell| cell.get_or_init(|| self.compute_viewers(scope)))
     }
 
     /// What it knows of `scope`.
@@ -626,7 +655,7 @@ impl Audience {
         if reader == source {
             return true;
         }
-        match (self.viewers.get(&reader), self.viewers.get(&source)) {
+        match (self.viewers(reader), self.viewers(source)) {
             (Some(readers), Some(sources)) => readers.is_subset(sources),
             _ => false,
         }
@@ -642,7 +671,7 @@ impl Audience {
         let Some(scope_meta) = self.meta.get(&scope) else {
             return false;
         };
-        self.viewers.get(&scope).is_some_and(|viewers| {
+        self.viewers(scope).is_some_and(|viewers| {
             viewers.iter().all(|subject| match subject {
                 SubjectRef::Direct(object) => {
                     if object.ty.as_str() == TYPE_USER
@@ -701,11 +730,49 @@ impl Audience {
     /// The Scopes `subject` can view, in id order: a private Channel it isn't in is left out.
     #[must_use]
     pub fn visible_to(&self, subject: &SubjectRef) -> Vec<RoomId> {
+        if !self.subjects.contains(subject) {
+            return Vec::new();
+        }
+        let (Ok(can_view), Ok(eval)) = (
+            RelationName::new(REL_SCOPE_CAN_VIEW),
+            self.access.evaluator(),
+        ) else {
+            return Vec::new();
+        };
         self.viewers
             .iter()
-            .filter(|(_, viewers)| viewers.contains(subject))
+            .filter(|(scope, cell)| match cell.get() {
+                Some(viewers) => viewers.contains(subject),
+                None => scope_ref(**scope).is_ok_and(|object| {
+                    eval.check(self.access.store(), subject, &can_view, &object, None)
+                        .is_ok_and(|outcome| outcome.allowed)
+                }),
+            })
             .map(|(scope, _)| *scope)
             .collect()
+    }
+}
+
+struct ScopeRelations {
+    owner: RelationName,
+    member: RelationName,
+    parent: RelationName,
+    bounded_in: RelationName,
+    public_in: RelationName,
+    thread_guest: RelationName,
+}
+
+impl ScopeRelations {
+    fn new() -> Result<Self, AccessError> {
+        let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
+        Ok(Self {
+            owner: rel(REL_OWNER)?,
+            member: rel(REL_MEMBER)?,
+            parent: rel(REL_PARENT)?,
+            bounded_in: rel(REL_BOUNDED_IN)?,
+            public_in: rel(REL_PUBLIC_IN)?,
+            thread_guest: rel(REL_THREAD_GUEST)?,
+        })
     }
 }
 
@@ -724,11 +791,11 @@ fn bind_agents_in_access<'a>(
 fn collect_node_tuples(
     node: &ScopeNode,
     ids: &BTreeSet<RoomId>,
+    rels: &ScopeRelations,
     adds: &mut Vec<TupleKey>,
     subjects: &mut BTreeSet<SubjectRef>,
     guests: &mut BTreeSet<RoomId>,
 ) -> Result<(), AccessError> {
-    let rel = |name: &str| RelationName::new(name).map_err(RebacError::from);
     let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
     let space = SubjectRef::Direct(space_object(node.meta.space).map_err(RebacError::from)?);
     match (node.meta.lifetime, node.meta.parent) {
@@ -736,19 +803,23 @@ fn collect_node_tuples(
             let parent = SubjectRef::Direct(scope_ref(parent).map_err(RebacError::from)?);
             adds.push(TupleKey::new(
                 scope.clone(),
-                rel(REL_PARENT)?,
+                rels.parent.clone(),
                 parent.clone(),
             ));
-            adds.push(TupleKey::new(scope.clone(), rel(REL_BOUNDED_IN)?, parent));
+            adds.push(TupleKey::new(
+                scope.clone(),
+                rels.bounded_in.clone(),
+                parent,
+            ));
         }
         _ => {
             adds.push(TupleKey::new(
                 scope.clone(),
-                rel(REL_PARENT)?,
+                rels.parent.clone(),
                 space.clone(),
             ));
             if node.meta.visibility == Visibility::Public {
-                adds.push(TupleKey::new(scope.clone(), rel(REL_PUBLIC_IN)?, space));
+                adds.push(TupleKey::new(scope.clone(), rels.public_in.clone(), space));
             }
         }
     }
@@ -765,43 +836,20 @@ fn collect_node_tuples(
             continue;
         }
         let relation = match role {
-            ScopeRole::Member => REL_MEMBER,
+            ScopeRole::Member => &rels.member,
             ScopeRole::ThreadGuest => {
                 guests.insert(node.meta.room);
-                REL_THREAD_GUEST
+                &rels.thread_guest
             }
         };
         adds.push(TupleKey::new(
             scope.clone(),
-            rel(relation)?,
+            relation.clone(),
             subject.clone(),
         ));
         subjects.insert(subject);
     }
     Ok(())
-}
-
-fn collect_scope_viewers(
-    access: &SpaceAccess,
-    nodes: &[ScopeNode],
-    subjects: &BTreeSet<SubjectRef>,
-) -> Result<BTreeMap<RoomId, BTreeSet<SubjectRef>>, AccessError> {
-    let can_view = RelationName::new(REL_SCOPE_CAN_VIEW).map_err(RebacError::from)?;
-    let mut viewers = BTreeMap::new();
-    for node in nodes {
-        let scope = scope_ref(node.meta.room).map_err(RebacError::from)?;
-        let mut seen = BTreeSet::new();
-        for subject in subjects {
-            if access
-                .check_relation(subject, &can_view, &scope, None)?
-                .allowed
-            {
-                seen.insert(subject.clone());
-            }
-        }
-        viewers.insert(node.meta.room, seen);
-    }
-    Ok(viewers)
 }
 
 #[cfg(test)]
@@ -1189,5 +1237,59 @@ mod tests {
                 MemoryPartition::Scope(RoomId::new(31)),
             ]
         );
+    }
+
+    #[test]
+    fn audience_scales_to_thousands_of_scopes() {
+        let mut nodes = Vec::with_capacity(6_232);
+        nodes.push(channel(1, Visibility::Private, &["main"]));
+        for i in 2..=16_i64 {
+            let vis = if i % 2 == 0 {
+                Visibility::Public
+            } else {
+                Visibility::Private
+            };
+            let agents: &[&str] = if i == 3 {
+                &["main", "scribe"]
+            } else {
+                &["main"]
+            };
+            nodes.push(channel(i, vis, agents));
+        }
+        for i in 17..=6_232_i64 {
+            let parent = 1 + (i % 16);
+            let participants = if i == 17 {
+                vec![Participant::External(7, ScopeRole::ThreadGuest)]
+            } else {
+                vec![]
+            };
+            nodes.push(thread(i, parent, participants));
+        }
+        let main = Agent::main();
+        let scribe = test_agent("scribe", 1, PrincipalKind::InternalSpecialist);
+        let owner = owner_subject().unwrap();
+        let audience =
+            Audience::build_with_agents(nodes, [(SpaceId::PERSONAL, owner)], [&main, &scribe])
+                .unwrap();
+
+        assert!(audience.space_memory_allowed(RoomId::new(14)));
+        assert!(!audience.space_memory_allowed(RoomId::new(17)));
+        assert!(audience.contains(RoomId::new(14), RoomId::new(1)));
+        assert!(!audience.contains(RoomId::new(3), RoomId::new(1)));
+        assert_eq!(
+            audience.memory_partitions(RoomId::new(17), &main.id),
+            [
+                MemoryPartition::Agent(main.id.clone()),
+                MemoryPartition::Scope(RoomId::new(17)),
+            ]
+        );
+        let scribe_subj = agent_scope_subject(&scribe.id).unwrap();
+        assert!(audience.check(&scribe_subj, ScopePermission::CanView, RoomId::new(3)));
+        assert!(!audience.check(&scribe_subj, ScopePermission::CanView, RoomId::new(1)));
+        let scribe_visible = audience.visible_to(&scribe_subj);
+        assert!(scribe_visible.contains(&RoomId::new(3)));
+        assert!(!scribe_visible.contains(&RoomId::new(1)));
+        let stranger = SubjectRef::direct(TYPE_USER, "nobody").unwrap();
+        assert_eq!(audience.visible_to(&stranger), Vec::new());
     }
 }

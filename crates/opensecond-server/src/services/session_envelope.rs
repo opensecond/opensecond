@@ -610,20 +610,42 @@ impl SessionEnvelope {
             }
             None => None,
         };
-        // The Channels the default Agent can view (a private one it isn't in is left out), and
-        // the owner's profile only where the Space's memory may go (no guest can read it).
+        // Build one audience snapshot and reuse it for channel visibility, memory partitions,
+        // and card containment below (a private channel the default Agent isn't in is left out,
+        // and the owner's profile is only included where Space memory is allowed).
+        let audience = match &self.nodes {
+            Some(nodes) => nodes.audience().await?,
+            None => None,
+        };
         let mut space_memory = true;
         let mut active_space = None;
-        if let Some(nodes) = &self.nodes {
-            if let Some(visible) = nodes.visible_to(&AgentId::MAIN).await? {
-                channels.retain(|id, _| *id == room.get() || visible.contains(&RoomId::new(*id)));
+        if self.nodes.is_some() {
+            match &audience {
+                Some(audience) => {
+                    if let Ok(subject) = opensecond_core::scope::agent_scope_subject(&AgentId::MAIN)
+                    {
+                        channels.retain(|id, _| {
+                            let rid = RoomId::new(*id);
+                            *id == room.get()
+                                || (audience.meta(rid).is_some()
+                                    && audience.check(
+                                        &subject,
+                                        opensecond_core::scope::ScopePermission::CanView,
+                                        rid,
+                                    ))
+                        });
+                    }
+                    let partitions = audience.memory_partitions(room, &AgentId::MAIN);
+                    active_space = partitions.iter().find_map(|p| match p {
+                        opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
+                        _ => None,
+                    });
+                    space_memory = active_space.is_some();
+                }
+                None => {
+                    space_memory = false;
+                }
             }
-            let partitions = nodes.memory_partitions(room, &AgentId::MAIN).await?;
-            active_space = partitions.iter().find_map(|p| match p {
-                opensecond_core::scope::MemoryPartition::Space(s) => Some(*s),
-                _ => None,
-            });
-            space_memory = active_space.is_some();
         }
         let profile = match &self.profile {
             Some(_) if !space_memory => None,
@@ -646,7 +668,10 @@ impl SessionEnvelope {
                         ..Budget::default()
                     }
                 };
-                match nodes.start_context_input(room, budget).await? {
+                match nodes
+                    .start_context_input_with_audience(room, budget, audience.as_ref())
+                    .await?
+                {
                     Some(input) => (
                         cards_of(&input),
                         opensecond_core::tree::assemble_context(&input, &budget).text,
@@ -1095,5 +1120,138 @@ mod tests {
         assert_eq!(a, agent_key("ember", &["plans", "Ada", ""]));
         assert_ne!(a, agent_key("ember", &["plans", "Bo", ""]));
         assert!(a.starts_with("ember:"));
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "sets up channels, private agent, guest thread, cards, and profile to verify snapshot reuse"
+    )]
+    async fn snapshot_applies_channel_visibility_memory_and_card_containment() {
+        use opensecond_core::SpaceId;
+        use opensecond_core::agents::{Agent, PrincipalKind};
+        use opensecond_core::scope::{AgentMode, ScopeRole, Visibility};
+        use opensecond_db::{Database, DatabaseUrl, NewChannel, NewExternal};
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let now = at(1_770_000_000_000);
+        let clock: Arc<dyn Clock> = Arc::new(opensecond_core::ManualClock::new(now));
+
+        let specialist = Agent {
+            id: AgentId::parse("scribe").unwrap(),
+            name: "Scribe".to_owned(),
+            persona: None,
+            principal: "team".to_owned(),
+            room: RoomId::MAIN,
+            project: None,
+            spend_cap: None,
+            enabled: true,
+            worker_shell: false,
+            home_space: SpaceId::PERSONAL,
+            principal_kind: PrincipalKind::InternalSpecialist,
+        };
+        let specialist = db
+            .agents()
+            .create_in_new_room(&specialist, now)
+            .await
+            .unwrap();
+
+        let public_ch = db
+            .scopes()
+            .create_channel(
+                NewChannel {
+                    name: "General".to_owned(),
+                    space: SpaceId::PERSONAL,
+                    visibility: Visibility::Public,
+                    agents: vec![(AgentId::MAIN, AgentMode::Active)],
+                    by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let private_ch = db
+            .scopes()
+            .create_channel(
+                NewChannel {
+                    name: "Private".to_owned(),
+                    space: SpaceId::PERSONAL,
+                    visibility: Visibility::Private,
+                    agents: vec![(specialist.id.clone(), AgentMode::Active)],
+                    by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let guest_thread = db
+            .scopes()
+            .create_thread(public_ch.id, "Guest thread", now)
+            .await
+            .unwrap();
+        db.scopes()
+            .invite(
+                NewExternal {
+                    scope: guest_thread.id,
+                    address: "guest@example.com".to_owned(),
+                    name: Some("Guest".to_owned()),
+                    role: ScopeRole::ThreadGuest,
+                    invited_by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+
+        let nodes = crate::services::nodes::NodeService::new(&db, Arc::clone(&clock));
+        nodes
+            .set_card(RoomId::MAIN, "Main summary", "owner")
+            .await
+            .unwrap();
+        nodes
+            .set_card(public_ch.id, "General summary", "owner")
+            .await
+            .unwrap();
+        nodes
+            .set_card(guest_thread.id, "Guest thread summary", "owner")
+            .await
+            .unwrap();
+
+        let facts = crate::services::facts::FactService::new(
+            dir.path().join("facts"),
+            Arc::clone(&clock),
+            db.events(),
+        );
+        let profile = crate::services::profile::ProfileService::new(
+            facts,
+            db.projects(),
+            Arc::clone(&clock),
+            jiff::tz::TimeZone::UTC,
+        );
+        let envelope = SessionEnvelope::new(
+            db.rooms(),
+            None,
+            Some(profile),
+            Some(nodes),
+            Ledger::default(),
+            clock,
+        );
+
+        let normal = envelope.snapshot(public_ch.id, false).await.unwrap();
+        assert!(normal.channels.contains_key(&public_ch.id.get()));
+        assert!(!normal.channels.contains_key(&private_ch.id.get()));
+        assert!(normal.profile.is_some());
+        let normal_cards: Vec<RoomId> = normal.cards.iter().map(|c| c.room).collect();
+        assert!(normal_cards.contains(&public_ch.id));
+        assert!(normal_cards.contains(&RoomId::MAIN));
+
+        let with_guest = envelope.snapshot(guest_thread.id, false).await.unwrap();
+        assert!(with_guest.channels.contains_key(&guest_thread.id.get()));
+        assert!(!with_guest.channels.contains_key(&private_ch.id.get()));
+        assert!(with_guest.profile.is_none());
+        let guest_cards: Vec<RoomId> = with_guest.cards.iter().map(|c| c.room).collect();
+        assert_eq!(guest_cards, vec![guest_thread.id]);
     }
 }
