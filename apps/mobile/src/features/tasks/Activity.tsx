@@ -5,6 +5,9 @@ import { OWNER, type Issue, type RunInfo, type RunnerSession, type TaskArtifact,
 import { useMoveToTask, useSessionMenu, type MoveTo } from "@/features/sessions/SessionMenu";
 import { shortTitle } from "@/features/sessions/sessionList";
 import { daysFromToday, weekday } from "@/format/time";
+import { openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { prefsStore } from "@/services";
+import { useOpenSecondState } from "@/state/queries";
 import { useTheme, type Palette } from "@/theme";
 import { Chip, Icon, ListRow, Section, Segmented, Text, type IconName } from "@/ui";
 import type { ActivityItem } from "./plan";
@@ -240,10 +243,11 @@ function Moment({ moment, time }: { moment: TaskMoment; time: string }) {
 function Subtask({ task }: { task: Issue }) {
   const { colors, spacing } = useTheme();
   const navigation = useNavigation();
+  const state = useOpenSecondState();
   const where = task.plan ? `${task.plan.done}/${task.plan.total}` : task.status;
   return (
     <Pressable
-      onPress={() => navigation.navigate("Task", { id: task.id })}
+      onPress={() => openTask(navigation, prefsStore.getState().setRoom, task.id, resolveThreadRoom(state.data, task.id, task.threadRoom))}
       accessibilityRole="button"
       accessibilityLabel={`Open subtask ${task.key} ${task.title}, ${where}`}
       style={[styles.line, { gap: spacing.sm }]}

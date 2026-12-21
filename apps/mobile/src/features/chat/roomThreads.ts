@@ -94,6 +94,26 @@ export function roomThreadStep(
   return (plan ? `${plan} · ${words}` : words) + where;
 }
 
+/**
+ * A live thread's conversational subtitle in the room's floating card: leads with live/waiting status,
+ * omits zeroed 0/N checklist counts, and keeps real progress quiet at the end.
+ */
+export function roomThreadSummary(
+  t: Pick<RoomThread, "planDone" | "planTotal" | "waiting" | "running" | "step" | "status"> & Partial<Pick<RoomThread, "place" | "policy">>,
+): string {
+  const done = t.planDone ?? 0;
+  const progress = t.planTotal && done > 0 ? `${done}/${t.planTotal}` : null;
+  const words = t.waiting
+    ? "Waiting for your reply"
+    : t.running
+      ? (t.step ?? "Working")
+      : t.status === "done"
+        ? "Done"
+        : "Ready for review";
+  const where = t.place && t.policy && t.policy !== "guarded" ? t.place : null;
+  return [words, progress, where].filter(Boolean).join(" · ");
+}
+
 /** The island's dot: amber when a thread waits on you, indigo while one runs, else quiet. */
 export function roomIslandTone(threads: readonly RoomThread[]): "waiting" | "working" | "idle" {
   if (threads.some((t) => t.waiting)) return "waiting";

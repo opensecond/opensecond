@@ -39,6 +39,7 @@ vi.mock("@/theme", () => ({
   useTheme: () => ({
     scheme: "dark",
     colors: {
+      text: "#F5F2EC",
       surfaceL1: "#141414",
       surfaceL2: "#191919",
       borderLight: "#1F1F1F",
@@ -49,6 +50,7 @@ vi.mock("@/theme", () => ({
       controlEdge: "#353535",
       shadow: "#000000",
       focal: "#F5F2EC",
+      statusSuccess: "#7FD3A3",
       statusWarning: "#E4B558",
       statusWarningBg: "#2C2111",
       statusWarningText: "#F4C87B",
@@ -149,11 +151,24 @@ describe("the room's island", () => {
     expect(two).toMatch(/data-testid="room-island-backdrop"[^>]*rgba\(0, 0, 0, 0\.56\)/);
     expect(two.match(/data-testid="room-island-divider"/g)).toHaveLength(1);
     expect(two).toMatch(/data-testid="room-thread-indicator"[^>]*alignItems&quot;:&quot;center&quot;/);
+    expect(two).toContain('data-testid="room-thread-badge"');
+    expect(two).toContain('data-icon="git-branch-outline"');
+    expect(two).toContain("Waiting for your reply");
+    expect(two).not.toContain("0/7");
+    expect(two).toContain(">Reply<");
     expect(two).not.toContain("flex-start");
     expect(two).toContain("&quot;marginTop&quot;:111");
 
     const one = open([thread({ id: "task:1", task: 1, waiting: true })]);
     expect(one).not.toContain('data-testid="room-island-divider"');
+  });
+
+  it("omits zeroed 0/N counts in the collapsed pill", () => {
+    const html = island([thread({ id: "task:1", task: 1, waiting: true, planDone: 0, planTotal: 7 })]);
+    expect(html).toContain('data-testid="room-pill-thread-badge"');
+    expect(html).toContain('data-icon="git-branch-outline"');
+    expect(html).not.toContain("0<!-- -->/<!-- -->7");
+    expect(html).not.toContain("0/7");
   });
 
   it("applies topOffset as anchor marginTop without skewing collapsed pill clearance", () => {

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, taskKey, type AnchorThread, type OpenSecondState, type Issue, type RoomRow } from "@/api";
-import { activeRoomThreads, liveKeys, roomIslandTone, roomThreadStep, roomThreads, roomThreadsLine } from "./roomThreads";
+import {
+  activeRoomThreads,
+  liveKeys,
+  roomIslandTone,
+  roomThreadStep,
+  roomThreadSummary,
+  roomThreads,
+  roomThreadsLine,
+} from "./roomThreads";
 
 const now = new Date("2026-12-09T12:00:00Z");
 
@@ -114,5 +122,39 @@ describe("a room's agent threads", () => {
     const shown = activeRoomThreads(roomThreads(state(mixed), 5, now));
     expect(shown.map((t) => t.waiting)).toEqual([false, false, false, true]);
     expect(shown.map((t) => t.task).sort()).toEqual([5, 6, 7, 8]);
+  });
+
+  it("formats conversational thread summaries without zeroed checklist counts", () => {
+    expect(roomThreadSummary({ waiting: true, running: false, status: "waiting", step: null, planDone: 0, planTotal: 7 })).toBe(
+      "Waiting for your reply",
+    );
+    expect(roomThreadSummary({ waiting: true, running: false, status: "waiting", step: null, planDone: null, planTotal: null })).toBe(
+      "Waiting for your reply",
+    );
+    expect(roomThreadSummary({ waiting: true, running: false, status: "waiting", step: null, planDone: 1, planTotal: 3 })).toBe(
+      "Waiting for your reply · 1/3",
+    );
+    expect(
+      roomThreadSummary({ waiting: false, running: true, status: "working", step: "Write the intro", planDone: 2, planTotal: 5 }),
+    ).toBe("Write the intro · 2/5");
+    expect(roomThreadSummary({ waiting: false, running: true, status: "working", step: "Checking PRs", planDone: 0, planTotal: 5 })).toBe(
+      "Checking PRs",
+    );
+    expect(
+      roomThreadSummary({
+        waiting: false,
+        running: true,
+        status: "working",
+        step: "Editing",
+        planDone: null,
+        planTotal: null,
+        place: "MacBook Pro",
+        policy: "coding",
+      }),
+    ).toBe("Editing · MacBook Pro");
+    expect(roomThreadSummary({ waiting: false, running: false, status: "working", step: null, planDone: 4, planTotal: 4 })).toBe(
+      "Ready for review · 4/4",
+    );
+    expect(roomThreadSummary({ waiting: false, running: false, status: "done", step: null, planDone: null, planTotal: null })).toBe("Done");
   });
 });

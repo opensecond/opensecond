@@ -68,7 +68,7 @@ import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
 import { liveWork, uncoveredWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
 import { LiveWorkRing } from "@/features/liveWork/LiveRing";
 import { LiveWorkSheet } from "@/features/liveWork/LiveWorkSheet";
-import { openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { openRoomThread as navigateRoomThread, openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
@@ -243,11 +243,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     [navigation, data],
   );
   const openRoomThread = useCallback(
-    (t: RoomThread) => {
-      if (t.task != null && t.id.startsWith("task:")) navigation.navigate("Task", { id: t.task });
-      else if (t.session) navigation.navigate("Session", { id: t.session, title: t.title });
-    },
-    [navigation],
+    (t: RoomThread) => navigateRoomThread(navigation, prefsStore.getState().setRoom, t, data),
+    [navigation, data],
   );
   // The island: only what runs or waits on you here; nothing at all without any, and hidden until something new goes live.
   const islandHide = useIslandHide(room);

@@ -2,10 +2,9 @@ import { useState } from "react";
 import { Alert, LayoutAnimation, Pressable, StyleSheet, View } from "react-native";
 import { LiveRing } from "@/features/liveWork/LiveRing";
 import { LiveDot } from "@/features/sessions/StatusMark";
-import { CircularProgressRing, type RingState } from "@/features/tasks/CircularProgressRing";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
-import { roomIslandTone, roomThreadStep, type RoomThread } from "./roomThreads";
+import { roomIslandTone, roomThreadSummary, type RoomThread } from "./roomThreads";
 
 const PILL_HEIGHT = 34;
 /** The air above the pill, and kept clear under it. */
@@ -36,10 +35,49 @@ function Dot({ tone }: { tone: "waiting" | "working" | "idle" }) {
   return <View style={[styles.dot, { backgroundColor: tone === "waiting" ? colors.statusWarning : colors.textTertiary }]} />;
 }
 
-/** A thread's ring: its steps done, amber while it waits on you. */
-function ThreadRing({ thread, state, size = 18 }: { thread: RoomThread; state?: RingState; size?: number }) {
-  const own: RingState = thread.waiting ? "waiting" : thread.running ? "running" : thread.finished ? "done" : "idle";
-  return <CircularProgressRing done={thread.planDone ?? 0} total={thread.planTotal ?? 0} state={state ?? own} size={size} />;
+/** A thread conversation cue: a branch icon in a soft rounded badge with a crisp live/waiting status dot. */
+function ThreadBadge({
+  tone,
+  compact = false,
+  surface,
+  chipFill,
+  borderColor,
+  waitingBorder,
+}: {
+  tone: "waiting" | "working" | "done" | "idle";
+  compact?: boolean;
+  surface: string;
+  chipFill: string;
+  borderColor: string;
+  waitingBorder: string;
+}) {
+  const { colors } = useTheme();
+  const waiting = tone === "waiting";
+  const working = tone === "working";
+  const done = tone === "done";
+  const iconColor = waiting
+    ? colors.statusWarningText
+    : working
+      ? (colors.text ?? colors.textSecondary)
+      : done
+        ? (colors.statusSuccess ?? colors.focal)
+        : colors.textSecondary;
+  const bg = waiting ? colors.statusWarningBg : chipFill;
+  const edge = waiting ? waitingBorder : borderColor;
+  const boxStyle = compact ? styles.threadBadgeSm : styles.threadBadge;
+  const dotColor = waiting ? colors.statusWarning : working ? colors.focal : done ? (colors.statusSuccess ?? colors.focal) : null;
+  return (
+    <View testID={compact ? "room-pill-thread-badge" : "room-thread-badge"} style={[boxStyle, { backgroundColor: bg, borderColor: edge }]}>
+      <Icon name="git-branch-outline" size={compact ? 12 : 16} color={iconColor} />
+      {dotColor ? (
+        <View style={[compact ? styles.statusDotSm : styles.statusDot, { backgroundColor: dotColor, borderColor: surface }]} />
+      ) : null}
+    </View>
+  );
+}
+
+function rowTone(thread: RoomThread): "waiting" | "working" | "done" | "idle" {
+  return thread.waiting ? "waiting" : thread.running ? "working" : thread.finished ? "done" : "idle";
 }
 
 /**
@@ -155,67 +193,91 @@ export function RoomIsland({
               </View>
             </View>
             <View style={[styles.list, { borderTopColor: dividerColor }]}>
-              {threads.map((t, index) => (
-                <View key={t.id}>
-                  {index > 0 ? (
-                    <View
-                      testID="room-island-divider"
-                      style={[styles.divider, { backgroundColor: dividerColor, marginHorizontal: padX }]}
-                    />
-                  ) : null}
-                  <Pressable
-                    testID={`room-thread-${t.task ?? t.session}`}
-                    onPress={() => {
-                      setOpen(false);
-                      onOpen(t);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${t.title}, ${roomThreadStep(t)}`}
-                    accessibilityHint="Opens the task thread"
-                    style={({ pressed }) => [styles.row, { gap: spacing.md, paddingHorizontal: padX, opacity: pressed ? 0.72 : 1 }]}
-                  >
-                    <View testID="room-thread-indicator" style={styles.rowIndicator}>
-                      <ThreadRing thread={t} size={20} />
-                    </View>
-                    <View style={[styles.flex, styles.rowText]}>
-                      <Text variant="callout" weight="500" numberOfLines={1}>
-                        {t.title}
-                      </Text>
-                      <Text variant="caption" tone="secondary" numberOfLines={1}>
-                        {roomThreadStep(t)}
-                      </Text>
-                    </View>
-                    {t.running || t.waiting ? (
-                      <Pressable
-                        testID={t.running ? `room-thread-stop-${t.task ?? t.session}` : `room-thread-review-${t.task ?? t.session}`}
-                        onPress={() => {
-                          if (t.running) stop(t);
-                          else {
+              {threads.map((t, index) => {
+                const summary = roomThreadSummary(t);
+                return (
+                  <View key={t.id}>
+                    {index > 0 ? (
+                      <View
+                        testID="room-island-divider"
+                        style={[styles.divider, { backgroundColor: dividerColor, marginHorizontal: padX }]}
+                      />
+                    ) : null}
+                    <Pressable
+                      testID={`room-thread-${t.task ?? t.session}`}
+                      onPress={() => {
+                        setOpen(false);
+                        onOpen(t);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.title}, ${summary}`}
+                      accessibilityHint="Opens the thread conversation"
+                      style={({ pressed }) => [styles.row, { gap: spacing.md, paddingHorizontal: padX, opacity: pressed ? 0.72 : 1 }]}
+                    >
+                      <View testID="room-thread-indicator" style={styles.rowIndicator}>
+                        <ThreadBadge
+                          tone={rowTone(t)}
+                          surface={surface}
+                          chipFill={chipFill}
+                          borderColor={pillBorder}
+                          waitingBorder={reviewBorder}
+                        />
+                      </View>
+                      <View style={[styles.flex, styles.rowText]}>
+                        <Text variant="callout" weight="500" numberOfLines={1}>
+                          {t.title}
+                        </Text>
+                        <Text variant="caption" tone="secondary" numberOfLines={1}>
+                          {summary}
+                        </Text>
+                      </View>
+                      {t.waiting ? (
+                        <Pressable
+                          testID={`room-thread-review-${t.task ?? t.session}`}
+                          onPress={() => {
                             setOpen(false);
                             onOpen(t);
-                          }
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={t.running ? `Stop ${t.title}` : `Review ${t.title}`}
-                        hitSlop={6}
-                        style={({ pressed }) => [
-                          styles.control,
-                          t.running
-                            ? { backgroundColor: chipFill, borderColor: pillBorder }
-                            : { backgroundColor: colors.statusWarningBg, borderColor: reviewBorder },
-                          pressed && { opacity: 0.72 },
-                        ]}
-                      >
-                        <Text variant="caption" weight="600" style={t.running ? undefined : { color: colors.statusWarningText }}>
-                          {t.running ? "Stop" : "Review"}
-                        </Text>
-                      </Pressable>
-                    ) : (
-                      <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
-                    )}
-                  </Pressable>
-                </View>
-              ))}
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Reply in ${t.title}`}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.control,
+                            { backgroundColor: colors.statusWarningBg, borderColor: reviewBorder },
+                            pressed && { opacity: 0.72 },
+                          ]}
+                        >
+                          <Text variant="caption" weight="600" style={{ color: colors.statusWarningText }}>
+                            Reply
+                          </Text>
+                        </Pressable>
+                      ) : t.running ? (
+                        <View style={styles.rowActions}>
+                          <Pressable
+                            testID={`room-thread-stop-${t.task ?? t.session}`}
+                            onPress={() => stop(t)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Stop ${t.title}`}
+                            hitSlop={6}
+                            style={({ pressed }) => [
+                              styles.control,
+                              { backgroundColor: chipFill, borderColor: pillBorder },
+                              pressed && { opacity: 0.72 },
+                            ]}
+                          >
+                            <Text variant="caption" weight="600">
+                              Stop
+                            </Text>
+                          </Pressable>
+                          <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
+                        </View>
+                      ) : (
+                        <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })}
             </View>
           </View>
         ) : (
@@ -228,14 +290,14 @@ export function RoomIsland({
             accessibilityLabel={`Active in ${roomName}: ${lead.title}${more > 0 ? `, and ${more} more` : ""}`}
             style={[styles.pill, pillLift, { gap: spacing.sm }]}
           >
-            <ThreadRing thread={lead} state={tone === "waiting" ? "waiting" : undefined} />
+            <ThreadBadge tone={tone} compact surface={surface} chipFill={chipFill} borderColor={pillBorder} waitingBorder={reviewBorder} />
             <Text variant="footnote" weight="500" numberOfLines={1} style={styles.shrink}>
               {lead.title}
             </Text>
-            {lead.planTotal ? (
+            {lead.planTotal && (lead.planDone ?? 0) > 0 ? (
               <View style={styles.progress}>
                 <Text variant="caption" weight="600" tone="secondary" style={styles.count}>
-                  {lead.planDone ?? 0}/{lead.planTotal}
+                  {lead.planDone}/{lead.planTotal}
                 </Text>
               </View>
             ) : null}
@@ -296,7 +358,26 @@ const styles = StyleSheet.create({
   list: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
   divider: { height: StyleSheet.hairlineWidth },
   row: { minHeight: 60, paddingVertical: 12, flexDirection: "row", alignItems: "center" },
-  rowIndicator: { width: 22, height: 22, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  rowIndicator: { alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  threadBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  threadBadgeSm: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusDot: { position: "absolute", bottom: -2, right: -2, width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5 },
+  statusDotSm: { position: "absolute", bottom: -1.5, right: -1.5, width: 7, height: 7, borderRadius: 3.5, borderWidth: 1.5 },
+  rowActions: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
   rowText: { minWidth: 0, gap: 2 },
   dot: { width: 8, height: 8, margin: 3, borderRadius: 4 },
   progress: { flexDirection: "row", alignItems: "center", gap: 6 },
