@@ -1,10 +1,9 @@
 import { createRequire } from "node:module";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PickerPage, PoolsPage, ProvidersPage, TargetBadge } from "@/api";
+import type { PickerPage, PoolsPage, ProvidersPage } from "@/api";
 import { demoPools, demoProviders } from "@/features/providers/fixtures";
 import { ModelPicker } from "./ModelPicker";
-import { RuntimeBar } from "./RuntimeBar";
 import { RuntimeSheet } from "./RuntimeSheet";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -224,7 +223,7 @@ const claudePicker: PickerPage = {
   ceiling: "full",
 };
 
-describe("ModelPicker, RuntimeBar, and RuntimeSheet UI", () => {
+describe("ModelPicker and RuntimeSheet UI", () => {
   beforeEach(() => {
     mockState.pickerPage = claudePicker;
     mockState.providersPage = {
@@ -247,26 +246,6 @@ describe("ModelPicker, RuntimeBar, and RuntimeSheet UI", () => {
     expect(html).not.toContain("Claude Sonnet 5.5");
     expect(html).toContain("Reorder models");
     expect(html).toContain("Reorder");
-  });
-
-  it("renders RuntimeBar with Claude usage meters and hides meters for non-Claude providers", () => {
-    const target: TargetBadge = { label: "Home (PC)", machine: "Home (PC)", online: true, own: false };
-    const claudeBar = renderToStaticMarkup(
-      <RuntimeBar picker={claudePicker} providers={mockState.providersPage} pools={demoPools} target={target} onPress={vi.fn()} />,
-    );
-    expect(claudeBar).toContain("Home (PC)");
-    expect(claudeBar).toContain("Opus 5.5");
-    expect(claudeBar).toContain("Personal Claude, 5h 42%, 7d 18%");
-
-    const acpPicker: PickerPage = {
-      ...claudePicker,
-      selection: { instanceId: "acp", model: "gemini-2-5-pro", options: [] },
-    };
-    const acpBar = renderToStaticMarkup(
-      <RuntimeBar picker={acpPicker} providers={mockState.providersPage} pools={demoPools} target={target} onPress={vi.fn()} />,
-    );
-    expect(acpBar).toContain("2.5 Pro");
-    expect(acpBar).not.toContain("5h ");
   });
 
   it("renders Start afresh and Pool status in RuntimeSheet and fires startAfresh mutation", () => {

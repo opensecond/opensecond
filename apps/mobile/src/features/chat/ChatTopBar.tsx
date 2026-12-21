@@ -18,14 +18,14 @@ export interface ChatTopBarProps {
   onMenu: (id: ChatMenuItem["id"]) => void;
   /** A sun dot on the menu circle: something behind it waits on you. */
   waiting: boolean;
-  /** How far under the bar the room pins more (its status, runtime and pinned bars): the veil holds behind them too. */
+  /** How far under the bar the room pins more (its status, live and pinned bars): the veil holds behind them too. */
   below?: number;
 }
 
 /**
  * The room's floating top bar, as iOS 26 draws it: no bar, a glass back circle at the left, the room's title capsule in
- * the middle, and at the right one ••• circle holding what the bar used to (agents, approvals, threads, notifications,
- * the node card, running on a device), its sun dot lit while one of them waits on you.
+ * the middle, and at the right one ••• circle holding the rest (model and device, agents, approvals, threads, context
+ * usage, notifications, the node card, running on a device), its sun dot lit while one of them waits on you.
  */
 export function ChatTopBar({ left, onBack, onBackLong, title, live, menu, onMenu, waiting, below }: ChatTopBarProps) {
   const [open, setOpen] = useState(false);

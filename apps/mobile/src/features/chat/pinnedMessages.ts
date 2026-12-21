@@ -46,8 +46,6 @@ export interface ChatTopInsetParams {
   barsTop: number;
   hasConnectionPill?: boolean;
   connectionPillHeight?: number;
-  hasRuntimeBar: boolean;
-  runtimeBarHeight: number;
   hasThreadBar: boolean;
   threadBarHeight: number;
   pinnedCount: number;
@@ -58,10 +56,8 @@ export interface ChatTopInsetParams {
 
 export interface ChatTopInsetLayout {
   effectiveConnectionHeight: number;
-  effectiveRuntimeHeight: number;
   effectiveThreadHeight: number;
   effectivePinnedHeight: number;
-  runtimeBarTop: number;
   threadBarTop: number;
   pinnedBarTop: number;
   /** Where the last of the floating bars ends: the veil holds down to here. */
@@ -73,19 +69,15 @@ export interface ChatTopInsetLayout {
 /** Computes floating bar positions and cumulative list `topInset` without overlapping messages. */
 export function computeChatTopInset(params: ChatTopInsetParams): ChatTopInsetLayout {
   const effectiveConnectionHeight = params.hasConnectionPill ? Math.max(params.connectionPillHeight || 36, 32) : 0;
-  const effectiveRuntimeHeight = params.hasRuntimeBar ? Math.max(params.runtimeBarHeight || 36, 34) : 0;
   const effectiveThreadHeight = params.hasThreadBar ? params.threadBarHeight : 0;
   const effectivePinnedHeight = params.pinnedCount > 0 ? Math.max(params.pinnedBarHeight || 36, 36) : 0;
-  const runtimeBarTop = params.barsTop + effectiveConnectionHeight;
-  const threadBarTop = runtimeBarTop + effectiveRuntimeHeight;
+  const threadBarTop = params.barsTop + effectiveConnectionHeight;
   const pinnedBarTop = threadBarTop + effectiveThreadHeight;
   const barsBottom = pinnedBarTop + effectivePinnedHeight;
   return {
     effectiveConnectionHeight,
-    effectiveRuntimeHeight,
     effectiveThreadHeight,
     effectivePinnedHeight,
-    runtimeBarTop,
     threadBarTop,
     pinnedBarTop,
     barsBottom,

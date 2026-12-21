@@ -10,6 +10,17 @@ function hostOfUrl(url: string): string {
 
 export type ConnectionKind = "mobileFirstLite" | "homeAsleepLite" | "fallback" | "targetOffline" | "syncing" | "synced";
 
+/** Kinds that say something can't be reached: your home computer, or the device the room runs on. */
+const UNREACHABLE: ReadonlySet<ConnectionKind> = new Set(["mobileFirstLite", "homeAsleepLite", "fallback", "targetOffline"]);
+
+/**
+ * Whether the chat shows the pill: only while a computer it needs can't be reached (or none is linked). While all is well
+ * the chat has nothing under its bar; what syncs is told on the pages that hold it (Tasks, Waiting, the diary).
+ */
+export function isUnreachable(status: Pick<ConnectionPillState, "kind"> | null): boolean {
+  return status !== null && UNREACHABLE.has(status.kind);
+}
+
 export interface ConnectionStatusInput {
   hasServer: boolean;
   mobileFirstLite: boolean;

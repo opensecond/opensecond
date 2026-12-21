@@ -74,13 +74,17 @@ export function chatFace(input: {
 
 /** One row of the room's menu (the ••• circle): what used to sit in the bar, now behind one glass circle. */
 export interface ChatMenuItem {
-  id: "agents" | "approvals" | "threads" | "notifications" | "node" | "device";
+  id: "runtime" | "agents" | "approvals" | "threads" | "context" | "notifications" | "node" | "device";
   label: string;
   icon: IconName;
 }
 
-/** The room menu's rows, in the order the bar had them; counts ride in their labels. */
+/** The room menu's rows: what it runs on first, then the rest; counts and what is picked ride in their labels. */
 export function chatMenuItems(input: {
+  /** What the room runs on: its model and its device, as picked (null: not known yet). */
+  runtime?: { model: string; device: string; limited?: boolean } | null;
+  /** How full its context window is, in percent; null where that isn't known, or you hid it. */
+  context?: number | null;
   agents?: { count: number; working: number } | null;
   approvals?: { name: string; waiting: number } | null;
   threads: boolean;
@@ -90,6 +94,14 @@ export function chatMenuItems(input: {
   links: number;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
+  if (input.runtime) {
+    const { model, device, limited } = input.runtime;
+    items.push({
+      id: "runtime",
+      label: `Model & device (${model}, ${device}${limited ? ", limited" : ""})`,
+      icon: "hardware-chip-outline",
+    });
+  }
   if (input.agents) {
     const busy = input.agents.working > 0 ? ` · ${input.agents.working} working` : "";
     items.push({ id: "agents", label: `Agents here (${input.agents.count})${busy}`, icon: "people-outline" });
@@ -99,6 +111,7 @@ export function chatMenuItems(input: {
     items.push({ id: "approvals", label: `${input.approvals.name}'s approvals${waiting}`, icon: "shield-checkmark-outline" });
   }
   if (input.threads) items.push({ id: "threads", label: "Threads and context", icon: "list-outline" });
+  if (input.context != null) items.push({ id: "context", label: `Context usage (${input.context}%)`, icon: "speedometer-outline" });
   items.push({
     id: "notifications",
     label: input.muted ? "Notifications (muted)" : input.customized ? "Notifications (custom)" : "Notifications",

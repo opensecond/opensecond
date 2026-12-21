@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveConnectionStatus, type ConnectionStatusInput } from "./connectionStatus";
+import { isUnreachable, resolveConnectionStatus, type ConnectionStatusInput } from "./connectionStatus";
 
 function baseInput(overrides: Partial<ConnectionStatusInput> = {}): ConnectionStatusInput {
   return {
@@ -132,5 +132,23 @@ describe("resolveConnectionStatus", () => {
     expect(synced?.tone).toBe("done");
     expect(synced?.pillText).toBe("Synced 2 to Desk");
     expect(synced?.actions.showDismissSynced).toBe(true);
+  });
+});
+
+describe("the pill in the chat", () => {
+  const shown = (overrides: Partial<ConnectionStatusInput>) => isUnreachable(resolveConnectionStatus(baseInput(overrides)));
+
+  it("shows only while a computer it needs can't be reached", () => {
+    expect(shown({ targetOfflineName: "Laptop" })).toBe(true);
+    expect(shown({ offline: "It didn't answer" })).toBe(true);
+    expect(shown({ offline: "It didn't answer", onFallback: true })).toBe(true);
+    expect(shown({ hasServer: false })).toBe(true);
+  });
+
+  it("leaves the chat clean while all is well, syncing or synced", () => {
+    expect(shown({})).toBe(false);
+    expect(shown({ queuedCount: 2 })).toBe(false);
+    expect(shown({ queuedCount: 2, flushing: true })).toBe(false);
+    expect(shown({ lastSynced: 2 })).toBe(false);
   });
 });

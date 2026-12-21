@@ -91,6 +91,20 @@ describe("chatMenuItems", () => {
     expect(items[4]!.label).toBe("Node card and links (4)");
   });
 
+  it("holds the model, the device and the context usage, which have no strip of their own in the chat", () => {
+    const room = { agents: null, approvals: null, threads: true, muted: false, links: 0 };
+    const items = chatMenuItems({ ...room, runtime: { model: "Opus 5.5 · High", device: "Workstation" }, context: 14 });
+    expect(items.map((i) => i.id)).toEqual(["runtime", "threads", "context", "notifications", "node", "device"]);
+    expect(items[0]).toEqual({ id: "runtime", label: "Model & device (Opus 5.5 · High, Workstation)", icon: "hardware-chip-outline" });
+    expect(items[2]).toEqual({ id: "context", label: "Context usage (14%)", icon: "speedometer-outline" });
+    const limited = chatMenuItems({ ...room, runtime: { model: "Opus 5.5", device: "Home", limited: true }, context: 0 });
+    expect(limited[0]!.label).toBe("Model & device (Opus 5.5, Home, limited)");
+    expect(limited[2]!.label).toBe("Context usage (0%)");
+    // Not known yet, or hidden in the settings: no row.
+    expect(chatMenuItems({ ...room, runtime: null, context: null }).map((i) => i.id)).not.toContain("runtime");
+    expect(chatMenuItems({ ...room, context: null }).map((i) => i.id)).not.toContain("context");
+  });
+
   it("leaves out the agents and approvals rows where the room has none, and says when it is muted", () => {
     const items = chatMenuItems({ agents: null, approvals: null, threads: true, muted: true, links: 0 });
     expect(items.map((i) => i.id)).toEqual(["threads", "notifications", "node", "device"]);

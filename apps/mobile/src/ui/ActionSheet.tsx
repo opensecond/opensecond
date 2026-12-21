@@ -75,7 +75,9 @@ export function ActionSheet({ visible, title, actions, onClose }: ActionSheetPro
             ]}
           >
             {action.icon && <Icon name={action.icon} size={20} color={action.destructive ? colors.danger : colors.textSecondary} />}
-            <Text tone={action.destructive ? "danger" : "primary"}>{action.label}</Text>
+            <Text tone={action.destructive ? "danger" : "primary"} numberOfLines={2} style={styles.label}>
+              {action.label}
+            </Text>
           </Pressable>
         ))}
       </View>
@@ -85,5 +87,6 @@ export function ActionSheet({ visible, title, actions, onClose }: ActionSheetPro
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
+  label: { flexShrink: 1 },
   row: { minHeight: minTap + 4, flexDirection: "row", alignItems: "center" },
 });
