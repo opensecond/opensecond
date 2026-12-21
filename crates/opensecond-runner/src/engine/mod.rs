@@ -24,7 +24,12 @@ pub mod claude;
 pub mod codex;
 pub mod opencode;
 pub mod sandbox;
+pub mod strategy;
 pub mod switch;
+
+pub use strategy::{
+    CompactStrategy, DEFAULT_ACP_AUTO_COMPACT_WINDOW, DriverStrategy, ReconfigureStrategy,
+};
 
 /// What an agent process is started with.
 #[derive(Debug, Clone, Default)]
@@ -84,6 +89,8 @@ pub struct Launch {
     pub sandbox_home: Option<PathBuf>,
     /// Claude Code auto-compact window in tokens (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`).
     pub auto_compact_window: Option<u32>,
+    /// Model ids previously advertised by the agent, used to resolve reasoning variants on resume.
+    pub known_models: Vec<String>,
 }
 
 /// How an agent session starts.
@@ -169,6 +176,41 @@ pub(crate) type Input = Box<dyn tokio::io::AsyncWrite + Send + Unpin>;
 
 pub(crate) type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
 
+/// Permission policy applied on a live agent session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionPolicy {
+    /// Permission mode override (`"ask"`, `"dontAsk"`, or `None` for full access).
+    pub mode: Option<String>,
+    /// Whether permission prompts are forwarded to the runner.
+    pub ask_runner: bool,
+}
+
+/// A live configuration update requested for a running agent session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveReconfigure {
+    /// Switch the active model and optional reasoning effort.
+    Model {
+        /// The model id to select.
+        model: String,
+        /// Optional reasoning/effort level.
+        effort: Option<String>,
+    },
+    /// Update the runtime permission policy.
+    Permission(PermissionPolicy),
+}
+
+/// Outcome of attempting to reconfigure a live agent session in-place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconfigureResult {
+    /// The change was applied directly on the running agent without restarting.
+    Applied {
+        /// Resolved model identifier when a model change succeeded.
+        model: Option<String>,
+    },
+    /// This agent requires a process restart to apply the change.
+    RestartRequired,
+}
+
 /// How the runner drives one kind of agent process: what [`Agent`]'s calls become on its
 /// protocol (Claude Code's stream-json, the Agent Client Protocol's JSON-RPC).
 pub trait Control: Send + Sync {
@@ -188,6 +230,13 @@ pub trait Control: Send + Sync {
         request_id: &'a str,
         allow: Result<Value, String>,
     ) -> BoxFuture<'a, Result<(), EngineError>>;
+    /// Applies a live model or permission update when supported by the driver protocol.
+    fn reconfigure(
+        &self,
+        _change: LiveReconfigure,
+    ) -> BoxFuture<'_, Result<ReconfigureResult, EngineError>> {
+        Box::pin(async { Ok(ReconfigureResult::RestartRequired) })
+    }
     /// Stops the process now (a running turn is cut off).
     fn close(&self) -> BoxFuture<'_, ()>;
 }
@@ -255,6 +304,17 @@ impl Agent {
         allow: Result<Value, String>,
     ) -> Result<(), EngineError> {
         self.control.answer(request_id, allow).await
+    }
+
+    /// Applies a live model or permission change when the running agent supports it.
+    ///
+    /// # Errors
+    /// The agent ended, timed out, or refused the in-place update.
+    pub async fn reconfigure(
+        &self,
+        change: LiveReconfigure,
+    ) -> Result<ReconfigureResult, EngineError> {
+        self.control.reconfigure(change).await
     }
 
     /// Stops the process now (a running turn is cut off).

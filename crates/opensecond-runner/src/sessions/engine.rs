@@ -44,7 +44,10 @@ use super::prompts;
 use crate::accounts::{self, Account, Accounts, PoolWork, Provider, Work};
 use crate::config::Config;
 use crate::engine::switch::{Engines, Route};
-use crate::engine::{Agent, AgentOutput, Engine, Launch, SessionStart};
+use crate::engine::{
+    Agent, AgentOutput, DriverStrategy, Engine, Launch, LiveReconfigure, PermissionPolicy,
+    ReconfigureResult, ReconfigureStrategy, SessionStart,
+};
 use crate::files::Files;
 use crate::report::Reporter;
 use crate::store::{self, SessionChange, Store, event, now, session, turn};
@@ -112,6 +115,20 @@ struct Flags {
 /// A session's flags and its live state, as the runner keeps them.
 type Slot = (Arc<Flags>, Arc<Mutex<Live>>);
 
+/// Live reconfiguration updates deferred until the active turn or compaction finishes.
+#[derive(Debug, Default)]
+struct PendingReconfigure {
+    model: Option<(String, Option<String>)>,
+    permission: Option<PermissionPolicy>,
+}
+
+impl PendingReconfigure {
+    fn clear(&mut self) {
+        self.model = None;
+        self.permission = None;
+    }
+}
+
 /// A session's live state while the runner runs it.
 #[derive(Debug)]
 #[expect(
@@ -155,6 +172,7 @@ struct Live {
     compacting: bool,
     compacted_while_idle: bool,
     last_turn_ended_at: Option<Instant>,
+    pending_reconfigure: PendingReconfigure,
 }
 
 impl Live {
@@ -194,6 +212,7 @@ impl Live {
             compacting: false,
             compacted_while_idle: false,
             last_turn_ended_at: None,
+            pending_reconfigure: PendingReconfigure::default(),
         }
     }
 
@@ -981,19 +1000,25 @@ impl Sessions {
         !self.session_driver(s).is_account()
     }
 
-    fn claude_compaction_policy(&self, s: &session::Model) -> Option<CompactionPolicy> {
+    fn driver_strategy(&self, s: &session::Model) -> DriverStrategy {
+        DriverStrategy::for_driver(&self.session_driver(s))
+    }
+
+    fn compaction_policy(&self, s: &session::Model) -> Option<CompactionPolicy> {
+        let strategy = self.driver_strategy(s);
         let model = s.model.as_deref().or(self.config.model.as_deref());
-        self.engines.compaction_policy(s.account.as_deref(), model)
+        let configured = self.engines.compaction_policy(s.account.as_deref(), model);
+        strategy.compact.resolve_policy(configured.as_ref())
     }
 
     fn idle_timeout(&self, s: Option<&session::Model>) -> Duration {
         let Some(s) = s else {
             return IDLE;
         };
-        if self.is_non_claude(s) {
+        let Some(policy) = self.compaction_policy(s) else {
             return IDLE;
-        }
-        compaction::effective_idle_timeout(self.claude_compaction_policy(s).as_ref())
+        };
+        compaction::effective_idle_timeout(Some(&policy))
     }
 
     /// Why `(instance_id, model)` can't run on a non-Claude engine here.
@@ -1148,11 +1173,15 @@ impl Sessions {
             )),
         };
         let permission_mode = if room {
-            l.permission.clone().or_else(|| {
+            let resolved = l.permission.clone().or_else(|| {
                 meta.get("permission")
                     .and_then(Value::as_str)
                     .map(str::to_owned)
-            })
+            });
+            if l.permission.is_none() {
+                l.permission.clone_from(&resolved);
+            }
+            resolved
         } else {
             None
         };
@@ -1216,6 +1245,7 @@ impl Sessions {
                 .link_session(&claude, &a, &self.accounts.list());
         l.moving = false;
         l.reopen = false;
+        l.pending_reconfigure.clear();
         let direct = is_direct(&s);
         let origin = PathBuf::from(s.origin.clone().unwrap_or_else(|| s.cwd.clone()));
         let cwd = PathBuf::from(&s.cwd);
@@ -1439,6 +1469,7 @@ impl Sessions {
 
         l.moving = false;
         l.reopen = false;
+        l.pending_reconfigure.clear();
         let meta = meta_of(s);
         let meta_key = match driver {
             DriverKind::Codex => CODEX_THREAD,
@@ -1509,11 +1540,100 @@ impl Sessions {
 
     /// Closes the session's agent process (on purpose: it is not heard any more).
     async fn close(&self, l: &mut Live, why: &str) {
+        l.pending_reconfigure.clear();
         if let Some(agent) = l.take_agent() {
             l.moving = true;
             l.generation = 0;
             agent.close().await;
             tracing::info!(session = %l.id, "closed ({why})");
+        }
+    }
+
+    async fn reconfigure_live(
+        &self,
+        l: &mut Live,
+        strategy: DriverStrategy,
+        change: LiveReconfigure,
+        why: &str,
+    ) {
+        if l.agent.is_none() {
+            return;
+        }
+        let busy = l.turn.is_some() || l.compacting;
+        match strategy.reconfigure_strategy(&change) {
+            ReconfigureStrategy::Restart => {
+                if busy {
+                    l.reopen = true;
+                } else {
+                    self.close(l, why).await;
+                }
+            }
+            ReconfigureStrategy::InPlace => {
+                if busy {
+                    match change {
+                        LiveReconfigure::Model { model, effort } => {
+                            l.pending_reconfigure.model = Some((model, effort));
+                        }
+                        LiveReconfigure::Permission(policy) => {
+                            l.pending_reconfigure.permission = Some(policy);
+                        }
+                    }
+                    return;
+                }
+                self.apply_in_place_or_restart(l, change, why).await;
+            }
+        }
+    }
+
+    async fn apply_in_place_or_restart(&self, l: &mut Live, change: LiveReconfigure, why: &str) {
+        let Some(agent) = l.agent.clone() else {
+            return;
+        };
+        match agent.reconfigure(change).await {
+            Ok(ReconfigureResult::Applied { model }) => {
+                if let Some(m) = model {
+                    l.context.note_init(Some(m));
+                }
+            }
+            Ok(ReconfigureResult::RestartRequired) => {
+                self.close(l, why).await;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    session = %l.id,
+                    "in-place reconfigure failed ({why}: {e}); falling back to process restart"
+                );
+                self.close(l, why).await;
+            }
+        }
+    }
+
+    async fn flush_pending_reconfigure(&self, l: &mut Live) {
+        if l.agent.is_none() || l.turn.is_some() || l.compacting {
+            return;
+        }
+        if l.reopen {
+            self.close(l, "new settings").await;
+            return;
+        }
+        if let Some((model, effort)) = l.pending_reconfigure.model.take() {
+            self.apply_in_place_or_restart(
+                l,
+                LiveReconfigure::Model { model, effort },
+                "new settings",
+            )
+            .await;
+            if l.agent.is_none() {
+                return;
+            }
+        }
+        if let Some(policy) = l.pending_reconfigure.permission.take() {
+            self.apply_in_place_or_restart(
+                l,
+                LiveReconfigure::Permission(policy),
+                "room permission updated",
+            )
+            .await;
         }
     }
 
@@ -2033,12 +2153,17 @@ impl Sessions {
         .await;
     }
 
+    async fn finish_compacting(&self, l: &mut Live) {
+        l.compacting = false;
+        l.last_turn_ended_at = Some(Instant::now());
+        self.flush_pending_reconfigure(l).await;
+        self.pump(l).await;
+    }
+
     async fn end_of_turn(&self, l: &mut Live, m: &Value) {
         if l.turn.is_none() {
             if l.compacting {
-                l.compacting = false;
-                l.last_turn_ended_at = Some(Instant::now());
-                self.pump(l).await;
+                self.finish_compacting(l).await;
             }
             return;
         }
@@ -2380,10 +2505,7 @@ impl Sessions {
                 self.close(l, "stopped").await;
                 return;
             }
-            if l.reopen {
-                // Its next turn opens with the model and effort just set.
-                self.close(l, "new settings").await;
-            }
+            self.flush_pending_reconfigure(l).await;
             self.pump(l).await;
         })
     }
@@ -2787,17 +2909,15 @@ impl Sessions {
             return;
         };
         let timeout = self.idle_timeout(s);
-        let policy = s
-            .filter(|s| !self.is_non_claude(s))
-            .and_then(|s| self.claude_compaction_policy(s));
+        let policy = s.and_then(|s| self.compaction_policy(s));
         let id = l.id.clone();
         tokio::spawn(async move {
             tokio::time::sleep(timeout + Duration::from_secs(1)).await;
             me.idle_close(&id).await;
         });
-        if compaction::effective_idle_compaction(policy.as_ref())
-            == IdleCompactionMode::BeforeCacheExpires
-            && !l.compacted_while_idle
+        if policy.as_ref().is_some_and(|p| {
+            compaction::effective_idle_compaction(Some(p)) == IdleCompactionMode::BeforeCacheExpires
+        }) && !l.compacted_while_idle
             && let Some(me) = self.me.upgrade()
         {
             let id = l.id.clone();
@@ -2815,15 +2935,17 @@ impl Sessions {
         let Some(s) = self.session(&l.id).await else {
             return false;
         };
-        if self.is_non_claude(&s) || l.compacted_while_idle {
+        if l.compacted_while_idle {
             return false;
         }
-        let policy = self.claude_compaction_policy(&s);
+        let Some(policy) = self.compaction_policy(&s) else {
+            return false;
+        };
         let idle_elapsed = l
             .last_turn_ended_at
             .map_or(Duration::ZERO, |t0| t0.elapsed());
         if !compaction::should_compact_on_return(
-            policy.as_ref(),
+            Some(&policy),
             idle_elapsed,
             l.context.used_tokens(),
         ) {
@@ -2935,11 +3057,10 @@ impl Sessions {
         let Some(s) = self.session(&l.id).await else {
             return;
         };
-        if self.is_non_claude(&s) {
+        let Some(policy) = self.compaction_policy(&s) else {
             return;
-        }
-        let policy = self.claude_compaction_policy(&s);
-        let timeout = compaction::effective_idle_timeout(policy.as_ref());
+        };
+        let timeout = compaction::effective_idle_timeout(Some(&policy));
         let idle_elapsed = l
             .last_turn_ended_at
             .or(Some(l.used_at))
@@ -2948,7 +3069,7 @@ impl Sessions {
             return;
         }
         if !compaction::should_compact_before_cache_expires(
-            policy.as_ref(),
+            Some(&policy),
             idle_elapsed,
             l.context.used_tokens(),
         ) {
@@ -3672,34 +3793,70 @@ impl Sessions {
         permission: Option<&str>,
     ) {
         l.is_room = Self::is_room(s);
-        let mut needs_respawn = false;
-        if let Some(tok) = token.filter(|t| !t.is_empty())
+        let clean_token = token.filter(|t| !t.is_empty());
+        let mut token_changed = false;
+        if let Some(tok) = clean_token
             && l.mcp_token.as_deref() != Some(tok)
         {
             l.mcp_token = Some(tok.to_owned());
-            needs_respawn = true;
+            token_changed = true;
         }
-        if let Some(perm) = permission.filter(|p| !p.is_empty())
-            && l.permission.as_deref() != Some(perm)
-        {
-            l.permission = Some(perm.to_owned());
+        let clean_perm = permission.filter(|p| !p.is_empty());
+        let desired_permission = if let Some(perm) = clean_perm {
+            Some(Some(perm))
+        } else if l.is_room && clean_token.is_some() {
+            Some(None)
+        } else {
+            None
+        };
+        let mut permission_changed = false;
+        if let Some(next_perm) = desired_permission {
             let mut meta = meta_of(s);
-            meta.insert("permission".to_owned(), json!(perm));
-            self.change(
-                id,
-                SessionChange {
-                    meta: Some(Some(Value::Object(meta).to_string())),
-                    ..SessionChange::default()
-                },
-            )
-            .await;
-            needs_respawn = true;
+            let current_perm = l.permission.clone().or_else(|| {
+                meta.get("permission")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+            l.permission = next_perm.map(str::to_owned);
+            if current_perm.as_deref() != next_perm {
+                match next_perm {
+                    Some(perm) => {
+                        meta.insert("permission".to_owned(), json!(perm));
+                    }
+                    None => {
+                        meta.remove("permission");
+                    }
+                }
+                self.change(
+                    id,
+                    SessionChange {
+                        meta: Some(Some(Value::Object(meta).to_string())),
+                        ..SessionChange::default()
+                    },
+                )
+                .await;
+                permission_changed = true;
+            }
         }
-        if needs_respawn && l.agent.is_some() {
-            if l.turn.is_some() {
-                l.reopen = true;
-            } else {
-                self.close(l, "room token or permission updated").await;
+        if l.agent.is_some() {
+            if token_changed {
+                if l.turn.is_some() || l.compacting {
+                    l.reopen = true;
+                } else {
+                    self.close(l, "room token updated").await;
+                }
+            } else if permission_changed {
+                let policy = PermissionPolicy {
+                    mode: l.permission.clone(),
+                    ask_runner: is_direct(s) || l.permission.as_deref() == Some("ask"),
+                };
+                self.reconfigure_live(
+                    l,
+                    self.driver_strategy(s),
+                    LiveReconfigure::Permission(policy),
+                    "room permission updated",
+                )
+                .await;
             }
         }
     }
@@ -4033,7 +4190,12 @@ impl Sessions {
             }
         }
         let force_afresh = b.get("startAfresh") == Some(&Value::Bool(true));
+        let prev_driver = self.session_driver(&s);
+        let prev_account = s.account.clone();
         let from_rec = self.session_record(&s);
+        let prev_record_id = from_rec.as_ref().map(|r| r.id.as_str().to_owned());
+        let prev_effective_model = s.model.clone().or_else(|| self.config.model.clone());
+        let prev_effort = s.effort.clone();
         let from_name = self.name_of(s.account.as_deref());
         let title = text(b.get("title"));
         self.change(
@@ -4199,10 +4361,44 @@ impl Sessions {
             );
             self.tell(&l, ev::ACCOUNT, payload).await;
         }
-        if l.turn.is_some() {
-            l.reopen = true;
-        } else {
-            self.close(&mut l, "new settings").await;
+        if l.agent.is_some() {
+            let updated = self.session(id).await.unwrap_or(s);
+            let next_driver = self.session_driver(&updated);
+            let next_record_id = self
+                .session_record(&updated)
+                .map(|r| r.id.as_str().to_owned());
+            let next_effective_model = updated.model.clone().or_else(|| self.config.model.clone());
+            let must_restart = force_afresh
+                || next_driver != prev_driver
+                || updated.account != prev_account
+                || next_record_id != prev_record_id;
+            let model_or_effort_changed =
+                next_effective_model != prev_effective_model || updated.effort != prev_effort;
+            let busy = l.turn.is_some() || l.compacting;
+            if must_restart {
+                if busy {
+                    l.reopen = true;
+                } else {
+                    self.close(&mut l, "new settings").await;
+                }
+            } else if model_or_effort_changed {
+                if let Some(target_model) = next_effective_model {
+                    self.reconfigure_live(
+                        &mut l,
+                        DriverStrategy::for_driver(&next_driver),
+                        LiveReconfigure::Model {
+                            model: target_model,
+                            effort: updated.effort.clone(),
+                        },
+                        "new settings",
+                    )
+                    .await;
+                } else if busy {
+                    l.reopen = true;
+                } else {
+                    self.close(&mut l, "new settings").await;
+                }
+            }
         }
         self.tell(&l, ev::NOTE, json!({ "text": "Settings changed" }))
             .await;
@@ -4715,8 +4911,20 @@ mod tests {
         codex_engine: Arc<dyn Engine>,
         oc_engine: Arc<dyn Engine>,
     ) -> Arc<Sessions> {
+        make_test_sessions_with_acp(dir, records, claude_engine, None, codex_engine, oc_engine)
+            .await
+    }
+
+    async fn make_test_sessions_with_acp(
+        dir: &Path,
+        records: Vec<ProviderRecord>,
+        claude_engine: Arc<dyn Engine>,
+        acp_engine: Option<Arc<dyn Engine>>,
+        codex_engine: Arc<dyn Engine>,
+        oc_engine: Arc<dyn Engine>,
+    ) -> Arc<Sessions> {
         use crate::accounts::Logins;
-        use crate::engine::switch::{CodexFactory, OpenCodeFactory};
+        use crate::engine::switch::{AcpFactory, CodexFactory, OpenCodeFactory};
         use crate::providers::ProviderStore;
         use crate::report::Link;
 
@@ -4750,13 +4958,17 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        let engines = Engines::new(claude_engine, None, Vec::new(), None)
+        let acp_factory_engine = acp_engine.clone();
+        let mut engines = Engines::new(claude_engine, acp_engine, Vec::new(), None)
             .with_runner_home(config.home.clone())
             .with_providers(accounts.providers().clone())
             .with_codex_factory(CodexFactory::new(move |_, _| Arc::clone(&codex_engine)))
             .with_opencode_factory(OpenCodeFactory::new(move |_, _, _, _| {
                 Arc::clone(&oc_engine)
             }));
+        if let Some(acp) = acp_factory_engine {
+            engines = engines.with_acp_factory(AcpFactory::new(move |_, _| Arc::clone(&acp)));
+        }
         let link = Link {
             server: config.server.clone(),
             token: Arc::new(|| None),
@@ -5790,5 +6002,689 @@ mod tests {
                 .iter()
                 .any(|l| l.instance.as_deref() == Some("oc-1"))
         );
+    }
+
+    fn seed_acp_context(l: &mut Live, used_tokens: u64) {
+        l.context.on_context_usage(
+            &json!({
+                "used": used_tokens,
+                "size": 1_000_000,
+                "model": "gemini-4-neon-medium",
+            }),
+            "2026-01-01T00:00:00Z",
+        );
+    }
+
+    #[derive(Debug)]
+    struct ReconfigAgent {
+        engine_word: String,
+        init_id: String,
+        said: Arc<StdMutex<Vec<String>>>,
+        reconfigures: Arc<StdMutex<Vec<LiveReconfigure>>>,
+        closed: Arc<std::sync::atomic::AtomicUsize>,
+        fail_next_model: Arc<AtomicBool>,
+        hold_turns: Arc<AtomicBool>,
+        tx: StdMutex<Option<mpsc::UnboundedSender<AgentOutput>>>,
+    }
+
+    impl Control for ReconfigAgent {
+        fn say<'a>(
+            &'a self,
+            text: &'a str,
+        ) -> futures_util::future::BoxFuture<'a, Result<(), crate::engine::EngineError>> {
+            self.said
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(text.to_owned());
+            let hold = self.hold_turns.load(Ordering::Relaxed);
+            let tx = self
+                .tx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let engine_word = self.engine_word.clone();
+            let init_id = self.init_id.clone();
+            Box::pin(async move {
+                if let Some(tx) = tx {
+                    drop(tx.send(AgentOutput::Message(json!({
+                        "type": "system",
+                        "subtype": "init",
+                        "engine": engine_word,
+                        "session_id": init_id,
+                        "resumed": false,
+                    }))));
+                    if !hold {
+                        drop(tx.send(AgentOutput::Message(json!({
+                            "type": "result",
+                            "subtype": "success",
+                            "is_error": false,
+                            "result": "ok",
+                        }))));
+                    }
+                }
+                Ok(())
+            })
+        }
+
+        fn request(
+            &self,
+            _request: Value,
+            _within: Duration,
+        ) -> futures_util::future::BoxFuture<'_, Result<Value, crate::engine::EngineError>>
+        {
+            Box::pin(async move { Ok(json!({})) })
+        }
+
+        fn interrupt(
+            &self,
+        ) -> futures_util::future::BoxFuture<'_, Result<(), crate::engine::EngineError>> {
+            Box::pin(async move { Ok(()) })
+        }
+
+        fn answer<'a>(
+            &'a self,
+            _request_id: &'a str,
+            _allow: Result<Value, String>,
+        ) -> futures_util::future::BoxFuture<'a, Result<(), crate::engine::EngineError>> {
+            Box::pin(async move { Ok(()) })
+        }
+
+        fn reconfigure(
+            &self,
+            change: LiveReconfigure,
+        ) -> futures_util::future::BoxFuture<
+            '_,
+            Result<ReconfigureResult, crate::engine::EngineError>,
+        > {
+            self.reconfigures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(change.clone());
+            let fail = matches!(change, LiveReconfigure::Model { .. })
+                && self.fail_next_model.swap(false, Ordering::Relaxed);
+            Box::pin(async move {
+                if self.engine_word != "acp" {
+                    return Ok(ReconfigureResult::RestartRequired);
+                }
+                if fail {
+                    return Err(crate::engine::EngineError::Refused {
+                        subtype: "session/set_model".to_owned(),
+                        why: "unsupported".to_owned(),
+                    });
+                }
+                let model = match change {
+                    LiveReconfigure::Model { model, effort } => Some(
+                        effort
+                            .as_deref()
+                            .map_or(model.clone(), |e| format!("{model}-{e}")),
+                    ),
+                    LiveReconfigure::Permission(_) => None,
+                };
+                Ok(ReconfigureResult::Applied { model })
+            })
+        }
+
+        fn close(&self) -> futures_util::future::BoxFuture<'_, ()> {
+            self.closed.fetch_add(1, Ordering::Relaxed);
+            *self
+                .tx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            Box::pin(async move {})
+        }
+    }
+
+    #[derive(Debug)]
+    struct ReconfigEngine {
+        engine_word: String,
+        init_id: String,
+        launches: Arc<StdMutex<Vec<Launch>>>,
+        said: Arc<StdMutex<Vec<String>>>,
+        reconfigures: Arc<StdMutex<Vec<LiveReconfigure>>>,
+        closed: Arc<std::sync::atomic::AtomicUsize>,
+        fail_next_model: Arc<AtomicBool>,
+        hold_turns: Arc<AtomicBool>,
+        last_tx: Arc<StdMutex<Option<mpsc::UnboundedSender<AgentOutput>>>>,
+    }
+
+    impl Engine for ReconfigEngine {
+        fn start(
+            &self,
+            launch: &Launch,
+        ) -> Result<(Agent, mpsc::UnboundedReceiver<AgentOutput>), crate::engine::EngineError>
+        {
+            self.launches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(launch.clone());
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self
+                .last_tx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx.clone());
+            Ok((
+                Agent::new(Arc::new(ReconfigAgent {
+                    engine_word: self.engine_word.clone(),
+                    init_id: self.init_id.clone(),
+                    said: Arc::clone(&self.said),
+                    reconfigures: Arc::clone(&self.reconfigures),
+                    closed: Arc::clone(&self.closed),
+                    fail_next_model: Arc::clone(&self.fail_next_model),
+                    hold_turns: Arc::clone(&self.hold_turns),
+                    tx: StdMutex::new(Some(tx)),
+                })),
+                rx,
+            ))
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies ACP default/proactive/never compaction and Codex skip in one setup"
+    )]
+    #[tokio::test]
+    async fn acp_compaction_on_return_proactive_and_codex_skipped() {
+        use opensecond_core::providers::{
+            CompactionPolicy, DriverKind, InstanceId, ProviderRecord,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+
+        let mk_acp = |id: &str, model: &str, compaction: Option<CompactionPolicy>| {
+            let mut rec = ProviderRecord::new(InstanceId::new(id).unwrap(), DriverKind::Acp, id);
+            rec.acp_models = vec![model.to_owned()];
+            rec.compaction = compaction;
+            rec
+        };
+        let mut codex = ProviderRecord::new(
+            InstanceId::new("cdx-skip").unwrap(),
+            DriverKind::Codex,
+            "Codex Skip",
+        );
+        codex.acp_models = vec!["gpt-5.4".to_owned()];
+
+        let said = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let acp_engine = Arc::new(CaptureEngine {
+            said: Arc::clone(&said),
+        });
+        let dummy = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let records = vec![
+            mk_acp("acp-default", "gemini-4-neon", None),
+            mk_acp(
+                "acp-cache",
+                "gemini-helium",
+                Some(CompactionPolicy {
+                    idle_timeout_minutes: Some(15),
+                    auto_compact_window: Some(450_000),
+                    idle_compaction: Some(IdleCompactionMode::BeforeCacheExpires),
+                }),
+            ),
+            mk_acp(
+                "acp-never",
+                "gemini-never",
+                Some(CompactionPolicy {
+                    idle_compaction: Some(IdleCompactionMode::Never),
+                    ..CompactionPolicy::default()
+                }),
+            ),
+            codex,
+        ];
+        let sessions = make_test_sessions_with_acp(
+            dir.path(),
+            records,
+            dummy.clone(),
+            Some(acp_engine),
+            dummy.clone(),
+            dummy,
+        )
+        .await;
+
+        // 1. Default ACP OnReturn: below 225K (200K) skips; at 230K compacts in-place then sends turn.
+        let s_def = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "account": "acp-default",
+                "model": "gemini-4-neon",
+            })))
+            .await
+            .unwrap();
+        let def_id = s_def["id"].as_str().unwrap().to_owned();
+        let (tx_def, rx_def) = mpsc::unbounded_channel();
+        let gen_def = 42_u64;
+        {
+            let live = sessions.live(&def_id);
+            let mut l = live.lock().await;
+            l.generation = gen_def;
+            l.set_agent(Some(Agent::new(Arc::new(CaptureAgent::new(Arc::clone(
+                &said,
+            ))))));
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(360))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 200_000);
+        }
+        tokio::spawn(listen(
+            Arc::clone(&sessions),
+            def_id.clone(),
+            gen_def,
+            rx_def,
+            "acp-default".to_owned(),
+        ));
+        sessions
+            .send(&def_id, "Under threshold", "owner", None)
+            .await
+            .unwrap();
+        assert_eq!(*said.lock().unwrap(), vec!["Under threshold".to_owned()]);
+        tx_def
+            .send(AgentOutput::Message(
+                json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" }),
+            ))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        said.lock().unwrap().clear();
+        {
+            let live = sessions.live(&def_id);
+            let mut l = live.lock().await;
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(360))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 230_000);
+        }
+        sessions
+            .send(&def_id, "After return ACP", "owner", None)
+            .await
+            .unwrap();
+        assert_eq!(*said.lock().unwrap(), vec!["/compact".to_owned()]);
+        tx_def
+            .send(AgentOutput::Message(
+                json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }),
+            ))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(
+            *said.lock().unwrap(),
+            vec!["/compact".to_owned(), "After return ACP".to_owned()]
+        );
+
+        // 2. ACP BeforeCacheExpires fires proactive /compact once after 240s at >= 225K.
+        said.lock().unwrap().clear();
+        let s_cache = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "account": "acp-cache",
+                "model": "gemini-helium",
+            })))
+            .await
+            .unwrap();
+        let cache_id = s_cache["id"].as_str().unwrap().to_owned();
+        {
+            let live = sessions.live(&cache_id);
+            let mut l = live.lock().await;
+            l.set_agent(Some(Agent::new(Arc::new(CaptureAgent::new(Arc::clone(
+                &said,
+            ))))));
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(250))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 230_000);
+            sessions.maybe_proactive_compact(&mut l).await;
+            sessions.maybe_proactive_compact(&mut l).await;
+        }
+        assert_eq!(*said.lock().unwrap(), vec!["/compact".to_owned()]);
+
+        // 3. ACP Never disables both proactive and on-return compaction.
+        said.lock().unwrap().clear();
+        let s_never = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "account": "acp-never",
+                "model": "gemini-never",
+            })))
+            .await
+            .unwrap();
+        let never_id = s_never["id"].as_str().unwrap().to_owned();
+        {
+            let live = sessions.live(&never_id);
+            let mut l = live.lock().await;
+            l.set_agent(Some(Agent::new(Arc::new(CaptureAgent::new(Arc::clone(
+                &said,
+            ))))));
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(400))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 300_000);
+            sessions.maybe_proactive_compact(&mut l).await;
+        }
+        assert!(said.lock().unwrap().is_empty());
+        sessions
+            .send(&never_id, "Direct ACP", "owner", None)
+            .await
+            .unwrap();
+        assert_eq!(*said.lock().unwrap(), vec!["Direct ACP".to_owned()]);
+
+        // 4. Codex skips both proactive and on-return compaction.
+        said.lock().unwrap().clear();
+        let s_cdx = sessions
+            .open(&obj(json!({
+                "cwd": work.display().to_string(),
+                "account": "cdx-skip",
+                "model": "gpt-5.4",
+            })))
+            .await
+            .unwrap();
+        let cdx_id = s_cdx["id"].as_str().unwrap().to_owned();
+        {
+            let live = sessions.live(&cdx_id);
+            let mut l = live.lock().await;
+            l.set_agent(Some(Agent::new(Arc::new(CaptureAgent::new(Arc::clone(
+                &said,
+            ))))));
+            l.last_turn_ended_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(400))
+                    .unwrap(),
+            );
+            seed_acp_context(&mut l, 300_000);
+            sessions.maybe_proactive_compact(&mut l).await;
+        }
+        assert!(said.lock().unwrap().is_empty());
+        sessions
+            .send(&cdx_id, "Direct Codex", "owner", None)
+            .await
+            .unwrap();
+        assert_eq!(*said.lock().unwrap(), vec!["Direct Codex".to_owned()]);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies ACP in-place model/permission, fallback, deferral, token restart, and Claude restart"
+    )]
+    #[tokio::test]
+    async fn acp_settings_and_permission_reconfigure_in_place_fallback_and_claude_restart() {
+        use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cred_dir = dir.path().join("claude-cfg");
+        std::fs::create_dir_all(&cred_dir).unwrap();
+        std::fs::write(cred_dir.join(".credentials.json"), "{}").unwrap();
+
+        let mut claude_rec = ProviderRecord::new(
+            InstanceId::new("c-1").unwrap(),
+            DriverKind::Claude,
+            "Claude 1",
+        );
+        claude_rec.config_dir = Some(cred_dir.display().to_string());
+        let mut acp_rec =
+            ProviderRecord::new(InstanceId::new("acp-1").unwrap(), DriverKind::Acp, "ACP 1");
+        acp_rec.acp_models = vec!["gemini-helium".to_owned(), "gemini-4-neon".to_owned()];
+
+        let acp_launches = Arc::new(StdMutex::default());
+        let acp_said = Arc::new(StdMutex::default());
+        let acp_reconfigs = Arc::new(StdMutex::default());
+        let acp_closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let acp_fail_next = Arc::new(AtomicBool::new(false));
+        let acp_hold = Arc::new(AtomicBool::new(false));
+        let acp_last_tx = Arc::new(StdMutex::new(None));
+        let acp_engine = Arc::new(ReconfigEngine {
+            engine_word: "acp".to_owned(),
+            init_id: "acp-sess-1".to_owned(),
+            launches: Arc::clone(&acp_launches),
+            said: Arc::clone(&acp_said),
+            reconfigures: Arc::clone(&acp_reconfigs),
+            closed: Arc::clone(&acp_closed),
+            fail_next_model: Arc::clone(&acp_fail_next),
+            hold_turns: Arc::clone(&acp_hold),
+            last_tx: Arc::clone(&acp_last_tx),
+        });
+
+        let claude_launches = Arc::new(StdMutex::default());
+        let claude_closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let claude_engine = Arc::new(ReconfigEngine {
+            engine_word: "claude".to_owned(),
+            init_id: "claude-sess-1".to_owned(),
+            launches: Arc::clone(&claude_launches),
+            said: Arc::default(),
+            reconfigures: Arc::default(),
+            closed: Arc::clone(&claude_closed),
+            fail_next_model: Arc::new(AtomicBool::new(false)),
+            hold_turns: Arc::new(AtomicBool::new(false)),
+            last_tx: Arc::new(StdMutex::new(None)),
+        });
+        let dummy = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions = make_test_sessions_with_acp(
+            dir.path(),
+            vec![claude_rec, acp_rec],
+            claude_engine,
+            Some(acp_engine),
+            dummy.clone(),
+            dummy,
+        )
+        .await;
+
+        let mcp = json!({
+            "opensecond": {
+                "type": "http",
+                "url": "http://127.0.0.1:18990/mcp/room",
+                "headers": { "Authorization": "Bearer ${OPENSECOND_MCP_TOKEN}" }
+            }
+        });
+        let opened_acp = sessions
+            .open(&obj(json!({
+                "kind": "room",
+                "cwd": work.display().to_string(),
+                "model": "gemini-helium",
+                "effort": "low",
+                "mcp": mcp,
+                "token": "tok-acp-1",
+                "permission": "ask",
+                "prompt": "Turn 1"
+            })))
+            .await
+            .unwrap();
+        let acp_id = opened_acp["id"].as_str().unwrap().to_owned();
+        wait_session_done(&sessions, &acp_id).await;
+        assert_eq!(acp_launches.lock().unwrap().len(), 1);
+
+        // Idle model/effort switch updates in-place with 0 respawns.
+        sessions
+            .settings(
+                &acp_id,
+                &obj(json!({ "model": "gemini-4-neon", "effort": "medium" })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(acp_launches.lock().unwrap().len(), 1);
+        assert_eq!(acp_closed.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            *acp_reconfigs.lock().unwrap(),
+            vec![LiveReconfigure::Model {
+                model: "gemini-4-neon".to_owned(),
+                effort: Some("medium".to_owned()),
+            }]
+        );
+
+        // Permission toggles ask -> dontAsk -> None -> ask update in-memory with 0 respawns.
+        for (perm, expected_mode, expected_ask) in [
+            (Some("dontAsk"), Some("dontAsk"), false),
+            (None, None, false),
+            (Some("ask"), Some("ask"), true),
+        ] {
+            sessions
+                .send_with(&acp_id, "Perm step", "wake", None, Some("tok-acp-1"), perm)
+                .await
+                .unwrap();
+            wait_session_done(&sessions, &acp_id).await;
+            assert_eq!(acp_launches.lock().unwrap().len(), 1);
+            assert_eq!(acp_closed.load(Ordering::Relaxed), 0);
+            assert_eq!(
+                acp_reconfigs.lock().unwrap().last(),
+                Some(&LiveReconfigure::Permission(PermissionPolicy {
+                    mode: expected_mode.map(str::to_owned),
+                    ask_runner: expected_ask,
+                }))
+            );
+        }
+
+        // Mid-turn model + permission changes defer until the running turn finishes (0 respawns).
+        acp_reconfigs.lock().unwrap().clear();
+        acp_hold.store(true, Ordering::Relaxed);
+        sessions
+            .send_with(
+                &acp_id,
+                "Held turn",
+                "owner",
+                None,
+                Some("tok-acp-1"),
+                Some("ask"),
+            )
+            .await
+            .unwrap();
+        for _ in 0..50 {
+            if sessions.live(&acp_id).lock().await.turn.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        sessions
+            .settings(
+                &acp_id,
+                &obj(json!({ "model": "gemini-helium", "effort": "low" })),
+            )
+            .await
+            .unwrap();
+        sessions
+            .send_with(
+                &acp_id,
+                "After deferred",
+                "wake",
+                None,
+                Some("tok-acp-1"),
+                Some("dontAsk"),
+            )
+            .await
+            .unwrap();
+        assert!(acp_reconfigs.lock().unwrap().is_empty());
+        assert_eq!(acp_closed.load(Ordering::Relaxed), 0);
+        acp_hold.store(false, Ordering::Relaxed);
+        let held_tx = acp_last_tx.lock().unwrap().clone().unwrap();
+        held_tx
+            .send(AgentOutput::Message(json!({
+                "type": "result",
+                "subtype": "success",
+                "is_error": false,
+                "result": "held-done",
+            })))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(acp_launches.lock().unwrap().len(), 1);
+        assert_eq!(acp_closed.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            *acp_reconfigs.lock().unwrap(),
+            vec![
+                LiveReconfigure::Model {
+                    model: "gemini-helium".to_owned(),
+                    effort: Some("low".to_owned()),
+                },
+                LiveReconfigure::Permission(PermissionPolicy {
+                    mode: Some("dontAsk".to_owned()),
+                    ask_runner: false,
+                }),
+            ]
+        );
+
+        // Room token rotation restarts the ACP process.
+        sessions
+            .send_with(
+                &acp_id,
+                "New token",
+                "wake",
+                None,
+                Some("tok-acp-2"),
+                Some("dontAsk"),
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(acp_closed.load(Ordering::Relaxed), 1);
+        assert_eq!(acp_launches.lock().unwrap().len(), 2);
+
+        // Failed session/set_model falls back cleanly to closing and respawning on next turn.
+        acp_fail_next.store(true, Ordering::Relaxed);
+        sessions
+            .settings(&acp_id, &obj(json!({ "model": "gemini-4-neon" })))
+            .await
+            .unwrap();
+        assert_eq!(acp_closed.load(Ordering::Relaxed), 2);
+        sessions
+            .send(&acp_id, "After fallback", "owner", None)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(acp_launches.lock().unwrap().len(), 3);
+
+        // Claude keeps restart strategy for both settings and room permission toggle.
+        let opened_claude = sessions
+            .open(&obj(json!({
+                "kind": "room",
+                "cwd": work.display().to_string(),
+                "account": "c-1",
+                "model": "sonnet",
+                "mcp": mcp,
+                "token": "tok-claude-1",
+                "permission": "ask",
+                "prompt": "Claude turn 1"
+            })))
+            .await
+            .unwrap();
+        let claude_id = opened_claude["id"].as_str().unwrap().to_owned();
+        wait_session_done(&sessions, &claude_id).await;
+        assert_eq!(claude_launches.lock().unwrap().len(), 1);
+
+        sessions
+            .settings(&claude_id, &obj(json!({ "effort": "high" })))
+            .await
+            .unwrap();
+        assert_eq!(claude_closed.load(Ordering::Relaxed), 1);
+        sessions
+            .send(&claude_id, "Claude turn 2", "owner", None)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(claude_launches.lock().unwrap().len(), 2);
+
+        sessions
+            .send_with(
+                &claude_id,
+                "Claude turn 3",
+                "wake",
+                None,
+                Some("tok-claude-1"),
+                Some("dontAsk"),
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(claude_closed.load(Ordering::Relaxed), 2);
+        assert_eq!(claude_launches.lock().unwrap().len(), 3);
+        let third_launch = claude_launches.lock().unwrap()[2].clone();
+        assert_eq!(third_launch.permission_mode.as_deref(), Some("dontAsk"));
+        assert!(!third_launch.ask_runner);
     }
 }

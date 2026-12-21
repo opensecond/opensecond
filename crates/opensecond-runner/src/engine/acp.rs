@@ -38,10 +38,15 @@ use opensecond_core::providers::{AcpModelError, is_not_found_error};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::{Agent, AgentOutput, Control, Engine, EngineError, Launch, SessionStart};
+use super::{
+    Agent, AgentOutput, Control, Engine, EngineError, Launch, LiveReconfigure, PermissionPolicy,
+    ReconfigureResult, SessionStart,
+};
 
 /// How long the agent gets to start a session (initialize, then new or resume, and its model).
 const START_WITHIN: Duration = Duration::from_mins(2);
+/// How long an in-place reconfigure call (`session/set_model` or permission update) may wait.
+const RECONFIGURE_WITHIN: Duration = Duration::from_secs(30);
 /// The most of a line the runner reads.
 const MAX_LINE: usize = 64 * 1024 * 1024;
 /// The header that asks the server's MCP endpoint for flat tool schemas: an ACP agent's function
@@ -220,6 +225,15 @@ enum Cmd {
         request_id: String,
         allow: Result<Value, String>,
     },
+    SetModel {
+        model: String,
+        effort: Option<String>,
+        reply: oneshot::Sender<Result<String, EngineError>>,
+    },
+    SetPermission {
+        policy: PermissionPolicy,
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
 }
 
 /// The runner's side of an ACP agent: its asks go to the driver, which owns the client.
@@ -280,6 +294,42 @@ impl Control for AcpControl {
             allow,
         });
         Box::pin(async move { sent })
+    }
+
+    fn reconfigure(
+        &self,
+        change: LiveReconfigure,
+    ) -> BoxFuture<'_, Result<ReconfigureResult, EngineError>> {
+        Box::pin(async move {
+            match change {
+                LiveReconfigure::Model { model, effort } => {
+                    let (reply, rx) = oneshot::channel();
+                    self.send(Cmd::SetModel {
+                        model,
+                        effort,
+                        reply,
+                    })?;
+                    match tokio::time::timeout(RECONFIGURE_WITHIN, rx).await {
+                        Ok(Ok(Ok(resolved))) => Ok(ReconfigureResult::Applied {
+                            model: Some(resolved),
+                        }),
+                        Ok(Ok(Err(err))) => Err(err),
+                        Ok(Err(_)) => Err(EngineError::Ended),
+                        Err(_) => Err(EngineError::Timeout("session/set_model".to_owned())),
+                    }
+                }
+                LiveReconfigure::Permission(policy) => {
+                    let (reply, rx) = oneshot::channel();
+                    self.send(Cmd::SetPermission { policy, reply })?;
+                    match tokio::time::timeout(RECONFIGURE_WITHIN, rx).await {
+                        Ok(Ok(Ok(()))) => Ok(ReconfigureResult::Applied { model: None }),
+                        Ok(Ok(Err(err))) => Err(err),
+                        Ok(Err(_)) => Err(EngineError::Ended),
+                        Err(_) => Err(EngineError::Timeout("permission".to_owned())),
+                    }
+                }
+            }
+        })
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
@@ -380,6 +430,7 @@ struct Plan {
     session: SessionStart,
     model: Option<String>,
     effort: Option<String>,
+    known_models: Vec<String>,
 }
 
 /// A started session: its id, the agent's models, the one it runs on, whether it was taken up
@@ -489,6 +540,9 @@ async fn open(client: Arc<Client>, plan: Plan) -> Result<Opened, String> {
         None => (open_new_session(&client, &init, &plan.params).await?, false),
     };
     let mut available = answer.available_models();
+    if available.is_empty() {
+        available.clone_from(&plan.known_models);
+    }
     let mut model = None;
     if let Some(asked) = &plan.model {
         let mut m = model_at(asked, plan.effort.as_deref(), &available);
@@ -502,6 +556,9 @@ async fn open(client: Arc<Client>, plan: Plan) -> Result<Opened, String> {
                 resumed = false;
                 lost_kept = true;
                 available = answer.available_models();
+                if available.is_empty() {
+                    available.clone_from(&plan.known_models);
+                }
                 m = model_at(asked, plan.effort.as_deref(), &available);
                 client.set_model(&answer.id, &m).await.map_err(|err| {
                     failed("session/set_model", &err, |w| {
@@ -551,6 +608,8 @@ struct Driver {
     /// Words put before the next prompt (the earlier conversation couldn't be resumed).
     preface: Option<String>,
     id: String,
+    available: Vec<String>,
+    current_model: Option<String>,
     translator: Translator,
 }
 
@@ -585,6 +644,7 @@ impl Driver {
                 session: launch.session.clone(),
                 model: launch.model.clone(),
                 effort: launch.effort.clone(),
+                known_models: launch.known_models.clone(),
             },
             ask_runner: launch.ask_runner,
             refuse_permissions: launch.permission_mode.as_deref() == Some("dontAsk"),
@@ -593,6 +653,8 @@ impl Driver {
             running: None,
             preface: None,
             id: String::new(),
+            available: Vec::new(),
+            current_model: None,
             translator: Translator::new(servers),
         }
     }
@@ -728,6 +790,52 @@ impl Driver {
                 let result = permission_answer(&asked.options, allow.is_ok());
                 sent(asked.request.respond(result).await)
             }
+            Cmd::SetModel {
+                model,
+                effort,
+                reply,
+            } => {
+                if self.id.is_empty() {
+                    drop(reply.send(Err(EngineError::Ended)));
+                    return Ok(());
+                }
+                let resolved = model_at(&model, effort.as_deref(), &self.available);
+                if self.current_model.as_deref() == Some(resolved.as_str()) {
+                    drop(reply.send(Ok(resolved)));
+                    return Ok(());
+                }
+                match tokio::time::timeout(
+                    RECONFIGURE_WITHIN,
+                    self.client.set_model(&self.id, &resolved),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => {
+                        self.current_model = Some(resolved.clone());
+                        self.translator.set_model(Some(resolved.clone()));
+                        drop(reply.send(Ok(resolved)));
+                    }
+                    Ok(Err(e)) if broken(&e) => {
+                        drop(reply.send(Err(EngineError::Ended)));
+                    }
+                    Ok(Err(e)) => {
+                        drop(reply.send(Err(EngineError::Refused {
+                            subtype: "session/set_model".to_owned(),
+                            why: words(&e),
+                        })));
+                    }
+                    Err(_) => {
+                        drop(reply.send(Err(EngineError::Timeout("session/set_model".to_owned()))));
+                    }
+                }
+                Ok(())
+            }
+            Cmd::SetPermission { policy, reply } => {
+                self.ask_runner = policy.ask_runner;
+                self.refuse_permissions = policy.mode.as_deref() == Some("dontAsk");
+                drop(reply.send(Ok(())));
+                Ok(())
+            }
         }
     }
 
@@ -761,6 +869,8 @@ impl Driver {
             Err(_) => return Err("the agent didn't start its session in time".to_owned()),
         };
         self.id = opened.id;
+        self.available.clone_from(&opened.available);
+        self.current_model.clone_from(&opened.model);
         if opened.lost_kept {
             self.preface = Some(
                 "(This session's earlier conversation couldn't be resumed; this is a new \
@@ -2146,5 +2256,214 @@ mod tests {
                 .unwrap()
                 .starts_with("(This session's earlier conversation couldn't be resumed")
         );
+    }
+
+    #[tokio::test]
+    async fn in_place_set_model_resolves_effort_updates_translator_and_skips_noop() {
+        let launch = Launch {
+            model: Some("gemini-helium".to_owned()),
+            effort: Some("low".to_owned()),
+            ..Launch::default()
+        };
+        let (agent, mut out, mut a) = launched(&launch);
+        let (id, _) = a.expect("initialize").await;
+        a.answer(&id, json!({ "protocolVersion": 1 })).await;
+        let (id, _) = a.expect("session/new").await;
+        a.answer(
+            &id,
+            json!({
+                "sessionId": "s-1",
+                "models": {
+                    "currentModelId": "gemini-helium-low",
+                    "availableModels": [
+                        { "modelId": "gemini-helium-low" },
+                        { "modelId": "gemini-helium-medium" },
+                        { "modelId": "gemini-4-neon-medium" }
+                    ]
+                }
+            }),
+        )
+        .await;
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(p["modelId"], "gemini-helium-low");
+        a.answer(&id, json!({})).await;
+        assert_eq!(message(&mut out).await["model"], "gemini-helium-low");
+
+        // Same resolved model is a no-op with no RPC traffic.
+        let noop = agent
+            .reconfigure(LiveReconfigure::Model {
+                model: "gemini-helium".to_owned(),
+                effort: Some("low".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            noop,
+            ReconfigureResult::Applied {
+                model: Some("gemini-helium-low".to_owned()),
+            }
+        );
+
+        let agent_c = agent.clone();
+        let switch_helium = tokio::spawn(async move {
+            agent_c
+                .reconfigure(LiveReconfigure::Model {
+                    model: "gemini-helium".to_owned(),
+                    effort: Some("medium".to_owned()),
+                })
+                .await
+        });
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(
+            p,
+            json!({ "sessionId": "s-1", "modelId": "gemini-helium-medium" })
+        );
+        a.answer(&id, json!({})).await;
+        assert_eq!(
+            switch_helium.await.unwrap().unwrap(),
+            ReconfigureResult::Applied {
+                model: Some("gemini-helium-medium".to_owned()),
+            }
+        );
+
+        let agent_c = agent.clone();
+        let switch_neon = tokio::spawn(async move {
+            agent_c
+                .reconfigure(LiveReconfigure::Model {
+                    model: "gemini-4-neon".to_owned(),
+                    effort: Some("medium".to_owned()),
+                })
+                .await
+        });
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(
+            p,
+            json!({ "sessionId": "s-1", "modelId": "gemini-4-neon-medium" })
+        );
+        a.answer(&id, json!({})).await;
+        assert_eq!(
+            switch_neon.await.unwrap().unwrap(),
+            ReconfigureResult::Applied {
+                model: Some("gemini-4-neon-medium".to_owned()),
+            }
+        );
+
+        agent.say("Hi").await.unwrap();
+        let (id, _) = a.expect("session/prompt").await;
+        a.answer(&id, json!({ "stopReason": "end_turn" })).await;
+        let result = message(&mut out).await;
+        assert_eq!(result["type"], "result");
+        assert_eq!(result["model"], "gemini-4-neon-medium");
+    }
+
+    #[tokio::test]
+    async fn in_place_set_model_failure_returns_error_without_killing_driver() {
+        let (agent, mut out, mut a) = launched(&Launch::default());
+        a.start(json!({ "protocolVersion": 1 })).await;
+        drop(message(&mut out).await);
+
+        let agent_c = agent.clone();
+        let fail_call = tokio::spawn(async move {
+            agent_c
+                .reconfigure(LiveReconfigure::Model {
+                    model: "missing-model".to_owned(),
+                    effort: None,
+                })
+                .await
+        });
+        let (id, p) = a.expect("session/set_model").await;
+        assert_eq!(p["modelId"], "missing-model");
+        a.fail(&id, -32601, "method not found").await;
+        match fail_call.await.unwrap() {
+            Err(EngineError::Refused { subtype, why }) => {
+                assert_eq!(subtype, "session/set_model");
+                assert!(why.contains("method not found"), "{why}");
+            }
+            other => panic!("expected refused set_model error, got {other:?}"),
+        }
+
+        // The live session remains healthy after a refused set_model call.
+        agent.say("Still alive").await.unwrap();
+        let (id, _) = a.expect("session/prompt").await;
+        a.answer(&id, json!({ "stopReason": "end_turn" })).await;
+        let result = message(&mut out).await;
+        assert_eq!(result["subtype"], "success");
+    }
+
+    #[tokio::test]
+    async fn in_place_permission_toggle_switches_ask_dont_ask_and_bypass_without_restart() {
+        let permission = |id: u64, tool: &str| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
+                "sessionId": "s-1", "toolCall": { "toolCallId": format!("c{id}"), "name": tool, "kind": "other" },
+                "options": [{ "optionId": "yes", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }] } })
+        };
+        let launch = Launch {
+            ask_runner: true,
+            permission_mode: Some("ask".to_owned()),
+            mcp_servers: Some(json!({ "opensecond": { "type": "http", "url": "http://s" } })),
+            ..Launch::default()
+        };
+        let (agent, mut out, mut a) = launched(&launch);
+        a.start(json!({ "protocolVersion": 1 })).await;
+        drop(message(&mut out).await);
+
+        // ask -> forwards to runner
+        a.send(permission(1, "run_command")).await;
+        let AgentOutput::Permission { request_id, .. } = next(&mut out).await else {
+            panic!("expected runner permission prompt");
+        };
+        agent
+            .answer(&request_id, Err("denied".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(a.recv().await["result"]["outcome"]["optionId"], "no");
+
+        // dontAsk -> rejects non-opensecond tool without prompting runner
+        assert_eq!(
+            agent
+                .reconfigure(LiveReconfigure::Permission(PermissionPolicy {
+                    mode: Some("dontAsk".to_owned()),
+                    ask_runner: false,
+                }))
+                .await
+                .unwrap(),
+            ReconfigureResult::Applied { model: None }
+        );
+        a.send(permission(2, "run_command")).await;
+        assert_eq!(a.recv().await["result"]["outcome"]["optionId"], "no");
+        a.send(permission(3, "mcp_opensecond_task_note")).await;
+        assert_eq!(a.recv().await["result"]["outcome"]["optionId"], "yes");
+
+        // None (bypass) -> allows tools directly
+        assert_eq!(
+            agent
+                .reconfigure(LiveReconfigure::Permission(PermissionPolicy {
+                    mode: None,
+                    ask_runner: false,
+                }))
+                .await
+                .unwrap(),
+            ReconfigureResult::Applied { model: None }
+        );
+        a.send(permission(4, "run_command")).await;
+        assert_eq!(a.recv().await["result"]["outcome"]["optionId"], "yes");
+
+        // Back to ask -> forwards to runner again on the same connection
+        assert_eq!(
+            agent
+                .reconfigure(LiveReconfigure::Permission(PermissionPolicy {
+                    mode: Some("ask".to_owned()),
+                    ask_runner: true,
+                }))
+                .await
+                .unwrap(),
+            ReconfigureResult::Applied { model: None }
+        );
+        a.send(permission(5, "run_command")).await;
+        let AgentOutput::Permission { request_id, .. } = next(&mut out).await else {
+            panic!("expected runner permission prompt after switching back to ask");
+        };
+        agent.answer(&request_id, Ok(json!({}))).await.unwrap();
+        assert_eq!(a.recv().await["result"]["outcome"]["optionId"], "yes");
     }
 }

@@ -1277,7 +1277,7 @@ async fn a_gemini_session_runs_on_the_acp_agent_without_an_account() {
         .unwrap();
     assert_eq!(tool.summary.as_deref(), Some("cargo test"));
 
-    // New settings close the agent: the next turn resumes the same ACP conversation.
+    // Effort changes apply in-place via session/set_model without respawning the ACP process.
     let (_, settings) = h
         .call(
             "POST",
@@ -1286,6 +1286,15 @@ async fn a_gemini_session_runs_on_the_acp_agent_without_an_account() {
         )
         .await;
     assert_eq!(settings["effort"], "medium");
+    assert_eq!(h.acp.launches.lock().unwrap().len(), 1);
+    assert!(
+        h.acp
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p)| m == "session/set_model" && p["modelId"] == "gemini-4-neon-medium")
+    );
     let (_, refused) = h
         .call(
             "POST",
@@ -1300,6 +1309,9 @@ async fn a_gemini_session_runs_on_the_acp_agent_without_an_account() {
             .contains("own sign-in"),
         "{refused}"
     );
+    // Stop closes the idle process so the next turn exercises session/resume.
+    let (status, _) = h.call("POST", &format!("/sessions/{id}/stop"), None).await;
+    assert_eq!(status, 200);
     h.call(
         "POST",
         &format!("/sessions/{id}/send"),
@@ -1585,14 +1597,8 @@ async fn acp_resumed_session_recovers_from_not_found_404_with_fresh_session_hand
         "completed"
     );
 
-    // Force close between turns so turn 2 exercises `SessionStart::Resume("acp-1")` like `thread_send`.
-    let (status, _) = h
-        .call(
-            "POST",
-            &format!("/sessions/{id}/settings"),
-            Some(json!({ "effort": "medium" })),
-        )
-        .await;
+    // Stop the idle process between turns so turn 2 exercises `SessionStart::Resume("acp-1")`.
+    let (status, _) = h.call("POST", &format!("/sessions/{id}/stop"), None).await;
     assert_eq!(status, 200);
 
     let (status, sent) = h
@@ -1717,5 +1723,144 @@ async fn acp_persistent_not_found_404_fails_cleanly_after_single_fresh_retry() {
     assert_eq!(launches.len(), 2, "initial open + at most 1 fresh retry");
     assert!(matches!(&launches[1].session, SessionStart::Fresh));
 
+    h.close().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end contract test covering ACP in-place updates and Claude restart in one harness"
+)]
+#[tokio::test]
+async fn acp_room_reconfigure_in_place_while_claude_restarts() {
+    let h = hut(false).await;
+    let acp_tok = format!("{}{}", "room_tok_", "acp1111");
+    let claude_tok = format!("{}{}", "room_tok_", "claude1111");
+    let mcp = json!({
+        "opensecond": {
+            "type": "http",
+            "url": "http://127.0.0.1:18990/mcp/room",
+            "headers": { "Authorization": "Bearer ${OPENSECOND_MCP_TOKEN}" }
+        }
+    });
+
+    // ACP room: model/effort switch and permission toggles keep the live process open.
+    let (status, opened_acp) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "kind": "room",
+                "room": 41,
+                "cwd": h.work,
+                "model": "gemini-4-neon",
+                "effort": "high",
+                "text": "Room turn 1",
+                "by": "owner",
+                "mcp": mcp,
+                "token": acp_tok,
+                "permission": "ask",
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened_acp}");
+    let acp_id = opened_acp["id"].as_str().unwrap().to_owned();
+    h.until("acp room turn 1 finishes", |h| {
+        events(&h.heard, "turn_finished").len() == 1
+    })
+    .await;
+
+    let (status, _) = h
+        .call(
+            "POST",
+            &format!("/sessions/{acp_id}/settings"),
+            Some(json!({ "effort": "medium" })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    for (perm, label, expected_turns) in [
+        (Some("dontAsk"), "dontAsk", 2),
+        (None, "bypass", 3),
+        (Some("ask"), "ask", 4),
+    ] {
+        let mut body = json!({
+            "text": format!("Room turn {label}"),
+            "by": "wake",
+            "token": acp_tok,
+        });
+        if let Some(mode) = perm {
+            body["permission"] = json!(mode);
+        }
+        let (status, sent) = h
+            .call("POST", &format!("/sessions/{acp_id}/send"), Some(body))
+            .await;
+        assert_eq!(status, 200, "{sent}");
+        h.until(&format!("acp room turn {label} finishes"), |h| {
+            events(&h.heard, "turn_finished").len() == expected_turns
+        })
+        .await;
+    }
+    assert_eq!(h.acp.launches.lock().unwrap().len(), 1);
+    assert!(
+        h.acp
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, p)| m == "session/set_model" && p["modelId"] == "gemini-4-neon-medium")
+    );
+
+    // Claude room: permission toggle with the same token still restarts Claude.
+    let (status, opened_claude) = h
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({
+                "kind": "room",
+                "room": 42,
+                "cwd": h.work,
+                "text": "Claude room turn 1",
+                "by": "owner",
+                "mcp": mcp,
+                "token": claude_tok,
+                "permission": "ask",
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{opened_claude}");
+    let claude_id = opened_claude["id"].as_str().unwrap().to_owned();
+    h.until("claude room turn 1 finishes", |h| {
+        events(&h.heard, "turn_finished").len() == 5
+    })
+    .await;
+    assert_eq!(h.engine.launches.lock().unwrap().len(), 1);
+
+    let (status, sent) = h
+        .call(
+            "POST",
+            &format!("/sessions/{claude_id}/send"),
+            Some(json!({
+                "text": "Claude room turn 2",
+                "by": "wake",
+                "token": claude_tok,
+                "permission": "dontAsk",
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{sent}");
+    h.until("claude room turn 2 finishes", |h| {
+        events(&h.heard, "turn_finished").len() == 6
+    })
+    .await;
+    let claude_launches = h.engine.launches.lock().unwrap().clone();
+    assert_eq!(claude_launches.len(), 2);
+    assert!(matches!(
+        &claude_launches[1].session,
+        SessionStart::Resume(_)
+    ));
+    assert_eq!(
+        claude_launches[1].permission_mode.as_deref(),
+        Some("dontAsk")
+    );
+    assert!(!claude_launches[1].ask_runner);
     h.close().await;
 }
