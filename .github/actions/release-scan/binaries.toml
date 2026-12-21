@@ -60,3 +60,35 @@ condition = "AND"
 paths = ['''\.strings\.txt$''']
 regexTarget = "match"
 regexes = ['''(?:^|picked\.)you@example\.com[A-Za-z]*$''']
+
+[[allowlists]]
+description = "OpenSSH's names for security-key types (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256 at openssh.com) in opensecond-provisioner's SSH_KEY_TYPES, concatenated with adjacent .rodata string literals"
+targetRules = ["email-address"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "match"
+regexes = ['''sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com[A-Za-z0-9.-]*$''']
+
+[[allowlists]]
+description = "Microsoft Graph's JSON fields (@odata.nextLink, @odata.deltaLink, @odata.type) in opensecond-connector-outlook, concatenated with adjacent .rodata string literals; `odata` is no domain"
+targetRules = ["email-address"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "match"
+regexes = ['''@odata\.(?:nextLink|deltaLink|type)[A-Za-z0-9.-]*$''']
+
+[[allowlists]]
+description = "RFC 2606 placeholder address (scope-check@example.com) in opensecond-server connections/imap.rs, concatenated with adjacent .rodata string literals"
+targetRules = ["email-address"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "match"
+regexes = ['''scope-check@example\.com[A-Za-z0-9.-]*$''']
+
+[[allowlists]]
+description = "Bytes of a binary that happen to read like an address whose one-dot domain ends in at most one lower-case letter before an upper-case one (`.tTD`); a real ending has two or more lower-case letters, so an address with a literal after it (`.comFoo`) is still flagged"
+targetRules = ["email-address"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "match"
+regexes = ['''@[A-Za-z0-9-]+\.[a-z]?[A-Z][A-Za-z]*$''']
