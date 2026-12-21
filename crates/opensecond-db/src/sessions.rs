@@ -11,7 +11,9 @@ use sea_orm::{
     DatabaseConnection, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{device, fcm_device, push_device, session};
+use crate::entity::{
+    device, fcm_device, live_activity, live_activity_start_token, push_device, session,
+};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -415,6 +417,14 @@ pub(crate) async fn sign_out_in<C: ConnectionTrait>(
         .await?;
     fcm_device::Entity::delete_many()
         .filter(fcm_device::Column::DeviceId.eq(device.get()))
+        .exec(txn)
+        .await?;
+    live_activity_start_token::Entity::delete_many()
+        .filter(live_activity_start_token::Column::DeviceId.eq(device.get()))
+        .exec(txn)
+        .await?;
+    live_activity::Entity::delete_many()
+        .filter(live_activity::Column::DeviceId.eq(device.get()))
         .exec(txn)
         .await?;
     device::Entity::update_many()

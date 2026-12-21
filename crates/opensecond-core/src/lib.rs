@@ -31,6 +31,7 @@ pub mod guard;
 pub mod health_data;
 mod ids;
 pub mod lag;
+pub mod live_activity;
 pub mod log;
 pub mod machine;
 pub mod memory;

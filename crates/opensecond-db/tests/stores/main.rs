@@ -14,6 +14,7 @@ mod dark;
 mod files;
 mod import;
 mod lab;
+mod live_activities;
 mod memory;
 mod message_blocks;
 mod message_proposals;

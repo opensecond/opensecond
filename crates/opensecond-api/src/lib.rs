@@ -80,6 +80,7 @@ pub mod interrupt;
 pub mod jobs;
 pub mod lab;
 pub mod live;
+pub mod live_activity;
 pub mod mac;
 pub mod machines;
 pub mod mcp;

@@ -380,6 +380,10 @@ fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter
         .routes(routes!(waitlist::lists))
         .routes(routes!(waitlist::join))
         .routes(routes!(push::register))
+        .routes(routes!(
+            push::register_live_activity,
+            push::remove_live_activity
+        ))
         .routes(routes!(secret_links::page, secret_links::save))
         .routes(routes!(mac::mac))
         .routes(routes!(mac::lock))

@@ -64,6 +64,8 @@ pub(crate) mod issue_event;
 pub(crate) mod lab_label;
 pub(crate) mod latest_build;
 pub(crate) mod link;
+pub(crate) mod live_activity;
+pub(crate) mod live_activity_start_token;
 pub(crate) mod log_line;
 pub(crate) mod machine_latest;
 pub(crate) mod machine_point;

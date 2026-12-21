@@ -39,12 +39,17 @@ pub const FEATURE_BROWSER_HANDBACK_UNCLAIMED: &str = "browser_handback_unclaimed
 /// provider ([`crate::compute::AgentBrainView::strict_provider`]).
 pub const FEATURE_AGENT_BRAIN_ROLES: &str = "agent_brain_roles";
 
+/// `POST` and `DELETE /api/push/live-activity`: the server starts, updates and ends the live
+/// activities on a phone's lock screen by push ([`crate::live_activity`]).
+pub const FEATURE_LIVE_ACTIVITIES: &str = "live_activities";
+
 /// Every capability this version of the server has, as the state's `features` lists them.
 pub const FEATURES: &[&str] = &[
     FEATURE_SCOPE_ROSTERS,
     FEATURE_INTAKE_PRIVACY,
     FEATURE_BROWSER_HANDBACK_UNCLAIMED,
     FEATURE_AGENT_BRAIN_ROLES,
+    FEATURE_LIVE_ACTIVITIES,
 ];
 
 /// [`FEATURES`], as the state carries them.

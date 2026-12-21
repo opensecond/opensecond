@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
+use opensecond_core::live_activity::LiveActivityPush;
 use opensecond_core::push::{Alert, ApnsDevice};
 use opensecond_server::services::push::{ApnsSender, Delivery, FcmSender, PushSenders};
 
@@ -21,6 +22,7 @@ pub(crate) struct FakePush {
     ready: Mutex<bool>,
     answers: Mutex<HashMap<String, Delivery>>,
     sent: Mutex<Vec<Sent>>,
+    live: Mutex<Vec<(ApnsDevice, LiveActivityPush)>>,
 }
 
 impl Default for FakePush {
@@ -29,6 +31,7 @@ impl Default for FakePush {
             ready: Mutex::new(true),
             answers: Mutex::default(),
             sent: Mutex::default(),
+            live: Mutex::default(),
         }
     }
 }
@@ -63,17 +66,26 @@ impl FakePush {
         self.sent.lock().unwrap().clone()
     }
 
-    fn take(&self, token: &str, alert: &Alert) -> Delivery {
-        self.sent
-            .lock()
-            .unwrap()
-            .push((token.to_owned(), alert.clone()));
+    /// The live activity pushes it was asked to send since the last call, in order.
+    pub(crate) fn take_live(&self) -> Vec<(ApnsDevice, LiveActivityPush)> {
+        std::mem::take(&mut *self.live.lock().unwrap())
+    }
+
+    fn answer_for(&self, token: &str) -> Delivery {
         self.answers
             .lock()
             .unwrap()
             .get(token)
             .cloned()
             .unwrap_or(Delivery::Delivered)
+    }
+
+    fn take(&self, token: &str, alert: &Alert) -> Delivery {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((token.to_owned(), alert.clone()));
+        self.answer_for(token)
     }
 }
 
@@ -85,6 +97,19 @@ impl ApnsSender for FakePush {
 
     fn send<'a>(&'a self, device: &'a ApnsDevice, alert: &'a Alert) -> BoxFuture<'a, Delivery> {
         let delivery = self.take(&device.token, alert);
+        Box::pin(async move { delivery })
+    }
+
+    fn send_live_activity<'a>(
+        &'a self,
+        device: &'a ApnsDevice,
+        push: &'a LiveActivityPush,
+    ) -> BoxFuture<'a, Delivery> {
+        self.live
+            .lock()
+            .unwrap()
+            .push((device.clone(), push.clone()));
+        let delivery = self.answer_for(&device.token);
         Box::pin(async move { delivery })
     }
 }

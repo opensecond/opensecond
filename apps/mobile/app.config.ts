@@ -134,6 +134,9 @@ export function createExpoConfig(config: ConfigContext["config"], env: Record<st
         NSAppTransportSecurity: { NSExceptionDomains: plainHttpExceptions },
         NSHealthShareUsageDescription: healthReason,
         NSHealthUpdateUsageDescription: healthWriteReason,
+        // What a task is doing shows in the Dynamic Island and on the Lock Screen (plugins/withLiveActivities.js).
+        NSSupportsLiveActivities: true,
+        NSSupportsLiveActivitiesFrequentUpdates: true,
         // No encryption of its own beyond HTTPS: TestFlight needs no export compliance answer.
         ITSAppUsesNonExemptEncryption: false,
         ...(release.fullVersion ? { OpenSecondVersion: release.fullVersion } : {}),
@@ -185,6 +188,7 @@ export function createExpoConfig(config: ConfigContext["config"], env: Record<st
       "./plugins/withScannerCamera.js",
       "./plugins/withReleaseSigning.js",
       ["./plugins/withRoomNotificationIcons.js", { enableExtension: env.OPENSECOND_IOS_NOTIFICATION_EXTENSION === "1" }],
+      ["./plugins/withLiveActivities.js", { enableExtension: env.OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION === "1" }],
     ],
   };
 }

@@ -75,6 +75,7 @@ mod m20261225_000001_compute_cutover;
 mod m20261226_000001_space_scoped_agents;
 mod m20261227_000001_connector_routing;
 mod m20261228_000001_agent_work_target;
+mod m20261228_000002_live_activities;
 
 /// Every migration of the server's database.
 #[derive(Debug)]
@@ -150,6 +151,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_000001_space_scoped_agents::Migration),
             Box::new(m20261227_000001_connector_routing::Migration),
             Box::new(m20261228_000001_agent_work_target::Migration),
+            Box::new(m20261228_000002_live_activities::Migration),
         ]
     }
 }
@@ -625,7 +627,7 @@ mod tests {
 
         // Going down past the spaces migration (and the ones after it) drops its table and
         // nothing older.
-        Migrator::down(&conn, Some(15)).await.unwrap();
+        Migrator::down(&conn, Some(16)).await.unwrap();
         let pending = Migrator::get_pending_migrations(&conn).await.unwrap();
         assert_eq!(
             pending
@@ -648,6 +650,7 @@ mod tests {
                 "m20261226_000001_space_scoped_agents",
                 "m20261227_000001_connector_routing",
                 "m20261228_000001_agent_work_target",
+                "m20261228_000002_live_activities",
             ]
         );
         let manager = SchemaManager::new(&conn);
@@ -715,7 +718,7 @@ mod tests {
         assert_eq!(agent.session_scope, "per_channel");
 
         // Down (past the migrations after it too) drops exactly what it added, and nothing older.
-        Migrator::down(&conn, Some(13)).await.unwrap();
+        Migrator::down(&conn, Some(14)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for table in [
             "scope_agents",
@@ -795,7 +798,7 @@ mod tests {
         assert_eq!(line.kind, None);
         assert_eq!(line.round, None);
 
-        Migrator::down(&conn, Some(12)).await.unwrap();
+        Migrator::down(&conn, Some(13)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for column in ["round", "round_label", "position"] {
             assert!(
@@ -850,7 +853,7 @@ mod tests {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
 
-        Migrator::down(&conn, Some(11)).await.unwrap();
+        Migrator::down(&conn, Some(12)).await.unwrap();
         assert!(!manager.has_table("action_ledger").await.unwrap());
         assert!(!manager.has_table("space_bindings").await.unwrap());
         assert!(!manager.has_column("spaces", "slug").await.unwrap());
@@ -879,7 +882,7 @@ mod tests {
             .is_err(),
             "an auth state the table doesn't take"
         );
-        Migrator::down(&conn, Some(10)).await.unwrap();
+        Migrator::down(&conn, Some(11)).await.unwrap();
         assert!(!manager.has_table("connector_connections").await.unwrap());
         assert!(manager.has_table("action_ledger").await.unwrap());
         Migrator::up(&conn, None).await.unwrap();
@@ -891,7 +894,7 @@ mod tests {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
         // Back to before tasks had Spaces, with tasks made then.
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_column("issues", "space_id").await.unwrap());
         assert!(!manager.has_table("goal_links").await.unwrap());
@@ -962,7 +965,7 @@ mod tests {
         ] {
             assert!(conn.execute_unprepared(refused).await.is_err(), "{refused}");
         }
-        Migrator::down(&conn, Some(9)).await.unwrap();
+        Migrator::down(&conn, Some(10)).await.unwrap();
         assert!(!manager.has_table("goal_links").await.unwrap());
         assert!(
             manager.has_column("issues", "area").await.unwrap(),
@@ -978,7 +981,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(!manager.has_table("compute_policies").await.unwrap());
         conn.execute_unprepared(
@@ -1002,7 +1005,7 @@ mod tests {
             .unwrap();
         assert!(rows.iter().all(|r| r.key != "roomAccount:1"));
         assert!(rows.iter().any(|r| r.key == "keepMe"));
-        Migrator::down(&conn, Some(4)).await.unwrap();
+        Migrator::down(&conn, Some(5)).await.unwrap();
         for table in [
             "compute_policies",
             "space_compute_configs",
@@ -1021,7 +1024,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
@@ -1079,7 +1082,7 @@ mod tests {
             .unwrap();
 
         // Down drops index first and removes both columns cleanly.
-        Migrator::down(&conn, Some(3)).await.unwrap();
+        Migrator::down(&conn, Some(4)).await.unwrap();
         for col in ["home_space", "principal_kind"] {
             assert!(!manager.has_column("configured_agents", col).await.unwrap());
         }
@@ -1114,7 +1117,7 @@ mod tests {
             .await
             .unwrap();
 
-        Migrator::down(&conn, Some(2)).await.unwrap();
+        Migrator::down(&conn, Some(3)).await.unwrap();
         assert!(!manager.has_table("connector_routing_rules").await.unwrap());
 
         Migrator::up(&conn, None).await.unwrap();
@@ -1127,7 +1130,7 @@ mod tests {
 
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
-        Migrator::down(&conn, Some(1)).await.unwrap();
+        Migrator::down(&conn, Some(2)).await.unwrap();
         let manager = SchemaManager::new(&conn);
         assert!(
             !manager
@@ -1156,5 +1159,24 @@ mod tests {
         assert_eq!(row.work_options_json, "{}");
         assert!(!row.low_effort_events);
         assert!(!row.strict_provider);
+    }
+
+    #[tokio::test]
+    async fn live_activities_migration_is_idempotent_and_reversible() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+        let manager = SchemaManager::new(&conn);
+        m20261228_000002_live_activities::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        Migrator::down(&conn, Some(1)).await.unwrap();
+        for table in ["live_activities", "live_activity_start_tokens"] {
+            assert!(!manager.has_table(table).await.unwrap(), "{table}");
+        }
+        Migrator::up(&conn, None).await.unwrap();
+        for table in ["live_activities", "live_activity_start_tokens"] {
+            assert!(manager.has_table(table).await.unwrap(), "{table}");
+        }
     }
 }

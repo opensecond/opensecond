@@ -50,6 +50,7 @@ pub mod import;
 mod inbound;
 mod lab;
 mod links;
+mod live_activities;
 mod log_lines;
 mod machines;
 mod message_blocks;
@@ -136,6 +137,7 @@ pub use lab::{
     PerceiveDecisionRow, WakeCounts, WakeReceiptRow,
 };
 pub use links::{Link, LinkStore};
+pub use live_activities::{LiveActivityDevice, LiveActivityStore};
 pub use log_lines::LogStore;
 pub use machines::{MachineStore, StoredSample};
 pub use message_blocks::{MessageBlockStore, NewMessageBlock, StoredMessageBlock};
@@ -433,6 +435,12 @@ impl Database {
     #[must_use]
     pub fn push(&self) -> PushStore {
         PushStore::new(self.conn.clone())
+    }
+
+    /// The phones' live activities.
+    #[must_use]
+    pub fn live_activities(&self) -> LiveActivityStore {
+        LiveActivityStore::new(self.conn.clone())
     }
 
     /// The store of one-time secret links.

@@ -536,9 +536,10 @@ comparing release numbers (`opensecond_api::compat`):
   the client asks for an update and keeps working as far as it can.
 - `features` names each capability a client may need to ask about: `scope_rosters` (each room's row
   has its `agents`, and `PUT /api/rooms/{id}/agents` replaces them), `intake_privacy`
-  (`/api/privacy/intake`) and `browser_handback_unclaimed` (`browser.device` is `""` while a
-  handed-over browser has no device yet). A client skips a name it doesn't know, and does without a
-  feature that isn't named. A capability's name never changes meaning.
+  (`/api/privacy/intake`), `browser_handback_unclaimed` (`browser.device` is `""` while a
+  handed-over browser has no device yet) and `live_activities` (`/api/push/live-activity`). A client
+  skips a name it doesn't know, and does without a feature that isn't named. A capability's name
+  never changes meaning.
 
 **Rows** (each type's docs in `opensecond-api` list every field):
 
@@ -936,6 +937,36 @@ a tap opens `opensecond://chat?room=<id>`. iPhones get `link` and `room` beside 
 `thread-id` is `opensecond-<id>`); Android phones get `link`, `thread` and `room` (strings) in `data`,
 on the notification channel `opensecond`. The state's `push` is `true` when the server has the keys of
 APNs, FCM or both.
+
+### POST /api/push/live-activity
+
+One of an iPhone's live activity tokens (`LiveActivityRegistration`), for a signed-in device in
+either auth mode (401 `signIn` without a session). An iPhone has one token that starts activities on
+it, and one more for each activity it shows:
+`{ "token": "<64 to 1024 hex digits>", "env": "production", "activityKey": "task-12" }`.
+`activityKey` is `task-<id>` for a task's work or `room-<id>` for a turn in a room, left out for the
+token that starts them; `env` is read as on `POST /api/devices`. The same token again updates it.
+200 `{ "ok": true }`; 400 `{ "error": "not a live activity token" }` or
+`{ "error": "not an activity key" }`. A server with this route names `live_activities` in the
+state's `features`.
+
+From then on the server starts, updates and ends the phone's activities as the work moves along: at
+once when a task's status changes (it starts to wait on the person, is blocked, is done), and at most
+every 15 s while only its steps do. It starts at most three on one phone, none from a muted room, and
+one the person took off the screen stays off while its work goes on. A finished one stays 15 minutes.
+A room whose `preview` isn't `full` shows no title or step.
+
+The pushes go to `<bundle id>.push-type.liveactivity` with `apns-push-type: liveactivity`. A start
+names the type `OpenSecondActivityAttributes`, with the attributes `roomId`, `threadId` (a string),
+`taskId`, `channelTitle`, `agentName` and `deepLinkUrl`. The content state has `title`, `stepTitle`,
+`status` (`working`, `waiting`, `done` or `blocked`), `stepsDone`, `stepsTotal` and
+`updatedAtEpochSeconds`. What there is none of is left out.
+
+### DELETE /api/push/live-activity
+
+Forgets the activity `?activityKey=` names, which the person took off the screen, or without it every
+live activity token of this iPhone: the server shows it no more. 200 `{ "ok": true }`; 400
+`{ "error": "not an activity key" }`. Signing the device out forgets them too.
 
 ## Secret links
 

@@ -9889,6 +9889,131 @@
         ]
       }
     },
+    "/api/push/live-activity": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Keeps one of an iPhone's live activity tokens: the one that starts activities on it, or the\none that updates the activity it names, in place of the one before.",
+        "description": "Signing the phone out forgets them. A session is needed in either auth mode, as for\n`POST /api/devices`.",
+        "operationId": "register_live_activity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveActivityRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept: the phone gets the activity's pushes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a token (`not a live activity token`) or key (`not an activity key`), or a body the route refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "There is no session (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the server's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Forgets an activity the iPhone no longer shows (the server doesn't start it there again while\nits work goes on), or, without a key, every live activity token of the iPhone.",
+        "operationId": "remove_live_activity",
+        "parameters": [
+          {
+            "name": "activityKey",
+            "in": "path",
+            "description": "The activity that is gone from the phone; left out: every token of this iPhone, so the\nserver shows it no more activities.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forgotten, or not known",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an activity key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "There is no session (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/s/{token}": {
       "get": {
         "tags": [
@@ -40395,6 +40520,30 @@
               "$ref": "#/components/schemas/TouchedFile"
             },
             "description": "Deduplicated touched files across steps in this group."
+          }
+        }
+      },
+      "LiveActivityRegistration": {
+        "type": "object",
+        "description": "`POST /api/push/live-activity`: one of an iPhone's live activity tokens.",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token, in hex digits. Left out, it is no token, and refused as one."
+          },
+          "activityKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The activity the token updates (`task-12`, `room-3`); left out for the token that starts\nactivities on this iPhone."
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The push service it is for: `\"production\"` for a release build; anything else, or\nnothing, is the sandbox (a development build)."
           }
         }
       },

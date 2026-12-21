@@ -11,12 +11,15 @@
 //! HTTP to Apple and Google with the keys in the server's secrets directory, and tests use
 //! fakes. Without a sender's keys that kind of phone gets no pushes, and the state's `push`
 //! says whether any sender is ready.
+//!
+//! What a task is doing shows on an iPhone's lock screen as a live activity ([`live_activity`]).
 
 use std::fmt;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use opensecond_api::push::PushRegistration;
+use opensecond_core::live_activity::LiveActivityPush;
 use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv, ApnsToken, FcmToken, PushTokenError};
 use opensecond_core::room_notifications::{NotificationImportance, RoomNotificationPrefs};
 use opensecond_core::{Clock, DeviceId, RoomId};
@@ -31,6 +34,7 @@ pub mod apns;
 pub mod fcm;
 mod http;
 pub mod keys;
+pub mod live_activity;
 
 /// What a push service said about one alert to one phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +55,13 @@ pub trait ApnsSender: fmt::Debug + Send + Sync {
 
     /// Sends `alert` to `device`.
     fn send<'a>(&'a self, device: &'a ApnsDevice, alert: &'a Alert) -> BoxFuture<'a, Delivery>;
+
+    /// Sends a live activity's `push` to `device`, whose token is one for live activities.
+    fn send_live_activity<'a>(
+        &'a self,
+        device: &'a ApnsDevice,
+        push: &'a LiveActivityPush,
+    ) -> BoxFuture<'a, Delivery>;
 }
 
 /// Sends alerts to Android phones.
@@ -176,6 +187,12 @@ impl PushService {
     pub fn with_room_notifications(mut self, prefs: RoomNotificationStore) -> Self {
         self.room_notifications = Some(prefs);
         self
+    }
+
+    /// The iPhones' sender, when there is one.
+    #[must_use]
+    pub fn apns(&self) -> Option<Arc<dyn ApnsSender>> {
+        self.senders.apns.clone()
     }
 
     async fn room_prefs(&self, room: RoomId) -> RoomNotificationPrefs {

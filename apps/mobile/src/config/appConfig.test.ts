@@ -98,6 +98,18 @@ describe("app.config", () => {
     expect(enabledPlugin[1]).toEqual({ enableExtension: true });
   });
 
+  it("says the iOS app has live activities, and gates their widget behind OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION=1", () => {
+    const widget = (env: Record<string, string>) =>
+      createExpoConfig({}, env).plugins?.find((p) => Array.isArray(p) && p[0] === "./plugins/withLiveActivities.js");
+    for (const env of [{}, { OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION: "1" }]) {
+      const infoPlist = createExpoConfig({}, env).ios?.infoPlist;
+      expect(infoPlist?.NSSupportsLiveActivities).toBe(true);
+      expect(infoPlist?.NSSupportsLiveActivitiesFrequentUpdates).toBe(true);
+    }
+    expect(widget({})).toEqual(["./plugins/withLiveActivities.js", { enableExtension: false }]);
+    expect(widget({ OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION: "1" })).toEqual(["./plugins/withLiveActivities.js", { enableExtension: true }]);
+  });
+
   it("forwards valid OPENSECOND_LITE_URL into config.extra and rejects invalid URLs", () => {
     const dev = createExpoConfig({}, {});
     expect(dev.extra).toBeUndefined();
