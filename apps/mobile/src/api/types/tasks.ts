@@ -384,6 +384,10 @@ export interface Issue {
   section?: TaskState | null;
   /** Task thread room id when this task has an anchored thread. */
   threadRoom?: number | null;
+  /** The room it was made in or moved to. */
+  channelId?: number | null;
+  /** The configured agent whose task it is, by name: what it asks is that agent's to answer, never yours. */
+  agent?: string | null;
 }
 
 /**

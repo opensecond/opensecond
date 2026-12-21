@@ -17,6 +17,7 @@ import {
   actionsStore,
   fallbackStore,
   healthStore,
+  liveActivities,
   mobileTransport,
   pushStore,
   refreshConnectRoutes,
@@ -34,6 +35,8 @@ followAppFocus();
 inBackground(sessionStore.getState().start(), "App: start");
 // With Share Health on, Health's changes are listened for from launch: Health wakes the app in the background for them.
 inBackground(healthStore.getState().start(), "App: health");
+// Live activities' tokens are listened for from launch too: the server's push that starts one wakes the app for its token.
+inBackground(liveActivities.start(), "App: live activities");
 // The server's health is checked only while the app is in front (src/state/fallback.ts).
 fallbackStore.getState().foreground(AppState.currentState === "active");
 mobileTransport.foreground(AppState.currentState === "active");

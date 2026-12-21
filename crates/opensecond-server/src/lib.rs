@@ -328,6 +328,12 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_ticking(state.stopping().clone()),
     );
+    let live_activities = tokio::spawn(
+        state
+            .live_activities()
+            .clone()
+            .keep_sending(state.stopping().clone()),
+    );
     let huts_reconnect = {
         let state = state.clone();
         let stop = state.stopping().clone();
@@ -434,6 +440,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     calls_work.abort();
     watching_connections.abort();
     live_ticks.abort();
+    live_activities.abort();
     keeping_folder.abort();
     expiring.abort();
     working.abort();

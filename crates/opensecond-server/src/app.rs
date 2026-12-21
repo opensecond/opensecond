@@ -93,6 +93,7 @@ use crate::services::personal::{PersonalDependencies, PersonalServices};
 use crate::services::plan::PlanService;
 use crate::services::pools::{LivePools, PoolParts, PoolService};
 use crate::services::presence::Presence;
+use crate::services::push::live_activity::LiveActivityService;
 use crate::services::push::{PushSenders, PushService};
 use crate::services::recall::{Embedder, NoEmbedder, RecallParts, RecallService};
 use crate::services::report::ReportLog;
@@ -176,6 +177,7 @@ pub(crate) struct Inner {
     uploads: UploadService,
     lag: LoopMonitor,
     push: PushService,
+    live_activities: LiveActivityService,
     secret_links: SecretLinkService,
     clock: Arc<dyn Clock>,
     auth_mode: AuthMode,
@@ -830,6 +832,14 @@ impl AppState {
         let node_service = NodeService::new(db, Arc::clone(&clock));
         tasks.use_nodes(node_service.clone());
         tasks.use_hooks(plugins.hooks().clone());
+        let live_activities = LiveActivityService::new(
+            db,
+            tasks.clone(),
+            live.clone(),
+            plugins.events().clone(),
+            push.apns(),
+            Arc::clone(&clock),
+        );
         plugins.use_ask_resolver(Arc::new(crate::plugins::KernelAskResolver::new(
             db.tasks(),
             tasks.clone(),
@@ -1412,6 +1422,7 @@ impl AppState {
             uploads,
             lag: LoopMonitor::new(),
             push,
+            live_activities,
             secret_links,
             clock,
             auth_mode,
@@ -1793,6 +1804,12 @@ impl AppState {
     #[must_use]
     pub fn push(&self) -> &PushService {
         &self.inner.push
+    }
+
+    /// The live activities on the iPhones' lock screens.
+    #[must_use]
+    pub fn live_activities(&self) -> &LiveActivityService {
+        &self.inner.live_activities
     }
 
     /// One-time secret links.

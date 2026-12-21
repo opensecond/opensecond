@@ -5,6 +5,9 @@
 //! hour, so one is made every 50 minutes. The alert goes to `/3/device/<token>` on the sandbox
 //! or the production host, as the phone registered, for the app's bundle id (the topic).
 //!
+//! A live activity's pushes ([`LiveActivityPush`]) go the same way with the same provider token,
+//! under a push type and a topic of their own ([`LIVE_ACTIVITY_TOPIC`]).
+//!
 //! Setup: the key's file in the server's secrets directory ([`KEY_FILE`]), and the key id, the
 //! team id and the app's bundle id in the configuration.
 
@@ -16,6 +19,9 @@ use axum::http::{Method, Request, header};
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::Clock;
+use opensecond_core::live_activity::{
+    LiveActivityAttributes, LiveActivityEvent, LiveActivityPush, LiveActivityState, STALE_AFTER,
+};
 use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv, apns_token_gone};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
@@ -38,6 +44,16 @@ pub const PRODUCTION_HOST: &str = "https://api.push.apple.com";
 
 /// How long a provider token is used before a new one is made (Apple takes one for an hour).
 pub const TOKEN_RENEWAL: SignedDuration = SignedDuration::from_mins(50);
+
+/// What a live activity's topic is: the app's bundle id with this after it.
+pub const LIVE_ACTIVITY_TOPIC: &str = ".push-type.liveactivity";
+
+/// The app's type that decodes a live activity's attributes, named when a push starts one.
+pub const LIVE_ACTIVITY_ATTRIBUTES: &str = "OpenSecondActivityAttributes";
+
+/// How long Apple keeps trying to deliver a live activity's end to a phone that is off: as long
+/// as an activity can last.
+const END_KEPT: SignedDuration = SignedDuration::from_hours(8);
 
 /// What the APNs sender needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,11 +120,29 @@ impl HttpApns {
     }
 
     async fn deliver(&self, device: &ApnsDevice, alert: &Alert) -> Delivery {
+        self.push(|token| request(device, &self.config.topic, token, &payload(alert)))
+            .await
+    }
+
+    async fn deliver_live_activity(
+        &self,
+        device: &ApnsDevice,
+        push: &LiveActivityPush,
+    ) -> Delivery {
+        self.push(|token| live_activity_request(device, &self.config.topic, token, push))
+            .await
+    }
+
+    /// Sends the request `make` builds with the provider token, and reads Apple's answer.
+    async fn push(
+        &self,
+        make: impl FnOnce(&str) -> Result<Request<Bytes>, axum::http::Error> + Send,
+    ) -> Delivery {
         let token = match self.provider_token().await {
             Ok(token) => token,
             Err(error) => return Delivery::Failed(format!("no provider token: {error}")),
         };
-        let request = match request(device, &self.config.topic, &token, &payload(alert)) {
+        let request = match make(&token) {
             Ok(request) => request,
             Err(error) => return Delivery::Failed(format!("not a request: {error}")),
         };
@@ -134,6 +168,14 @@ impl ApnsSender for HttpApns {
 
     fn send<'a>(&'a self, device: &'a ApnsDevice, alert: &'a Alert) -> BoxFuture<'a, Delivery> {
         Box::pin(self.deliver(device, alert))
+    }
+
+    fn send_live_activity<'a>(
+        &'a self,
+        device: &'a ApnsDevice,
+        push: &'a LiveActivityPush,
+    ) -> BoxFuture<'a, Delivery> {
+        Box::pin(self.deliver_live_activity(device, push))
     }
 }
 
@@ -236,4 +278,107 @@ pub fn request(
         .header("apns-priority", priority)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Bytes::from(payload.to_string()))
+}
+
+/// What Apple is sent for a live activity's `push`: what it does, the state the activity shows
+/// from then on, and, for a start, the attributes and the alert the phone announces it with.
+#[must_use]
+pub fn live_activity_payload(push: &LiveActivityPush) -> Value {
+    let at = push.at.as_second();
+    let mut aps = json!({
+        "timestamp": at,
+        "content-state": content_state(&push.state, push.at),
+        "relevance-score": push.state.status.relevance(),
+    });
+    match &push.event {
+        LiveActivityEvent::Start(attributes) => {
+            aps["event"] = json!("start");
+            aps["attributes-type"] = json!(LIVE_ACTIVITY_ATTRIBUTES);
+            aps["attributes"] = attributes_json(attributes);
+            // The phone sends the server the token that updates this activity (iOS 18 asks for
+            // it to be said; iOS 17 always does).
+            aps["input-push-token"] = json!(1);
+            aps["stale-date"] = json!(at + STALE_AFTER.as_secs());
+            aps["alert"] = json!({
+                "title": push.state.title,
+                "body": push.state.step.as_deref().unwrap_or(&attributes.channel_title),
+            });
+        }
+        LiveActivityEvent::Update => {
+            aps["event"] = json!("update");
+            aps["stale-date"] = json!(at + STALE_AFTER.as_secs());
+        }
+        LiveActivityEvent::End { dismiss_at } => {
+            aps["event"] = json!("end");
+            aps["dismissal-date"] = json!(dismiss_at.as_second());
+        }
+    }
+    json!({ "aps": aps })
+}
+
+/// The attributes as the app's type decodes them.
+fn attributes_json(attributes: &LiveActivityAttributes) -> Value {
+    let mut json = json!({
+        "roomId": attributes.room.get(),
+        "channelTitle": attributes.channel_title,
+        "agentName": attributes.agent_name,
+        "deepLinkUrl": attributes.link(),
+    });
+    if let Some(thread) = attributes.thread {
+        json["threadId"] = json!(thread.get().to_string());
+    }
+    if let Some(task) = attributes.task {
+        json["taskId"] = json!(task.get());
+    }
+    json
+}
+
+/// The state, read at `at`, as the app's type decodes it.
+fn content_state(state: &LiveActivityState, at: Timestamp) -> Value {
+    let mut json = json!({
+        "title": state.title,
+        "status": state.status.as_str(),
+        "updatedAtEpochSeconds": at.as_second(),
+    });
+    if let Some(step) = &state.step {
+        json["stepTitle"] = json!(step);
+    }
+    if let Some((done, total)) = state.steps {
+        json["stepsDone"] = json!(done);
+        json["stepsTotal"] = json!(total);
+    }
+    json
+}
+
+/// The request that sends a live activity's `push` to `device`, for the app `topic`, with the
+/// provider token `token`: at once when it is urgent, starts or ends the activity, else when
+/// the phone next wakes.
+///
+/// # Errors
+///
+/// [`axum::http::Error`] when a part can't go in a request (a token or topic with a line break).
+pub fn live_activity_request(
+    device: &ApnsDevice,
+    topic: &str,
+    token: &str,
+    push: &LiveActivityPush,
+) -> Result<Request<Bytes>, axum::http::Error> {
+    let ends = matches!(push.event, LiveActivityEvent::End { .. });
+    let priority = if push.urgent || push.event != LiveActivityEvent::Update {
+        "10"
+    } else {
+        "5"
+    };
+    let kept = if ends { END_KEPT } else { STALE_AFTER };
+    Request::builder()
+        .method(Method::POST)
+        .uri(format!("{}/3/device/{}", host(device.env), device.token))
+        .version(axum::http::Version::HTTP_2)
+        .header(header::AUTHORIZATION, format!("bearer {token}"))
+        .header("apns-topic", format!("{topic}{LIVE_ACTIVITY_TOPIC}"))
+        .header("apns-push-type", "liveactivity")
+        .header("apns-priority", priority)
+        .header("apns-expiration", push.at.as_second() + kept.as_secs())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Bytes::from(live_activity_payload(push).to_string()))
 }

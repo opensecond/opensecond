@@ -49,6 +49,7 @@ describe("hasFeature", () => {
       intake_privacy: true,
       browser_handback_unclaimed: true,
       agent_brain_roles: true,
+      live_activities: true,
     };
     for (const feature of Object.keys(asked) as Feature[]) expect(hasFeature(today, feature), feature).toBe(true);
   });

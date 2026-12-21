@@ -19,6 +19,7 @@ import {
   hasWireDialect,
   slotPrefix,
   type Fetch,
+  type OpenSecondState,
   type SecureStorage,
   type UploadFile,
 } from "@/api";
@@ -47,6 +48,8 @@ import { createLiveStore } from "@/state/live";
 import { createPrefsStore } from "@/state/prefs";
 import { queryClient, queryKeys } from "@/state/query";
 import { createRoomNotificationsStore } from "@/state/roomNotifications";
+import { createLiveActivitySync, type LiveActivityKept } from "@/services/liveActivity";
+import { activityKit } from "@/services/liveActivityNative";
 import { createSessionStore } from "@/state/session";
 import { createStateSnapshot } from "@/state/stateSnapshot";
 import { createSyncQueueStore } from "@/state/syncQueue";
@@ -205,7 +208,10 @@ function serverChanged(): void {
 export const fallbackStore = createFallbackStore({
   session: sessionStore,
   health: createHealthCheck(nativeFetch),
-  onSwitch: serverChanged,
+  onSwitch: () => {
+    serverChanged();
+    liveActivities.reset();
+  },
 });
 // The server in use now speaks, or stops speaking, the build's dialect: what was read before was read in the other words.
 sessionStore.subscribe((now, before) => {
@@ -229,6 +235,30 @@ export const pushStore = createPushStore({
   register: (address) => api.devices.registerPush(address),
   session: sessionStore,
 });
+// Which live activities were shown, and whether the server takes their tokens: this phone's own, not a secret.
+const liveActivityKey = "opensecond.liveActivities";
+export const liveActivities = createLiveActivitySync({
+  platform: activityKit,
+  register: (registration) => api.devices.registerLiveActivity(registration),
+  remove: (key) => api.devices.removeLiveActivity(key),
+  session: sessionStore,
+  active: () => AppState.currentState === "active",
+  keep: {
+    async load() {
+      const text = await AsyncStorage.getItem(liveActivityKey);
+      return text ? (JSON.parse(text) as LiveActivityKept) : null;
+    },
+    save: (kept) => AsyncStorage.setItem(liveActivityKey, JSON.stringify(kept)),
+  },
+});
+// Every state read from the server in use, whichever screen asked for it, brings the activities in line.
+if (Platform.OS === "ios") {
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success" || event.query.queryKey[0] !== queryKeys.allStates[0]) return;
+    const state = event.query.state.data as OpenSecondState | undefined;
+    if (state) inBackground(liveActivities.sync(state), "services: live activities");
+  });
+}
 // Whether Share Health is on, and when days last went up: this phone's own, not a secret.
 const healthKey = "opensecond.health";
 export const healthStore = createHealthStore({

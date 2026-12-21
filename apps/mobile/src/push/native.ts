@@ -4,7 +4,7 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 import { Linking, Platform } from "react-native";
-import type { OpenSecondState, RoomRow } from "@/api";
+import type { ApnsEnv, OpenSecondState, RoomRow } from "@/api";
 import { isSsoCallbackUrl } from "@/navigation/opensecondLink";
 import { syncBaseAndroidChannels, syncRoomAndroidChannels, type AndroidChannelImportanceLevel, type AndroidChannelSpec } from "./channels";
 import { tappedLink } from "./link";
@@ -74,6 +74,11 @@ async function apsEnvironment(): Promise<string | null> {
   }
 }
 
+/** The APNs service this build's tokens belong to: the device token's and the live activities'. */
+export async function apnsEnvironment(): Promise<ApnsEnv> {
+  return apnsEnv(await apsEnvironment(), Device.isDevice);
+}
+
 export const expoPush: PushPlatform = {
   async prepare() {
     if (ios) return;
@@ -91,7 +96,7 @@ export const expoPush: PushPlatform = {
   },
   async address(token) {
     if (!ios) return { token, platform: "android" };
-    return { token, env: apnsEnv(await apsEnvironment(), Device.isDevice) };
+    return { token, env: await apnsEnvironment() };
   },
   onTokenChange(listener) {
     const subscription = Notifications.addPushTokenListener((token) => listener(String(token.data)));

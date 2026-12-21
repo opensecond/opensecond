@@ -44,6 +44,14 @@ export type ApnsEnv = "sandbox" | "production";
  */
 export type PushAddress = { token: string; platform: "android" } | { token: string; env: ApnsEnv };
 
+/** POST /api/push/live-activity: an iPhone's token that starts live activities, or the one of the activity it names. */
+export interface LiveActivityRegistration {
+  token: string;
+  env: ApnsEnv;
+  /** `task-<id>` or `room-<id>`; left out for the token that starts them. */
+  activityKey?: string;
+}
+
 export interface SignedInDevice {
   id: number;
   name?: string | null;

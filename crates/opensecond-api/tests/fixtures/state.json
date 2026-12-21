@@ -356,5 +356,5 @@
   ],
   "apiVersion": 1,
   "minApiVersion": 1,
-  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles"]
+  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities"]
 }

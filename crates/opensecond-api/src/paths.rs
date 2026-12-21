@@ -69,6 +69,9 @@ pub const WAITLISTS: &str = "/api/waitlist";
 pub const WAITLIST: &str = "/api/waitlist/{list}";
 /// `POST`: where the server pushes this phone's alerts ([`crate::push::PushRegistration`]).
 pub const DEVICES: &str = "/api/devices";
+/// `POST`: where the server pushes this iPhone's live activities
+/// ([`crate::live_activity::LiveActivityRegistration`]); `DELETE ?activityKey=`: forgets a token.
+pub const LIVE_ACTIVITY: &str = "/api/push/live-activity";
 /// `GET`: a one-time secret link's page; `POST`: its form. `{token}` is the link's token.
 pub const SECRET_PAGE: &str = "/s/{token}";
 /// `GET ?room=`: everything the app shows for a room (with `ETag`).
