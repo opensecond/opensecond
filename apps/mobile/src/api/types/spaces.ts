@@ -60,7 +60,7 @@ export interface CatalogEntry {
   category: string;
   /** Words it is found by. */
   tags?: string[];
-  /** It has a connection usable from the Space asked for. */
+  /** It has a connection the requested Space can use. */
   connected: boolean;
   /** Those connections' ids. */
   connectionIds: string[];
