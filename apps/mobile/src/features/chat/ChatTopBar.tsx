@@ -64,7 +64,12 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
         visible={menuOpen}
         title={left.kind === "threadBack" ? "This thread" : "This conversation"}
         onClose={() => onMenuOpen(false)}
-        actions={menu.map((item) => ({ label: item.label, icon: item.icon, onPress: () => onMenu(item.id) }))}
+        actions={menu.map((item) => ({
+          label: item.label,
+          icon: item.icon,
+          destructive: item.destructive,
+          onPress: () => onMenu(item.id),
+        }))}
       />
     </>
   );

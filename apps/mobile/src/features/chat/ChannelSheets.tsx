@@ -26,6 +26,8 @@ function failed(title: string) {
   return (error: unknown) => Alert.alert(title, error instanceof Error ? error.message : undefined);
 }
 
+export { confirmDeleteChannel } from "./deleteChannel";
+
 /** A row in a sheet: an icon, a title and a line, and what sits on its right. */
 function SheetRow({
   icon,
@@ -312,6 +314,7 @@ export function RosterSheet({
   editable = true,
   onInviteOutside,
   onOpenAgent,
+  onDeleteChannel,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -325,6 +328,8 @@ export function RosterSheet({
   onInviteOutside?: () => void;
   /** A tap on an Agent opens its configuration; without it the rows only say who is here. */
   onOpenAgent?: (agent: { id: string; name: string }) => void;
+  /** Only provided when the caller verified this room is a deletable channel. */
+  onDeleteChannel?: () => void;
 }) {
   const { colors, spacing } = useTheme();
   const client = useQueryClient();
@@ -462,6 +467,16 @@ export function RosterSheet({
             title="Invite someone outside…"
             onPress={onInviteOutside}
           />
+        )}
+        {onDeleteChannel && (
+          <View style={{ marginTop: spacing.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+            <SheetRow
+              icon={<Icon name="trash-outline" size={20} color={colors.danger} />}
+              title="Delete channel"
+              line="Permanently remove this channel and its messages"
+              onPress={onDeleteChannel}
+            />
+          </View>
         )}
       </ScrollView>
     </Sheet>

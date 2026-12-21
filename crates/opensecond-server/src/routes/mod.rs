@@ -307,6 +307,7 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(picker::page, picker::change))
         .routes(routes!(room_notifications::get, room_notifications::patch))
         .routes(routes!(scopes::create_channel))
+        .routes(routes!(scopes::delete_room))
         .routes(routes!(scopes::get))
         .routes(routes!(scopes::set_agents))
         .routes(routes!(scopes::set_roster))

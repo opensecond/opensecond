@@ -28,6 +28,8 @@ export interface ChatState {
   setPinned: (room: number, messageId: number, pinned: boolean) => void;
   /** Synchronizes pinned flags across all held non-event messages in a room. */
   syncPinned: (room: number, pinnedIds: ReadonlySet<number>) => void;
+  /** Drops a deleted room's cached chat history. */
+  forgetRoom: (room: number) => void;
   /** What a room got since the last message held (none held: its newest page). */
   catchUp: (room: number) => Promise<void>;
   /** The 60 before the oldest held; a second call while one runs waits on the same one. */
@@ -82,6 +84,18 @@ export function createChatStore(api: OpenSecondApi) {
           return m;
         });
         return changed ? { chats: { ...s.chats, [room]: next } } : s;
+      });
+    },
+
+    forgetRoom(room) {
+      loading.delete(room);
+      set((s) => {
+        if (!(room in s.chats) && !(room in s.complete)) return s;
+        const chats = { ...s.chats };
+        const complete = { ...s.complete };
+        delete chats[room];
+        delete complete[room];
+        return { chats, complete };
       });
     },
 

@@ -1,6 +1,6 @@
 //! Rooms and task threads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
 use opensecond_core::room::Room;
@@ -9,15 +9,18 @@ use opensecond_core::tree::{RoomTree, TreeNode, TreeRefusal};
 use opensecond_core::{MessageId, RoomId};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
-    EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, DbErr, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{family_room, message, room};
+use crate::entity::{
+    call, configured_agent, failover_event, family_room, issue, live_activity, message,
+    prefix_ledger, room, setting, wa_chat, wa_sent,
+};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
-/// Why creating or updating a room or task thread room was refused or failed.
+/// Why creating, updating, or deleting a room or task thread room was refused or failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RoomStoreError {
@@ -34,12 +37,33 @@ pub enum RoomStoreError {
     /// No room exists with this id.
     #[error("no room #{0}")]
     NotFound(RoomId),
+    /// `Main` cannot be deleted.
+    #[error("Main cannot be deleted")]
+    MainProtected,
+    /// A configured agent's primary room cannot be deleted directly.
+    #[error("Configured agent rooms cannot be deleted")]
+    AgentRoomProtected,
+    /// A family member's room cannot be deleted directly.
+    #[error("Family rooms cannot be deleted")]
+    FamilyRoomProtected,
+    /// A bounded task thread cannot be deleted via the channel delete operation.
+    #[error("Task threads cannot be deleted directly")]
+    TaskThreadNotChannel,
     /// A conversation-tree invariant refused the operation.
     #[error(transparent)]
     Tree(#[from] TreeRefusal),
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
+}
+
+/// Summary of a permanently deleted channel and any bounded descendant threads removed with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeletedRoom {
+    /// The channel that was deleted.
+    pub room: Room,
+    /// Every room id removed (the channel itself plus any bounded child task threads).
+    pub removed_room_ids: Vec<RoomId>,
 }
 
 impl From<DbErr> for RoomStoreError {
@@ -444,6 +468,151 @@ impl RoomStore {
         self.update_owner(id, None, None, Some(archived_at)).await
     }
 
+    /// Validates that `id` is a deletable channel without mutating anything and returns all room
+    /// ids that would be removed (`[id, ...bounded_descendants]`).
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`], [`RoomStoreError::MainProtected`],
+    /// [`RoomStoreError::AgentRoomProtected`], [`RoomStoreError::FamilyRoomProtected`],
+    /// [`RoomStoreError::TaskThreadNotChannel`], or [`RoomStoreError::Db`].
+    pub async fn check_deletable(&self, id: RoomId) -> Result<Vec<RoomId>, RoomStoreError> {
+        let row = check_delete_guards(&self.conn, id).await?;
+        let descendants = collect_bounded_descendants(&self.conn, row.id).await?;
+        let mut ids = Vec::with_capacity(1 + descendants.len());
+        ids.push(RoomId::new(row.id));
+        ids.extend(descendants.into_iter().map(RoomId::new));
+        Ok(ids)
+    }
+
+    /// Permanently deletes channel `id`, its bounded child task-thread rooms, and all
+    /// associated messages and room-scoped metadata in a single write transaction. Tasks in
+    /// `issues` are preserved with `room = NULL`. Refuses `Main`, configured agent primary rooms,
+    /// family rooms, and bounded task threads.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`], [`RoomStoreError::MainProtected`],
+    /// [`RoomStoreError::AgentRoomProtected`], [`RoomStoreError::FamilyRoomProtected`],
+    /// [`RoomStoreError::TaskThreadNotChannel`], or [`RoomStoreError::Db`].
+    pub async fn delete_channel(&self, id: RoomId) -> Result<DeletedRoom, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let row = check_delete_guards(&txn, id).await?;
+        let deleted_room = from_row(row.clone())?;
+        let descendants = collect_bounded_descendants(&txn, row.id).await?;
+
+        let mut removed_ids = Vec::with_capacity(1 + descendants.len());
+        removed_ids.push(row.id);
+        removed_ids.extend(descendants.iter().copied());
+
+        // Reparent any non-bounded child rooms to Main so no dangling `parent` links remain.
+        room::Entity::update_many()
+            .col_expr(room::Column::Parent, Expr::value(Some(RoomId::MAIN.get())))
+            .filter(room::Column::Parent.is_in(removed_ids.clone()))
+            .filter(room::Column::Id.is_not_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+
+        // Preserve tasks while clearing their room pointer.
+        issue::Entity::update_many()
+            .col_expr(issue::Column::Room, Expr::value(Option::<i64>::None))
+            .filter(issue::Column::Room.is_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+
+        // Clear non-FK room references on messaging and failover logs.
+        wa_chat::Entity::update_many()
+            .col_expr(wa_chat::Column::Room, Expr::value(Option::<i64>::None))
+            .filter(wa_chat::Column::Room.is_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+        wa_sent::Entity::update_many()
+            .col_expr(wa_sent::Column::Room, Expr::value(Option::<i64>::None))
+            .filter(wa_sent::Column::Room.is_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+        failover_event::Entity::update_many()
+            .col_expr(
+                failover_event::Column::RoomId,
+                Expr::value(Option::<i64>::None),
+            )
+            .filter(failover_event::Column::RoomId.is_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+
+        // Remove call rows linked to deleted rooms (call_lines and call_hints cascade via FK).
+        call::Entity::delete_many()
+            .filter(call::Column::RoomId.is_in(removed_ids.clone()))
+            .exec(&txn)
+            .await?;
+
+        // Remove live activities keyed to deleted rooms.
+        let activity_keys: Vec<String> = removed_ids
+            .iter()
+            .map(|rid| format!("room-{rid}"))
+            .collect();
+        live_activity::Entity::delete_many()
+            .filter(live_activity::Column::ActivityKey.is_in(activity_keys))
+            .exec(&txn)
+            .await?;
+
+        // Clear anchors on any surviving rooms that pointed at messages in deleted rooms.
+        let msg_ids: Vec<i64> = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .filter(message::Column::RoomId.is_in(removed_ids.clone()))
+            .into_tuple::<i64>()
+            .all(&txn)
+            .await?;
+        if !msg_ids.is_empty() {
+            room::Entity::update_many()
+                .col_expr(room::Column::Anchor, Expr::value(Option::<i64>::None))
+                .filter(room::Column::Anchor.is_in(msg_ids))
+                .filter(room::Column::Id.is_not_in(removed_ids.clone()))
+                .exec(&txn)
+                .await?;
+        }
+
+        // Remove prefix ledger lanes and per-room settings keys.
+        let mut ledger_cond = Condition::any();
+        let mut setting_cond = Condition::any();
+        for rid in &removed_ids {
+            ledger_cond = ledger_cond
+                .add(prefix_ledger::Column::Lane.eq(format!("room:{rid}")))
+                .add(prefix_ledger::Column::Lane.starts_with(format!("scope:{rid}/")))
+                .add(prefix_ledger::Column::Lane.starts_with(format!("task:{rid}/")));
+            setting_cond = setting_cond
+                .add(setting::Column::Key.eq(format!("roomTarget:{rid}")))
+                .add(setting::Column::Key.eq(format!("agentSession:{rid}")))
+                .add(setting::Column::Key.starts_with(format!("agentSession:scope:{rid}/")))
+                .add(setting::Column::Key.starts_with(format!("agentSession:task:{rid}/")))
+                .add(setting::Column::Key.eq(format!("stoppedThrough:{rid}")))
+                .add(setting::Column::Key.eq(format!("threadMirroredTurn:{rid}")))
+                .add(setting::Column::Key.eq(format!("picker:{rid}")))
+                .add(setting::Column::Key.eq(format!("roomAccount:{rid}")));
+        }
+        prefix_ledger::Entity::delete_many()
+            .filter(ledger_cond)
+            .exec(&txn)
+            .await?;
+        setting::Entity::delete_many()
+            .filter(setting_cond)
+            .exec(&txn)
+            .await?;
+
+        // Delete deepest bounded descendants first, then the channel itself.
+        for rid in descendants.iter().rev() {
+            room::Entity::delete_by_id(*rid).exec(&txn).await?;
+        }
+        room::Entity::delete_by_id(row.id).exec(&txn).await?;
+
+        txn.commit().await?;
+        Ok(DeletedRoom {
+            room: deleted_room,
+            removed_room_ids: removed_ids.into_iter().map(RoomId::new).collect(),
+        })
+    }
+
     /// Task `task`'s bounded Scope once it holds a conversation: it was branched from a message
     /// (it has an anchor) or the person wrote in it. A Scope made with its task that nobody
     /// has used yet is not one: what the task says still goes where it went before (the room
@@ -663,6 +832,86 @@ pub(crate) fn from_row(row: room::Model) -> Result<Room, DbError> {
         anchor: row.anchor.map(MessageId::new),
         archived_at: row.archived_at.map(instant).transpose()?,
     })
+}
+
+/// Checks all delete-channel guards against `conn` without mutating state.
+async fn check_delete_guards<C: ConnectionTrait>(
+    conn: &C,
+    id: RoomId,
+) -> Result<room::Model, RoomStoreError> {
+    let Some(row) = room::Entity::find_by_id(id.get()).one(conn).await? else {
+        return Err(RoomStoreError::NotFound(id));
+    };
+    if id == RoomId::MAIN {
+        return Err(RoomStoreError::MainProtected);
+    }
+    if configured_agent::Entity::find()
+        .filter(configured_agent::Column::RoomId.eq(id.get()))
+        .one(conn)
+        .await?
+        .is_some()
+    {
+        return Err(RoomStoreError::AgentRoomProtected);
+    }
+    if family_room::Entity::find()
+        .filter(family_room::Column::RoomId.eq(id.get()))
+        .one(conn)
+        .await?
+        .is_some()
+    {
+        return Err(RoomStoreError::FamilyRoomProtected);
+    }
+    if row.task.is_some() || row.kind == "bounded" {
+        return Err(RoomStoreError::TaskThreadNotChannel);
+    }
+    Ok(row)
+}
+
+/// Collects bounded descendant rooms under `root_id` in BFS order (shallowest first),
+/// skipping any configured agent or family room.
+async fn collect_bounded_descendants<C: ConnectionTrait>(
+    conn: &C,
+    root_id: i64,
+) -> Result<Vec<i64>, DbError> {
+    let agent_rooms: BTreeSet<i64> = configured_agent::Entity::find()
+        .select_only()
+        .column(configured_agent::Column::RoomId)
+        .into_tuple::<i64>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect();
+    let family_rooms: BTreeSet<i64> = family_room::Entity::find()
+        .select_only()
+        .column(family_room::Column::RoomId)
+        .into_tuple::<i64>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect();
+
+    let mut visited = BTreeSet::from([root_id]);
+    let mut queue = VecDeque::from([root_id]);
+    let mut out = Vec::new();
+    while let Some(parent_id) = queue.pop_front() {
+        let children = room::Entity::find()
+            .filter(room::Column::Parent.eq(parent_id))
+            .order_by_asc(room::Column::Id)
+            .all(conn)
+            .await?;
+        for child in children {
+            if !visited.insert(child.id) {
+                continue;
+            }
+            let is_bounded = child.task.is_some() || child.kind == "bounded";
+            if !is_bounded || agent_rooms.contains(&child.id) || family_rooms.contains(&child.id) {
+                continue;
+            }
+            out.push(child.id);
+            queue.push_back(child.id);
+        }
+    }
+    Ok(out)
 }
 
 /// The rows of the owner's top-level rooms (every non-thread room except family members' own),

@@ -335,3 +335,16 @@ export function replyingToLine(
   const mentioned = agentNames.some((n) => n && lower.includes(`@${n.toLowerCase()}`));
   return mentioned ? `replying to @${personName}` : null;
 }
+
+/** Whether a room is a deletable channel (never Main, a configured agent's primary room, or a bounded task thread). */
+export function canDeleteChannel(
+  room: Pick<RoomRow, "id" | "kind" | "task"> | null | undefined,
+  options: { mainId?: number; agents?: readonly Pick<AgentRow, "id" | "room">[] | null } = {},
+): boolean {
+  if (!room) return false;
+  const mainId = options.mainId ?? 1;
+  if (room.id === 1 || room.id === mainId) return false;
+  if (isBoundedScope(room)) return false;
+  if ((options.agents ?? []).some((a) => a.room === room.id)) return false;
+  return true;
+}

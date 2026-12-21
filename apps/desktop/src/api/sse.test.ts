@@ -5,6 +5,7 @@ import {
   decodeProvisionProgressEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
+  decodeRoomsEvent,
   decodeRoomStreamEvent,
   decodeTaskLiveEvent,
   decodeWorkspaceMigrationEvent,
@@ -254,5 +255,27 @@ describe("Wave 4 migration and provisioning events", () => {
     expect(valid).toMatchObject({ runId: "prov_1", sequence: 0, stage: "validating", event: { kind: "entered" } });
     expect(decodeProvisionProgressEvent("{bad")).toBeUndefined();
     expect(decodeProvisionProgressEvent(JSON.stringify({ runId: "prov_1", sequence: 0, stage: "validating" }))).toBeUndefined();
+  });
+
+  it("decodes valid rooms SSE frames and rejects malformed payloads", () => {
+    const valid = decodeRoomsEvent(
+      JSON.stringify({
+        room: 14,
+        kind: "deleted",
+        name: "release-notes",
+        archived: false,
+        at: "2026-12-21T20:00:00.000Z",
+      }),
+    );
+    expect(valid).toEqual({
+      room: 14,
+      kind: "deleted",
+      name: "release-notes",
+      archived: false,
+      at: "2026-12-21T20:00:00.000Z",
+    });
+    expect(decodeRoomsEvent("{bad")).toBeUndefined();
+    expect(decodeRoomsEvent(JSON.stringify({ room: "14", kind: "deleted", name: "x", at: "now" }))).toBeUndefined();
+    expect(decodeRoomsEvent(JSON.stringify({ room: 14, kind: "deleted", name: "x", archived: "no", at: "now" }))).toBeUndefined();
   });
 });

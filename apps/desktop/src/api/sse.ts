@@ -17,6 +17,7 @@ import type {
   RoomContextEvent,
   RoomContextUsage,
   RoomNotificationsEvent,
+  RoomsEvent,
   RoomStreamEvent,
   TaskIdle,
   TaskLiveEvent,
@@ -270,6 +271,24 @@ export function decodeGoalsEvent(data: string): GoalsEvent | undefined {
   if (typeof p.change !== "string") return undefined;
   if (p.goalId !== undefined && p.goalId !== null && typeof p.goalId !== "number") return undefined;
   return p as GoalsEvent;
+}
+
+/** Decodes a `rooms` SSE frame payload from `/api/live`. */
+export function decodeRoomsEvent(data: string): RoomsEvent | undefined {
+  const parsed = safeJsonParse(data);
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const p = parsed as Partial<RoomsEvent>;
+  if (
+    typeof p.room !== "number" ||
+    !Number.isFinite(p.room) ||
+    typeof p.kind !== "string" ||
+    typeof p.name !== "string" ||
+    typeof p.at !== "string"
+  ) {
+    return undefined;
+  }
+  if (p.archived !== undefined && typeof p.archived !== "boolean") return undefined;
+  return p as RoomsEvent;
 }
 
 const CONNECTION_EVENT_KINDS = new Set<string>(Object.values(CONNECTION_SSE_EVENTS));

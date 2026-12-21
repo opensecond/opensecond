@@ -15,7 +15,8 @@ import type {
 } from "@/api/types.ts";
 import { Button, CastTile, Icon, Input, LogoTile, Textarea, cn, useToast } from "@/design-system/index.ts";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
-import { eligibleRosterAgents, roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
+import { DeleteChannelDialog } from "@/features/shell/ChannelDialogs.tsx";
+import { canDeleteChannel, eligibleRosterAgents, roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -107,6 +108,7 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [showAgentEditor, setShowAgentEditor] = useState(false);
   const [showLinkEditor, setShowLinkEditor] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [linkTargetRoom, setLinkTargetRoom] = useState<number | null>(null);
   const [linkKind, setLinkKind] = useState<LinkKind>("informs");
   const [savingLink, setSavingLink] = useState(false);
@@ -574,6 +576,9 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
   const filesTotal = Math.max(outputs.length, isDemo ? (demoData.filesTotal ?? 0) : 0);
   const filesFolded = !showAllFiles && filesTotal > FILES_PREVIEW + 1;
   const shownOutputs = filesFolded ? outputs.slice(0, FILES_PREVIEW) : outputs;
+  const mainRoomId = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
+  const currentRoomRow = state?.rooms?.find((r) => r.id === roomId);
+  const deletable = canDeleteChannel(currentRoomRow, { mainId: mainRoomId, agents: state?.agents });
 
   const sectionCls = "border-b border-[var(--eh-border-subtle)] py-4 last:border-b-0";
   const headCls = "mb-2 flex items-center justify-between gap-2 text-list font-medium text-[var(--eh-text-muted)]";
@@ -1081,7 +1086,27 @@ export function ContextTabView({ roomId, roomName, threads, onOpenExternal, layo
             )}
           </section>
         )}
+
+        {deletable && currentRoomRow && (
+          <section data-testid="context-danger-zone" className={sectionCls}>
+            <div className={headCls}>
+              <h3>Channel</h3>
+            </div>
+            <Button
+              size="sm"
+              variant="danger-outline"
+              data-testid="context-delete-channel"
+              iconLeft={<Icon name="trash" className="h-3.5 w-3.5" aria-hidden="true" />}
+              onClick={() => setDeleteOpen(true)}
+            >
+              Delete channel
+            </Button>
+          </section>
+        )}
       </div>
+      {deletable && currentRoomRow && (
+        <DeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: currentRoomRow.id, name: currentRoomRow.name }} />
+      )}
     </div>
   );
 }

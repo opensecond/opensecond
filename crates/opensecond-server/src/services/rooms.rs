@@ -15,8 +15,8 @@ use opensecond_core::room::Room;
 use opensecond_core::task::ProjectId;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{
-    AgentStore, DbError, EventStore, FamilyStore, MessageStore, ProjectStore, RoomStore,
-    RoomStoreError,
+    AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, ProjectStore,
+    RoomStore, RoomStoreError,
 };
 use tokio::sync::broadcast;
 
@@ -33,7 +33,51 @@ const MAX_NAME_CHARS: usize = 120;
 /// Capacity of the broadcast channel for `rooms` SSE events.
 const EVENTS_CAPACITY: usize = 64;
 
-/// Broadcast hub for `rooms` SSE events (room create, update, archive, restore).
+/// Why permanently deleting a channel was refused or failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RoomDeleteError {
+    /// No room exists with that id.
+    #[error("no such room")]
+    NotFound,
+    /// `Main` cannot be deleted.
+    #[error("Main cannot be deleted.")]
+    MainProtected,
+    /// A configured agent's primary room cannot be deleted.
+    #[error("Configured agent rooms cannot be deleted; manage them via agents instead.")]
+    AgentRoomProtected,
+    /// A family member's room cannot be deleted.
+    #[error("Family rooms cannot be deleted.")]
+    FamilyRoomProtected,
+    /// A bounded task thread cannot be deleted as a channel.
+    #[error("Task threads cannot be deleted directly.")]
+    TaskThreadNotChannel,
+    /// Storage failed.
+    #[error("database error")]
+    Database(#[from] DbError),
+}
+
+impl From<RoomStoreError> for RoomDeleteError {
+    fn from(error: RoomStoreError) -> Self {
+        match error {
+            RoomStoreError::NotFound(_) => Self::NotFound,
+            RoomStoreError::MainProtected => Self::MainProtected,
+            RoomStoreError::AgentRoomProtected => Self::AgentRoomProtected,
+            RoomStoreError::FamilyRoomProtected => Self::FamilyRoomProtected,
+            RoomStoreError::TaskThreadNotChannel => Self::TaskThreadNotChannel,
+            RoomStoreError::Db(err) => Self::Database(err),
+            other => {
+                tracing::error!(error = %other, "unexpected room store error during delete");
+                Self::Database(DbError::CorruptValue {
+                    column: "rooms.id",
+                    value: other.to_string(),
+                })
+            }
+        }
+    }
+}
+
+/// Broadcast hub for `rooms` SSE events (room create, update, archive, restore, delete).
 #[derive(Clone, Debug)]
 pub struct RoomsEvents {
     sender: broadcast::Sender<RoomsEvent>,
@@ -545,6 +589,29 @@ impl RoomsService {
             target,
             already_archived: false,
         })
+    }
+
+    /// Checks whether `id` is a deletable channel without stopping sessions or modifying storage,
+    /// returning every room id whose active sessions must be stopped (`[id, ...bounded_children]`).
+    ///
+    /// # Errors
+    ///
+    /// [`RoomDeleteError`] when the room is missing, protected, a task thread, or storage fails.
+    pub async fn prepare_delete(&self, id: RoomId) -> Result<Vec<RoomId>, RoomDeleteError> {
+        Ok(self.rooms.check_deletable(id).await?)
+    }
+
+    /// Permanently deletes channel `id` (re-checking all guards atomically in the write
+    /// transaction) and broadcasts a [`RoomsChangeKind::Deleted`] SSE event.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomDeleteError`] when the room is missing, protected, a task thread, or storage fails.
+    pub async fn delete_confirmed(&self, id: RoomId) -> Result<DeletedRoom, RoomDeleteError> {
+        let deleted = self.rooms.delete_channel(id).await?;
+        let now = self.clock.now();
+        self.emit_event(&deleted.room, RoomsChangeKind::Deleted, now);
+        Ok(deleted)
     }
 
     /// The room `room`, as a sentence names it: `the Main room`, `the Atlas room`.

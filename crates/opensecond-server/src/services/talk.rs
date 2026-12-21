@@ -2405,6 +2405,50 @@ impl TalkService {
         }
     }
 
+    /// Stops any active or queued turn on `room` and clears its in-memory turn, live, session,
+    /// router, and browser lease state before channel deletion.
+    pub async fn stop_room(&self, room: RoomId) {
+        let active_notify = {
+            let mut all = self.turns();
+            all.get_mut(&room).and_then(|entry| {
+                if let Some(running) = &entry.running {
+                    running.cancel();
+                }
+                for queued in entry.queue.drain(..) {
+                    queued.cancel.cancel();
+                }
+                entry.outbox.clear();
+                entry.proposals.clear();
+                entry.replies.clear();
+                entry.blocks.clear();
+                entry.notify.notify_waiters();
+                entry.active.then(|| Arc::clone(&entry.notify))
+            })
+        };
+        if let Some(notify) = active_notify {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+            loop {
+                let notified = notify.notified();
+                let still_active = { self.turns().get(&room).is_some_and(|e| e.active) };
+                if !still_active {
+                    break;
+                }
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    break;
+                }
+            }
+        }
+        self.turns().remove(&room);
+        self.inner.live.forget_room(room);
+        self.inner.assistant.reset_room_session(room);
+        if let Some(agent_turns) = self.inner.agent_turns.get() {
+            agent_turns.forget_room(room).await;
+        }
+        if let Some(browser) = self.inner.browser.get() {
+            browser.release_room(room);
+        }
+    }
+
     /// A file the assistant sends in `room`: it goes out with the reply of the turn running
     /// there (or the next one).
     pub fn send_file(&self, room: RoomId, file: Attachment) {

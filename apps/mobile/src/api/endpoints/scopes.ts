@@ -48,5 +48,9 @@ export function scopeEndpoints(http: OpenSecondHttp) {
     revokeExternal(id: number): Promise<Reply> {
       return scoped(http.delete<Reply>(`/api/external/${id}`));
     },
+    /** DELETE /api/rooms/{id}: permanently delete a channel and its bounded child threads. */
+    deleteRoom(room: number): Promise<Reply> {
+      return scoped(http.delete<Reply>(`/api/rooms/${room}`));
+    },
   };
 }

@@ -185,6 +185,32 @@ export function useScopeActions() {
           },
           () => local(roomId, (v) => ({ ...v, externalConnections: v.externalConnections.filter((x) => x.id !== connectionId) })),
         ),
+
+      deleteChannel: async (roomId: number): Promise<boolean> => {
+        if (!client) {
+          store.getState().removeRoomLocally(roomId);
+          pushToast({ tone: "success", title: "Channel deleted" });
+          return true;
+        }
+        try {
+          await client.deleteRoom(roomId);
+          client.resetStateCache();
+          store.getState().removeRoomLocally(roomId);
+          store
+            .getState()
+            .refreshRoomState()
+            .catch(() => undefined);
+          pushToast({ tone: "success", title: "Channel deleted" });
+          return true;
+        } catch (err) {
+          pushToast({
+            tone: "danger",
+            title: "Could not delete channel",
+            description: err instanceof Error ? err.message : "Request failed",
+          });
+          return false;
+        }
+      },
     };
   }, [client, pushToast, store]);
 }

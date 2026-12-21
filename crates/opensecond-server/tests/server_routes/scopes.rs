@@ -987,3 +987,183 @@ pub(crate) async fn space_scoped_roster_and_thread_guest_isolation() {
         .await;
     assert_eq!(task_updated.status, 200, "{}", task_updated.text);
 }
+
+#[tokio::test]
+pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
+    use opensecond_api::rooms::RoomsChangeKind;
+
+    let app = TestApp::new().await;
+    // Unauthenticated requests are rejected with 401.
+    assert_eq!(
+        app.call(Call::delete(&paths::room(
+            opensecond_api::ids::RoomId::new(2)
+        )))
+        .await
+        .status,
+        401
+    );
+
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    // Missing or invalid room id returns 404.
+    assert_eq!(
+        app.call(Call::delete("/api/rooms/0").token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::delete("/api/rooms/999999").token(&session))
+            .await
+            .status,
+        404
+    );
+
+    // Main cannot be deleted (403).
+    let main_refused = app
+        .call(Call::delete(&paths::room(opensecond_api::ids::RoomId::new(1))).token(&session))
+        .await;
+    assert_eq!(main_refused.status, 403, "{}", main_refused.text);
+    assert_eq!(main_refused.json()["code"], "main_room_protected");
+    assert!(db.rooms().get(RoomId::MAIN).await.unwrap().is_some());
+
+    // Configured agent primary room cannot be deleted (403).
+    let agent = scribe(&app, "reviewer", "Reviewer").await;
+    let agent_refused = app
+        .call(
+            Call::delete(&paths::room(opensecond_api::ids::RoomId::new(
+                agent.room.get(),
+            )))
+            .token(&session),
+        )
+        .await;
+    assert_eq!(agent_refused.status, 403, "{}", agent_refused.text);
+    assert_eq!(agent_refused.json()["code"], "agent_room_protected");
+    assert!(db.rooms().get(agent.room).await.unwrap().is_some());
+
+    // Family room cannot be deleted (403).
+    let family = db.family().home_room("alex", now).await.unwrap();
+    let family_refused = app
+        .call(
+            Call::delete(&paths::room(opensecond_api::ids::RoomId::new(
+                family.id.get(),
+            )))
+            .token(&session),
+        )
+        .await;
+    assert_eq!(family_refused.status, 403, "{}", family_refused.text);
+    assert_eq!(family_refused.json()["code"], "family_room_protected");
+
+    // Create a channel with a message, star, task, and bounded child thread.
+    let made: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "temporary-work",
+            "visibility": "private",
+            "agents": [{ "agent": "main" }],
+        })))
+        .await
+        .read_as();
+    let room_id = RoomId::new(made.room.get());
+    let room_url = paths::room(made.room);
+    app.call(Call::put(&format!("/api/rooms/{}/star", room_id.get())).token(&session))
+        .await;
+    app.call(
+        Call::post(paths::TALK)
+            .token(&session)
+            .json(&json!({ "room": room_id.get(), "text": "hello channel" })),
+    )
+    .await;
+    app.settle().await;
+
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Kept task".to_owned(),
+                room: Some(room_id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let thread = db.rooms().of_task(task.id).await.unwrap().unwrap();
+
+    // Deleting a bounded task thread directly is refused (400).
+    let thread_refused = app
+        .call(
+            Call::delete(&paths::room(opensecond_api::ids::RoomId::new(
+                thread.id.get(),
+            )))
+            .token(&session),
+        )
+        .await;
+    assert_eq!(thread_refused.status, 400, "{}", thread_refused.text);
+    assert_eq!(thread_refused.json()["code"], "task_thread_not_channel");
+
+    // Subscribe to rooms broadcast before deleting.
+    let mut rx = app.state.rooms().events().subscribe();
+
+    let deleted = app.call(Call::delete(&room_url).token(&session)).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text);
+    assert_eq!(deleted.json()["ok"], true);
+
+    let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("rooms deleted event")
+        .expect("broadcast open");
+    assert_eq!(event.room.get(), room_id.get());
+    assert_eq!(event.kind, RoomsChangeKind::Deleted);
+    assert_eq!(event.name, "temporary-work");
+
+    // State no longer includes the deleted room and falls back cleanly when asked for it.
+    let state: State = app
+        .call(
+            Call::get("/api/state")
+                .query(&format!("room={}", room_id.get()))
+                .token(&session),
+        )
+        .await
+        .read_as();
+    assert_eq!(state.room.get(), RoomId::MAIN.get());
+    assert!(!state.rooms.iter().any(|r| r.id.get() == room_id.get()));
+
+    // Scope route returns 404 and scope snapshot / audience drop the room.
+    assert_eq!(
+        app.call(Call::get(&scope_path(room_id.get())).token(&session))
+            .await
+            .status,
+        404
+    );
+    let snapshot = app.state.agent_turns().scopes().snapshot().await.unwrap();
+    assert!(!snapshot.metas.contains_key(&room_id));
+    assert!(!snapshot.stored.contains_key(&room_id));
+
+    // Task survives with room cleared, child thread is removed.
+    let preserved = db.tasks().get(task.id).await.unwrap().unwrap();
+    assert_eq!(preserved.room, None);
+    assert!(db.rooms().get(thread.id).await.unwrap().is_none());
+
+    // Archived channel can also be permanently deleted.
+    let archived_ch: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "old-channel",
+            "visibility": "public",
+            "agents": [{ "agent": "main" }],
+        })))
+        .await
+        .read_as();
+    let archived_id = RoomId::new(archived_ch.room.get());
+    db.rooms()
+        .set_archived(archived_id, Some(now))
+        .await
+        .unwrap();
+    let del_archived = app
+        .call(Call::delete(&paths::room(archived_ch.room)).token(&session))
+        .await;
+    assert_eq!(del_archived.status, 200, "{}", del_archived.text);
+    assert!(db.rooms().get(archived_id).await.unwrap().is_none());
+}

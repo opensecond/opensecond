@@ -123,5 +123,17 @@ describe("chatMenuItems", () => {
     const bare = chatMenuItems({ ...room, runtime: null, context: null }).map((i) => i.id);
     expect(bare).not.toContain("runtime");
     expect(bare).not.toContain("usage");
+    expect(bare).not.toContain("delete");
+  });
+
+  it("includes destructive delete channel only when canDelete is true", () => {
+    const withDelete = chatMenuItems({ ...room, canDelete: true });
+    expect(withDelete.at(-1)).toEqual({
+      id: "delete",
+      label: "Delete channel",
+      icon: "trash-outline",
+      destructive: true,
+    });
+    expect(chatMenuItems({ ...room, canDelete: false }).map((i) => i.id)).not.toContain("delete");
   });
 });

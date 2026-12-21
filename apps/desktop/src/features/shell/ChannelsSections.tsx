@@ -6,8 +6,9 @@ import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { AddExternalPeopleDialog, CreateChannelDialog } from "./ChannelDialogs.tsx";
+import { AddExternalPeopleDialog, CreateChannelDialog, DeleteChannelDialog } from "./ChannelDialogs.tsx";
 import {
+  canDeleteChannel,
   channelIcon,
   externalConnections,
   filterChannels,
@@ -156,6 +157,7 @@ export function ChannelsSections({
   const [creating, setCreating] = useState(false);
   const [addingPeople, setAddingPeople] = useState(false);
   const [iconRoomId, setIconRoomId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
 
   const setSort = (v: ChannelSort) => {
     writePref("sort", v);
@@ -198,6 +200,18 @@ export function ChannelsSections({
         icon: <Icon name="palette" className="h-3.5 w-3.5" />,
         onSelect: () => setIconRoomId(room.id),
       },
+      ...(canDeleteChannel(room, { mainId: mainRoomId, agents: state?.agents })
+        ? [
+            { kind: "separator" as const, id: `sep-del-${room.id}` },
+            {
+              id: "delete-channel",
+              label: "Delete channel…",
+              icon: <Icon name="trash" className="h-3.5 w-3.5" />,
+              danger: true,
+              onSelect: () => setDeleteTarget({ id: room.id, name: room.name }),
+            },
+          ]
+        : []),
     ];
   };
 
@@ -498,6 +512,13 @@ export function ChannelsSections({
         onOpenChange={(next) => {
           if (!next) setIconRoomId(null);
         }}
+      />
+      <DeleteChannelDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null);
+        }}
+        room={deleteTarget}
       />
     </div>
   );

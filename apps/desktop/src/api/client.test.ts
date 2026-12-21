@@ -881,6 +881,7 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     await client.getWakeFit({ days: 7 });
     await client.applyWakeFit({ days: 7, minSamples: 20 });
     await client.updateWakeConfig({ mode: "active", baseCost: 1.5 });
+    await client.deleteRoom(12);
 
     expect(calls).toEqual([
       "DELETE /api/compute/policies/busy",
@@ -909,6 +910,7 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "GET /api/plugins/wake/fit?days=7",
       "POST /api/plugins/wake/fit/apply",
       "POST /api/plugins/wake/config",
+      "DELETE /api/rooms/12",
     ]);
   });
 

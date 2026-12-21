@@ -1,4 +1,5 @@
 import type { AgentRow, Approval, Goal, RoomRow, WorkRow } from "@/api";
+import type { SheetAction } from "@/ui";
 import { agentsByRoom, visible, waitsOnYou } from "@/features/approvals/model";
 import { rowWhen } from "@/features/needsYou/model";
 import type { GoalPalette } from "@/theme";
@@ -143,4 +144,48 @@ export function dayFromNow(days: number, now = new Date()): string {
 export function roomColor(room: RoomRow, goals: readonly Goal[] | null | undefined, palette: GoalPalette): string {
   const goal = goals?.find((g) => g.id === room.goal);
   return goal ? (palette.ranks[(Math.max(goal.rank, 1) - 1) % palette.ranks.length] ?? palette.none) : palette.none;
+}
+
+/** What you can do with a Scope: star it, its agents, its notifications, pause/archive (for project rooms), or delete. */
+export function roomActions(
+  room: RoomRow,
+  on: {
+    starred: boolean;
+    star: (on: boolean) => void;
+    agents?: () => void;
+    notifications: () => void;
+    apply: (set: { id: number; status: string; pausedUntil?: string }) => void;
+    onDelete?: () => void;
+  },
+): SheetAction[] {
+  const actions: SheetAction[] = [
+    on.starred
+      ? { label: "Unstar", icon: "star", onPress: () => on.star(false) }
+      : { label: "Star", icon: "star-outline", onPress: () => on.star(true) },
+    ...(on.agents ? [{ label: "Agents in this channel", icon: "people-outline" as const, onPress: on.agents }] : []),
+    { label: "Notifications", icon: "notifications-outline", onPress: on.notifications },
+  ];
+  const deleteAction: SheetAction[] = on.onDelete
+    ? [{ label: "Delete channel", icon: "trash-outline", destructive: true, onPress: on.onDelete }]
+    : [];
+  const id = room.project;
+  const { apply } = on;
+  if (id === null || id === undefined) return [...actions, ...deleteAction];
+  if (isArchived(room)) {
+    return [...actions, { label: "Unarchive", icon: "archive-outline", onPress: () => apply({ id, status: "active" }) }, ...deleteAction];
+  }
+  return [
+    ...actions,
+    ...(isPaused(room)
+      ? [{ label: "Resume now", icon: "play-circle-outline" as const, onPress: () => apply({ id, status: "active" }) }]
+      : []),
+    { label: "Pause for a week", icon: "pause-circle-outline", onPress: () => apply({ id, status: "paused", pausedUntil: dayFromNow(7) }) },
+    {
+      label: "Pause for a month",
+      icon: "pause-circle-outline",
+      onPress: () => apply({ id, status: "paused", pausedUntil: dayFromNow(30) }),
+    },
+    { label: "Archive", icon: "archive-outline", destructive: true, onPress: () => apply({ id, status: "archived" }) },
+    ...deleteAction,
+  ];
 }

@@ -341,9 +341,12 @@ impl AcpAssistant {
         drop(self.nodes.set(nodes));
     }
 
-    /// Drops any open in-memory ACP session for `room` so its next turn starts fresh.
+    /// Drops any open in-memory ACP session belonging to `room` (its own lane and any other
+    /// agent lane scoped to it) so its next turn starts fresh.
     pub fn reset_room_session(&self, room: RoomId) {
-        self.state().open.remove(&SessionLane::own(room));
+        self.state()
+            .open
+            .retain(|lane, _| lane.room() != Some(room));
     }
 
     /// Overrides the directory scanned for local ACP subagent transcripts.

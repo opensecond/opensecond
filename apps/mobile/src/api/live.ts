@@ -18,6 +18,7 @@ import type {
   RoomContextEvent,
   RoomContextUsage,
   RoomNotificationsEvent,
+  RoomsEvent,
   RoomStreamEvent,
   SessionLiveEvent,
 } from "./types";
@@ -112,6 +113,9 @@ export const ROOM_NOTIFICATIONS_EVENT = "room_notifications";
 /** The room stream's event when a room's context window usage updates or resets. */
 export const ROOM_CONTEXT_EVENT = "room_context";
 
+/** The room stream's event when a room is created, updated, archived, restored, or deleted. */
+export const ROOMS_EVENT = "rooms";
+
 export interface RoomLiveOptions extends FollowOptions {
   /** An approval request changed (an `approvals` event): what shows approvals should be fetched again. */
   onApprovals?: (event: ApprovalsEvent) => void;
@@ -119,6 +123,8 @@ export interface RoomLiveOptions extends FollowOptions {
   onRoomNotifications?: (event: RoomNotificationsEvent) => void;
   /** A room's context window usage updated or reset (`room_context` event). */
   onRoomContext?: (event: RoomContextEvent) => void;
+  /** A room was created, updated, archived, restored, or deleted (`rooms` event). */
+  onRooms?: (event: RoomsEvent) => void;
   /** A typed v2 live stream event (`snapshot`, `delta`, `think`, `step`, `chat_message`, `turn_end`, `queue`). */
   onStreamEvent?: (event: RoomStreamEvent) => void;
 }
@@ -227,6 +233,19 @@ export function followRoomLive(
           options.onRoomContext?.({ room: event.room, context: null });
         } else if (isRoomContextUsage(event.context)) {
           options.onRoomContext?.({ room: event.room, context: event.context });
+        }
+        return;
+      }
+      if (message.event === ROOMS_EVENT) {
+        const event = parseJson<RoomsEvent>(http, message.data);
+        if (
+          typeof event === "object" &&
+          event !== null &&
+          typeof event.room === "number" &&
+          typeof event.kind === "string" &&
+          typeof event.name === "string"
+        ) {
+          options.onRooms?.(event);
         }
         return;
       }
