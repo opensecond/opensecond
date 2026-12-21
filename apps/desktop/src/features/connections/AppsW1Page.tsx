@@ -41,8 +41,9 @@ export function AppsW1Page({ onOpenClassic }: { onOpenClassic: (tab: AppsW1Tab, 
       ...s,
       apps: q ? s.apps.filter((a) => `${a.title} ${a.detail}`.toLowerCase().includes(q)) : s.apps,
       onAddApp: () => onOpenClassic("browse", "space"),
+      onOpen: () => store.getState().navigate({ kind: "space", spaceId: s.id }),
     })).filter((s) => !q || s.apps.length > 0);
-  }, [onOpenClassic, query]);
+  }, [onOpenClassic, query, store]);
 
   return (
     <div data-testid="connections-page" data-look="w1" className="flex h-full min-h-0 flex-col bg-[var(--eh-bg)] text-[var(--eh-text)]">
@@ -91,6 +92,7 @@ export function AppsW1Page({ onOpenClassic }: { onOpenClassic: (tab: AppsW1Tab, 
             keptApartDetail: "Northstar mail never shows up in Personal chats, and the other way around.",
             onKeptApartChange: setKeptApart,
             onAddAccount: () => onOpenClassic("yours", "app"),
+            onOpen: () => store.getState().navigate({ kind: "appAccounts" }),
           }}
           memoryShare={{
             shared,

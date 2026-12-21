@@ -435,7 +435,15 @@ export function Composer({
   const canSubmit = (draft.trim().length > 0 || hasReadyUpload || hasQuoteComment(replies)) && !sending && !uploadingAny;
   const submitLabel = !isWorking ? "Send" : busySendMode === "interrupt" ? "Interrupt & send" : "Queue";
   const stacked = variant === "stacked";
-  const resolvedPlaceholder = placeholder ?? (isWorking ? "Add a follow-up…" : stacked ? "Work on anything" : `Message ${roomName}`);
+  const resolvedPlaceholder =
+    placeholder ??
+    (isWorking
+      ? "Add a follow-up…"
+      : stacked
+        ? "Work on anything"
+        : mentions.to
+          ? `Message ${roomName} · type @ to bring someone in`
+          : `Message ${roomName}`);
   // A target without a way to stop keeps Send while its work runs.
   const canStop = isWorking && (!target || Boolean(target.onStop));
 
@@ -483,6 +491,52 @@ export function Composer({
       )}
     />
   );
+
+  // W4.3: in a chat with several teammates, @ brings someone in and To: says who answers next.
+  const mentionButton = mentions.to ? (
+    <Tooltip content="Mention a teammate">
+      <button
+        type="button"
+        aria-label="Mention a teammate"
+        data-testid="composer-mention"
+        className={iconButtonClass}
+        onClick={() => {
+          const next = draft && !/\s$/.test(draft) ? `${draft} @` : `${draft}@`;
+          setDraft(next);
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (!el) return;
+            el.focus();
+            el.setSelectionRange(next.length, next.length);
+            mentions.track(next, next.length);
+          });
+        }}
+      >
+        <Icon name="at-sign" className="h-[19px] w-[19px]" aria-hidden="true" />
+      </button>
+    </Tooltip>
+  ) : null;
+  const toPicker = mentions.to ? (
+    <DropdownMenu
+      aria-label="Who answers"
+      side="top"
+      align="end"
+      items={mentions.to.options.map((o) => ({ id: o.id, label: o.label, onSelect: () => mentions.to?.pick(o.label) }))}
+      trigger={({ toggle, ...aria }) => (
+        <button
+          type="button"
+          data-testid="composer-to"
+          aria-label={`To: ${mentions.to?.current ?? ""}`}
+          onClick={toggle}
+          className="mr-1.5 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] px-3 text-list text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)]"
+          {...aria}
+        >
+          To: <b className="font-semibold text-[var(--eh-text)]">{mentions.to?.current}</b>
+          <Icon name="chevron-down" className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
+    />
+  ) : null;
 
   const dictateButton = (
     <Tooltip content={transcribing ? "Transcribing…" : "Voice dictation"}>
@@ -674,6 +728,7 @@ export function Composer({
         }}
       />
 
+      {mentions.ask}
       {/*
         Plane 2, a 2-zone card: a roomy auto-growing text zone over a quiet toolbar, a 1px heavy ring that turns
         focal while you write, a top highlight and a soft float lift. It grows to 8 lines, then scrolls.
@@ -773,6 +828,7 @@ export function Composer({
             {/* Zone 2: attach and templates on the left; model, context, queue mode, dictation and the action on the right. */}
             <div className="flex items-center gap-1 px-2.5 pt-1 pb-2.5">
               {attachButton}
+              {!target && mentionButton}
               {!target && templatesButton}
               <span className="flex-1" />
               {roomId !== null && (
@@ -785,6 +841,7 @@ export function Composer({
                   <ContextIndicator roomId={roomId} />
                 </span>
               )}
+              {!target && toPicker}
               {busyToggle}
               {dictateButton}
               {primaryAction}

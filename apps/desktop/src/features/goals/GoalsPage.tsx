@@ -1,46 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CompassGoal, Goal, GoalCompass, GoalHealth, GoalLinkRef } from "@/api/types.ts";
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  Dialog,
-  EmptyState,
-  Input,
-  Textarea,
-  useToast,
-  Icon,
-} from "@/design-system/index.ts";
+import type { CompassGoal, Goal, GoalCompass, GoalLinkRef } from "@/api/types.ts";
+import { Button, Dialog, EmptyState, Input, Textarea, useToast, Icon, type TeammateRole } from "@/design-system/index.ts";
+import { WarmButton, WarmPage } from "@/design-system/warm/Warm.tsx";
 import { usePhase3Client } from "@/features/phase3Data.ts";
+import { formatShortDay } from "@/features/projects/DeadlinePopover.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { MomentumSparkline, ProgressRing } from "./ProgressRing.tsx";
+import { GoalCard, GoalTool, trendBars, type GoalFeed } from "./GoalCard.tsx";
+import { W3_DEMO_DRIFT, W3_DEMO_GOALS } from "./w3Demo.ts";
 import { WorkGreeting } from "./WorkGreeting.tsx";
+import { WorkHeader } from "./WorkHeader.tsx";
 
-function goalAccentVar(rank: number): string {
-  const idx = ((Math.max(1, rank) - 1) % 7) + 1;
-  return `var(--eh-goal-${idx})`;
-}
-
-function healthTone(health: GoalHealth): "success" | "warn" | "neutral" {
-  if (health === "moving") return "success";
-  if (health === "drifting") return "warn";
-  return "neutral";
-}
-
-function healthLabel(health: GoalHealth): string {
-  if (health === "moving") return "Moving";
-  if (health === "drifting") return "Drifting";
-  if (health === "quiet") return "Quiet";
-  return health;
-}
-
-function linkIcon(kind: GoalLinkRef["targetKind"]) {
-  if (kind === "channel") return "hash" as const;
-  if (kind === "task") return "check-square" as const;
-  return "folder" as const;
+/** The teammate whose colours draw a live goal: the cast in rank order, as the frames pair them. */
+const GOAL_ROLES: readonly TeammateRole[] = ["coder", "everyday", "guard", "scout", "lead"];
+function liveGoalRole(rank: number): TeammateRole {
+  return GOAL_ROLES[(Math.max(1, rank) - 1) % GOAL_ROLES.length]!;
 }
 
 /** Goals Compass overview: ultimate concern, drift nudges, 8-week momentum rings, and linked Spaces/Channels/Tasks. */
@@ -61,6 +35,8 @@ export function GoalsPage() {
   const [statusInput, setStatusInput] = useState("");
   const [deadlineInput, setDeadlineInput] = useState("");
   const [dropCandidate, setDropCandidate] = useState<Goal | null>(null);
+  const demo = useWarmDemo();
+  const [demoDriftHidden, setDemoDriftHidden] = useState(false);
 
   const loadCompass = useCallback(
     async (signal?: AbortSignal) => {
@@ -211,7 +187,7 @@ export function GoalsPage() {
         files: [],
       });
       await store.getState().refreshRoomState();
-      pushToast({ title: "Sent goal update to Ember", tone: "success" });
+      pushToast({ title: "Sent the goal to OpenSecond", tone: "success" });
     }
     setEditorOpen(false);
   };
@@ -263,248 +239,201 @@ export function GoalsPage() {
         files: [],
       });
       await store.getState().refreshRoomState();
-      pushToast({ title: "Sent drop request to Ember", tone: "info" });
+      pushToast({ title: "Asked OpenSecond to drop it", tone: "info" });
     }
     setDropCandidate(null);
   };
 
+  const mainRoomId = 1;
+  const draftInChat = (text: string) => {
+    store.getState().setDraft(mainRoomId, text);
+    store.getState().selectRoom(mainRoomId);
+  };
+
+  const liveCards = compassGoals.map((goal) => {
+    const goalTodos = todos.filter((t) => t.goal === goal.id);
+    const done = goal.momentum.doneThisWeek || goalTodos.filter((t) => Boolean(t.done)).length;
+    const total = Math.max(done + goal.openTasksCount, goalTodos.length);
+    const aligned = projects.filter((p) => p.goal === goal.id && p.status !== "archived");
+    const deadline = goal.deadline ?? goal.nextDeadline;
+    const drifting = goal.momentum.health === "drifting";
+    const fedBy: GoalFeed[] = [
+      ...(goal.links ?? []).map((link) => ({ label: link.key ? `${link.key} ${link.name}` : link.name, onClick: () => openLink(link) })),
+      ...aligned.map((proj) => ({ label: proj.name, onClick: () => store.getState().navigate({ kind: "project", projectId: proj.id }) })),
+    ];
+    return (
+      <GoalCard
+        key={goal.id}
+        id={goal.id}
+        rank={goal.rank}
+        title={goal.title}
+        when={deadline ? `By ${formatShortDay(deadline)}` : (goal.status ?? null)}
+        fedBy={fedBy}
+        role={liveGoalRole(goal.rank)}
+        progress={total > 0 ? Math.min(done, total) / total : 0}
+        bars={trendBars(goal.momentum.weeklyTrend)}
+        right={done > 0 ? `${done} done this week` : "Nothing done this week"}
+        drifting={drifting ? "Drifting" : null}
+        onOpen={() => store.getState().navigate({ kind: "goal", goalId: goal.id })}
+        tools={
+          <>
+            <GoalTool label={`Edit ${goal.title}`} icon="edit" onClick={() => openEdit(goal)} />
+            <GoalTool
+              label={`Drop ${goal.title}`}
+              icon="trash"
+              onClick={() =>
+                setDropCandidate(
+                  goals.find((g) => g.id === goal.id) ?? {
+                    id: goal.id,
+                    title: goal.title,
+                    why: goal.why,
+                    rank: goal.rank,
+                    week: { owner: 0, assistant: 0 },
+                  },
+                )
+              }
+            />
+          </>
+        }
+      />
+    );
+  });
+
+  const demoCards = W3_DEMO_GOALS.map((g) => (
+    <GoalCard
+      key={g.id}
+      id={g.id}
+      rank={g.rank}
+      title={g.title}
+      when={g.when}
+      fedBy={g.fedBy.map((label) => ({ label }))}
+      role={g.role}
+      progress={g.progress}
+      bars={g.bars}
+      right={g.right}
+      drifting={g.drifting ?? null}
+    />
+  ));
+
   return (
-    <div data-testid="goals-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-5">
-      <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
-        <WorkGreeting />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-screen-title font-bold tracking-[-0.03em] text-[var(--eh-text)]">Goals</h1>
-            <p className="mt-1 text-list text-[var(--eh-text-muted)]">
-              3 to 5 things that matter most, in order. OpenSecond checks your week against them.
-            </p>
-          </div>
-          <Button size="sm" variant="secondary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={openCreate}>
+    <WarmPage testId="goals-page" look="w3.1">
+      <WorkHeader
+        active="goals"
+        action={
+          <WarmButton
+            size="sm"
+            data-testid="goals-new"
+            icon={<Icon name="plus" aria-hidden="true" className="h-4 w-4" />}
+            onClick={openCreate}
+          >
             New goal
-          </Button>
-        </div>
+          </WarmButton>
+        }
+      />
+      <div className="wk-scroll">
+        <div className="wk-pg">
+          <WorkGreeting />
+          <h1 className="wk-h1 mt-6">Goals</h1>
+          <p className="wk-sub">3 to 5 things that matter most, in order. OpenSecond checks your week against them.</p>
 
-        {/* Ultimate Concern Banner */}
-        <Card className="border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
-          <CardBody className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-            <div className="flex min-w-0 items-start gap-3">
-              <Icon name="compass" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--eh-text)]" />
-              <div className="min-w-0">
-                <div className="text-micro font-semibold uppercase tracking-[0.06em] text-[var(--eh-text)]">Ultimate Concern</div>
-                {concern ? (
-                  <>
-                    <div className="text-body font-semibold text-[var(--eh-text)]">{concern.title}</div>
-                    <div className="text-caption text-[var(--eh-text-muted)]">{concern.why}</div>
-                  </>
-                ) : (
-                  <div className="text-list text-[var(--eh-text-muted)]">Not set yet — define your guiding north star.</div>
-                )}
-              </div>
-            </div>
-            {!concern && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  const room = store.getState().activeRoom;
-                  store.getState().setDraft(room, "Let's put my ultimate concern into words: ");
-                  store.getState().selectRoom(room);
-                }}
-              >
-                Put into words
-              </Button>
-            )}
-          </CardBody>
-        </Card>
-
-        {effectiveCompass.nudges.length > 0 && (
-          <section data-testid="goals-drift-nudges" className="flex flex-col gap-2">
-            {effectiveCompass.nudges.map((nudge) => {
-              const target = compassGoals.find((g) => g.id === nudge.goalId);
-              return (
-                <Card key={nudge.goalId} data-testid={`drift-nudge-${nudge.goalId}`}>
-                  <CardBody className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <Icon name="alert-circle" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--eh-warn)]" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <div className="text-list font-semibold text-[var(--eh-text)]">
-                          {target ? `${target.title} needs momentum` : "Goal needs momentum"}
+          {demo
+            ? !demoDriftHidden && (
+                <section data-testid="goals-drift-nudges" className="wk-cw w3-drift">
+                  <div className="min-w-0 flex-1">
+                    <span className="wk-meta wk-mt inline-flex items-center gap-[7px] font-medium">
+                      <span aria-hidden="true" className="wk-dot sun" />
+                      Drifting
+                    </span>
+                    <div className="w3-drift-t">{W3_DEMO_DRIFT.title}</div>
+                    <div className="wk-sm wk-mt mt-0.5">{W3_DEMO_DRIFT.detail}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <WarmButton tone="sun" onClick={() => draftInChat(`${W3_DEMO_DRIFT.yes} for CPA exam prep.`)}>
+                      {W3_DEMO_DRIFT.yes}
+                    </WarmButton>
+                    <WarmButton onClick={() => draftInChat("Scout, make me a study plan for the CPA exam, FAR section.")}>
+                      {W3_DEMO_DRIFT.ask}
+                    </WarmButton>
+                    <WarmButton tone="quiet" onClick={() => setDemoDriftHidden(true)}>
+                      Not this week
+                    </WarmButton>
+                  </div>
+                </section>
+              )
+            : effectiveCompass.nudges.length > 0 && (
+                <section data-testid="goals-drift-nudges" className="flex flex-col">
+                  {effectiveCompass.nudges.map((nudge) => {
+                    const target = compassGoals.find((g) => g.id === nudge.goalId);
+                    return (
+                      <div key={nudge.goalId} data-testid={`drift-nudge-${nudge.goalId}`} className="wk-cw w3-drift">
+                        <div className="min-w-0 flex-1">
+                          <span className="wk-meta wk-mt inline-flex items-center gap-[7px] font-medium">
+                            <span aria-hidden="true" className="wk-dot sun" />
+                            Drifting{target ? ` · ${target.title}` : ""}
+                          </span>
+                          <div className="w3-drift-t">{nudge.reason}</div>
+                          <div className="wk-sm wk-mt mt-0.5">{nudge.suggestedAction}</div>
                         </div>
-                        <p className="text-caption text-[var(--eh-text-muted)]">{nudge.reason}</p>
-                        <p className="mt-0.5 text-caption text-[var(--eh-text-faint)]">{nudge.suggestedAction}</p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => store.getState().navigate({ kind: "goal", goalId: nudge.goalId })}
-                      >
-                        Open goal
-                      </Button>
-                      {nudge.canSnooze && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          data-testid={`snooze-nudge-${nudge.goalId}`}
-                          loading={snoozingId === nudge.goalId}
-                          onClick={() => {
-                            handleSnoozeNudge(nudge.goalId).catch(() => undefined);
-                          }}
-                        >
-                          Snooze 1 week
-                        </Button>
-                      )}
-                    </div>
-                  </CardBody>
-                </Card>
-              );
-            })}
-          </section>
-        )}
-
-        {compassGoals.length === 0 ? (
-          <EmptyState
-            icon={<Icon name="target" className="h-5 w-5 text-[var(--eh-text)]" />}
-            title="No ranked goals yet"
-            description="Add a goal to track weekly momentum across projects."
-            action={
-              <Button size="sm" variant="primary" onClick={openCreate}>
-                New Goal
-              </Button>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {compassGoals.map((goal) => {
-              const goalTodos = todos.filter((t) => t.goal === goal.id);
-              const done = goal.momentum.doneThisWeek || goalTodos.filter((t) => Boolean(t.done)).length;
-              const total = Math.max(done + goal.openTasksCount, goalTodos.length);
-              const aligned = projects.filter((p) => p.goal === goal.id && p.status !== "archived");
-              const color = goalAccentVar(goal.rank);
-              const links = goal.links ?? [];
-
-              return (
-                <Card key={goal.id} interactive data-testid={`goal-card-${goal.id}`}>
-                  <CardHeader>
-                    <button
-                      type="button"
-                      onClick={() => store.getState().navigate({ kind: "goal", goalId: goal.id })}
-                      className="flex min-w-0 flex-1 items-center gap-4 text-left"
-                    >
-                      <span className="relative grid shrink-0 place-items-center">
-                        <ProgressRing
-                          value={done}
-                          max={total || 1}
-                          size={64}
-                          strokeWidth={6}
-                          color={color}
-                          health={goal.momentum.health}
-                          label={`${goal.title}: ${done} of ${total}`}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="absolute text-caption font-semibold tabular-nums text-[var(--eh-text)]"
-                          data-testid={`goal-percent-${goal.id}`}
-                        >
-                          {total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0}%
-                        </span>
-                      </span>
-                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <Badge tone="neutral" variant="outline">
-                            #{goal.rank}
-                          </Badge>
-                          <CardTitle className="truncate">{goal.title}</CardTitle>
+                          <WarmButton tone="sun" onClick={() => store.getState().navigate({ kind: "goal", goalId: nudge.goalId })}>
+                            Open goal
+                          </WarmButton>
+                          <WarmButton onClick={() => draftInChat(`Help me get "${target?.title ?? "this goal"}" moving again: `)}>
+                            Ask for a plan
+                          </WarmButton>
+                          {nudge.canSnooze && (
+                            <WarmButton
+                              tone="quiet"
+                              data-testid={`snooze-nudge-${nudge.goalId}`}
+                              disabled={snoozingId === nudge.goalId}
+                              onClick={() => {
+                                handleSnoozeNudge(nudge.goalId).catch(() => undefined);
+                              }}
+                            >
+                              Not this week
+                            </WarmButton>
+                          )}
                         </div>
-                        <div className="mt-0.5 text-caption tabular-nums text-[var(--eh-text-muted)]">
-                          {goal.momentum.doneThisWeek} this week · vs {goal.momentum.doneLastWeek} last · {goal.openTasksCount} open
-                        </div>
                       </div>
-                    </button>
+                    );
+                  })}
+                </section>
+              )}
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Edit ${goal.title}`}
-                        iconLeft={<Icon name="edit" className="h-3.5 w-3.5" />}
-                        onClick={() => openEdit(goal)}
-                      />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Drop ${goal.title}`}
-                        iconLeft={<Icon name="trash" className="h-3.5 w-3.5" />}
-                        onClick={() =>
-                          setDropCandidate(
-                            goals.find((g) => g.id === goal.id) ?? {
-                              id: goal.id,
-                              title: goal.title,
-                              why: goal.why,
-                              rank: goal.rank,
-                              week: { owner: 0, assistant: 0 },
-                            },
-                          )
-                        }
-                      />
-                    </div>
-                  </CardHeader>
+          {!demo && compassGoals.length === 0 ? (
+            <div className="mt-[18px]">
+              <EmptyState
+                icon={<Icon name="target" className="h-5 w-5 text-[var(--eh-text)]" />}
+                title="No ranked goals yet"
+                description="Add a goal to track weekly momentum across projects."
+                action={
+                  <WarmButton size="sm" tone="ink" onClick={openCreate}>
+                    New goal
+                  </WarmButton>
+                }
+              />
+            </div>
+          ) : (
+            <div className="w3-grid">{demo ? demoCards : liveCards}</div>
+          )}
 
-                  <CardBody className="flex flex-col gap-2 pt-1">
-                    <div
-                      data-testid={`goal-momentum-${goal.id}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-2.5 py-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone={healthTone(goal.momentum.health)}>{healthLabel(goal.momentum.health)}</Badge>
-                        {(goal.deadline || goal.nextDeadline) && (
-                          <span className="text-micro text-[var(--eh-text-faint)]">Due {goal.deadline ?? goal.nextDeadline}</span>
-                        )}
-                      </div>
-                      <MomentumSparkline
-                        trend={goal.momentum.weeklyTrend}
-                        weekStarts={goal.momentum.weekStarts}
-                        label={`${goal.title} 8-week momentum`}
-                      />
-                    </div>
-                    {goal.status && <div className="text-caption font-medium text-[var(--eh-text)]">{goal.status}</div>}
-                    <p className="text-caption text-[var(--eh-text-muted)]">{goal.why}</p>
-                    {links.length > 0 && (
-                      <div data-testid={`goal-links-${goal.id}`} className="flex flex-wrap gap-1.5 pt-1">
-                        {links.map((link) => (
-                          <button
-                            key={`${link.targetKind}-${link.targetId}`}
-                            type="button"
-                            onClick={() => openLink(link)}
-                            className="inline-flex items-center gap-1 rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2.5 py-0.5 text-caption text-[var(--eh-text)] hover:bg-[var(--eh-hover)]"
-                          >
-                            <Icon name={linkIcon(link.targetKind)} className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span>{link.key ? `${link.key} ${link.name}` : link.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {aligned.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {aligned.map((proj) => (
-                          <button
-                            key={proj.id}
-                            type="button"
-                            onClick={() => store.getState().navigate({ kind: "project", projectId: proj.id })}
-                            className="rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2.5 py-0.5 text-caption text-[var(--eh-text)] hover:bg-[var(--eh-hover)]"
-                          >
-                            {proj.name}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </CardBody>
-                </Card>
-              );
-            })}
-          </div>
-        )}
+          <p className="wk-sm wk-ft mt-[18px]">
+            {demo ? "Drag to re-rank. " : ""}You never tag tasks: OpenSecond reads where the work happened.
+          </p>
+          {!demo && (
+            <p data-testid="goals-concern" className="wk-sm wk-ft mt-1.5">
+              {concern ? (
+                <>
+                  Above all: <b className="text-[var(--eh-text)]">{concern.title}</b> · {concern.why}
+                </>
+              ) : (
+                <button type="button" className="wk-lnk" onClick={() => draftInChat("Let's put my ultimate concern into words: ")}>
+                  Put what matters most into words
+                </button>
+              )}
+            </p>
+          )}
+        </div>
       </div>
 
       <Dialog
@@ -591,6 +520,6 @@ export function GoalsPage() {
       >
         <p className="text-list text-[var(--eh-text-muted)]">You can always create a replacement goal later.</p>
       </Dialog>
-    </div>
+    </WarmPage>
   );
 }

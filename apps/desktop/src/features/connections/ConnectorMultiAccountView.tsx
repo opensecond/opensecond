@@ -461,7 +461,7 @@ export function ConnectorMultiAccountView({
           <div className="mt-[26px] mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Search</div>
           <p className="text-caption leading-[1.6] text-[var(--eh-text-muted)]">
             {isMail
-              ? '"Find the KLM booking" looks in every account and says where it found it.'
+              ? '"Find the Air Canada booking" looks in every account and says where it found it.'
               : `Searches look across every ${title} account and say where each result came from.`}
           </p>
 

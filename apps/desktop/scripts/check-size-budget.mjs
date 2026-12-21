@@ -14,8 +14,9 @@ const BUDGETS = {
   entryJsGzipBytes: 228_000,
   entryCssRawBytes: 116_000,
   entryCssGzipBytes: 20_000,
-  totalRendererRawBytes: 3_350_000,
-  totalRendererGzipBytes: 1_230_000,
+  // W3–W8: two dozen Work, Tasks, Tools, Settings and Apps pages, every one in its own lazy chunk (entry unchanged).
+  totalRendererRawBytes: 3_646_000,
+  totalRendererGzipBytes: 1_332_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

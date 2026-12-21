@@ -1,0 +1,272 @@
+/* Notes (W5.2): folders, the list, and the reading pane. W1 tokens and type roles only. */
+
+.wk.nt-body {
+  flex-direction: row;
+}
+
+.nt-folders {
+  width: 252px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  padding: 16px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.wk .nt-f {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 0;
+  background: none;
+  color: var(--eh-text);
+  font-size: var(--text-list);
+  text-align: left;
+  width: 100%;
+  white-space: normal;
+}
+.wk .nt-f:hover {
+  background: var(--eh-hover);
+}
+.wk .nt-f.on {
+  background: var(--wk-raise);
+  box-shadow: 0 0 0 1px var(--wk-line);
+  font-weight: 600;
+}
+.nt-f > svg {
+  color: var(--eh-text-muted);
+  flex: none;
+}
+.nt-f > .nt-f-l {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.nt-f.tall {
+  align-items: flex-start;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.nt-f.tall > svg {
+  margin-top: 2px;
+}
+.nt-folders-lbl {
+  padding: 16px 10px 6px;
+}
+.wk .nt-newf {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: var(--eh-text-muted);
+  font-size: var(--text-list);
+}
+.nt-jump {
+  margin-top: 12px;
+  padding: 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nt-jump > .wk-inp {
+  height: 34px;
+}
+
+.nt-list {
+  width: 332px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.nt-list-top {
+  display: flex;
+  gap: 8px;
+}
+.nt-list-top > .wk-inp {
+  flex: 1 1 0%;
+  height: 38px;
+}
+.wk .nt-new {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  color: var(--eh-text-muted);
+}
+.wk .nt-new:hover {
+  color: var(--eh-text);
+  border-color: var(--wk-line3);
+}
+.nt-items {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.nt-group {
+  padding: 12px 10px 4px;
+}
+.wk .nt-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--wk-line);
+  background: none;
+  color: var(--eh-text);
+  white-space: normal;
+}
+.wk .nt-item:hover {
+  background: var(--eh-hover);
+}
+.wk .nt-item.on {
+  background: var(--wk-card2);
+  border-radius: 12px;
+  border-bottom-color: transparent;
+}
+.nt-item-t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-list);
+  font-weight: 600;
+}
+.nt-item-t > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-item-p {
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nt-item-p > b {
+  font-weight: 500;
+}
+
+.nt-pane {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nt-crumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+  font-weight: 400;
+}
+.nt-crumb > .wk-chip {
+  height: 30px;
+}
+.nt-read {
+  padding: 30px 56px 40px;
+  max-width: 820px;
+}
+.nt-date {
+  text-align: center;
+}
+.nt-title {
+  font-size: calc(var(--text-screen-title) + 2px);
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  margin-top: 18px;
+  color: var(--eh-text);
+}
+.nt-p {
+  font-size: calc(var(--text-body-lg) + 1px);
+  line-height: 1.65;
+  margin-top: 12px;
+  color: var(--eh-text);
+  white-space: pre-wrap;
+}
+.nt-p b {
+  font-weight: 600;
+}
+.nt-todo-h {
+  font-size: calc(var(--text-body-lg) + 1px);
+  font-weight: 600;
+  margin-top: 20px;
+}
+.nt-todos {
+  margin-top: 6px;
+}
+.nt-todo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  font-size: var(--text-body-lg);
+  color: var(--eh-text);
+}
+.nt-todo.done > span {
+  text-decoration: line-through;
+  color: var(--eh-text-faint);
+}
+.nt-sugg {
+  margin-top: 22px;
+  border: 1.5px dashed var(--wk-line2);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--wk-wash);
+}
+.nt-sugg-t {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.nt-sugg-t > p {
+  font-size: var(--wk-text-dense);
+  line-height: 1.5;
+}
+.nt-sugg-t > p > b {
+  font-weight: 600;
+}
+.nt-readby {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.nt-flags {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.nt-problem {
+  margin: 12px 28px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: var(--eh-danger-soft);
+  color: var(--eh-danger-text);
+  font-size: var(--text-caption);
+}
+.nt-empty {
+  flex: 1 1 0%;
+  display: grid;
+  place-items: center;
+}

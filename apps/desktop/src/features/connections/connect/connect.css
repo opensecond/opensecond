@@ -1,0 +1,312 @@
+/*
+ * The connect flows (W8): a few parts the warm kit doesn't carry. W1 tokens and type roles only. Loads with the flows.
+ */
+
+/* A brand mark on a raised tile with a hairline. */
+.cn-tl {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+  color: var(--eh-text);
+}
+.cn-tl > img,
+.cn-tl > span {
+  display: block;
+}
+.cn-tl > span {
+  background: currentColor;
+}
+
+/* Two columns that fill the panel under the header. */
+.cn-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 32px;
+  display: flex;
+  gap: 22px;
+}
+.cn-col {
+  display: flex;
+  flex-direction: column;
+}
+.cn-cardpad {
+  padding: 20px 22px;
+}
+.cn-title {
+  font-size: var(--text-card-title);
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  font-weight: 600;
+}
+.cn-title.md {
+  font-size: var(--text-page-title);
+  letter-spacing: -0.02em;
+}
+.cn-title.sm {
+  font-size: var(--text-lead);
+  letter-spacing: -0.02em;
+}
+.cn-lab {
+  margin: 18px 0 8px;
+}
+
+/* The step bars ("Step 1 of 3 · Choose"). */
+.cn-steps {
+  display: flex;
+  gap: 6px;
+}
+.cn-steps > i {
+  flex: 1 1 0%;
+  height: 4px;
+  border-radius: 9px;
+  background: var(--wk-line2);
+}
+.cn-steps > i.on {
+  background: var(--eh-text);
+}
+
+/* A small "what happens next" tile. */
+.cn-next {
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-card);
+}
+.cn-next > span {
+  font-size: var(--text-kbd);
+  font-weight: 600;
+  color: var(--eh-text-muted);
+}
+.cn-next > b {
+  display: block;
+  font-size: var(--text-list);
+  margin-top: 2px;
+}
+.cn-next > p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  line-height: 1.4;
+}
+
+/* A pill inside an option title ("Recommended"). */
+.cn-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  font-size: var(--text-kbd);
+  font-weight: 600;
+  background: var(--wk-card2);
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+}
+.cn-pill.sun {
+  background: var(--eh-sun-soft);
+  color: var(--eh-text);
+}
+
+/* A ruled row with a lead mark, words and a trailing note or control. */
+.cn-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 0;
+  border-top: 1px solid var(--wk-line);
+}
+.cn-row > div {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.cn-row b {
+  display: block;
+  font-size: var(--text-tab);
+  line-height: 1.3;
+}
+.cn-row p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+
+/* A choosable row in a list (a Chrome profile). */
+.cn-pick {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.cn-pick:hover {
+  border-color: var(--wk-line3);
+}
+.cn-pick[aria-checked="true"] {
+  border-color: var(--eh-text);
+  box-shadow: inset 0 0 0 1px var(--eh-text);
+}
+
+/* A quiet note under a card ("Your sign-in goes straight to the provider."). */
+.cn-note {
+  display: flex;
+  gap: 9px;
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  line-height: 1.45;
+}
+.cn-note > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.cn-box {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--wk-card);
+  border: 1px solid var(--wk-line);
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+
+/*
+ * A light island: what another app draws (the Chrome extension's page, a QR code for a phone to read) stays light in
+ * the Evening too. The wrapper reads the scheme's ink and paper; the island swaps them.
+ */
+.cn-isl {
+  --cn-paper: var(--eh-card-bg);
+  --cn-ink: var(--eh-text);
+  --cn-muted: var(--eh-text-muted);
+  --cn-line: var(--eh-border-subtle);
+  --cn-bar: var(--eh-selected-bg);
+}
+[data-scheme="dark"] .cn-isl {
+  --cn-paper: var(--eh-text);
+  --cn-ink: var(--eh-bg);
+  --cn-muted: color-mix(in srgb, var(--eh-bg) 62%, var(--eh-text));
+  --cn-line: color-mix(in srgb, var(--eh-bg) 12%, transparent);
+  --cn-bar: color-mix(in srgb, var(--eh-bg) 9%, var(--eh-text));
+}
+.cn-isl-in {
+  --eh-bg: var(--cn-paper);
+  --eh-text: var(--cn-ink);
+  --eh-text-muted: var(--cn-muted);
+  --eh-border: var(--cn-line);
+  background: var(--cn-paper);
+  color: var(--cn-ink);
+}
+
+/* The Chrome extension's pairing page. */
+.cn-browser {
+  border-radius: 14px;
+  border: 1px solid var(--wk-line2);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.cn-browser-bar {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  background: var(--cn-bar);
+  border-bottom: 1px solid var(--cn-line);
+  font-size: var(--text-micro);
+}
+.cn-browser-bar > i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--cn-line);
+}
+.cn-browser-tab {
+  margin-left: 8px;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 7px 7px 0 0;
+  background: var(--cn-paper);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cn-browser-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cn-line);
+  font-size: var(--text-meta);
+}
+.cn-browser li {
+  display: flex;
+  gap: 9px;
+  padding: 5px 0;
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.cn-browser li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--cn-muted);
+}
+
+/* The QR code's white well. */
+.cn-qr {
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--wk-line2);
+  flex: none;
+}
+.cn-qr svg {
+  border: 0;
+}
+
+/* WhatsApp "how" cards. */
+.cn-how {
+  flex-direction: column;
+  gap: 0;
+  padding: 16px 18px;
+}
+.cn-how > span {
+  width: 100%;
+}
+.cn-how q {
+  display: block;
+  font-size: var(--text-list);
+  font-style: italic;
+  color: var(--eh-text);
+  margin: 8px 0 10px;
+  quotes: "“" "”";
+}
+.cn-facts {
+  border-top: 1px solid var(--wk-line);
+  padding-top: 8px;
+  width: 100%;
+}
+.cn-facts > span {
+  display: block;
+  font-size: var(--text-meta);
+  padding: 2px 0;
+}
+.cn-facts b {
+  display: inline;
+  font-size: var(--text-meta);
+}
+
+/* An option card that holds its own button (Quick / Full), chosen. */
+.wk-opt.cn-on {
+  border-color: var(--eh-text);
+  box-shadow: inset 0 0 0 1px var(--eh-text);
+}
+
+/* Denser option titles (Gmail's access choices). */
+.cn-compact b {
+  font-size: var(--text-tab);
+}

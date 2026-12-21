@@ -15,7 +15,9 @@ export type SettingsPane =
   | "credentials"
   | "agents"
   | "activity"
-  | "updates";
+  | "updates"
+  /** Where OpenSecond lives: this computer, the cloud, or a server you rent or bring (W8.4). */
+  | "where";
 
 export type DesktopRoute =
   | { kind: "room"; roomId: number }
@@ -36,6 +38,16 @@ export type DesktopRoute =
   | { kind: "people" }
   | { kind: "person"; personId: string }
   | { kind: "report" }
+  /** Work › Memory: what OpenSecond knows, what waits for a check, and the habits it is trying (W3.4). */
+  | { kind: "memory" }
+  /** Every teammate, what each one knows and may do, and adding one (W4.2). */
+  | { kind: "teammates" }
+  /** Apps › one app's setup: what it may do and its sign-in (W7.2); `ai`, `gmail`, `chrome` and `whatsapp` have their own flows (W8). */
+  | { kind: "appConnect"; app: string }
+  /** Apps › Accounts: an app used from several accounts, and AI plan usage (W7.3). */
+  | { kind: "appAccounts" }
+  /** Apps › Spaces › one Space: its accounts, what belongs to it, and the privacy wall (W7.4). */
+  | { kind: "space"; spaceId?: number }
   | { kind: "machines" }
   | { kind: "environment"; environmentId?: string }
   | { kind: "jobs" }
@@ -122,6 +134,11 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   people: { kind: "people", label: "People", phase: 4, summary: "Searchable directory of people, 'now' cards, linked chats, and facts." },
   person: { kind: "person", label: "People", phase: 4, summary: "Shared context, recent rooms, and remembered facts." },
   report: { kind: "report", label: "Weekly Report", phase: 4, summary: "Eight-week throughput trend, goal rollups, and finished work." },
+  memory: { kind: "memory", label: "Memory", phase: 4, summary: "What OpenSecond knows, what waits for a check, and what it is learning." },
+  teammates: { kind: "teammates", label: "Teammates", phase: 4, summary: "Who works with you, what each one knows, and what it may do." },
+  appConnect: { kind: "appConnect", label: "Connect", phase: 4, summary: "What an app may do, and signing in to it." },
+  appAccounts: { kind: "appAccounts", label: "Accounts", phase: 4, summary: "Apps used from several accounts, and AI plan usage." },
+  space: { kind: "space", label: "Spaces", phase: 4, summary: "A Space's accounts, what belongs to it, and its privacy wall." },
   machines: {
     kind: "machines",
     label: "Devices",
@@ -201,6 +218,10 @@ export function routeKey(route: DesktopRoute): string {
       return route.environmentId ? `environment:${route.environmentId}` : "environment";
     case "job":
       return `job:${route.jobId}`;
+    case "appConnect":
+      return `appConnect:${route.app}`;
+    case "space":
+      return route.spaceId ? `space:${route.spaceId}` : "space";
     case "nodeDetails":
       return `nodeDetails:${route.roomId}`;
     case "settings":
@@ -311,6 +332,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set<SettingsPane>([
   "agents",
   "activity",
   "updates",
+  "where",
 ]);
 
 function parsePositiveInt(raw: string | undefined): number | null {
@@ -449,6 +471,22 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
     }
     case "people":
       return { route: { kind: "people" } };
+    case "memory":
+      return { route: { kind: "memory" } };
+    case "teammates":
+    case "agents":
+      return { route: { kind: "teammates" } };
+    case "connect-app": {
+      const app = normalizeDeepLinkPluginId(segments[0]);
+      return app ? { route: { kind: "appConnect", app } } : { route: { kind: "connections" } };
+    }
+    case "accounts":
+      return { route: { kind: "appAccounts" } };
+    case "space":
+    case "spaces": {
+      const id = parsePositiveInt(segments[0]);
+      return { route: id ? { kind: "space", spaceId: id } : { kind: "space" } };
+    }
     case "person": {
       const id = segments[0];
       return id ? { route: { kind: "person", personId: decodeURIComponent(id) } } : { route: { kind: "people" } };

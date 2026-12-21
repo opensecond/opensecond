@@ -1,0 +1,811 @@
+/*
+ * The warm page kit (W3–W8): the shared vocabulary of the Work, Tasks, Tools, Settings and Apps pages, as the approved
+ * Morning and Evening frames draw it. Every colour is a W1 token (`--eh-*`) and every size a type role (`--text-*`), so
+ * Morning and Evening come for free. It loads with the pages that use it, never with the first paint.
+ *
+ * Frame names: paper = --eh-bg, wash = --eh-sidebar-bg, card = --eh-surface-raised, card-2 = --eh-selected-bg,
+ * raise = --eh-card-bg, line / line-2 / line-3 = --eh-border-subtle / --eh-border / --eh-border-heavy.
+ */
+
+.wk {
+  --wk-raise: var(--eh-card-bg);
+  --wk-card: var(--eh-surface-raised);
+  --wk-card2: var(--eh-selected-bg);
+  --wk-wash: var(--eh-sidebar-bg);
+  --wk-line: var(--eh-border-subtle);
+  --wk-line2: var(--eh-border);
+  --wk-line3: var(--eh-border-heavy);
+  /* Two in-between sizes the frames use for card titles and dense rows. */
+  --wk-text-card: 17px;
+  --wk-text-dense: 14.5px;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--eh-bg);
+  color: var(--eh-text);
+  font-size: var(--text-body-lg);
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+}
+
+/* Low-specificity resets, so every single-class kit rule (.wk-btn, .wk-lnk …) still wins. */
+:where(.wk) button {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+:where(.wk) button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+:where(.wk) :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--eh-focus-ring);
+  outline-offset: 2px;
+}
+:where(.wk) :is(b, strong) {
+  font-weight: 600;
+}
+
+/* ── The 60px header ─────────────────────────────────────────────────────── */
+.wk-hd {
+  height: 60px;
+  flex: none;
+  padding: 0 20px 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid var(--wk-line);
+  background: var(--eh-bg);
+  position: relative;
+  z-index: 20;
+}
+.wk-hd-ti {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-body-lg);
+  white-space: nowrap;
+}
+.wk-hd-ti > b {
+  font-size: var(--text-header);
+  letter-spacing: -0.015em;
+}
+.wk-hd-ti > .wk-hd-ic {
+  color: var(--eh-text-muted);
+  display: grid;
+  place-items: center;
+}
+.wk-hd-ti > span {
+  color: var(--eh-text-faint);
+  font-size: var(--text-row);
+}
+.wk-crumb {
+  color: var(--eh-text-faint);
+  font-size: var(--text-body-lg);
+  font-weight: 400;
+  border-radius: 6px;
+}
+.wk-crumb:hover {
+  color: var(--eh-text);
+}
+.wk-crumb-sep {
+  color: var(--eh-text-faint);
+  display: grid;
+  place-items: center;
+}
+.wk-fl {
+  flex: 1 1 0%;
+}
+.wk-hd-act {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* Header tabs (Work, Tasks, Calendar): a pill well with the open one raised. */
+.wk-tabs {
+  display: flex;
+  padding: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--wk-card);
+  border: 1px solid var(--wk-line);
+  flex: none;
+}
+.wk-tb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: var(--text-tab);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+}
+.wk-tb > span {
+  color: var(--eh-text-faint);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.wk-tb:hover {
+  color: var(--eh-text);
+}
+.wk-tb[aria-selected="true"] {
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--wk-line2);
+}
+
+/* In-page segmented switch (Today | This week, Running | Scheduled). */
+.wk-seg {
+  display: inline-flex;
+  padding: 3px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--wk-card2);
+  flex: none;
+}
+.wk-seg > button {
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+}
+.wk-seg > button:hover {
+  color: var(--eh-text);
+}
+.wk-seg > button[aria-selected="true"],
+.wk-seg > button[aria-checked="true"] {
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  font-weight: 600;
+  box-shadow:
+    0 0 0 1px var(--wk-line),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.wk-btn {
+  height: 38px;
+  padding: 0 17px;
+  border-radius: 999px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  font-size: var(--text-row);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.wk-btn:hover:not(:disabled) {
+  border-color: var(--wk-line3);
+}
+.wk-btn.sun {
+  background: var(--eh-sun);
+  border-color: transparent;
+  color: var(--eh-sun-ink);
+}
+.wk-btn.sun:hover:not(:disabled) {
+  background: var(--eh-sun-hover);
+}
+.wk-btn.ink {
+  background: var(--eh-cta);
+  border-color: transparent;
+  color: var(--eh-cta-fg);
+}
+.wk-btn.ink:hover:not(:disabled) {
+  background: var(--eh-cta-hover);
+}
+.wk-btn.q {
+  border-color: transparent;
+  background: none;
+  color: var(--eh-text-muted);
+  padding: 0 10px;
+}
+.wk-btn.q:hover:not(:disabled) {
+  color: var(--eh-text);
+}
+.wk-btn.sm {
+  height: 32px;
+  padding: 0 13px;
+  font-size: var(--text-list);
+}
+.wk-btn.lg {
+  height: 42px;
+  padding: 0 20px;
+  font-size: var(--text-body-lg);
+}
+.wk-btn.blk {
+  width: 100%;
+}
+
+/* A quiet text link ("Edit", "Compare with Round 2", "Setup"). */
+.wk-lnk {
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+}
+.wk-lnk:hover {
+  color: var(--eh-text);
+}
+.wk-lnk.ink {
+  color: var(--eh-text);
+  font-weight: 600;
+}
+
+/* ── Page frame and type ─────────────────────────────────────────────────── */
+.wk-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.wk-pg {
+  padding: 24px 32px 32px;
+}
+.wk-h1 {
+  font-size: var(--text-screen-title);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.wk-sub {
+  font-size: var(--text-row);
+  color: var(--eh-text-muted);
+  margin-top: 4px;
+  text-wrap: pretty;
+}
+.wk-h2 {
+  font-size: var(--wk-text-card);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.wk-h2 + .wk-h2-sub {
+  font-size: var(--text-tab);
+  color: var(--eh-text-muted);
+  margin: 2px 0 10px;
+}
+.wk-lbl {
+  font-size: var(--text-kbd);
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--eh-text-faint);
+}
+.wk-sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.wk-sec-h > b {
+  font-size: var(--text-tab);
+}
+.wk-sec-h > span {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+.wk-mt {
+  color: var(--eh-text-muted);
+}
+.wk-ft {
+  color: var(--eh-text-faint);
+}
+.wk-xs {
+  font-size: var(--text-caption);
+}
+.wk-sm {
+  font-size: var(--text-list);
+}
+.wk-meta {
+  font-size: var(--text-meta);
+}
+.wk-num {
+  font-variant-numeric: tabular-nums;
+}
+.wk-mono {
+  font-family: var(--eh-font-mono);
+  font-size: var(--text-meta);
+  letter-spacing: 0;
+}
+.wk-hr {
+  height: 1px;
+  background: var(--wk-line);
+  border: 0;
+}
+
+/* ── Surfaces ────────────────────────────────────────────────────────────── */
+.wk-card {
+  border: 1px solid var(--wk-line);
+  border-radius: 18px;
+  background: var(--wk-raise);
+}
+.wk-card.lift {
+  box-shadow: var(--eh-shadow-lift);
+}
+.wk-cw {
+  border: 1px solid var(--wk-line);
+  border-radius: 18px;
+  background: var(--wk-wash);
+}
+.wk-cc {
+  border: 1px solid var(--wk-line);
+  border-radius: 18px;
+  background: var(--wk-card);
+}
+.wk-sunbox {
+  border: 1px solid color-mix(in srgb, var(--eh-sun) 34%, transparent);
+  border-radius: 18px;
+  background: var(--eh-sun-soft);
+}
+.wk-dash {
+  border: 1px dashed var(--wk-line2);
+  border-radius: 14px;
+}
+.wk-pad {
+  padding: 16px 18px;
+}
+
+/* A setting row: what it is on the left, its control on the right. */
+.wk-rows {
+  padding: 4px 18px;
+}
+.wk-rw {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 54px;
+  padding: 8px 0;
+  border-top: 1px solid var(--wk-line);
+}
+.wk-rw:first-child {
+  border-top: 0;
+}
+.wk-rw > .wk-rw-t {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.wk-rw-t > b {
+  display: block;
+  font-size: var(--text-row);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.wk-rw-t > p {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  line-height: 1.4;
+  margin-top: 1px;
+}
+
+/* A key and its value, ruled ("Uptime … 3 days"). */
+.wk-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--wk-line);
+  font-size: var(--text-list);
+}
+.wk-kv:first-child {
+  border-top: 0;
+}
+.wk-kv > span:first-child {
+  color: var(--eh-text-muted);
+}
+.wk-kv > :last-child {
+  font-weight: 600;
+  text-align: right;
+}
+
+/* ── Marks, tags and controls ────────────────────────────────────────────── */
+.wk-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--eh-text-faint);
+  flex: none;
+}
+.wk-dot.ok {
+  background: var(--eh-success);
+}
+.wk-dot.sun {
+  background: var(--eh-sun);
+}
+.wk-dot.ring {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--eh-sun) 22%, transparent);
+}
+
+.wk-tg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  background: var(--wk-card2);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.wk-tg.sun {
+  background: var(--eh-sun-soft);
+  color: var(--eh-sun-text);
+}
+.wk-tg.ok {
+  background: color-mix(in srgb, var(--eh-success) 12%, transparent);
+  color: var(--eh-success);
+  font-weight: 600;
+}
+.wk-tg.strong {
+  font-weight: 600;
+  font-size: var(--text-kbd);
+}
+
+.wk-ks {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--wk-line2);
+  font-size: var(--text-kbd);
+  font-weight: 500;
+  color: var(--eh-text-faint);
+  flex: none;
+}
+
+.wk-chip {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--wk-line2);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+  background: var(--wk-raise);
+}
+.wk-chip:hover {
+  border-color: var(--wk-line3);
+}
+.wk-chip[aria-pressed="true"],
+.wk-chip[aria-checked="true"],
+.wk-chip.on {
+  color: var(--eh-text);
+  border-color: var(--eh-text);
+  box-shadow: inset 0 0 0 1px var(--eh-text);
+  font-weight: 600;
+}
+.wk-chip.dash {
+  border-style: dashed;
+}
+
+/* The ink switch. */
+.wk-sw {
+  width: 38px;
+  height: 22px;
+  border-radius: 99px;
+  background: var(--wk-line3);
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  transition: background 0.15s;
+}
+.wk-sw::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--eh-card-bg);
+  transition: left 0.15s var(--eh-ease);
+}
+.wk-sw[aria-checked="true"] {
+  background: var(--eh-text);
+}
+.wk-sw[aria-checked="true"]::after {
+  left: 19px;
+  background: var(--eh-bg);
+}
+
+/* A select that reads as a quiet pill ("Ask me ⌄"); the native control keeps the keyboard and the screen reader. */
+.wk-sel {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.wk-sel > select {
+  appearance: none;
+  height: 34px;
+  padding: 0 32px 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  font: inherit;
+  font-size: var(--text-tab);
+  font-weight: 500;
+  cursor: pointer;
+}
+.wk-sel > select:hover {
+  border-color: var(--wk-line3);
+}
+.wk-sel > svg {
+  position: absolute;
+  right: 11px;
+  pointer-events: none;
+  color: var(--eh-text-muted);
+}
+
+.wk-cbx {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--wk-line3);
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--eh-bg);
+  background: none;
+  padding: 0;
+}
+.wk-cbx.sq {
+  border-radius: 6px;
+}
+.wk-cbx[aria-checked="true"],
+.wk-cbx.on {
+  background: var(--eh-text);
+  border-color: var(--eh-text);
+}
+
+.wk-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--wk-line3);
+  flex: none;
+  position: relative;
+}
+.wk-radio.on {
+  border-color: var(--eh-text);
+}
+.wk-radio.on::after {
+  content: "";
+  position: absolute;
+  inset: 3.5px;
+  border-radius: 50%;
+  background: var(--eh-text);
+}
+
+/* A choice card (Read only / Read and draft …). */
+.wk-opt {
+  border: 1px solid var(--wk-line2);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--wk-raise);
+  text-align: left;
+  width: 100%;
+  white-space: normal;
+}
+.wk-opt:hover {
+  border-color: var(--wk-line3);
+}
+.wk-opt[aria-checked="true"] {
+  border-color: var(--eh-text);
+  box-shadow: inset 0 0 0 1px var(--eh-text);
+}
+.wk-opt b {
+  font-size: var(--wk-text-dense);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wk-opt p {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+
+.wk-inp {
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 13px;
+  font-size: var(--text-row);
+  color: var(--eh-text-faint);
+}
+.wk-inp:focus-within {
+  border-color: var(--wk-line3);
+}
+.wk-inp > input,
+.wk-inp > textarea {
+  flex: 1 1 0%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--eh-text);
+  font: inherit;
+}
+.wk-inp > input::placeholder,
+.wk-inp > textarea::placeholder {
+  color: var(--eh-text-faint);
+}
+.wk-inp.pill {
+  border-radius: 999px;
+}
+
+/* Progress: a thin ink bar, or a coloured one for a goal. */
+.wk-pb {
+  height: 6px;
+  border-radius: 9px;
+  background: var(--wk-card2);
+  overflow: hidden;
+}
+.wk-pb > i {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: var(--eh-text);
+}
+.wk-pb.thin {
+  height: 4px;
+}
+
+/* A numbered rank or step circle. */
+.wk-rank {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: var(--wk-card2);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--eh-text-muted);
+  flex: none;
+}
+
+/* A plain teammate or person row in a list. */
+.wk-li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  text-align: left;
+  width: 100%;
+  white-space: normal;
+}
+.wk-li:hover {
+  background: var(--eh-hover);
+}
+.wk-li[aria-selected="true"],
+.wk-li[aria-current="true"],
+.wk-li.on {
+  background: var(--wk-raise);
+  box-shadow:
+    0 0 0 1px var(--wk-line2),
+    0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.wk-li > .wk-li-t {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.wk-li-t > b {
+  display: block;
+  font-size: var(--text-row);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-li-t > p {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The settings column (W6): grouped sections under small capitals. */
+.wk-sn {
+  width: 220px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+}
+.wk-sn-g {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--eh-text-faint);
+  padding: 12px 12px 5px;
+}
+.wk-sn-g:first-child {
+  padding-top: 2px;
+}
+.wk-sn button {
+  height: 34px;
+  flex: none;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: var(--text-tab);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.wk-sn button:hover {
+  background: var(--eh-hover);
+  color: var(--eh-text);
+}
+.wk-sn button[aria-current="page"] {
+  background: var(--wk-card2);
+  color: var(--eh-text);
+  font-weight: 600;
+}
+.wk-spg {
+  flex: 1 1 0%;
+  min-width: 0;
+  padding: 24px 40px 32px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wk *,
+  .wk *::after {
+    transition: none !important;
+  }
+}

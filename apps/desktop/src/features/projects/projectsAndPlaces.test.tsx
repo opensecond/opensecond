@@ -51,7 +51,7 @@ describe("Projects, Goals, People & Weekly Report views", () => {
   it("renders PeoplePage directory, filters entries, and selects a person card", () => {
     renderWithWorkspace(<PeoplePage />);
     expect(screen.getByTestId("people-page")).toBeInTheDocument();
-    const search = screen.getByPlaceholderText(/search people/i);
+    const search = screen.getByPlaceholderText(/search .*people/i);
     fireEvent.change(search, { target: { value: "alex" } });
     const listButtons = screen.getAllByRole("button");
     expect(listButtons.length).toBeGreaterThan(0);
@@ -60,6 +60,7 @@ describe("Projects, Goals, People & Weekly Report views", () => {
   it("renders WeeklyReportPage with 8-week SVG trend visualization", () => {
     const { container } = renderWithWorkspace(<WeeklyReportPage />);
     expect(screen.getByTestId("weekly-report-page")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("review-tab-week"));
     const chartSvg = container.querySelector("svg[aria-label]");
     expect(chartSvg).not.toBeNull();
   });
@@ -68,7 +69,8 @@ describe("Projects, Goals, People & Weekly Report views", () => {
     const { store } = renderWithWorkspace(<WeeklyReportPage />);
     const goals = store.getState().state?.goals ?? [];
     const fromReport = screen.getByTestId("weekly-report-goals");
-    expect(fromReport).toHaveTextContent(goals.length > 0 ? `Goals · ${goals.length}` : "Goals");
+    expect(goals.length).toBeGreaterThan(0);
+    expect(fromReport).toHaveTextContent("Against your goals");
     fireEvent.click(fromReport);
     expect(store.getState().route).toEqual({ kind: "goals" });
     cleanup();

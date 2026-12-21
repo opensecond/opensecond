@@ -1,0 +1,749 @@
+/*
+ * Apps (W7): Browse with its category column and the Add an MCP server drawer, an app's permissions and sign-in,
+ * Accounts and a Space. Only W1 tokens (`--eh-*`), the kit's (`--wk-*`) and type roles (`--text-*`). The mock of an
+ * app's own sign-in page stays light in the Evening too, like the real page would.
+ */
+
+/* An app's mark on its tile. */
+.a7-tl {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+  color: var(--eh-text);
+}
+.a7-tl > img,
+.a7-tl > .a7-mono {
+  display: block;
+  object-fit: contain;
+}
+.a7-mono {
+  background: currentColor;
+}
+
+/* A status pill ("Connected", "Local", "Default", "Max plan"). */
+.a7-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  font-size: var(--text-kbd);
+  font-weight: 600;
+  background: var(--wk-card2);
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.a7-pill .wk-dot {
+  width: 6px;
+  height: 6px;
+}
+.a7-pill.ok {
+  color: var(--eh-success);
+  background: color-mix(in srgb, var(--eh-success) 12%, transparent);
+}
+.a7-pill.wait {
+  color: var(--eh-text);
+  background: var(--eh-sun-soft);
+}
+
+/* ── Browse ─────────────────────────────────────────────────────────────── */
+.a7-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+}
+.a7-rail {
+  width: 216px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  padding: 16px 10px;
+  overflow-y: auto;
+}
+.a7-rail-i {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  text-align: left;
+}
+.a7-rail-i:hover {
+  color: var(--eh-text);
+}
+.a7-rail-i[aria-current="page"] {
+  background: var(--wk-card2);
+  color: var(--eh-text);
+  font-weight: 600;
+}
+.a7-rail-i > span:last-child {
+  color: var(--eh-text-faint);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.a7-rail-hr {
+  height: 1px;
+  background: var(--wk-line);
+  margin: 8px 10px;
+}
+.a7-main {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 18px 26px 26px;
+}
+.a7-top {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.a7-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--wk-card2);
+  flex: none;
+}
+.a7-seg > button {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: var(--text-list);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+}
+.a7-seg > button:hover {
+  color: var(--eh-text);
+}
+.a7-seg > button[aria-selected="true"] {
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--wk-line2);
+}
+.a7-search {
+  flex: 1 1 0%;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 14px;
+  color: var(--eh-text-muted);
+  min-width: 0;
+}
+.a7-search:focus-within {
+  border-color: var(--wk-line3);
+}
+.a7-search > input {
+  flex: 1 1 0%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--eh-text);
+  font: inherit;
+  font-size: var(--text-list);
+}
+.a7-search > input::placeholder {
+  color: var(--eh-text-muted);
+}
+.a7-search > kbd {
+  font: inherit;
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+  border: 1px solid var(--wk-line2);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+.a7-sec {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 18px 0 8px;
+}
+.a7-sec > span:last-child {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+.a7-grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.a7-ai {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  width: 100%;
+  white-space: normal;
+}
+.a7-ai:hover {
+  border-color: var(--wk-line2);
+}
+.a7-t {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.a7-t > b {
+  display: block;
+  font-size: var(--text-row);
+  line-height: 1.35;
+}
+.a7-t > p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a7-apps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 22px;
+}
+.a7-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 56px;
+  padding: 0 4px;
+  border-top: 1px solid var(--wk-line);
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.a7-row > .a7-t > b {
+  font-size: var(--text-tab);
+  line-height: 1.3;
+}
+.a7-plus {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--wk-line2);
+  color: var(--eh-text-muted);
+}
+.a7-row:hover .a7-plus {
+  border-color: var(--wk-line3);
+  color: var(--eh-text);
+}
+.a7-state {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.a7-more > .a7-tl {
+  border-radius: 50%;
+  border-style: dashed;
+  width: 28px !important;
+  height: 28px !important;
+}
+.a7-more {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--wk-line3);
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.a7-more > p {
+  flex: 1 1 0%;
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+}
+.a7-more > p > b {
+  color: var(--eh-text);
+  font-size: var(--text-row);
+}
+
+/* The Add an MCP server drawer. */
+.a7-drawer {
+  width: 372px;
+  flex: none;
+  border-left: 1px solid var(--wk-line);
+  background: var(--wk-wash);
+  padding: 22px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  box-shadow: -24px 0 40px -34px rgba(0, 0, 0, 0.35);
+}
+.a7-drawer .wk-lbl {
+  margin: 16px 0 8px;
+}
+.a7-drawer .wk-sel > select {
+  height: 32px;
+  padding-left: 12px;
+}
+.a7-x {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--wk-line2);
+  color: var(--eh-text-muted);
+}
+.a7-x:hover {
+  color: var(--eh-text);
+  border-color: var(--wk-line3);
+}
+.a7-addr {
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 13px;
+}
+.a7-addr:focus-within {
+  border-color: var(--wk-line3);
+}
+.a7-addr > input {
+  flex: 1 1 0%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--eh-text);
+  font-family: var(--eh-font-mono);
+  font-size: var(--text-meta);
+}
+.a7-addr > input:focus-visible {
+  outline: none;
+}
+.a7-addr > input::placeholder {
+  color: var(--eh-text-faint);
+}
+.a7-found {
+  font-size: var(--text-caption);
+  color: var(--eh-success);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+}
+.a7-found .wk-dot {
+  margin-right: 2px;
+}
+.a7-signin {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--wk-card2);
+}
+.a7-signin > button {
+  flex: 1 1 0%;
+  padding: 7px 0;
+  border-radius: 9px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+}
+.a7-signin > button[aria-checked="true"] {
+  background: var(--wk-raise);
+  color: var(--eh-text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--wk-line2);
+}
+.a7-tool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--wk-line);
+}
+.a7-tool > div {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.a7-tool b {
+  display: block;
+  font-size: var(--text-list);
+}
+.a7-tool p {
+  font-family: var(--eh-font-mono);
+  font-size: var(--text-micro);
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a7-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--wk-line);
+}
+.a7-foot > p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  margin-bottom: 10px;
+}
+
+/* ── An app's setup (W7.2) ──────────────────────────────────────────────── */
+.a7-pg {
+  padding: 20px 32px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.a7-expired {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--eh-sun) 45%, transparent);
+  background: var(--eh-sun-soft);
+}
+.a7-expired > div {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.a7-expired b {
+  font-size: var(--wk-text-dense);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.a7-expired p {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+}
+.a7-steps {
+  width: 300px;
+  flex: none;
+}
+.a7-steps > div {
+  display: flex;
+  gap: 6px;
+}
+.a7-steps > div > i {
+  flex: 1 1 0%;
+  height: 4px;
+  border-radius: 9px;
+  background: var(--wk-line2);
+}
+.a7-steps > div > i.on {
+  background: var(--eh-text);
+}
+.a7-steps > p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+}
+.a7-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--eh-text);
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  flex: none;
+}
+.a7-num.done {
+  background: var(--eh-text);
+  color: var(--eh-bg);
+}
+.a7-num.off {
+  border-color: var(--wk-line3);
+  color: var(--eh-text-muted);
+}
+.a7-card-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.a7-card-h > b {
+  font-size: var(--text-body-lg);
+  flex: 1 1 0%;
+}
+
+/* The app's own sign-in page, as its browser window shows it. Always light: it is that app's page, not ours. */
+.a7-browser {
+  border-radius: 14px;
+  border: 1px solid var(--wk-line2);
+  overflow: hidden;
+  color-scheme: light;
+}
+.a7-browser-bar {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: rgb(233 229 222);
+  border-bottom: 1px solid rgba(28, 25, 23, 0.08);
+}
+.a7-browser-bar > i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgb(217 212 204);
+}
+.a7-browser-url {
+  margin-left: 8px;
+  flex: 1 1 0%;
+  height: 22px;
+  border-radius: 7px;
+  background: white;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-family: var(--eh-font-mono);
+  font-size: var(--text-micro);
+  color: rgb(87 83 78);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.a7-browser-page {
+  padding: 18px 22px;
+  background: white;
+  color: rgb(28 25 23);
+}
+.a7-browser-page li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 7px 0;
+  font-size: var(--text-list);
+  line-height: 1.4;
+  color: rgb(61 56 51);
+}
+.a7-browser-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: var(--text-list);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  background: rgb(28 25 23);
+  color: white;
+}
+.a7-browser-btn.brand {
+  background: var(--a7-brand, rgb(28 25 23));
+}
+.a7-browser-btn.ghost {
+  background: white;
+  border: 1px solid rgb(214 211 209);
+  color: rgb(68 64 60);
+}
+.a7-step3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--wk-line);
+  color: var(--eh-text-muted);
+  font-size: var(--text-list);
+}
+
+/* ── Accounts (W7.3) and a Space (W7.4) ─────────────────────────────────── */
+.a7-acct {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.a7-acct.on {
+  border-color: var(--wk-line3);
+}
+.a7-acct-side {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+  text-align: right;
+  line-height: 1.4;
+  flex: none;
+}
+.a7-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--wk-line3);
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+  width: 100%;
+  text-align: left;
+}
+.a7-add:hover {
+  color: var(--eh-text);
+}
+.a7-use {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--wk-line);
+  background: var(--wk-raise);
+}
+.a7-meter {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-caption);
+  margin-bottom: 5px;
+}
+.a7-meter > span {
+  color: var(--eh-text-muted);
+}
+.a7-bar {
+  height: 6px;
+  border-radius: 9px;
+  background: var(--wk-line2);
+  overflow: hidden;
+}
+.a7-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: var(--eh-text);
+}
+.a7-ask {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--wk-card);
+  border: 1px solid var(--wk-line);
+  display: flex;
+  gap: 12px;
+}
+.a7-name {
+  height: 36px;
+  width: 260px;
+  border-radius: 11px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  padding: 0 13px;
+  font: inherit;
+  font-size: var(--text-header);
+  font-weight: 600;
+  color: var(--eh-text);
+  outline: none;
+}
+.a7-name:focus {
+  border-color: var(--wk-line3);
+}
+.a7-wall {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.a7-wall-local {
+  padding: 8px 20px 12px;
+  margin: 6px 12px 0;
+  border-radius: 14px;
+  background: var(--a7-guard-soft);
+}
+.a7-wall-local .wk-lbl {
+  color: var(--a7-guard-ink);
+  margin: 6px 0 2px;
+}
+.a7-wall-app {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 0;
+}
+.a7-wall-app b {
+  font-size: var(--text-tab);
+  display: block;
+  line-height: 1.3;
+}
+.a7-wall-app p {
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+.a7-bricks {
+  position: relative;
+  margin: 14px 12px 0;
+  height: 58px;
+}
+.a7-bricks-rows {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+.a7-bricks-rows > div {
+  display: flex;
+  gap: 4px;
+}
+.a7-bricks-rows i {
+  flex: none;
+  width: 40px;
+  height: 15px;
+  border-radius: 3px;
+  background: var(--a7-guard-brick);
+}
+.a7-bricks-guard {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  transform: translateX(-50%);
+}
+
+/* Home Assistant's own blue on its sign-in page. */
+.a7-browser[data-brand="homeassistant"] .a7-browser-btn.brand {
+  background: rgb(3 169 244);
+}
+.a7-browser[data-brand="homeassistant"] .a7-browser-page li > svg {
+  color: rgb(3 169 244);
+}
+.a7-pg .wk-sel > select {
+  height: 32px;
+}
+.a7-browser-page .a7-tl {
+  background: white;
+  border-color: rgb(231 229 228);
+  color: rgb(28 25 23);
+}
+.a7-t > b.flex {
+  display: flex;
+}
+.a7-ask .a7-say {
+  font-size: var(--wk-text-dense);
+  line-height: 1.45;
+}

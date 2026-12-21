@@ -17,6 +17,8 @@ export interface W1SpaceCardModel {
   subtitle: string;
   apps: readonly W1SpaceApp[];
   onAddApp?: () => void;
+  /** Opens the space's own page (Apps › Spaces › name). */
+  onOpen?: () => void;
 }
 
 /** One account of an app used in several Spaces, in the order teammates try them. */
@@ -35,6 +37,8 @@ export interface W1MultiAccountModel {
   keptApartDetail: string;
   onKeptApartChange: (next: boolean) => void;
   onAddAccount?: () => void;
+  /** Opens Apps › Accounts. */
+  onOpen?: () => void;
 }
 
 export interface W1MemoryShareModel {
@@ -127,7 +131,13 @@ export function W1SpaceCard({ card }: { card: W1SpaceCardModel }) {
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-section-title leading-[1.35] font-semibold tracking-[-0.015em] text-[var(--eh-text)]">
-            {card.name}
+            {card.onOpen ? (
+              <button type="button" data-testid={`w1-space-open-${card.id}`} className="hover:underline" onClick={card.onOpen}>
+                {card.name}
+              </button>
+            ) : (
+              card.name
+            )}
           </h2>
           <p className="truncate text-list leading-[1.4] text-[var(--eh-text-faint)]">{card.subtitle}</p>
         </div>
@@ -181,7 +191,13 @@ export function W1MultiAccountCard({ model }: { model: W1MultiAccountModel }) {
         <AppMark connector={model.connector} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-section-title leading-[1.35] font-semibold tracking-[-0.015em] text-[var(--eh-text)]">
-            {model.title}
+            {model.onOpen ? (
+              <button type="button" data-testid="w1-multi-account-open" className="hover:underline" onClick={model.onOpen}>
+                {model.title}
+              </button>
+            ) : (
+              model.title
+            )}
           </h2>
           <p className="text-list leading-[1.4] text-[var(--eh-text-faint)]">
             {model.accounts.length} {model.accounts.length === 1 ? "account" : "accounts"}

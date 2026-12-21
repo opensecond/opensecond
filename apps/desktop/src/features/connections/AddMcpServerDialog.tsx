@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ConnectionFlow, ConnectionView, GroupPolicy, McpProbe, SpaceView } from "@/api/types.ts";
-import { Button, Checkbox, Dialog, Input, cn, useToast } from "@/design-system/index.ts";
+import { Button, Checkbox, Dialog, Icon, Input, cn, useToast } from "@/design-system/index.ts";
+import { WarmButton, WarmDot, WarmSelect } from "@/design-system/warm/Warm.tsx";
 import { findMcpCatalogEntry } from "@/features/settings/pluginsCatalog.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { PermissionRow, permissionLabel } from "./PermissionRow.tsx";
+import { PERMISSIONS, PermissionRow, permissionLabel } from "./PermissionRow.tsx";
 import { knownServer, type ToolPermission } from "./serverStubs.ts";
 import { SpaceChips } from "./SpaceChips.tsx";
 
@@ -38,6 +39,23 @@ export function readServerAddress(
   return { transport: "stdio", key, command, args: rest.join(" "), url: "" };
 }
 
+/** "search_issues, get_issue + 6 more": the first few tool names of a group. */
+function toolList(names: readonly string[], first: number): string {
+  return names.length > first ? `${names.slice(0, first).join(", ")} + ${names.length - first} more` : names.join(", ");
+}
+
+/** A one-colour brand mark inked in the text colour, for the address field. */
+function LogoMark({ logo }: { logo?: string }) {
+  if (!logo) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0 bg-[var(--eh-text)]"
+      style={{ mask: `url("${logo}") center / contain no-repeat` }}
+    />
+  );
+}
+
 function groupLabel(id: string): string {
   switch (id) {
     case "read":
@@ -57,6 +75,8 @@ export interface AddMcpServerDialogProps {
   spaces?: readonly SpaceView[];
   defaultSpaceId?: number;
   onAdded?: (connection?: ConnectionView) => void;
+  /** `drawer` draws it as the Apps page's right-hand panel (W7.1) instead of a centred dialog; same flow and test ids. */
+  variant?: "dialog" | "drawer";
 }
 
 /**
@@ -64,7 +84,14 @@ export interface AddMcpServerDialogProps {
  * On a live server, probes via `POST /api/connections/mcp/probe` and adds via `POST /api/connections/mcp`
  * (vault-sealing any API key and running real OAuth flows on `202`). Preview mode uses sample stubs.
  */
-export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpaceId, onAdded }: AddMcpServerDialogProps) {
+export function AddMcpServerDialog({
+  open,
+  onOpenChange,
+  spaces = [],
+  defaultSpaceId,
+  onAdded,
+  variant = "dialog",
+}: AddMcpServerDialogProps) {
   const store = useWorkspaceStoreApi();
   const client = useWorkspace((s) => s.getClient());
   const isPreview = useWorkspace((s) => s.connectionMode === "preview");
@@ -260,56 +287,79 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
   const submitDisabled =
     !server || busy || Boolean(pendingFlow) || (isLive && signIn === "key" && !apiKey.trim()) || (needsInstallConfirm && !confirmInstall);
 
+  const drawer = variant === "drawer";
+  const close = () => onOpenChange(false);
+  const toolsTotal = liveGroups.length > 0 ? (probe?.tools.length ?? 0) : previewToolCount;
+  const foundName =
+    probe?.serverInfo?.title ??
+    probe?.serverInfo?.name ??
+    (known ? `Found ${known.name}` : server?.transport === "http" ? "Remote server" : "Runs on this computer");
+  const onlySpace = selectedSpaces.length === 1 ? spaces.find((sp) => sp.id === selectedSpaces[0])?.name : undefined;
+  const note = pendingFlow
+    ? "Waiting for browser sign-in…"
+    : previewGroups.length || liveGroups.length
+      ? drawer
+        ? `Anything that changes data starts on Ask me.${onlySpace ? ` Runs only in ${onlySpace}.` : ""}`
+        : "Anything that changes data starts on Ask me"
+      : isLive
+        ? "Keys are sealed in the server vault"
+        : "Your assistant sets it up in Main chat";
+  const submitLabel = signIn === "oauth" ? "Sign in and add" : "Add server";
+  const submit = () => {
+    add().catch(() => undefined);
+  };
+
   const authOptions = isLive
     ? ([
         ...(probe?.auth === "oauth" || !probe ? [["oauth", "OAuth"] as const] : []),
         ["key", "API key"] as const,
-        ["none", "No sign-in"] as const,
+        ["none", drawer ? "None" : "No sign-in"] as const,
       ] as const)
-    : ([...(known?.oauth ? [["oauth", `Sign in on ${known.name}`] as const] : []), ["key", "API key"], ["none", "No sign-in"]] as const);
+    : ([
+        ...(known?.oauth ? [["oauth", drawer ? `${known.name} sign-in` : `Sign in on ${known.name}`] as const] : []),
+        ["key", "API key"] as const,
+        ["none", drawer ? "None" : "No sign-in"] as const,
+      ] as const);
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      size="lg"
-      className="max-w-[620px]"
-      title="Add an MCP server"
-      description="For any app or tool that is not in the directory yet"
-      data-testid="add-mcp-dialog"
-      footer={
-        <div className="flex w-full items-center gap-3">
-          <span className="flex-1 text-caption text-[var(--eh-text-faint)]">
-            {pendingFlow
-              ? "Waiting for browser sign-in…"
-              : previewGroups.length || liveGroups.length
-                ? "Anything that changes data starts on Ask me"
-                : isLive
-                  ? "Keys are sealed in the server vault"
-                  : "Your assistant sets it up in Main chat"}
-          </span>
-          <Button variant="ghost" size="lg" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            size="lg"
-            data-testid="add-mcp-submit"
-            loading={busy}
-            disabled={submitDisabled}
-            onClick={() => {
-              add().catch(() => undefined);
-            }}
-          >
-            {signIn === "oauth" ? "Sign in and add" : "Add server"}
-          </Button>
-        </div>
-      }
-    >
-      <p className="mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Server address</p>
+  const lbl = drawer ? "wk-lbl" : "mt-5 mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase";
+
+  const toolRows: { key: string; title: string; detail?: string; value: ToolPermission; set: (v: ToolPermission) => void }[] =
+    liveGroups.length > 0
+      ? liveGroups.map((g) => {
+          const toolNames = (probe?.tools ?? []).filter((t) => t.group === g.id).map((t) => t.name);
+          const detail = toolList(toolNames, drawer ? 2 : 3);
+          const fallback: ToolPermission = g.defaultPolicy === "allow" ? "allow" : g.defaultPolicy === "never" ? "never" : "ask";
+          return {
+            key: g.id,
+            title: `${groupLabel(g.id)} (${g.tools})`,
+            ...(detail ? { detail } : {}),
+            value: perms[g.id] ?? fallback,
+            set: (v: ToolPermission) => setPerms((p) => ({ ...p, [g.id]: v })),
+          };
+        })
+      : previewGroups.map((g) => ({
+          key: g.title,
+          title: g.title,
+          detail: toolList(g.tools, drawer ? 2 : 3),
+          value: perms[g.title] ?? g.permission,
+          set: (v: ToolPermission) => setPerms((p) => ({ ...p, [g.title]: v })),
+        }));
+
+  const body = (
+    <>
+      <p className={drawer ? "wk-lbl" : "mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase"}>
+        Server address
+      </p>
       <div className="flex items-center gap-2">
-        <label className="flex h-10 flex-1 items-center gap-2.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-3 focus-within:border-[var(--eh-border-heavy)]">
-          {known && (
+        <label
+          className={
+            drawer
+              ? "a7-addr flex-1"
+              : "flex h-10 flex-1 items-center gap-2.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-bg)] px-3 focus-within:border-[var(--eh-border-heavy)]"
+          }
+        >
+          {known && drawer && <LogoMark logo={known.mark.logo} />}
+          {known && !drawer && (
             <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-[var(--eh-surface-raised)]">
               <span
                 className="h-3.5 w-3.5 bg-[var(--eh-text)]"
@@ -321,6 +371,7 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
           )}
           <input
             data-testid="add-mcp-address"
+            aria-label="Server address"
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);
@@ -332,32 +383,56 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
             }}
             placeholder="https://mcp.example.com/mcp"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-list text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
+            className={
+              drawer
+                ? undefined
+                : "min-w-0 flex-1 bg-transparent text-list text-[var(--eh-text)] outline-none placeholder:text-[var(--eh-text-faint)]"
+            }
           />
-          {server && (
-            <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />
-              {probe?.serverInfo?.title ??
-                probe?.serverInfo?.name ??
-                (known ? `Found ${known.name}` : server.transport === "http" ? "Remote server" : "Runs on this computer")}
-            </span>
-          )}
+          {server &&
+            (drawer ? (
+              <Icon name="check" aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--eh-success)]" />
+            ) : (
+              <span className="flex shrink-0 items-center gap-1.5 text-caption text-[var(--eh-text-muted)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />
+                {foundName}
+              </span>
+            ))}
         </label>
-        {isLive && (
-          <Button
-            variant="secondary"
-            size="lg"
-            data-testid="add-mcp-probe"
-            disabled={!server || probing}
-            loading={probing}
-            onClick={() => {
-              if (server) inspectServer(server).catch(() => undefined);
-            }}
-          >
-            Inspect
-          </Button>
-        )}
+        {isLive &&
+          (drawer ? (
+            <WarmButton
+              size="sm"
+              data-testid="add-mcp-probe"
+              disabled={!server || probing}
+              onClick={() => {
+                if (server) inspectServer(server).catch(() => undefined);
+              }}
+            >
+              {probing ? "Inspecting…" : "Inspect"}
+            </WarmButton>
+          ) : (
+            <Button
+              variant="secondary"
+              size="lg"
+              data-testid="add-mcp-probe"
+              disabled={!server || probing}
+              loading={probing}
+              onClick={() => {
+                if (server) inspectServer(server).catch(() => undefined);
+              }}
+            >
+              Inspect
+            </Button>
+          ))}
       </div>
+      {drawer && server && (
+        <p className="a7-found">
+          <WarmDot tone="ok" />
+          <span>{foundName}</span>
+          {toolsTotal > 0 && <span>· {toolsTotal} tools</span>}
+        </p>
+      )}
 
       {probeError && (
         <p role="status" data-testid="add-mcp-error" className="mt-2.5 text-caption text-[var(--eh-danger-text)]">
@@ -370,7 +445,7 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
           data-testid="add-mcp-oauth-waiting"
           className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-3.5 py-3 text-list"
         >
-          <span>Finish signing in at the provider window. This dialog closes automatically once connected.</span>
+          <span>Finish signing in at the provider window. This closes by itself once connected.</span>
           <Button
             variant="secondary"
             size="sm"
@@ -385,11 +460,11 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
         </div>
       )}
 
-      <p className="mt-5 mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">Sign in with</p>
+      <p className={lbl}>Sign in with</p>
       <div
         role="radiogroup"
         aria-label="Sign in with"
-        className="flex gap-1 rounded-[var(--eh-radius-md)] bg-[var(--eh-surface-raised)] p-[3px]"
+        className={drawer ? "a7-signin" : "flex gap-1 rounded-[var(--eh-radius-md)] bg-[var(--eh-surface-raised)] p-[3px]"}
       >
         {authOptions.map(([id, label]) => (
           <button
@@ -399,12 +474,16 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
             aria-checked={signIn === id}
             data-testid={`add-mcp-signin-${id}`}
             onClick={() => setSignIn(id)}
-            className={cn(
-              "h-8 flex-1 rounded-[var(--eh-radius-sm)] text-list transition-colors",
-              signIn === id
-                ? "bg-[var(--eh-bg)] font-semibold text-[var(--eh-text)]"
-                : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
-            )}
+            className={
+              drawer
+                ? undefined
+                : cn(
+                    "h-8 flex-1 rounded-[var(--eh-radius-sm)] text-list transition-colors",
+                    signIn === id
+                      ? "bg-[var(--eh-bg)] font-semibold text-[var(--eh-text)]"
+                      : "text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
+                  )
+            }
           >
             {label}
           </button>
@@ -412,17 +491,30 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
       </div>
 
       {isLive && signIn === "key" ? (
-        <div className="mt-3">
-          <Input
-            label="API key"
-            type="password"
-            data-testid="add-mcp-api-key"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Sealed in the vault — never stored in chat"
-          />
-        </div>
-      ) : (
+        drawer ? (
+          <label className="wk-inp mt-3">
+            <input
+              type="password"
+              aria-label="API key"
+              data-testid="add-mcp-api-key"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="API key, sealed in the vault"
+            />
+          </label>
+        ) : (
+          <div className="mt-3">
+            <Input
+              label="API key"
+              type="password"
+              data-testid="add-mcp-api-key"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="Sealed in the vault — never stored in chat"
+            />
+          </div>
+        )
+      ) : drawer && signIn === "oauth" ? null : (
         <p className="mt-2.5 text-caption text-[var(--eh-text-muted)]">
           {signIn === "oauth" ? (
             <>You&apos;ll sign in on {known?.name ?? "the server"}&apos;s own page. OpenSecond never sees your password.</>
@@ -464,45 +556,40 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
 
       {server && (
         <>
-          <p className="mt-5 mb-2 text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
+          <p className={lbl}>
             {liveGroups.length > 0
-              ? `${probe?.tools.length ?? 0} tools found · choose what each group may do`
+              ? `${probe?.tools.length ?? 0} tools found · ${drawer ? "what each group may do" : "choose what each group may do"}`
               : previewGroups.length > 0
-                ? `${previewToolCount} tools found · choose what each may do`
+                ? `${previewToolCount} tools found · ${drawer ? "what each may do" : "choose what each may do"}`
                 : "Tools"}
           </p>
-          {liveGroups.length > 0 ? (
-            <div data-testid="add-mcp-tools" className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3.5">
-              {liveGroups.map((g, i) => {
-                const toolNames = (probe?.tools ?? []).filter((t) => t.group === g.id).map((t) => t.name);
-                const detail =
-                  toolNames.length > 3 ? `${toolNames.slice(0, 3).join(", ")} + ${toolNames.length - 3} more` : toolNames.join(", ");
-                const fallback: ToolPermission = g.defaultPolicy === "allow" ? "allow" : g.defaultPolicy === "never" ? "never" : "ask";
-                return (
+          {toolRows.length > 0 ? (
+            drawer ? (
+              <div data-testid="add-mcp-tools">
+                {toolRows.map((r) => (
+                  <div key={r.key} className="a7-tool">
+                    <div>
+                      <b>{r.title}</b>
+                      {r.detail && <p>{r.detail}</p>}
+                    </div>
+                    <WarmSelect label={`What “${r.title}” may do`} value={r.value} options={PERMISSIONS} onChange={r.set} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div data-testid="add-mcp-tools" className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3.5">
+                {toolRows.map((r, i) => (
                   <PermissionRow
-                    key={g.id}
+                    key={r.key}
                     first={i === 0}
-                    title={`${groupLabel(g.id)} (${g.tools})`}
-                    detail={detail || undefined}
-                    value={perms[g.id] ?? fallback}
-                    onChange={(v) => setPerms((p) => ({ ...p, [g.id]: v }))}
+                    title={r.title}
+                    {...(r.detail ? { detail: r.detail } : {})}
+                    value={r.value}
+                    onChange={r.set}
                   />
-                );
-              })}
-            </div>
-          ) : previewGroups.length > 0 ? (
-            <div data-testid="add-mcp-tools" className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3.5">
-              {previewGroups.map((g, i) => (
-                <PermissionRow
-                  key={g.title}
-                  first={i === 0}
-                  title={g.title}
-                  detail={g.tools.length > 3 ? `${g.tools.slice(0, 3).join(", ")} + ${g.tools.length - 3} more` : g.tools.join(", ")}
-                  value={perms[g.title] ?? g.permission}
-                  onChange={(v) => setPerms((p) => ({ ...p, [g.title]: v }))}
-                />
-              ))}
-            </div>
+                ))}
+              </div>
+            )
           ) : (
             <p className="text-caption text-[var(--eh-text-muted)]">
               {isLive
@@ -512,6 +599,70 @@ export function AddMcpServerDialog({ open, onOpenChange, spaces = [], defaultSpa
           )}
         </>
       )}
+    </>
+  );
+
+  if (drawer) {
+    if (!open) return null;
+    return (
+      <aside
+        role="dialog"
+        aria-labelledby="add-mcp-title"
+        data-testid="add-mcp-dialog"
+        className="a7-drawer"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") close();
+        }}
+      >
+        <div className="mb-1 flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 id="add-mcp-title" className="text-page-title font-semibold text-[var(--eh-text)]">
+              Add an MCP server
+            </h2>
+            <p className="mt-0.5 text-list text-[var(--eh-text-muted)]">For any app or tool that isn&apos;t in the list yet</p>
+          </div>
+          <button type="button" className="a7-x" aria-label="Close" onClick={close}>
+            <Icon name="x" aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </div>
+        {body}
+        <div className="a7-foot">
+          <p>{note}</p>
+          <div className="flex justify-end gap-2">
+            <WarmButton tone="quiet" onClick={close}>
+              Cancel
+            </WarmButton>
+            <WarmButton tone="sun" data-testid="add-mcp-submit" disabled={submitDisabled} onClick={submit}>
+              {busy ? "Adding…" : submitLabel}
+            </WarmButton>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      className="max-w-[620px]"
+      title="Add an MCP server"
+      description="For any app or tool that is not in the directory yet"
+      data-testid="add-mcp-dialog"
+      footer={
+        <div className="flex w-full items-center gap-3">
+          <span className="flex-1 text-caption text-[var(--eh-text-faint)]">{note}</span>
+          <Button variant="ghost" size="lg" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="lg" data-testid="add-mcp-submit" loading={busy} disabled={submitDisabled} onClick={submit}>
+            {submitLabel}
+          </Button>
+        </div>
+      }
+    >
+      {body}
     </Dialog>
   );
 }

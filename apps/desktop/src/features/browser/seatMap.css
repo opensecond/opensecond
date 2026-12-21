@@ -1,0 +1,129 @@
+/* The demo booking page inside the Live card (W5.3). It is a web page, so it keeps Morning's colors in both themes. */
+
+.sm-page {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  gap: 26px;
+  padding: 22px 26px;
+  overflow: hidden;
+  background: var(--eh-card-bg);
+  color: var(--eh-text);
+}
+.sm-main {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.sm-h {
+  font-size: calc(var(--text-lead) + 1px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sm-sub {
+  font-size: var(--text-meta);
+  color: var(--eh-text-muted);
+  margin-top: 2px;
+}
+.sm-cols,
+.sm-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sm-cols {
+  margin: 16px 0 8px 28px;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--eh-text-muted);
+}
+.sm-cols > span {
+  width: 26px;
+  text-align: center;
+}
+.sm-cols > span.aisle,
+.sm-row > span.aisle {
+  width: 18px;
+}
+.sm-rows {
+  display: grid;
+  gap: 7px;
+}
+.sm-n {
+  width: 22px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  text-align: center;
+}
+.sm-seat {
+  position: relative;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1.5px solid color-mix(in srgb, var(--eh-text) 14%, var(--eh-selected-bg));
+  background: var(--eh-card-bg);
+}
+.sm-seat.taken {
+  background: color-mix(in srgb, var(--eh-text) 6%, var(--eh-selected-bg));
+  border-color: transparent;
+}
+.sm-seat.mine {
+  background: var(--eh-text);
+  border-color: var(--eh-text);
+}
+/* Scout's pointer, resting on the seat it picked. */
+.sm-seat.mine > i {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--eh-text);
+  background: color-mix(in srgb, var(--eh-sun) 35%, transparent);
+}
+.sm-side {
+  width: 206px;
+  flex: none;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.sm-box {
+  border: 1px solid color-mix(in srgb, var(--eh-text) 6%, var(--eh-selected-bg));
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.sm-box small {
+  display: block;
+  font-size: var(--text-caption);
+  color: var(--eh-text-muted);
+}
+.sm-seatname {
+  font-size: var(--text-card-title);
+  font-weight: 600;
+}
+.sm-fare {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-list);
+}
+.sm-fare > div {
+  display: flex;
+  justify-content: space-between;
+}
+.sm-fare > hr {
+  border: 0;
+  height: 1px;
+  background: var(--eh-border);
+}
+.sm-pay {
+  height: 38px;
+  border-radius: 999px;
+  background: var(--eh-text);
+  color: var(--eh-card-bg);
+  display: grid;
+  place-items: center;
+  font-size: var(--text-list);
+  font-weight: 600;
+}

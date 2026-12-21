@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Note } from "@/api/types.ts";
-import { Button, Card, CardBody, Dialog, Textarea, useToast, Icon } from "@/design-system/index.ts";
+import { Button, Dialog, Textarea, useToast } from "@/design-system/index.ts";
+import { WarmButton, WarmLabel, WarmPage } from "@/design-system/warm/Warm.tsx";
+import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import {
   MAX_NOTE_LEN,
   generateNoteUid,
@@ -70,7 +72,7 @@ function useQuickNoteController() {
       }
       setText("");
       reload();
-      pushToast({ title: "Saved quick note to Diary", tone: "success" });
+      pushToast({ title: "Saved to today’s notes", tone: "success" });
       return true;
     } finally {
       setSaving(false);
@@ -105,7 +107,7 @@ export function QuickNoteModal() {
         if (!next) close();
       }}
       title="Quick note"
-      description="Capture a thought directly into today’s Diary."
+      description="Capture a thought straight into today’s notes."
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={close}>
@@ -119,7 +121,7 @@ export function QuickNoteModal() {
               store.getState().navigate({ kind: "diary" });
             }}
           >
-            Open Diary
+            Open notes
           </Button>
           <Button
             size="sm"
@@ -189,20 +191,20 @@ export function QuickNoteView() {
   const overCount = ctrl.text.trim().length - MAX_NOTE_LEN;
 
   return (
-    <div data-testid="quick-note-page" className="flex flex-1 flex-col overflow-y-auto bg-[var(--eh-bg)] px-6 py-6">
-      <div className="mx-auto flex w-full max-w-[620px] flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Icon name="sticky-note" className="h-5 w-5 text-[var(--eh-text)]" />
-            <h1 className="text-section-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Quick Note</h1>
-          </div>
-          <Button size="sm" variant="secondary" onClick={() => store.getState().navigate({ kind: "diary" })}>
-            Open full Diary
-          </Button>
-        </div>
-
-        <Card>
-          <CardBody className="flex flex-col gap-3">
+    <WarmPage testId="quick-note-page" look="w5.2-quick">
+      <WarmPageHeader
+        icon="sticky-note"
+        title="Quick note"
+        subtitle="· saved to today’s notes"
+        actions={
+          <WarmButton size="sm" onClick={() => store.getState().navigate({ kind: "diary" })}>
+            Open all notes
+          </WarmButton>
+        }
+      />
+      <div className="wk-scroll">
+        <div className="wk-pg mx-auto flex w-full max-w-[680px] flex-col gap-4">
+          <div className="wk-card flex flex-col gap-3 p-4">
             <Textarea
               rows={6}
               maxRows={14}
@@ -212,7 +214,7 @@ export function QuickNoteView() {
                 ctrl.setText(e.target.value);
                 ctrl.persistDraft(e.target.value);
               }}
-              placeholder="Capture a quick note (⌘/Ctrl+Enter to append to today’s diary)…"
+              placeholder="Capture a quick note (⌘/Ctrl+Enter to add it to today’s notes)…"
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   e.preventDefault();
@@ -222,42 +224,37 @@ export function QuickNoteView() {
             />
             {overCount > 0 && <p className="text-caption text-[var(--eh-danger)]">Remove {overCount} character(s) to save.</p>}
             <div className="flex justify-end">
-              <Button
+              <WarmButton
                 size="sm"
-                variant="primary"
-                loading={ctrl.saving}
-                disabled={!ctrl.text.trim() || overCount > 0}
+                tone="ink"
+                disabled={ctrl.saving || !ctrl.text.trim() || overCount > 0}
                 onClick={() => {
                   ctrl.save().catch(() => undefined);
                 }}
               >
-                Save to Diary (⌘↵)
-              </Button>
+                Save note (⌘↵)
+              </WarmButton>
             </div>
-          </CardBody>
-        </Card>
+          </div>
 
-        {ctrl.todayNotes.length > 0 && (
-          <Card>
-            <CardBody className="flex flex-col gap-2">
-              <div className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">
-                Today’s notes ({ctrl.todayNotes.length})
-              </div>
+          {ctrl.todayNotes.length > 0 && (
+            <section aria-label="Today’s notes" className="flex flex-col">
+              <WarmLabel className="px-1 pb-1">Today · {ctrl.todayNotes.length}</WarmLabel>
               {ctrl.todayNotes
                 .slice()
                 .reverse()
                 .map((n) => (
-                  <div key={n.uid} className="border-b border-[var(--eh-border-subtle)] pb-2 last:border-b-0 last:pb-0">
-                    <div className="text-micro tabular-nums text-[var(--eh-text-faint)]">
-                      {new Date(n.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+                  <div key={n.uid} className="border-b border-[var(--eh-border-subtle)] px-1 py-2.5 last:border-b-0">
+                    <div className="wk-xs wk-ft tabular-nums">
+                      {new Date(n.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
                     </div>
-                    <div className="text-list text-[var(--eh-text)]">{n.text}</div>
+                    <div className="whitespace-pre-wrap text-body text-[var(--eh-text)]">{n.text}</div>
                   </div>
                 ))}
-            </CardBody>
-          </Card>
-        )}
+            </section>
+          )}
+        </div>
       </div>
-    </div>
+    </WarmPage>
   );
 }

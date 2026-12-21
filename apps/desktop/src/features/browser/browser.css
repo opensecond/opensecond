@@ -1,0 +1,332 @@
+/* Live browser (W5.3): the thread on the left, the rounded Live card on the right. W1 tokens and type roles only. */
+
+.br-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+}
+.br-thread {
+  width: 452px;
+  flex: none;
+  border-right: 1px solid var(--wk-line);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px 16px;
+  overflow-y: auto;
+}
+.br-ub {
+  align-self: flex-end;
+  max-width: 360px;
+  padding: 11px 16px;
+  border-radius: 18px;
+  background: var(--eh-bubble-mine);
+  font-size: var(--wk-text-dense);
+  line-height: 1.5;
+}
+.br-m {
+  display: flex;
+  gap: 13px;
+}
+.br-m > div {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.br-wh {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--wk-text-dense);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+.br-wh > span {
+  font-weight: 400;
+  font-size: var(--text-list);
+  color: var(--eh-text-faint);
+  letter-spacing: 0;
+}
+.br-tx {
+  margin-top: 2px;
+  font-size: var(--wk-text-dense);
+  line-height: 1.55;
+}
+.br-tx b {
+  font-weight: 600;
+}
+.br-steps {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--wk-line);
+  border-radius: 18px;
+  background: var(--wk-raise);
+}
+.br-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+  font-size: var(--text-list);
+}
+.br-step > .wk-cbx {
+  width: 16px;
+  height: 16px;
+}
+.br-step > .wk-cbx.now {
+  border-color: var(--eh-success);
+  border-width: 2px;
+}
+.br-step > em {
+  margin-left: auto;
+  font-style: normal;
+}
+.br-turn {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--eh-sun-soft);
+  border: 1px solid var(--wk-line);
+}
+.br-turn-t {
+  font-size: var(--text-body-lg);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 4px;
+}
+.br-turn-a {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.br-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--eh-text-muted);
+  white-space: nowrap;
+}
+.br-tag > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--eh-sun);
+}
+.br-box {
+  margin-top: auto;
+  border: 1px solid var(--wk-line2);
+  border-radius: 20px;
+  background: var(--wk-raise);
+  box-shadow: var(--eh-shadow-lift);
+  padding: 12px 12px 8px 16px;
+}
+.br-box:focus-within {
+  border-color: var(--wk-line3);
+}
+.br-box > textarea {
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--eh-text);
+  font: inherit;
+  font-size: var(--text-list);
+}
+.br-box > textarea::placeholder {
+  color: var(--eh-text-faint);
+}
+.br-bx {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 6px 0 0 -6px;
+}
+.wk .br-ib {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 0;
+  background: none;
+  color: var(--eh-text-muted);
+}
+.wk .br-ib:hover:not(:disabled) {
+  color: var(--eh-text);
+  background: var(--eh-hover);
+}
+.wk .br-snd {
+  margin-left: auto;
+  background: var(--wk-card2);
+}
+.br-note {
+  font-size: var(--text-list);
+  color: var(--eh-text-muted);
+}
+.br-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: var(--eh-danger-soft);
+  color: var(--eh-danger-text);
+  font-size: var(--text-caption);
+}
+.br-ctx-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--wk-line);
+  font-size: var(--text-list);
+}
+.br-ctx-row:last-child {
+  border-bottom: 0;
+}
+
+.br-stage {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  padding: 18px 22px 18px 20px;
+}
+.br-live {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--wk-line2);
+  box-shadow: var(--eh-shadow-lift);
+  background: var(--wk-raise);
+}
+.br-bar {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--wk-line);
+  background: var(--wk-wash);
+}
+.br-livetag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.br-url {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 32px;
+  border-radius: 99px;
+  border: 1px solid var(--wk-line2);
+  background: var(--wk-raise);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 13px;
+  font-size: var(--text-meta);
+  color: var(--eh-text-faint);
+}
+.br-url:focus-within {
+  border-color: var(--wk-line3);
+}
+.br-url > input {
+  flex: 1 1 0%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--eh-text-faint);
+  font: inherit;
+}
+.br-url > input:focus {
+  color: var(--eh-text);
+}
+.br-url > .host {
+  color: var(--eh-text);
+  white-space: nowrap;
+}
+.br-url > .path {
+  margin-left: -8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.br-view {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--eh-bg);
+}
+.br-view > iframe,
+.br-view > img {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  object-fit: contain;
+}
+.br-empty {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+}
+.br-fwd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--wk-line);
+  background: var(--wk-wash);
+}
+.br-foot {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-top: 1px solid var(--wk-line);
+  background: var(--wk-wash);
+  white-space: nowrap;
+}
+.br-foot > .who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+}
+.br-foot > .what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.br-idle {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 48px 24px;
+  text-align: center;
+}

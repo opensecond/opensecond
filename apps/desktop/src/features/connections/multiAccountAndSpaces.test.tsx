@@ -61,7 +61,7 @@ describe("F1 · Apps By-Space and By-App", () => {
     expect(within(grid).getByTestId("space-card-2")).toHaveTextContent("Northwind");
     expect(within(grid).getByTestId("space-card-2")).toHaveTextContent("14% used");
     expect(within(grid).getByTestId("space-card-3")).toHaveTextContent("Studio North");
-    expect(within(grid).getByTestId("space-card-1")).toHaveTextContent("Lisbon trip");
+    expect(within(grid).getByTestId("space-card-1")).toHaveTextContent("Toronto trip");
 
     // Edit space updates the card title in place.
     fireEvent.click(screen.getByTestId("space-card-edit-3"));
@@ -118,7 +118,7 @@ describe("C1–C3 · Multi-account Gmail (preview)", () => {
     const detail = await screen.findByTestId("connection-detail");
     expect(detail).toHaveTextContent("Apps · Gmail · Personal account");
     expect(detail).toHaveTextContent("Ask me sends it to Needs you first");
-    expect(detail).toHaveTextContent("Found the KLM booking and the fare hold");
+    expect(detail).toHaveTextContent("Found the Air Canada booking and the fare hold");
     expect(detail).toHaveTextContent("Your data");
 
     // Pause / Resume toggle works.

@@ -3,6 +3,7 @@ import type { ChatMsg, Live, PinnedMessage, QueuedMessage } from "@/api/types.ts
 import { useToast, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
@@ -26,9 +27,12 @@ import { ReportSplitPane } from "./ReportSplitPane.tsx";
 import { TraceDrawer } from "./TraceDrawer.tsx";
 import { openRoomSidebarThread, useRoomSidebar, useRoomSidebarHosted } from "./sidebar/roomSidebarStore.ts";
 
+const LazyMultiAgentDock = lazy(() => import("./multiAgent/MultiAgentDock.tsx").then((m) => ({ default: m.MultiAgentDock })));
 const LazyRoomRightSidebarSplit = lazy(() => import("./sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })));
 
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
+/** The browser preview's Home & Reno, where `?demo=1` shows the multi-teammate chat (W4.3). */
+const MULTI_AGENT_DEMO_ROOM = 5;
 const EMPTY_PINNED: readonly PinnedMessage[] = [];
 const EMPTY_QUEUED: readonly QueuedMessage[] = [];
 const EMPTY_FAILED: readonly FailedOutgoing[] = [];
@@ -58,6 +62,11 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const hasEarlier = useWorkspace((s) => Boolean(s.roomHasEarlier[roomId]));
   const loadingEarlier = useWorkspace((s) => Boolean(s.loadingEarlier[roomId]));
   const jumpRequest = useWorkspace((s) => s.jumpRequest);
+  const multiAgentDemo = useWarmDemo() && roomId === MULTI_AGENT_DEMO_ROOM;
+  useEffect(() => {
+    if (!multiAgentDemo) return;
+    import("./multiAgent/multiAgentDemo.ts").then((m) => m.seedMultiAgentDemo(store, roomId)).catch(() => undefined);
+  }, [multiAgentDemo, roomId, store]);
 
   const [dragOver, setDragOver] = useState(false);
   const [branchingMessage, setBranchingMessage] = useState<ChatMsg | null>(null);
@@ -343,6 +352,12 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                 />
 
                 <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
+
+                {multiAgentDemo && (
+                  <Suspense fallback={null}>
+                    <LazyMultiAgentDock roomName={roomName} />
+                  </Suspense>
+                )}
 
                 {composer}
               </>

@@ -1,15 +1,19 @@
 import type { Mark } from "./directory.ts";
+import airbnbLogo from "@/design-system/logos/airbnb.svg";
 import antigravityLogo from "@/design-system/logos/antigravity.svg";
 import braveLogo from "@/design-system/logos/brave.svg";
 import chromeLogo from "@/design-system/logos/chrome.svg";
 import claudeLogo from "@/design-system/logos/claude.svg";
 import cursorLogo from "@/design-system/logos/cursor.svg";
+import discordLogo from "@/design-system/logos/discord.svg";
+import dropboxLogo from "@/design-system/logos/dropbox.svg";
 import figmaLogo from "@/design-system/logos/figma.svg";
 import geminiLogo from "@/design-system/logos/gemini.svg";
 import githubLogo from "@/design-system/logos/github.svg";
 import gmailLogo from "@/design-system/logos/gmail.svg";
 import calendarLogo from "@/design-system/logos/googlecalendar.svg";
 import driveLogo from "@/design-system/logos/googledrive.svg";
+import homeAssistantLogo from "@/design-system/logos/homeassistant.svg";
 import linearLogo from "@/design-system/logos/linear.svg";
 import mistralLogo from "@/design-system/logos/mistral.svg";
 import notionLogo from "@/design-system/logos/notion.svg";
@@ -19,6 +23,7 @@ import openaiLogo from "@/design-system/logos/openai.svg";
 import openrouterLogo from "@/design-system/logos/openrouter.svg";
 import postgresLogo from "@/design-system/logos/postgres.svg";
 import slackLogo from "@/design-system/logos/slack.svg";
+import spotifyLogo from "@/design-system/logos/spotify.svg";
 import whatsappLogo from "@/design-system/logos/whatsapp.svg";
 import imessageLogo from "./logos/imessage.svg";
 
@@ -37,6 +42,12 @@ const CONNECTOR_MARKS: Record<string, Mark> = {
   linear: { logo: linearLogo, mono: true },
   notion: { logo: notionLogo, mono: true },
   figma: { logo: figmaLogo },
+  airbnb: { logo: airbnbLogo },
+  discord: { logo: discordLogo },
+  dropbox: { logo: dropboxLogo },
+  spotify: { logo: spotifyLogo },
+  homeassistant: { logo: homeAssistantLogo },
+  "home-assistant": { logo: homeAssistantLogo },
   claude: { logo: claudeLogo },
   codex: { logo: openaiLogo, mono: true },
   chatgpt: { logo: openaiLogo, mono: true },

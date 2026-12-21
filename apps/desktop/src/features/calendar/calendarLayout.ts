@@ -1,6 +1,6 @@
 import type { CalendarEvent } from "@/api/types.ts";
 
-export const HOUR_HEIGHT_PX = 52;
+export const HOUR_HEIGHT_PX = 58;
 export const WEEKDAYS_MON_START = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
 export type CalendarMode = "day" | "week" | "month";

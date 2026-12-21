@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute, type RouteKind, type SettingsPane } from "@/app/routes.ts";
-import { Badge, Dialog, Icon, IconScope, Input, cn, useTheme, type IconName } from "@/design-system/index.ts";
+import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } from "@/design-system/index.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
+import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { listSidebarRooms } from "./sidebarRooms.ts";
+import type { RecallDemo, RecallDemoRow } from "./spotlightRecallDemo.ts";
+import "./spotlight.css";
 
 interface SpotlightEntry {
   id: string;
@@ -16,6 +20,63 @@ interface SpotlightEntry {
 }
 
 const SECTION_ORDER: SpotlightEntry["section"][] = ["Channels", "Commands", "Tasks", "Projects & Goals", "Views"];
+
+/** How each group reads in Search & Recall (W4.4). */
+const SECTION_LABEL: Record<SpotlightEntry["section"], string> = {
+  Channels: "Chats",
+  Commands: "Commands",
+  Tasks: "Tasks",
+  "Projects & Goals": "Projects & goals",
+  Views: "Pages",
+};
+
+/** The filter pills. Notes, People and Files need Recall's own search, which only the preview draws for now. */
+type RecallFilter = "all" | "chats" | "notes" | "tasks" | "people" | "files";
+const LIVE_FILTERS: readonly RecallFilter[] = ["all", "chats", "tasks"];
+const DEMO_FILTERS: readonly RecallFilter[] = ["all", "chats", "notes", "tasks", "people", "files"];
+const FILTER_LABEL: Record<RecallFilter, string> = {
+  all: "All",
+  chats: "Chats",
+  notes: "Notes",
+  tasks: "Tasks",
+  people: "People",
+  files: "Files",
+};
+
+function inFilter(section: SpotlightEntry["section"], filter: RecallFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "chats") return section === "Channels";
+  if (filter === "tasks") return section === "Tasks" || section === "Projects & Goals";
+  return false;
+}
+
+function demoRowInFilter(row: RecallDemoRow, filter: RecallFilter): boolean {
+  return filter === "all" || row.kind === filter;
+}
+
+/** Marks the words you typed (or the frame's phrase) in a result line. */
+function Marked({ text, phrase, query }: { text: string; phrase?: string; query: string }) {
+  const needles = phrase
+    ? [phrase]
+    : query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3);
+  if (needles.length === 0) return <>{text}</>;
+  const escaped = needles.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const parts = text.split(new RegExp(`(${escaped.join("|")})`, "gi"));
+  return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>;
+}
+
+function DemoFace({ face }: { face: RecallDemoRow["face"] }) {
+  if ("role" in face) return <CastTile role={face.role} size={32} radius={10} />;
+  if ("initials" in face) return <InitialsTile name={face.initials.split("").join(" ")} size={32} radius={16} />;
+  return (
+    <span className="sp-tl" aria-hidden="true">
+      <Icon name={face.icon} className="h-4 w-4" />
+    </span>
+  );
+}
 
 function fuzzyMatch(query: string, haystacks: readonly (string | undefined | null)[]): boolean {
   if (!query) return true;
@@ -44,11 +105,31 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const [filter, setFilter] = useState<RecallFilter>("all");
+  const demo = useWarmDemo();
+  const [recallDemo, setRecallDemo] = useState<RecallDemo | null>(null);
+  const spaces = useWorkspace((s) => s.spaces);
+  const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
+
+  // The preview's Recall answer loads only when the preview asks for it.
+  useEffect(() => {
+    if (!demo || !open || recallDemo) return;
+    let live = true;
+    import("./spotlightRecallDemo.ts")
+      .then((m) => {
+        if (live) setRecallDemo(m.RECALL_DEMO);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [demo, open, recallDemo]);
 
   useEffect(() => {
     if (!open) return undefined;
     setQuery("");
     setSelectedIdx(0);
+    setFilter("all");
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);
   }, [open]);
@@ -234,7 +315,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       });
     }
 
-    const emberName = state?.emberName?.name?.trim() || "Ember";
+    const emberName = state?.emberName?.name?.trim() || "OpenSecond";
     items.push(
       {
         id: "view-agent-activity",
@@ -354,6 +435,11 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     developerMode,
   ]);
 
+  const trimmedQuery = query.trim();
+  const showRecall = Boolean(
+    demo && recallDemo && trimmedQuery.length >= 3 && recallDemo.triggers.some((t) => trimmedQuery.toLowerCase().includes(t)),
+  );
+
   const filtered = useMemo(() => {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -392,13 +478,27 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
           }
         }
       }
-      return curated.slice(0, 8);
+      return curated.slice(0, 8).filter((item) => inFilter(item.section, filter));
     }
-    const matched = allItems.filter((item) => fuzzyMatch(trimmed, [item.label, item.subtitle, item.section, item.badge]));
+    const matched = allItems.filter(
+      (item) => inFilter(item.section, filter) && fuzzyMatch(trimmed, [item.label, item.subtitle, item.section, item.badge]),
+    );
     return matched.slice(0, 24);
-  }, [allItems, devToolsEnabled, query]);
+  }, [allItems, devToolsEnabled, filter, query]);
 
-  const safeIdx = filtered.length === 0 ? -1 : Math.min(selectedIdx, filtered.length - 1);
+  // In the preview, Recall's answer and what it found come first; the usual results follow.
+  const demoRows = useMemo<{ label: string; rows: RecallDemoRow[] }[]>(
+    () =>
+      showRecall && recallDemo
+        ? recallDemo.groups
+            .map((g) => ({ label: g.label, rows: g.rows.filter((r) => demoRowInFilter(r, filter)) }))
+            .filter((g) => g.rows.length > 0)
+        : [],
+    [filter, recallDemo, showRecall],
+  );
+  const demoFlat = useMemo(() => demoRows.flatMap((g) => g.rows), [demoRows]);
+  const shownCount = demoFlat.length + (showRecall ? 0 : filtered.length);
+  const safeIdx = shownCount === 0 ? -1 : Math.min(selectedIdx, shownCount - 1);
 
   useEffect(() => {
     if (!open || safeIdx < 0) return;
@@ -406,22 +506,56 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     el?.scrollIntoView?.({ block: "nearest" });
   }, [open, safeIdx]);
 
+  const openDemoRow = (row: RecallDemoRow) => {
+    const st = store.getState();
+    if (row.open.kind === "person") st.navigate({ kind: "person", personId: row.open.personId });
+    else if (row.open.kind === "room") st.selectRoom(row.open.roomId);
+    else st.navigate({ kind: row.open.kind });
+    close();
+  };
+
+  /** ⌘↵: ask the Lead in its own chat, with the question already written. */
+  const askLead = () => {
+    if (!trimmedQuery) return;
+    const st = store.getState();
+    const mainId = listSidebarRooms(st.state?.rooms ?? [], st.state?.agents).mainRoom?.id ?? 1;
+    st.selectRoom(mainId);
+    st.setDraft(mainId, trimmedQuery);
+    close();
+  };
+
+  const runAt = (idx: number) => {
+    if (idx < 0) return;
+    if (idx < demoFlat.length) openDemoRow(demoFlat[idx]!);
+    else filtered[idx - demoFlat.length]?.run();
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (filtered.length > 0) setSelectedIdx((prev) => (prev + 1) % filtered.length);
+      if (shownCount > 0) setSelectedIdx((prev) => (prev + 1) % shownCount);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (filtered.length > 0) setSelectedIdx((prev) => (prev - 1 + filtered.length) % filtered.length);
+      if (shownCount > 0) setSelectedIdx((prev) => (prev - 1 + shownCount) % shownCount);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (safeIdx >= 0 && filtered[safeIdx]) {
-        filtered[safeIdx].run();
-      }
+      if (e.metaKey || e.ctrlKey) askLead();
+      else runAt(safeIdx);
     }
   };
 
-  let runningFlatIdx = -1;
+  const filters = demo ? DEMO_FILTERS : LIVE_FILTERS;
+  const scope =
+    demo && recallDemo
+      ? recallDemo.scope
+      : activeSpaceId > 1
+        ? (spaces.find((sp) => sp.id === activeSpaceId)?.name ?? "This space")
+        : spaces.length > 1
+          ? "All spaces"
+          : null;
+
+  let runningFlatIdx = demoFlat.length - 1;
+  let demoIdx = -1;
 
   return (
     <Dialog
@@ -430,46 +564,118 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         if (!next) close();
       }}
       size="lg"
-      className="eh-palette-enter mt-[calc(20vh-1rem)] self-start shadow-2xl! [&>div:last-child]:max-h-none [&>div:last-child]:p-0"
+      className="eh-palette-enter sp-box"
     >
-      <div onKeyDown={handleKeyDown} data-testid="spotlight-dialog" className="flex flex-col">
-        <div className="border-b border-[var(--eh-border-subtle)] p-2.5">
-          <Input
+      <div onKeyDown={handleKeyDown} data-testid="spotlight-dialog" data-look="w4.4" className="flex flex-col">
+        <div className="sp-q">
+          <Icon name="search" className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+          <input
             ref={inputRef}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setSelectedIdx(0);
             }}
-            placeholder="Search channels, commands, tasks, projects, and views…"
+            placeholder="Search or ask: chats, notes, tasks, people, files"
             aria-label="Search channels, commands, tasks, projects, and views"
-            leading={<Icon name="search" className="h-4 w-4 text-[var(--eh-text-muted)]" />}
-            onClear={() => {
-              setQuery("");
-              setSelectedIdx(0);
-              inputRef.current?.focus();
-            }}
+            data-testid="spotlight-input"
           />
+          <button type="button" className="sp-ks" aria-label="Close search" onClick={close}>
+            esc
+          </button>
         </div>
 
-        <div
-          ref={listRef}
-          className="max-h-[min(420px,55vh)] scroll-py-2 overflow-y-auto overscroll-contain p-2"
-          role="listbox"
-          aria-label="Spotlight results"
-        >
-          {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-list text-[var(--eh-text-faint)]">No matches for “{query.trim()}”.</div>
-          ) : (
-            SECTION_ORDER.map((section) => {
-              const entries = filtered.filter((item) => item.section === section);
-              if (entries.length === 0) return null;
-              return (
-                <div key={section} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1 text-micro font-semibold tracking-[0.06em] uppercase text-[var(--eh-text-faint)]">
-                    {section}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
+        <div className="sp-f">
+          <div role="radiogroup" aria-label="Search in" className="sp-seg" data-testid="spotlight-filters">
+            {filters.map((f) => (
+              <button
+                key={f}
+                type="button"
+                role="radio"
+                aria-checked={filter === f}
+                data-testid={`spotlight-filter-${f}`}
+                onClick={() => {
+                  setFilter(f);
+                  setSelectedIdx(0);
+                  inputRef.current?.focus();
+                }}
+              >
+                {FILTER_LABEL[f]}
+              </button>
+            ))}
+          </div>
+          {scope && (
+            <span className="sp-xs ml-auto" data-testid="spotlight-scope">
+              {scope}
+            </span>
+          )}
+        </div>
+
+        {showRecall && recallDemo && filter === "all" && (
+          <section aria-label="Answer" data-testid="spotlight-answer" className="sp-ans">
+            <div className="flex items-center gap-2.5">
+              <CastTile role="lead" size={24} radius={7} />
+              <b className="text-list">Answer</b>
+              <span className="sp-xs">{recallDemo.answer.from}</span>
+            </div>
+            <p>{recallDemo.answer.parts.map((part, i) => (part.bold ? <b key={i}>{part.text}</b> : <span key={i}>{part.text}</span>))}</p>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {recallDemo.sources.map((src) => (
+                <span key={src.label} className="sp-src">
+                  <Icon name={src.icon} className="h-3.5 w-3.5" aria-hidden="true" />
+                  {src.label}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <div ref={listRef} className="sp-list" role="listbox" aria-label="Spotlight results">
+          {demoRows.map((g) => (
+            <div key={g.label}>
+              <div className="sp-lbl">{g.label}</div>
+              {g.rows.map((row) => {
+                demoIdx += 1;
+                const idx = demoIdx;
+                const active = idx === safeIdx;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-spotlight-idx={idx}
+                    data-testid={`spotlight-recall-${row.id}`}
+                    onMouseEnter={() => setSelectedIdx(idx)}
+                    onClick={() => openDemoRow(row)}
+                    className="sp-row"
+                  >
+                    <DemoFace face={row.face} />
+                    <span className="min-w-0 flex-1">
+                      <b>{row.title}</b>
+                      <small>
+                        <Marked text={row.detail} phrase={row.hl} query="" />
+                      </small>
+                    </span>
+                    <span className="sp-xs">{active && !row.meta ? "↵" : row.meta}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {!showRecall &&
+            (filtered.length === 0 ? (
+              <div className="px-4 py-8 text-center text-list text-[var(--eh-text-faint)]">
+                {trimmedQuery ? `No matches for “${trimmedQuery}”.` : "Nothing here yet."}
+              </div>
+            ) : (
+              SECTION_ORDER.map((section) => {
+                const entries = filtered.filter((item) => item.section === section);
+                if (entries.length === 0) return null;
+                return (
+                  <div key={section}>
+                    <div className="sp-lbl">{SECTION_LABEL[section]}</div>
                     {entries.map((item) => {
                       runningFlatIdx += 1;
                       const idx = runningFlatIdx;
@@ -483,43 +689,52 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
                           data-spotlight-idx={idx}
                           onMouseEnter={() => setSelectedIdx(idx)}
                           onClick={item.run}
-                          className={cn(
-                            "flex min-h-8 w-full items-center gap-3 rounded-[var(--eh-radius-field)] px-2.5 py-1.5 text-left transition-colors",
-                            active
-                              ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]"
-                              : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
-                          )}
+                          className="sp-row"
                         >
-                          <span className="shrink-0">
-                            <IconScope weight={active ? "duotone" : "regular"}>{item.icon}</IconScope>
+                          <span className="sp-tl" aria-hidden="true">
+                            {item.icon}
                           </span>
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-list font-medium text-[var(--eh-text)]">{item.label}</span>
-                            {item.subtitle && <span className="truncate text-caption text-[var(--eh-text-faint)]">{item.subtitle}</span>}
-                          </div>
-                          {item.badge && (
-                            <Badge tone="neutral" variant="soft">
-                              {item.badge}
-                            </Badge>
-                          )}
+                          <span className="min-w-0 flex-1">
+                            <b>
+                              <Marked text={item.label} query={trimmedQuery} />
+                            </b>
+                            {item.subtitle && (
+                              <small>
+                                <Marked text={item.subtitle} query={trimmedQuery} />
+                              </small>
+                            )}
+                          </span>
+                          <span className="sp-xs">{item.badge ?? (active ? "↵" : "")}</span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              );
-            })
-          )}
-          {query.trim().length > 0 && <PluginSlot slot="command.palette" context={{ query, onClose: close }} className="mt-2" />}
+                );
+              })
+            ))}
+          {trimmedQuery.length > 0 && <PluginSlot slot="command.palette" context={{ query, onClose: close }} className="mt-2" />}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--eh-border-subtle)] px-3.5 py-2 text-micro text-[var(--eh-text-faint)]">
-          <div className="flex items-center gap-3">
-            <span>↑↓ Navigate</span>
-            <span>↵ Open</span>
-            <span>Esc Close</span>
-          </div>
-          <span>{filtered.length} shown</span>
+        <div className="sp-ft">
+          <span className="sp-xs flex items-center gap-1">
+            <span className="sp-ks">↑</span> <span className="sp-ks">↓</span> move
+          </span>
+          <span className="sp-xs flex items-center gap-1">
+            <span className="sp-ks">↵</span> open
+          </span>
+          <button
+            type="button"
+            data-testid="spotlight-ask"
+            disabled={!trimmedQuery}
+            onClick={askLead}
+            className={cn("sp-xs flex items-center gap-1", trimmedQuery && "hover:text-[var(--eh-text)]")}
+          >
+            <span className="sp-ks">{isMac ? "⌘↵" : "Ctrl+↵"}</span> ask OpenSecond
+          </button>
+          <span className="sp-xs ml-auto">Recall searches chats, notes, tasks, people and files</span>
+          <span className="sr-only" aria-live="polite">
+            {shownCount} shown
+          </span>
         </div>
       </div>
     </Dialog>

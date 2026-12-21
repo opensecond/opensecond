@@ -9,7 +9,6 @@ const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").t
 const DiaryPage = lazy(() => import("./diary/DiaryPage.tsx").then((m) => ({ default: m.DiaryPage })));
 const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
 const GoalsPage = lazy(() => import("./goals/GoalsPage.tsx").then((m) => ({ default: m.GoalsPage })));
-const HutsPage = lazy(() => import("./huts/HutsPage.tsx").then((m) => ({ default: m.HutsPage })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));
 const NodeDetailsView = lazy(() => import("./projects/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
 const ProjectDetailPage = lazy(() => import("./projects/ProjectDetailPage.tsx").then((m) => ({ default: m.ProjectDetailPage })));
@@ -19,7 +18,11 @@ const SettingsPage = lazy(() => import("./settings/SettingsPage.tsx").then((m) =
 const WeeklyReportPage = lazy(() => import("./weekly/WeeklyReportPage.tsx").then((m) => ({ default: m.WeeklyReportPage })));
 const EnvironmentDetailPage = lazy(() => import("./working/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })));
 const JobDetailPage = lazy(() => import("./working/JobDetailPage.tsx").then((m) => ({ default: m.JobDetailPage })));
-const WorkingPage = lazy(() => import("./working/WorkingPage.tsx").then((m) => ({ default: m.WorkingPage })));
+const MemoryPage = lazy(() => import("./memory/MemoryPage.tsx").then((m) => ({ default: m.MemoryPage })));
+const TeammatesPage = lazy(() => import("./teammates/TeammatesPage.tsx").then((m) => ({ default: m.TeammatesPage })));
+const AppConnectPage = lazy(() => import("./connections/AppConnectPage.tsx").then((m) => ({ default: m.AppConnectPage })));
+const AppAccountsPage = lazy(() => import("./connections/AppAccountsPage.tsx").then((m) => ({ default: m.AppAccountsPage })));
+const SpacePage = lazy(() => import("./connections/SpacePage.tsx").then((m) => ({ default: m.SpacePage })));
 
 export interface Phase4RouteContext {
   isMac: boolean;
@@ -47,16 +50,55 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
       return <PeoplePage initialPersonId={route.personId} />;
     case "report":
       return <WeeklyReportPage />;
+    case "memory":
+      return <MemoryPage />;
+    case "teammates":
+      return <TeammatesPage />;
+    case "appConnect":
+      return <AppConnectPage app={route.app} />;
+    case "appAccounts":
+      return <AppAccountsPage />;
+    case "space":
+      return <SpacePage spaceId={route.spaceId} />;
     case "machines":
-      return <HutsPage />;
+      return (
+        <SettingsPage
+          initialPane="devices"
+          isMac={ctx.isMac}
+          onStartHut={ctx.onStartHut}
+          onStopHut={ctx.onStopHut}
+          onMintLocalPairCode={ctx.onMintLocalPairCode}
+          onSyncServerTheme={ctx.onSyncServerTheme}
+        />
+      );
     case "environment":
       return <EnvironmentDetailPage environmentId={route.environmentId} />;
     case "jobs":
-      return <WorkingPage initialTab="running" />;
+      return (
+        <SettingsPage
+          initialPane="activity"
+          initialActivityTab="running"
+          isMac={ctx.isMac}
+          onStartHut={ctx.onStartHut}
+          onStopHut={ctx.onStopHut}
+          onMintLocalPairCode={ctx.onMintLocalPairCode}
+          onSyncServerTheme={ctx.onSyncServerTheme}
+        />
+      );
     case "job":
       return <JobDetailPage jobId={route.jobId} />;
     case "scheduled":
-      return <WorkingPage initialTab="scheduled" />;
+      return (
+        <SettingsPage
+          initialPane="activity"
+          initialActivityTab="scheduled"
+          isMac={ctx.isMac}
+          onStartHut={ctx.onStartHut}
+          onStopHut={ctx.onStopHut}
+          onMintLocalPairCode={ctx.onMintLocalPairCode}
+          onSyncServerTheme={ctx.onSyncServerTheme}
+        />
+      );
     case "nodeDetails":
       return <NodeDetailsView roomId={route.roomId} />;
     case "settings":
