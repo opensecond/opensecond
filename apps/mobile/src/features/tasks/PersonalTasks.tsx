@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { ApiError, OWNER, type OpenSecondState, type Issue } from "@/api";
 import { emberName } from "@/features/ember/name";
-import { openRoom } from "@/navigation/openTask";
+import { openRoom, openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { actionsStore, prefsStore, syncQueueStore } from "@/services";
 import { useApplySettings, useTasks } from "@/state/queries";
 import { goalColors, useTheme } from "@/theme";
@@ -73,7 +73,7 @@ export function PersonalTasks({ state, gone, queueMode, homeName }: PersonalTask
       key={task.id}
       task={task}
       project={projectFor(task)}
-      onOpen={() => navigation.navigate("Task", { id: task.id })}
+      onOpen={() => openTask(navigation, prefsStore.getState().setRoom, task.id, resolveThreadRoom(state, task.id, task.threadRoom))}
       onToggle={() => actionsStore.getState().markDone(task.id, task.status !== "done")}
       onMenu={() => setMenuFor(task)}
     />

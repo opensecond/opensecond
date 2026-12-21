@@ -36,7 +36,30 @@ vi.mock("@/features/tasks/CircularProgressRing", () => ({
 }));
 vi.mock("@/theme", () => ({
   minTap: 44,
-  useTheme: () => ({ scheme: "dark", colors: {}, spacing: { sm: 8, md: 12 }, radius: { lg: 16 } }),
+  useTheme: () => ({
+    scheme: "dark",
+    colors: {
+      text: "#F5F2EC",
+      surfaceL1: "#141414",
+      surfaceL2: "#191919",
+      borderLight: "#1F1F1F",
+      borderDefault: "#2A2A2A",
+      borderHeavy: "#3C3C3C",
+      controlFill: "#191919",
+      controlActive: "#292929",
+      controlEdge: "#353535",
+      shadow: "#000000",
+      focal: "#F5F2EC",
+      statusSuccess: "#7FD3A3",
+      statusWarning: "#E4B558",
+      statusWarningBg: "#2C2111",
+      statusWarningText: "#F4C87B",
+      textTertiary: "#94908A",
+      textSecondary: "#B0ACA6",
+    },
+    spacing: { sm: 8, md: 12, lg: 16 },
+    radius: { lg: 16 },
+  }),
 }));
 vi.mock("@/ui", () => ({
   Button: () => null,
@@ -106,6 +129,65 @@ describe("the room's island", () => {
     layout({ nativeEvent: { layout: { y: 8, height: 34 } } });
     layout({ nativeEvent: { layout: { y: 8, height: 45.4 } } });
     expect(onClearance.mock.calls).toEqual([[ROOM_ISLAND_CLEARANCE], [62]]);
+  });
+
+  it("dims the chat behind the open card, separates rows with dividers, and centers indicators", () => {
+    const open = (threads: RoomThread[], topOffset?: number) =>
+      renderToStaticMarkup(
+        <RoomIsland
+          threads={activeRoomThreads(threads)}
+          roomName="Launch"
+          onOpen={noop}
+          onHide={noop}
+          onStop={noop}
+          initiallyOpen
+          topOffset={topOffset}
+        />,
+      );
+    const two = open(
+      [thread({ id: "task:1", task: 1, waiting: true, planDone: 0, planTotal: 7 }), thread({ id: "task:2", task: 2, waiting: true })],
+      111,
+    );
+    expect(two).toMatch(/data-testid="room-island-backdrop"[^>]*rgba\(0, 0, 0, 0\.56\)/);
+    expect(two.match(/data-testid="room-island-divider"/g)).toHaveLength(1);
+    expect(two).toMatch(/data-testid="room-thread-indicator"[^>]*alignItems&quot;:&quot;center&quot;/);
+    expect(two).toContain('data-testid="room-thread-badge"');
+    expect(two).toContain('data-icon="git-branch-outline"');
+    expect(two).toContain("Waiting for your reply");
+    expect(two).not.toContain("0/7");
+    expect(two).toContain(">Reply<");
+    expect(two).not.toContain("flex-start");
+    expect(two).toContain("&quot;marginTop&quot;:111");
+
+    const one = open([thread({ id: "task:1", task: 1, waiting: true })]);
+    expect(one).not.toContain('data-testid="room-island-divider"');
+  });
+
+  it("omits zeroed 0/N counts in the collapsed pill", () => {
+    const html = island([thread({ id: "task:1", task: 1, waiting: true, planDone: 0, planTotal: 7 })]);
+    expect(html).toContain('data-testid="room-pill-thread-badge"');
+    expect(html).toContain('data-icon="git-branch-outline"');
+    expect(html).not.toContain("0<!-- -->/<!-- -->7");
+    expect(html).not.toContain("0/7");
+  });
+
+  it("applies topOffset as anchor marginTop without skewing collapsed pill clearance", () => {
+    const onClearance = vi.fn();
+    const html = renderToStaticMarkup(
+      <RoomIsland
+        threads={activeRoomThreads([thread({ running: true })])}
+        roomName="Launch"
+        onOpen={noop}
+        onHide={noop}
+        onStop={noop}
+        onClearanceChange={onClearance}
+        topOffset={111}
+      />,
+    );
+    expect(html).toContain("&quot;marginTop&quot;:111");
+    const layout = seen.props.get("room-island-pill")!.onLayout as Layout;
+    layout({ nativeEvent: { layout: { y: 8, height: 34 } } });
+    expect(onClearance).toHaveBeenCalledWith(ROOM_ISLAND_CLEARANCE);
   });
 });
 

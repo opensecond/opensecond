@@ -131,9 +131,18 @@ describe("the circular progress ring", () => {
     expect(out).toContain('stroke="#6E6CF0"');
   });
 
-  it("keeps a sliver at 0/N, turns amber while waiting, and checks once done", () => {
+  it("keeps a sliver at 0/N while running, shows a waiting beacon without a fake arc, and checks once done", () => {
     expect(html(<CircularProgressRing done={0} total={5} state="running" />)).toContain('data-fraction="0.12"');
+    const waitingZero = html(<CircularProgressRing done={0} total={7} state="waiting" />);
+    expect(waitingZero).toContain('data-fraction="0.00"');
+    expect(waitingZero).toContain('data-testid="progress-ring-waiting"');
+    expect(waitingZero).toContain('stroke="#F5C46B"');
+    expect(waitingZero).not.toContain('data-testid="progress-ring-arc"');
+    expect(waitingZero).not.toContain('data-pulse="true"');
     const waiting = html(<CircularProgressRing done={1} total={4} state="waiting" />);
+    expect(waiting).toContain('data-fraction="0.25"');
+    expect(waiting).toContain('data-testid="progress-ring-arc"');
+    expect(waiting).toContain('data-testid="progress-ring-waiting"');
     expect(waiting).toContain('stroke="#F5C46B"');
     expect(waiting).not.toContain('data-pulse="true"');
     const done = html(<CircularProgressRing done={5} total={5} state="done" />);

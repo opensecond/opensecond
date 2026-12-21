@@ -75,12 +75,17 @@ vi.mock("@/theme", () => ({
       textTertiary: "#777777",
       accent: "#6E6CF0",
       focal: "#6E6CF0",
+      statusSuccess: "#7FD3A3",
       statusWarning: "#F5C46B",
       track: "#222222",
       surfaceL1: "#111111",
+      surfaceL2: "#191919",
       shadow: "#000000",
       controlFill: "#222222",
+      controlActive: "#292929",
+      controlEdge: "#353535",
       borderLight: "#222222",
+      borderHeavy: "#3C3C3C",
       statusWarningBg: "#3A2A10",
       statusWarningText: "#F5C46B",
     },
@@ -208,14 +213,20 @@ describe("the room's Dynamic Island", () => {
     const html = renderToStaticMarkup(
       <RoomIsland threads={threads} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} initiallyOpen />,
     ).replace(/<!-- -->/g, "");
+    expect(html).toContain('data-testid="room-island-backdrop"');
     expect(html).toContain('data-testid="room-island-card"');
+    expect(html).toContain('data-testid="room-island-divider"');
+    expect(html).toContain('data-testid="room-island-collapse"');
+    expect(html).toContain('data-testid="room-thread-badge"');
+    expect(html).toContain('data-icon="git-branch-outline"');
     expect(html).toContain("Active in Launch");
-    expect(html).toContain("2/5 · Write the intro");
-    expect(html).toContain("1/3 · Waiting on you");
+    expect(html).toContain("Write the intro · 2/5");
+    expect(html).toContain("Waiting for your reply · 1/3");
     expect(html).not.toContain('data-testid="room-island-pill"');
-    // Each live row has its own control: Stop while it runs, Review while it waits on you; the header can hide it all.
+    // Each live row has its own control: Stop while it runs, Reply while it waits on you; the header can hide it all.
     expect(html).toContain('data-testid="room-thread-stop-9"');
     expect(html).toContain('data-testid="room-thread-review-10"');
+    expect(html).toContain(">Reply<");
     expect(html).toContain('data-testid="room-island-hide"');
     expect(html).toContain(">Hide<");
     expect(html).not.toContain("Not started");
@@ -226,7 +237,7 @@ describe("the room's Dynamic Island", () => {
     const html = renderToStaticMarkup(
       <RoomIsland threads={[threads[0]!, done]} roomName="Launch" onOpen={noop} onHide={noop} onStop={noop} initiallyOpen />,
     ).replace(/<!-- -->/g, "");
-    expect(html).toContain("4/4 · Ready for review");
+    expect(html).toContain("Ready for review · 4/4");
     expect(html).not.toContain('data-testid="room-thread-stop-11"');
     expect(html).not.toContain('data-testid="room-thread-review-11"');
   });

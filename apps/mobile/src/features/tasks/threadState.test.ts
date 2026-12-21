@@ -51,10 +51,12 @@ describe("a task thread's one state", () => {
 });
 
 describe("the progress ring's arc", () => {
-  it("fills done of total, keeps a sliver while alive, and is full once done", () => {
+  it("fills done of total, keeps a sliver while running, shows real progress while waiting, and is full once done", () => {
     expect(ringFraction(2, 5, "running")).toBeCloseTo(0.4);
     expect(ringFraction(0, 5, "running")).toBeCloseTo(0.12);
-    expect(ringFraction(0, 5, "waiting")).toBeCloseTo(0.12);
+    expect(ringFraction(0, 5, "waiting")).toBe(0);
+    expect(ringFraction(0, 0, "waiting")).toBe(0);
+    expect(ringFraction(1, 4, "waiting")).toBeCloseTo(0.25);
     expect(ringFraction(0, 5, "idle")).toBe(0);
     expect(ringFraction(1, 4, "done")).toBe(1);
   });
