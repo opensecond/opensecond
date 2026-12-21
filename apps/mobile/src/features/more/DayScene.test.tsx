@@ -68,8 +68,8 @@ describe("the Morning/Evening card", () => {
     const html = renderToStaticMarkup(<DayScene width={356} evening={false} />);
     expect(html).toContain('data-testid="profile-scene-morning"');
     expect(html).toContain('stop-color="#8FD0FB"');
-    expect(html).toContain('data-role="lead" data-size="74"');
-    expect(html).toContain('data-role="coder" data-size="50"');
+    expect(html).toContain('data-role="lead" data-size="80"');
+    expect(html).toContain('data-role="coder" data-size="54"');
     expect(html).not.toContain('data-fill="#FFD27A"');
   });
 
@@ -79,7 +79,7 @@ describe("the Morning/Evening card", () => {
     expect(html).toContain('stop-color="#1C2154"');
     expect(html).toContain('data-fill="#FFD98C"');
     expect(html).toContain('data-fill="#FFD27A"');
-    expect(html).toContain('data-role="lead" data-size="37"');
+    expect(html).toContain('data-role="lead" data-size="40"');
   });
 
   it("fills the light showing now with the sun, and a tap on the other picks it", () => {

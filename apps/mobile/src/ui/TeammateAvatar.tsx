@@ -2,7 +2,7 @@ import { View } from "react-native";
 import Svg, { Circle, G, Path } from "react-native-svg";
 import { useTheme, type CastRole } from "@/theme";
 import { mix } from "@/theme/colors";
-import { CAST_PARTS, CRESCENT, castLabel, type CastState } from "./cast";
+import { CAST_MIDDLE, CAST_PARTS, CRESCENT, FACE_SIDE, castLabel, type CastState } from "./cast";
 
 export interface TeammateAvatarProps {
   role: CastRole;
@@ -25,14 +25,15 @@ export interface FaceInk {
 }
 
 /**
- * The one place a teammate's character is drawn, in a -50…50 box: the mark's disc in its role's colour, its crescents
- * cut a shade deeper behind it, and two eyes (shut while it sleeps). Everything else about a face (its size, its words,
+ * The one place a teammate's character is drawn, whole and centred in a FACE_SIDE square around the origin: the mark's
+ * disc in its role's colour, its crescents cut a shade deeper behind it, and two eyes (shut while it sleeps). Everything else about a face (its size, its words,
  * its waiting dot and lead star) lives in TeammateAvatar around it, so another character can take this function's
  * place without anything that shows a teammate changing.
  */
 export function CastFace({ role, ink }: { role: CastRole; ink: FaceInk }) {
+  const middle = CAST_MIDDLE[role];
   return (
-    <G transform="translate(0 4)">
+    <G transform={`translate(${-middle.x} ${-middle.y})`}>
       {CAST_PARTS[role].map((transform) => (
         <Path key={transform} d={CRESCENT} fill={ink.deep} transform={transform} />
       ))}
@@ -70,52 +71,19 @@ export function TeammateAvatar({ role, name, state = "idle", size = 40, lead = f
       accessibilityLabel={castLabel(name, state)}
       style={{ width: size, height: size, opacity: ink.asleep ? 0.6 : 1 }}
     >
-      <Svg width={size} height={size} viewBox="-50 -50 100 100">
+      <Svg width={size} height={size} viewBox={`${-FACE_SIDE / 2} ${-FACE_SIDE / 2} ${FACE_SIDE} ${FACE_SIDE}`}>
         <CastFace role={role} ink={ink} />
         {state === "waiting" ? (
           <Circle testID="teammate-waiting-dot" cx={34} cy={-34} r={11} fill={warm.sun} stroke={colors.background} strokeWidth={4} />
         ) : null}
         {state === "working" ? <Circle cx={34} cy={-34} r={8} fill={warm.work} stroke={colors.background} strokeWidth={4} /> : null}
         {lead ? (
-          <G testID="teammate-lead-star" transform="translate(36 38)">
+          <G testID="teammate-lead-star" transform="translate(35 35)">
             <Circle r={17} fill={colors.text} stroke={warm.paper} strokeWidth={4} />
             <Path d="M0 -9L2.6 -2.8L9.2 -2.6L4 1.5L5.8 8L0 4.3L-5.8 8L-4 1.5L-9.2 -2.6L-2.6 -2.8Z" fill={warm.sun} />
           </G>
         ) : null}
       </Svg>
-    </View>
-  );
-}
-
-/**
- * A channel's face where two or more teammates share it: up to three of them huddled (the first larger, in front), as the frames draw a group. Decoration
- * under one label: the channel's name says who it is.
- */
-export function TeammateGroupAvatar({
-  roles,
-  name,
-  size = 50,
-  testID,
-}: {
-  roles: readonly CastRole[];
-  name: string;
-  size?: number;
-  testID?: string;
-}) {
-  const picked = roles.slice(0, 3);
-  const small = Math.round(size * 0.5);
-  const spots = [
-    { left: size * 0.27, top: 0 },
-    { left: 0, top: size * 0.42 },
-    { left: size * 0.5, top: size * 0.46 },
-  ];
-  return (
-    <View testID={testID} accessible accessibilityRole="image" accessibilityLabel={name} style={{ width: size, height: size }}>
-      {picked.map((role, i) => (
-        <View key={`${role}-${i}`} style={{ position: "absolute", ...spots[i] }} importantForAccessibility="no-hide-descendants">
-          <TeammateAvatar role={role} name={name} size={small} />
-        </View>
-      ))}
     </View>
   );
 }

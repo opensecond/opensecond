@@ -4,6 +4,7 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop 
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
 import { CRESCENT, Icon, TeammateAvatar, Text } from "@/ui";
+import { facePlacement } from "@/ui/cast";
 import { DAY_LIGHTS, sceneInk } from "./model";
 
 /** The scene's own box, in points at its drawn width (the card's width scales it). */
@@ -34,6 +35,10 @@ function Cloud({ x, y, scale, fill }: { x: number; y: number; scale: number; fil
   );
 }
 
+/** How big the two faces are drawn, in the scene's units. */
+const LEAD_SIZE = 80;
+const CODER_SIZE = 54;
+
 /**
  * The Morning/Evening scene: a sky (blue with the sun in the Morning, dusk violet with stars and the moon in the
  * Evening), rolling hills, a tree and a small house (its window lit at night), and two of the cast peeking over the
@@ -43,10 +48,9 @@ export function DayScene({ width, evening }: { width: number; evening: boolean }
   const ink = sceneInk(evening);
   const k = width / W;
   const height = H * k;
-  // A face's disc sits 4/100 of its box below its centre; place each by its disc's centre in the scene.
-  const face = (cx: number, cy: number, size: number) => ({ left: cx * k - (size * k) / 2, top: cy * k - size * k * 0.54 });
-  const lead = face(86, 108, 74);
-  const coder = face(152, 113, 50);
+  // Each is placed by its disc's centre in the scene.
+  const lead = facePlacement("lead", LEAD_SIZE * k, 86 * k, 108 * k);
+  const coder = facePlacement("coder", CODER_SIZE * k, 152 * k, 113 * k);
   return (
     <View
       testID={evening ? "profile-scene-evening" : "profile-scene-morning"}
@@ -98,10 +102,10 @@ export function DayScene({ width, evening }: { width: number; evening: boolean }
         </G>
       </Svg>
       <View style={[styles.face, lead]}>
-        <TeammateAvatar role="lead" name="Your lead" size={74 * k} />
+        <TeammateAvatar role="lead" name="Your lead" size={LEAD_SIZE * k} />
       </View>
       <View style={[styles.face, coder]}>
-        <TeammateAvatar role="coder" name="Coder" size={50 * k} />
+        <TeammateAvatar role="coder" name="Coder" size={CODER_SIZE * k} />
       </View>
       <Svg style={StyleSheet.absoluteFill} width={width} height={height} viewBox={`0 0 ${W} ${H}`} pointerEvents="none">
         <Path d="M0 124Q110 104 220 120T356 112V140H0Z" fill={ink.hills[2]} />

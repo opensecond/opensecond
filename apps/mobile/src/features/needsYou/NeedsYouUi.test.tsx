@@ -361,7 +361,7 @@ describe("NeedsCard 4 typed gates, 3 risk tiers, horizontal Choose carousel & Pi
     expect(deckHtml).toContain('aria-label="Open full approval"');
     expect(deckHtml).toContain("Evidence");
     // The asker's face peeks over the front card, and the meta line says who asks.
-    expect(deckHtml).toContain('data-face-size="130"');
+    expect(deckHtml).toContain('data-face-size="140"');
     expect(deckHtml).toContain("ops");
 
     const listHtml = renderToStaticMarkup(<NeedsCard item={item} agentName="Nova" />);

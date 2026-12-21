@@ -117,12 +117,13 @@ vi.mock("@/ui", () => ({
   TeammateAvatar: ({ role, state, name }: { role: string; state?: string; name: string }) => (
     <b data-role={role} data-state={state} data-name={name} />
   ),
-  TeammateGroupAvatar: ({ name }: { name: string }) => <b data-group={name} />,
   Text: box("span"),
   castRoleFor: ({ name }: { name?: string | null }) => (/coder|billing/i.test(name ?? "") ? "coder" : "scout"),
 }));
 
 const { ChatTopBar } = await import("./ChatTopBar");
+vi.mock("@/features/notifications/ChannelIcon", () => ({ ChannelIcon: ({ room }: { room: number }) => <b data-channel={room} /> }));
+
 const { ChatTitle } = await import("./ChatTitle");
 const { LiveWorkRing, LIVE_RING_MAX } = await import("@/features/liveWork/LiveRing");
 const { LivePlanDock } = await import("./LivePlanDock");
@@ -210,7 +211,7 @@ describe("the room's floating top bar", () => {
     expect(bar(0)).not.toContain("live-work-ring");
   });
 
-  it("puts a working room's face in its working state, and a sleeping agent's asleep", () => {
+  it("puts a working room's face in its working state, and draws a channel with its own icon", () => {
     const working = renderToStaticMarkup(
       <ChatTitle
         name="Billing PR"
@@ -225,11 +226,11 @@ describe("the room's floating top bar", () => {
       <ChatTitle
         name="Northstar"
         status={{ text: "Ready", tone: "secondary" }}
-        face={{ kind: "group", roles: ["scout", "guard", "lead"] }}
+        face={{ kind: "channel", room: 7, icon: null }}
         onPress={noop}
       />,
     );
-    expect(channel).toContain('data-group="Northstar"');
+    expect(channel).toContain('data-channel="7"');
   });
 });
 

@@ -1,17 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AgentRow, OpenSecondState, RoomRow, ScopeAgent } from "@/api";
+import type { AgentRow, OpenSecondState, RoomRow } from "@/api";
 import { TAB_SCREENS } from "@/navigation/tabScreens";
-import {
-  DOCK_ITEMS,
-  channelRoles,
-  homeRows,
-  partOfDay,
-  searchRows,
-  shortWaiting,
-  waitingCount,
-  waitingPill,
-  waitingSummary,
-} from "./model";
+import { DOCK_ITEMS, homeRows, partOfDay, searchRows, shortWaiting, waitingCount, waitingPill, waitingSummary } from "./model";
 
 const room = (id: number, extra: Partial<RoomRow> = {}): RoomRow => ({
   id,
@@ -55,7 +45,7 @@ describe("the home list", () => {
     expect(rows.map((r) => [r.name, r.kind, r.role])).toEqual([
       ["Juniper", "teammate", "lead"],
       ["Builder", "teammate", "coder"],
-      ["launch", "channel", expect.any(String)],
+      ["launch", "channel", null],
     ]);
     expect(rows[0]!.preview).toBe("Done with the draft");
     expect(rows[1]!.state).toBe("working");
@@ -139,37 +129,24 @@ describe("the bottom of the screen", () => {
   });
 });
 
-describe("a channel's faces", () => {
-  const member = (id: string, name?: string): ScopeAgent => ({
-    agent: id,
-    name: name ?? null,
-    mode: "active",
-    lanePolicy: "per_channel",
-    role: "member",
+describe("a channel's icon", () => {
+  const channelRow = (extra: Partial<RoomRow> = {}) =>
+    homeRows(state({ rooms: [room(1, { project: null, name: "Main" }), room(7, { name: "launch", ...extra })] }), new Set()).find(
+      (r) => r.room === 7,
+    )!;
+
+  it("is the one you set on it, never the face of a bot in it", () => {
+    const icon = { kind: "badge" as const, glyph: "🚀", color: "#E0501E" };
+    const agents = [{ agent: "main", name: "Main", mode: "active" as const, lanePolicy: "per_channel", role: "member" }];
+    const notifications = { mode: "all", priority: "normal", sound: "default", preview: "full", icon };
+    expect(channelRow({ agents, notifications })).toMatchObject({ kind: "channel", role: null, icon });
   });
 
-  it("are the bots really in it: one for one bot, whoever it is", () => {
-    expect(channelRoles([member("main", "Main")], [])).toEqual(["lead"]);
-    expect(channelRoles([member("dev-bot")], [agent("dev-bot", 5, { name: "Builder" })])).toEqual(["coder"]);
-    // The same bot listed twice is still one bot; a server that sends no roster has only the assistant there.
-    expect(channelRoles([member("main"), member("main")], [])).toEqual(["lead"]);
-    expect(channelRoles(undefined, undefined)).toEqual(["lead"]);
-    expect(channelRoles([], [])).toEqual(["lead"]);
+  it("is left to its default emblem while you set none", () => {
+    expect(channelRow()).toMatchObject({ kind: "channel", role: null, icon: null });
   });
 
-  it("are each bot's own for two or more, three at most", () => {
-    const [main, coder, scout, guard] = [member("main"), member("c", "Coder"), member("s", "Scout"), member("g", "Guard")];
-    expect(channelRoles([main, scout], [])).toEqual(["lead", "scout"]);
-    expect(channelRoles([main, coder, scout, guard], [])).toEqual(["lead", "coder", "scout"]);
-  });
-
-  it("reach the home list's rows from the room's roster", () => {
-    const withRoster = (agents?: ScopeAgent[]) =>
-      homeRows(state({ rooms: [room(1, { project: null, name: "Main" }), room(7, { name: "launch", agents })] }), new Set()).find(
-        (r) => r.room === 7,
-      )!;
-    expect(withRoster([member("main")])).toMatchObject({ kind: "channel", roles: ["lead"], role: "lead" });
-    expect(withRoster([member("main"), member("coder-bot")]).roles).toEqual(["lead", "coder"]);
-    expect(withRoster().roles).toHaveLength(1);
+  it("is nothing a teammate has: it wears its face", () => {
+    expect(homeRows(state(), new Set())[0]).toMatchObject({ kind: "teammate", role: "lead", icon: null });
   });
 });
