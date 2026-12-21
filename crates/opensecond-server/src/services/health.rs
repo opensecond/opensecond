@@ -16,6 +16,7 @@ use std::time::Duration;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
+use opensecond_api::compat::{API_VERSION, MIN_CLIENT_API_VERSION};
 use opensecond_api::health::{Health, LoopLag as Lag, LoopReport, SlowWork};
 use opensecond_core::lag::{LagStats, LoopLag, SLOW, SlowGroup, route_name};
 use tokio::time::Instant;
@@ -62,6 +63,8 @@ impl LoopMonitor {
         Health {
             ok: true,
             lag: to_api(self.stats()),
+            api_version: API_VERSION,
+            min_api_version: MIN_CLIENT_API_VERSION,
         }
     }
 

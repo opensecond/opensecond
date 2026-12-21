@@ -1,6 +1,7 @@
 //! The state: read from the wire, written back in the same shape.
 
 use opensecond_api::auth::AuthMode;
+use opensecond_api::compat::{API_VERSION, FEATURES, MIN_CLIENT_API_VERSION};
 use opensecond_api::ids::{MessageId, ProjectId, RoomId, TaskId};
 use opensecond_api::live::Live;
 use opensecond_api::rooms::Switcher;
@@ -232,6 +233,27 @@ fn reads_an_older_server() {
             && state.show_context_indicator.is_none()
             && state.queued.is_empty()
     );
+    assert_eq!((state.api_version, state.min_api_version), (1, 1));
+    assert_eq!(state.features, Vec::<String>::new());
+}
+
+/// The apps check their feature names against this fixture, so it lists them all.
+#[test]
+fn the_fixture_has_this_contract_s_versions_and_features() {
+    let state: State = read("state.json");
+    assert_eq!(state.api_version, API_VERSION);
+    assert_eq!(state.min_api_version, MIN_CLIENT_API_VERSION);
+    assert_eq!(state.features, FEATURES);
+}
+
+#[test]
+fn keeps_features_and_versions_it_doesnt_know() {
+    let mut body = fixture("state.json");
+    body["apiVersion"] = json!(7);
+    body["features"] = json!(["from_the_future"]);
+    let state: State = from_value(body);
+    assert_eq!(state.api_version, 7);
+    assert_eq!(state.features, ["from_the_future"]);
 }
 
 #[test]

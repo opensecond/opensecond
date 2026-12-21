@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use opensecond_api::compat::{API_VERSION, MIN_CLIENT_API_VERSION};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::health::{Health, LoopReport};
 
@@ -17,6 +18,12 @@ pub(crate) async fn health_needs_no_sign_in_and_says_the_lag() {
     let health: Health = answer.read_as();
     assert!(health.ok);
     assert_eq!(health.lag.max_5m, 0, "nothing sampled yet");
+    assert_eq!(answer.json()["apiVersion"], API_VERSION);
+    assert_eq!(answer.json()["minApiVersion"], MIN_CLIENT_API_VERSION);
+    assert!(
+        answer.json().get("features").is_none(),
+        "what it can do is said after sign-in"
+    );
 }
 
 #[tokio::test]

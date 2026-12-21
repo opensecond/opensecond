@@ -280,17 +280,17 @@ Not run by CI (no Xcode or Android SDK there); record the result in the pull req
   signed with: a development build's profile says `development` (the sandbox); TestFlight and App Store builds carry no
   profile, and ad hoc ones say `production` (production). The server's APNs key must be for the bundle id
   `ai.opensecond.mobile`.
-- TestFlight: for synced tag releases ([docs/releasing.md](../../docs/releasing.md)), run
-  `cargo xtask release ios --tag <tag>` (on macOS with `APPLE_TEAM_ID`, plus `--upload` with an App Store Connect API
-  key or keychain item); it sets `OPENSECOND_BUILD` and `OPENSECOND_VERSION` automatically via `src/config/release.ts`,
-  prebuilds, archives the `OpenSecond` scheme, exports the `.ipa`, and verifies `Info.plist`. Local development builds
-  without those env vars fall back to the constants in `src/config/release.ts`.
+- TestFlight: for a release ([docs/releasing.md](../../docs/releasing.md)), run `cargo xtask release ios --tag <tag>`,
+  with the shared tag or a `mobile-v…` one of the phones' own (on macOS with `APPLE_TEAM_ID`, plus `--upload` with an
+  App Store Connect API key or keychain item); it sets `OPENSECOND_BUILD` and `OPENSECOND_VERSION` automatically via
+  `src/config/release.ts`, prebuilds, archives the `OpenSecond` scheme, exports the `.ipa`, and verifies `Info.plist`.
+  Local development builds without those env vars fall back to the constants in `src/config/release.ts`.
 
 ## Android
 
 - `pnpm run android:prebuild` generates `android/` (never committed); `pnpm run android:release` builds a release APK
   with the bundle inside: `android/app/build/outputs/apk/release/app-release.apk`.
-- Google Play: for synced tag releases ([docs/releasing.md](../../docs/releasing.md)), run
+- Google Play: for a release ([docs/releasing.md](../../docs/releasing.md)), run
   `cargo xtask release android --tag <tag>` (with `OPENSECOND_ANDROID_KEYSTORE_PROPERTIES`, or `cargo xtask release mobile --tag <tag>`
   for both phones); it passes `OPENSECOND_BUILD` and `OPENSECOND_VERSION`, prebuilds, builds `bundleRelease`, verifies
   signing and the AAB manifest, and writes `OpenSecond-<version>-android.aab`. Or run `pnpm run android:bundle` directly

@@ -1,3 +1,4 @@
+import type { ServerHandshake } from "../compat";
 import type { AgentRow } from "./agents";
 import type { Approval } from "./approvals";
 import type { AreaTree } from "./areas";
@@ -296,7 +297,7 @@ export interface BackgroundJob {
 }
 
 /** GET /api/state: everything the app shows, for one room. */
-export interface OpenSecondState {
+export interface OpenSecondState extends ServerHandshake {
   /** OpenSecond is on (not paused). */
   on: boolean;
   busy: boolean;

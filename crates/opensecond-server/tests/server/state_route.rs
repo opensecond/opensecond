@@ -1,5 +1,6 @@
 //! `GET /api/state`: the state, its `ETag` and 304, and the session gate.
 
+use opensecond_api::compat::{API_VERSION, FEATURES, MIN_CLIENT_API_VERSION};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::headers;
 use opensecond_api::state::State;
@@ -52,6 +53,22 @@ pub(crate) async fn the_state_is_main_s_with_an_etag_and_unchanged_is_304() {
         .await;
     assert_eq!(changed.status, 200);
     assert_ne!(changed.header("etag"), tag);
+}
+
+#[tokio::test]
+async fn the_state_says_the_contract_version_and_what_the_server_can_do() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let state = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(state.json()["apiVersion"], API_VERSION);
+    assert_eq!(state.json()["minApiVersion"], MIN_CLIENT_API_VERSION);
+    assert_eq!(state.json()["features"], json!(FEATURES));
+    // Each feature is one this server has: rosters on the rows, and the intake privacy route.
+    assert!(state.json()["rooms"][0]["agents"].is_array());
+    let privacy = app
+        .call(Call::get("/api/privacy/intake").token(&session))
+        .await;
+    assert_eq!(privacy.status, 200);
 }
 
 #[tokio::test]

@@ -92,7 +92,8 @@ export function checkLiteSettings(env: Record<string, string | undefined>): stri
 
 /**
  * Builds the Expo config from `config` and `env`.
- * Tag-driven release builds set OPENSECOND_BUILD and OPENSECOND_VERSION (ADR 0032); local dev builds leave them unset.
+ * Release builds set OPENSECOND_VERSION and OPENSECOND_BUILD, from a shared or a mobile tag or given apart (docs/releasing.md);
+ * local dev builds leave them unset.
  */
 export function createExpoConfig(config: ConfigContext["config"], env: Record<string, string | undefined> = process.env): ExpoConfig {
   checkAccountSettings(env);

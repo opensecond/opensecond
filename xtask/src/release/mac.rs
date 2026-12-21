@@ -429,7 +429,7 @@ pub(crate) fn run(args: &MacArgs) -> anyhow::Result<()> {
 /// The checks before anything is built.
 fn check(tag: &Tag, root: &Path) -> anyhow::Result<()> {
     let name = tag.name();
-    let commit = check_tag_checkout(tag, root)?;
+    let commit = check_tag_checkout(&tag.name(), root)?;
     let runs = cmd::stdout(&mut run_list_command(&commit))?;
     ensure!(
         tag_run_succeeded(&runs, &name),

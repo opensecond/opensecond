@@ -6,7 +6,6 @@ use std::process::Command;
 use anyhow::{Context as _, ensure};
 
 use crate::cmd;
-use crate::release::tag::Tag;
 
 /// The commit `git ls-remote origin refs/tags/<tag>*` says `tag` is on: the peeled `^{}` line
 /// of an annotated tag, else the tag's own.
@@ -25,19 +24,67 @@ pub(crate) fn remote_tag_commit(ls_remote: &str, tag: &str) -> Option<String> {
         .map(|(sha, _)| (*sha).to_owned())
 }
 
-/// Checks that `root` is a clean checkout at `tag` and that `tag` on `origin` points to the same
-/// commit; returns the commit hash.
+/// Checks that `root` has no changes, so what is built is the commit; `of` is what is released.
 ///
 /// # Errors
 ///
-/// Fails when the working tree has changes, `HEAD` is not `tag`, or `origin`'s tag disagrees.
-pub(crate) fn check_tag_checkout(tag: &Tag, root: &Path) -> anyhow::Result<String> {
-    let name = tag.name();
+/// Fails when the working tree has changes.
+pub(crate) fn check_clean(of: &str, root: &Path) -> anyhow::Result<()> {
     let status = cmd::stdout(&mut git(root, &["status", "--porcelain"]))?;
     ensure!(
         status.trim().is_empty(),
-        "the checkout has changes; release from a clean checkout of {name}:\n{status}"
+        "the checkout has changes; release from a clean checkout of {of}:\n{status}"
     );
+    Ok(())
+}
+
+/// Checks that `HEAD` is a commit of `origin`'s `main`, fetching it (and the tags) first.
+///
+/// # Errors
+///
+/// Fails when the fetch does or `HEAD` isn't on `main`.
+pub(crate) fn check_on_main(root: &Path) -> anyhow::Result<()> {
+    cmd::run(&mut git(
+        root,
+        &[
+            "fetch",
+            "--quiet",
+            "--tags",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    ))?;
+    let ancestor = cmd::capture(&mut git(
+        root,
+        &["merge-base", "--is-ancestor", "HEAD", "origin/main"],
+    ))?;
+    ensure!(
+        ancestor.status.success(),
+        "HEAD isn't on origin's main; release a commit of main"
+    );
+    Ok(())
+}
+
+/// The shared and mobile release tags in `HEAD`'s history, one per line.
+///
+/// # Errors
+///
+/// Fails when git can't list them.
+pub(crate) fn contained_tags(root: &Path) -> anyhow::Result<String> {
+    cmd::stdout(&mut git(
+        root,
+        &["tag", "--merged", "HEAD", "--list", "v*", "mobile-v*"],
+    ))
+}
+
+/// Checks that `root` is a clean checkout at the tag `name` and that `name` on `origin` points to
+/// the same commit; returns the commit hash.
+///
+/// # Errors
+///
+/// Fails when the working tree has changes, `HEAD` is not `name`, or `origin`'s tag disagrees.
+pub(crate) fn check_tag_checkout(name: &str, root: &Path) -> anyhow::Result<String> {
+    check_clean(name, root)?;
     let head = cmd::stdout(&mut git(root, &["rev-parse", "HEAD"]))?;
     let tagged = cmd::stdout(&mut git(
         root,
@@ -59,7 +106,7 @@ pub(crate) fn check_tag_checkout(tag: &Tag, root: &Path) -> anyhow::Result<Strin
     ))?;
     let commit = tagged.trim();
     ensure!(
-        remote_tag_commit(&remote, &name).as_deref() == Some(commit),
+        remote_tag_commit(&remote, name).as_deref() == Some(commit),
         "{name} on origin isn't this commit"
     );
     Ok(commit.to_owned())

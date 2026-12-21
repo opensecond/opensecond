@@ -1,4 +1,5 @@
 import type { ThemeChoice } from "@/design-system/theme/types.ts";
+import type { ServerHandshake } from "../compat.ts";
 import type { Approval } from "./approvals.ts";
 import type {
   AnchorThread,
@@ -33,7 +34,7 @@ import type {
   WorkRow,
 } from "./workspace.ts";
 
-export interface OpenSecondState {
+export interface OpenSecondState extends ServerHandshake {
   on: boolean;
   busy: boolean;
   live?: Live | null;

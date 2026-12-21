@@ -1,4 +1,4 @@
-//! Shared helpers for synced mobile release builds (`release android`, `release ios`, `release mobile`).
+//! Shared helpers for mobile release builds (`release android`, `release ios`, `release mobile`).
 
 use std::fs;
 use std::io;
@@ -9,13 +9,11 @@ use clap::Args;
 
 use crate::release::android::{self, AndroidArgs, AndroidPlan, DEFAULT_ABIS};
 use crate::release::feed::{digest, hex};
-use crate::release::git::check_tag_checkout;
 use crate::release::ios::{
     self, DEFAULT_CONFIGURATION, DEFAULT_EXPORT_METHOD, DEFAULT_SCHEME, IosArgs, IosPlan,
 };
+use crate::release::mobile_release::{MobileRelease, ReleaseSource};
 use crate::release::notes::plain_notes;
-use crate::release::release_tag;
-use crate::release::tag::Tag;
 use crate::say;
 use crate::workspace::Workspace;
 
@@ -33,15 +31,15 @@ pub(crate) const TESTFLIGHT_MAX_NOTES: usize = 4_000;
     reason = "each bool is one independent command line switch"
 )]
 pub(crate) struct MobileArgs {
-    /// The release tag, e.g. v0.1.0-alpha.6. The checkout must be exactly at it.
-    #[arg(long)]
-    pub(crate) tag: String,
+    /// What to build: a release tag, or a commit of main with its version.
+    #[command(flatten)]
+    pub(crate) source: ReleaseSource,
 
     /// Where the built artifacts and `.sha256` files are written (defaults to `target/bundle`).
     #[arg(long, value_name = "DIR")]
     pub(crate) out_dir: Option<PathBuf>,
 
-    /// Extract and print plain release notes from `docs/releases/<tag>.md` for the enabled stores.
+    /// Extract and print plain release notes from `docs/releases/<name>.md` for the enabled stores.
     #[arg(long)]
     pub(crate) notes: bool,
 
@@ -129,7 +127,11 @@ impl MobileArgs {
     /// # Errors
     ///
     /// Fails when iOS is requested off macOS or any enabled platform lacks valid options.
-    pub(crate) fn plan(&self, tag: &Tag, is_macos: bool) -> anyhow::Result<MobilePlan> {
+    pub(crate) fn plan(
+        &self,
+        release: &MobileRelease,
+        is_macos: bool,
+    ) -> anyhow::Result<MobilePlan> {
         if !self.skip_ios && !is_macos {
             bail!(
                 "release mobile needs macOS to build iOS (pass --skip-ios or run `cargo xtask \
@@ -145,14 +147,14 @@ impl MobileArgs {
             )?;
             Some(
                 AndroidArgs {
-                    tag: tag.name(),
+                    source: self.source.clone(),
                     keystore_properties,
                     google_services: self.google_services.clone(),
                     abis: self.abis.clone(),
                     out_dir: self.out_dir.clone(),
                     notes: self.notes,
                 }
-                .plan(tag)?,
+                .plan(release)?,
             )
         };
         let ios = if self.skip_ios {
@@ -164,7 +166,7 @@ impl MobileArgs {
                 .context("iOS release needs --team-id (or APPLE_TEAM_ID)")?;
             Some(
                 IosArgs {
-                    tag: tag.name(),
+                    source: self.source.clone(),
                     team_id,
                     scheme: self.scheme.clone(),
                     configuration: self.configuration.clone(),
@@ -179,7 +181,7 @@ impl MobileArgs {
                     apple_id: self.apple_id.clone(),
                     keychain_item: self.keychain_item.clone(),
                 }
-                .plan(tag)?,
+                .plan(release)?,
             )
         };
         Ok(MobilePlan { android, ios })
@@ -192,10 +194,10 @@ impl MobileArgs {
 ///
 /// Fails when pre-flight checks, builds, signing, or verification fail.
 pub(crate) fn run(args: &MobileArgs) -> anyhow::Result<()> {
-    let tag = release_tag(&args.tag)?;
-    let plan = args.plan(&tag, cfg!(target_os = "macos"))?;
+    let release = args.source.release()?;
+    let plan = args.plan(&release, cfg!(target_os = "macos"))?;
     let workspace = Workspace::discover()?;
-    check_tag_checkout(&tag, workspace.root())?;
+    release.check_checkout(workspace.root())?;
     if let Some(android_plan) = &plan.android {
         android::execute(android_plan, &workspace)?;
     }
@@ -211,19 +213,19 @@ pub(crate) fn mobile_dir(root: &Path) -> PathBuf {
     root.join("apps").join("mobile")
 }
 
-/// The release environment variables derived from `tag`.
+/// The release environment variables derived from `release`.
 #[must_use]
-pub(crate) fn release_env(tag: &Tag) -> [(&'static str, String); 2] {
+pub(crate) fn release_env(release: &MobileRelease) -> [(&'static str, String); 2] {
     [
-        ("OPENSECOND_VERSION", tag.version()),
-        ("OPENSECOND_BUILD", tag.build().to_string()),
+        ("OPENSECOND_VERSION", release.version()),
+        ("OPENSECOND_BUILD", release.build().to_string()),
     ]
 }
 
 /// The release artifact filename for `platform` (`android` or `ios`) and `ext` (`aab` or `ipa`).
 #[must_use]
-pub(crate) fn artifact_name(tag: &Tag, platform: &str, ext: &str) -> String {
-    format!("OpenSecond-{}-{platform}.{ext}", tag.version())
+pub(crate) fn artifact_name(release: &MobileRelease, platform: &str, ext: &str) -> String {
+    format!("OpenSecond-{}-{platform}.{ext}", release.artifact_version())
 }
 
 /// The default artifact output directory (`target/bundle`).
@@ -289,7 +291,10 @@ pub(crate) fn write_artifact_and_sha256(
 
 /// Key-value summary lines printed for a finished mobile artifact.
 #[must_use]
-pub(crate) fn artifact_summary_lines(artifact: &WrittenArtifact, tag: &Tag) -> Vec<String> {
+pub(crate) fn artifact_summary_lines(
+    artifact: &WrittenArtifact,
+    release: &MobileRelease,
+) -> Vec<String> {
     vec![
         format!("artifact: {}", artifact.path.display()),
         format!(
@@ -298,17 +303,17 @@ pub(crate) fn artifact_summary_lines(artifact: &WrittenArtifact, tag: &Tag) -> V
             artifact.sha256_path.display()
         ),
         format!("size: {}", artifact.size),
-        format!("version: {}", tag.version()),
-        format!("build: {}", tag.build()),
+        format!("version: {}", release.version()),
+        format!("build: {}", release.build()),
     ]
 }
 
-/// Path to the hand-written release notes for `tag` (`docs/releases/<tag>.md`).
+/// Path to the hand-written release notes for `release` (`docs/releases/<name>.md`).
 #[must_use]
-pub(crate) fn release_notes_path(root: &Path, tag: &Tag) -> PathBuf {
+pub(crate) fn release_notes_path(root: &Path, release: &MobileRelease) -> PathBuf {
     root.join("docs")
         .join("releases")
-        .join(format!("{}.md", tag.name()))
+        .join(format!("{}.md", release.name()))
 }
 
 /// Turns hand-written release markdown into plain store release notes capped at `max_chars`
@@ -363,7 +368,7 @@ pub(crate) fn extract_store_notes(markdown: &str, max_chars: usize) -> String {
     out
 }
 
-/// Extracts store release notes from `docs/releases/<tag>.md` when present, writes
+/// Extracts store release notes from `docs/releases/<name>.md` when present, writes
 /// `OpenSecond-<version>-<platform>-notes.txt` into `out_dir`, and prints them when `print_notes`
 /// is set.
 ///
@@ -372,13 +377,13 @@ pub(crate) fn extract_store_notes(markdown: &str, max_chars: usize) -> String {
 /// Fails when `print_notes` is set and the notes file is missing, or when reading/writing fails.
 pub(crate) fn handle_release_notes(
     root: &Path,
-    tag: &Tag,
+    release: &MobileRelease,
     out_dir: &Path,
     platform: &str,
     max_chars: usize,
     print_notes: bool,
 ) -> anyhow::Result<Option<PathBuf>> {
-    let source = release_notes_path(root, tag);
+    let source = release_notes_path(root, release);
     let markdown = match fs::read_to_string(&source) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -393,7 +398,10 @@ pub(crate) fn handle_release_notes(
     };
     let notes = extract_store_notes(&markdown, max_chars);
     fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
-    let dest = out_dir.join(format!("OpenSecond-{}-{platform}-notes.txt", tag.version()));
+    let dest = out_dir.join(format!(
+        "OpenSecond-{}-{platform}-notes.txt",
+        release.artifact_version()
+    ));
     fs::write(&dest, &notes).with_context(|| format!("writing {}", dest.display()))?;
     say(&format!(
         "Wrote {platform} release notes to {} ({} chars)",
@@ -419,11 +427,11 @@ mod tests {
         write_artifact_and_sha256,
     };
     use crate::cli::{Cli, Task};
-    use crate::release::tag::Tag;
+    use crate::release::mobile_release::{MobileRelease, shared};
     use crate::release::{ReleaseArgs, Step};
 
-    fn tag(name: &str) -> Tag {
-        Tag::parse(name).unwrap()
+    fn tag(name: &str) -> MobileRelease {
+        shared(name)
     }
 
     fn parse(args: &[&str]) -> Result<MobileArgs, clap::Error> {
@@ -476,6 +484,37 @@ mod tests {
         assert_eq!(
             release_notes_path(Path::new("/repo"), &rc),
             Path::new("/repo/docs/releases/v0.1.0-alpha.6.md")
+        );
+    }
+
+    #[test]
+    fn a_build_of_main_carries_its_own_version_and_build() {
+        let args = parse(&[
+            "--version",
+            "0.1.0-alpha.21",
+            "--build",
+            "10025",
+            "--skip-ios",
+            "--keystore-properties",
+            "/keys/android.properties",
+        ])
+        .unwrap();
+        let release = args.source.release().unwrap();
+        let android = args.plan(&release, false).unwrap().android.unwrap();
+        assert_eq!(
+            release_env(&android.release),
+            [
+                ("OPENSECOND_VERSION", "0.1.0-alpha.21".to_owned()),
+                ("OPENSECOND_BUILD", "10025".to_owned()),
+            ]
+        );
+        assert_eq!(
+            artifact_name(&android.release, "android", "aab"),
+            "OpenSecond-0.1.0-alpha.21-build.10025-android.aab"
+        );
+        assert_eq!(
+            release_notes_path(Path::new("/repo"), &android.release),
+            Path::new("/repo/docs/releases/mobile-v0.1.0-alpha.21.md")
         );
     }
 

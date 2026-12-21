@@ -22,14 +22,22 @@ pub struct LoopLag {
     pub max_5m: u64,
 }
 
-/// `GET /health`'s answer: `{ ok: true, lag }`. The route needs no sign-in.
+/// `GET /health`'s answer: `{ ok: true, lag, apiVersion, minApiVersion }`. The route needs no
+/// sign-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Health {
     /// Always `true`: the server answered.
     pub ok: bool,
     /// How late the runtime is.
     pub lag: LoopLag,
+    /// The contract version the server speaks ([`crate::compat`]); 1 from an older server.
+    #[serde(default = "crate::compat::unstated")]
+    pub api_version: u32,
+    /// The lowest contract version it still serves a client of; 1 from an older server.
+    #[serde(default = "crate::compat::unstated")]
+    pub min_api_version: u32,
 }
 
 /// Work that held the runtime for 50 ms or more in the last five minutes, by name.

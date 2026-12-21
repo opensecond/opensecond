@@ -1,1 +1,1 @@
-{ "ok": true, "lag": { "ms": 1, "p95_1m": 2, "max_1m": 14, "p95_5m": 3, "max_5m": 61 } }
+{ "ok": true, "lag": { "ms": 1, "p95_1m": 2, "max_1m": 14, "p95_5m": 3, "max_5m": 61 }, "apiVersion": 1, "minApiVersion": 1 }

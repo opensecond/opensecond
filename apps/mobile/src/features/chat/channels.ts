@@ -1,4 +1,13 @@
-import type { AgentMode, AgentRow, ExternalConnection, OpenSecondState, RoomRow, ScopeAgent, ScopeVisibility } from "@/api";
+import {
+  hasFeature,
+  type AgentMode,
+  type AgentRow,
+  type ExternalConnection,
+  type OpenSecondState,
+  type RoomRow,
+  type ScopeAgent,
+  type ScopeVisibility,
+} from "@/api";
 import { customEmberName } from "@/features/ember/name";
 import { isArchived, isMain, isPaused, isTaskThread } from "./rooms";
 
@@ -127,7 +136,18 @@ export function rosterName(agent: Pick<ScopeAgent, "agent" | "name">, agents: re
   return given || agents?.find((a) => a.id === agent.agent)?.name || agent.agent;
 }
 
-/** A room's roster, from the state; empty from an older server. */
-export function rosterOf(room: RoomRow | undefined): ScopeAgent[] {
-  return room?.agents ?? [];
+/** Whether the server keeps rosters: it says so, or (released before servers said what they can do) sends them. */
+export function keepsRosters(state: Pick<OpenSecondState, "features" | "rooms"> | undefined): boolean {
+  return hasFeature(state, "scope_rosters") || (state?.rooms ?? []).some((r) => r.agents != null);
+}
+
+/** A room's roster; one sent without it (an older server) has whoever answers there: its own agent, else the assistant. */
+export function rosterOf(room: Pick<RoomRow, "agents"> | undefined, ownAgent?: string | null): ScopeAgent[] {
+  if (!room) return [];
+  return room.agents ?? [{ agent: ownAgent || "main", mode: "active", lanePolicy: "per_channel", role: "member" }];
+}
+
+/** How many Agents are in a room: its roster, and any working there that isn't on it. */
+export function agentsHere(roster: readonly Pick<ScopeAgent, "agent">[], working: ReadonlySet<string>): number {
+  return new Set([...roster.map((a) => a.agent), ...working]).size;
 }

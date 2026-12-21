@@ -353,5 +353,8 @@
       "filter": { "text": "", "facets": [{ "facet": "state", "values": ["needs_you"] }, { "facet": "decide", "values": ["today"] }] },
       "sort": "deadline", "count": 1, "updated": null
     }
-  ]
+  ],
+  "apiVersion": 1,
+  "minApiVersion": 1,
+  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed"]
 }

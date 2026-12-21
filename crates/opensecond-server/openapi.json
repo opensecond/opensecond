@@ -7324,7 +7324,7 @@
         "tags": [
           "meta"
         ],
-        "summary": "Whether the server answers: `{ ok: true, lag }`. No sign-in, so a supervisor or a load\nbalancer can ask; it says nothing about anyone's data.",
+        "summary": "Whether the server answers, and the contract versions it speaks: `{ ok: true, lag,\napiVersion, minApiVersion }`. No sign-in, so a supervisor or a load balancer can ask; it says\nnothing about anyone's data.",
         "operationId": "health",
         "responses": {
           "200": {
@@ -35760,7 +35760,7 @@
       },
       "Health": {
         "type": "object",
-        "description": "`GET /health`'s answer: `{ ok: true, lag }`. The route needs no sign-in.",
+        "description": "`GET /health`'s answer: `{ ok: true, lag, apiVersion, minApiVersion }`. The route needs no\nsign-in.",
         "required": [
           "ok",
           "lag"
@@ -35773,6 +35773,18 @@
           "lag": {
             "$ref": "#/components/schemas/LoopLag",
             "description": "How late the runtime is."
+          },
+          "apiVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The contract version the server speaks ([`crate::compat`]); 1 from an older server.",
+            "minimum": 0
+          },
+          "minApiVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The lowest contract version it still serves a client of; 1 from an older server.",
+            "minimum": 0
           }
         }
       },
@@ -55060,6 +55072,25 @@
               "null"
             ],
             "description": "Whether apps show the optional conversation context indicator (`None` on older servers\ndefaults to `true`)."
+          },
+          "apiVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The contract version the server speaks ([`crate::compat`]); 1 from an older server.",
+            "minimum": 0
+          },
+          "minApiVersion": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The lowest contract version it still serves a client of; 1 from an older server.",
+            "minimum": 0
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The server's capabilities by name ([`crate::compat::FEATURES`]); a client skips a name it\ndoesn't know. Left out by older servers."
           }
         }
       },
