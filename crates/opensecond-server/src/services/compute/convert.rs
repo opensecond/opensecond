@@ -195,14 +195,20 @@ pub(crate) fn brain_to_api(agent_id: &str, brain: Option<&AgentBrain>) -> AgentB
         primary: brain.and_then(|b| b.primary.as_ref()).map(target_to_api),
         policy_id: brain.and_then(|b| b.policy_id.clone()),
         options: brain.map_or_default(|b| b.options.clone()),
+        work: brain.and_then(|b| b.work.as_ref()).map(target_to_api),
+        work_options: brain.map_or_default(|b| b.work_options.clone()),
+        low_effort_events: brain.is_some_and(|b| b.low_effort_events),
+        strict_provider: brain.is_some_and(|b| b.strict_provider),
         mode: brain.and_then(|b| b.mode).map(mode_to_api),
         updated_at,
     }
 }
 
+/// `write` for `agent_id`, with the work role and the event effort it leaves out as `saved`.
 pub(crate) fn brain_from_write(
     agent_id: &str,
     write: &AgentBrainWrite,
+    saved: Option<&AgentBrain>,
 ) -> Result<AgentBrain, ComputeError> {
     let mode = write.mode.as_ref().map(mode_from_api).transpose()?;
     Ok(AgentBrain {
@@ -215,6 +221,20 @@ pub(crate) fn brain_from_write(
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
         options: write.options.clone(),
+        work: match &write.work {
+            Some(work) => work.as_ref().map(target_from_api),
+            None => saved.and_then(|b| b.work.clone()),
+        },
+        work_options: write
+            .work_options
+            .clone()
+            .unwrap_or_else(|| saved.map_or_default(|b| b.work_options.clone())),
+        low_effort_events: write
+            .low_effort_events
+            .unwrap_or_else(|| saved.is_some_and(|b| b.low_effort_events)),
+        strict_provider: write
+            .strict_provider
+            .unwrap_or_else(|| saved.is_some_and(|b| b.strict_provider)),
         mode,
         updated_at: None,
     })

@@ -5,6 +5,7 @@ import {
   ApiError,
   followRoomLive,
   type AcpRegistryQuery,
+  type AgentBrainWrite,
   type AgentChange,
   type ApprovalsQuery,
   type Approver,
@@ -987,6 +988,34 @@ export function useAgent(id: string) {
     queryKey: queryKeys.agent(id),
     queryFn: ({ signal }) => api.agents.get(id, signal),
     retry: (failures, error) => !notThere(error) && failures < 2,
+  });
+}
+
+/** An agent's two-role model configuration (GET /api/agents/{id}/brain); null on older servers. */
+export function useAgentBrain(id: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.agentBrain(id),
+    queryFn: ({ signal }) => api.agents.brain(id, signal),
+    enabled: enabled && Boolean(id),
+    retry: (failures, error) => !notThere(error) && failures < 2,
+  });
+}
+
+/** Updates an agent's two-role model configuration (PUT /api/agents/{id}/brain). */
+export function useUpdateAgentBrain(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AgentBrainWrite) => api.agents.setBrain(id, body),
+    onSuccess: (saved) => {
+      client.setQueryData(queryKeys.agentBrain(id), saved);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agentBrain(id) }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+        client.invalidateQueries({ queryKey: queryKeys.allPickers }),
+      ]);
+    },
   });
 }
 

@@ -14,6 +14,7 @@ import {
 } from "@/state/queries";
 import { useTheme } from "@/theme";
 import { Button, Chip, ErrorState, ListRow, Loading, PickChip, Screen, Section, Text, TextField, Toggle, usePullRefresh } from "@/ui";
+import { AgentModelsSection } from "./AgentModelsSection";
 import {
   CONFIGURABLE_KINDS,
   FIXED_CORE_KINDS,
@@ -155,6 +156,8 @@ export function AgentDetailScreen({ route }: RootScreenProps<"AgentDetail">) {
             </View>
           )}
         </Section>
+
+        <AgentModelsSection agentId={page.agent.id} room={page.agent.room} />
 
         <Section
           title="Approval policies"

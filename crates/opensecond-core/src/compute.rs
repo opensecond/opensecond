@@ -49,6 +49,25 @@ pub struct AgentBrain {
         serde(default, skip_serializing_if = "BTreeMap::is_empty")
     )]
     pub options: BTreeMap<String, String>,
+    /// Optional target of the threads and background task runs this agent starts; none leaves
+    /// each to the Space's worker policy.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub work: Option<ComputeTarget>,
+    /// Driver-specific default options of [`Self::work`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub work_options: BTreeMap<String, String>,
+    /// Whether a turn the server's own event started runs at low effort.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub low_effort_events: bool,
+    /// Whether turns, threads, and task runs for this agent stay locked to the configured target's driver.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub strict_provider: bool,
     /// Optional runtime access mode ceiling requested for this agent.
     #[cfg_attr(
         feature = "serde",

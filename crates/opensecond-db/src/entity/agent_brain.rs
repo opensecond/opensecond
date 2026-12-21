@@ -20,6 +20,14 @@ pub(crate) struct Model {
     pub(crate) policy_id: Option<String>,
     /// Serialized driver options JSON map.
     pub(crate) options_json: String,
+    /// Optional serialized `ComputeTarget` JSON of the threads and task runs it starts.
+    pub(crate) work_json: Option<String>,
+    /// Serialized driver options JSON map of the work target.
+    pub(crate) work_options_json: String,
+    /// Whether a turn the server's own event started runs at low effort.
+    pub(crate) low_effort_events: bool,
+    /// Whether turns, threads, and task runs for this agent stay locked to the selected provider.
+    pub(crate) strict_provider: bool,
     /// Optional `RuntimeMode` word (`supervised`, `auto-edits`, `auto`, `full`).
     pub(crate) mode: Option<String>,
     /// Last update timestamp (epoch millis).

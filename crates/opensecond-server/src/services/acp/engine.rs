@@ -17,7 +17,7 @@ use opensecond_db::DbError;
 
 use super::{AcpAssistant, AcpError};
 use crate::services::claude::{ClaudeAssistant, RoomChoice};
-use crate::services::ember_model::{EmberModels, ModelChoice, Provider};
+use crate::services::ember_model::{EmberModels, ModelChoice, Provider, TurnModelError};
 use crate::services::hut_turns::HutAssistant;
 use crate::services::room_target::RoomTargetService;
 use crate::services::talk::{Assistant, AssistantError, LiveSink, Turn};
@@ -70,15 +70,25 @@ impl EngineSwitch {
             return Assistant::respond(huts.as_ref(), turn, live).await;
         }
         live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
-        let chosen = self
+        let turn_model = match self
             .models
-            .of(room)
+            .of_turn(room, turn.lane.agent(), turn.is_event)
             .await
-            .map_err(AssistantError::new)?
-            .map(|(choice, _)| choice);
-        let Some(chosen) = chosen else {
+        {
+            Ok(model) => model,
+            Err(TurnModelError::ProviderLocked(why)) => {
+                return Err(AssistantError::new(AcpError::Refused {
+                    method: "session/prompt",
+                    message: why,
+                }));
+            }
+            Err(TurnModelError::Database(err)) => return Err(AssistantError::new(err)),
+        };
+        let Some(turn_model) = turn_model else {
             return Assistant::respond(&*self.cli, turn, live).await;
         };
+        let chosen = turn_model.choice;
+        let strict_provider = turn_model.strict_provider;
         // A configured agent's room runs on its own setup, on the agent CLI, whatever the
         // ember's model: nothing is down.
         if chosen.provider != Provider::Claude
@@ -91,8 +101,9 @@ impl EngineSwitch {
         {
             return Assistant::respond(&*self.cli, turn, live).await;
         }
-        // Claude with every account at its limit: another provider answers, if one can.
-        if chosen.provider == Provider::Claude
+        // Claude with every account at its limit: another provider answers, if allowed and one can.
+        if !strict_provider
+            && chosen.provider == Provider::Claude
             && let Some(why) = self.models.why_down(Provider::Claude)
             && let Some(other) = self.fallback(room, &chosen, &why).await?
         {
@@ -103,6 +114,22 @@ impl EngineSwitch {
                 Ok(reply) => return Ok(reply),
                 Err(why) => {
                     self.models.mark_down(Provider::Gemini, why.clone());
+                    if strict_provider {
+                        if self.models.tell_down(Provider::Gemini, room) {
+                            let label = self.models.label(&chosen);
+                            let text = format!(
+                                "{label} isn't available now: {why}. Provider lock prevented falling back to another AI provider."
+                            );
+                            self.models
+                                .note(room, text)
+                                .await
+                                .map_err(AssistantError::new)?;
+                        }
+                        return Err(AssistantError::new(AcpError::Refused {
+                            method: "session/prompt",
+                            message: why,
+                        }));
+                    }
                     let other = self.fallback(room, &chosen, &why).await?;
                     let other = other.unwrap_or_else(|| ModelChoice {
                         provider: Provider::Claude,

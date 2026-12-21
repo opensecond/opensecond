@@ -8,6 +8,7 @@ export type * from "./builtinAi";
 export type * from "./chat";
 export type * from "./engineSetup";
 export type * from "./common";
+export type * from "./compute";
 export type * from "./facts";
 export type * from "./focus";
 export type * from "./healthData";

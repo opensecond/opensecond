@@ -405,18 +405,21 @@ export function RosterSheet({
                 line={busy ? `Working now · ${line}` : line}
                 onPress={onOpenAgent ? () => onOpenAgent({ id: agent.agent, name }) : undefined}
                 right={
-                  editable ? (
-                    <Pressable
-                      onPress={() => change(roster.filter((r) => r.agent !== agent.agent))}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${name}`}
-                      hitSlop={8}
-                    >
-                      <Text tone="danger" variant="footnote">
-                        Remove
-                      </Text>
-                    </Pressable>
-                  ) : undefined
+                  <View style={styles.rowRight}>
+                    {editable ? (
+                      <Pressable
+                        onPress={() => change(roster.filter((r) => r.agent !== agent.agent))}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${name}`}
+                        hitSlop={8}
+                      >
+                        <Text tone="danger" variant="footnote">
+                          Remove
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {onOpenAgent ? <Icon name="chevron-forward" size={16} color={colors.textTertiary} /> : null}
+                  </View>
                 }
               />
               {editable && (
@@ -468,5 +471,6 @@ export function RosterSheet({
 const styles = StyleSheet.create({
   emblemBox: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center" },
+  rowRight: { flexDirection: "row", alignItems: "center", gap: 8 },
   fill: { flex: 1 },
 });

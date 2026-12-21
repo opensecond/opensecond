@@ -104,6 +104,7 @@ vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: piece("
 vi.mock("@/features/lite/EmberLiteView", () => ({ EmberLiteView: piece("EmberLiteView"), LiteRepliesTray: piece("LiteRepliesTray") }));
 vi.mock("./Banners", () => ({ HandoffBanner: piece("HandoffBanner"), PausedBanner: piece("PausedBanner") }));
 vi.mock("./BranchSheet", () => ({ BranchSheet: () => null }));
+vi.mock("@/features/agents/AgentConfigSheet", () => ({ AgentConfigSheet: () => null }));
 vi.mock("./ChannelSheets", () => ({ AddExternalSheet: () => null, RosterSheet: () => null }));
 vi.mock("./ChatTitle", () => ({ ChatTitle: piece("ChatTitle") }));
 vi.mock("./ChatTopBar", () => ({

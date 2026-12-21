@@ -575,3 +575,148 @@ async fn a_follow_up_turn_the_assistant_sends_is_followed_to_its_end() {
     .await;
     assert_eq!(followed(&app).await, Vec::<(String, String)>::new());
 }
+
+#[expect(clippy::unwrap_used, reason = "test setup helper")]
+async fn seed_acp_and_claude_work_brain(app: &TestApp) {
+    use opensecond_core::SpaceId;
+    use opensecond_core::compute::{
+        AgentBrain, ComputeTarget, CostClass, DriverKind, SpaceComputeGrant,
+    };
+    use std::collections::BTreeMap;
+
+    app.runners.answer(
+        "build",
+        "/providers",
+        json!({ "instances": [
+            { "id": "claude-a", "driver": "claude", "device": "build", "label": "Claude A", "initials": "CA", "enabled": true, "order": 1, "health": { "installed": true, "version": "2.1.341", "auth": "authenticated" }, "source": "runner" },
+            { "id": "acp", "driver": "acp", "device": "build", "label": "Antigravity", "initials": "AG", "enabled": true, "order": 2, "config": { "models": ["gemini-4-neon", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high"] }, "health": { "installed": true, "version": "1.0.0", "auth": "authenticated" }, "source": "runner" }
+        ] }),
+    );
+    app.runners.answer(
+        "build",
+        "/info",
+        json!({ "engines": [{ "kind": "acp", "available": true, "models": ["gemini-4-neon", "gemini-4-neon-high"] }] }),
+    );
+    app.runners.answer(
+        "build",
+        "/sessions",
+        json!({ "id": "r-88", "turn": "r-88:1", "account": null, "cwd": "/work/app", "model": "gemini-4-neon-high" }),
+    );
+
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    db.compute()
+        .set_space_config(
+            SpaceId::PERSONAL,
+            None,
+            &BTreeMap::new(),
+            &[
+                SpaceComputeGrant {
+                    space_id: 1,
+                    device: "build".to_owned(),
+                    instance_id: "claude-a".to_owned(),
+                },
+                SpaceComputeGrant {
+                    space_id: 1,
+                    device: "build".to_owned(),
+                    instance_id: "acp".to_owned(),
+                },
+            ],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+    let acp_target = |model: &str| ComputeTarget {
+        device: "build".to_owned(),
+        instance_id: "acp".to_owned(),
+        driver: DriverKind::Acp,
+        continuation_family: "acp:acp".to_owned(),
+        model: model.to_owned(),
+        options: BTreeMap::new(),
+        cost_class: CostClass::IncludedQuota,
+        supports_native_swarm: false,
+        supports_guarded_gate: true,
+    };
+    db.compute()
+        .set_brain(
+            &AgentBrain {
+                agent_id: "main".to_owned(),
+                primary: Some(acp_target("gemini-4-helium")),
+                policy_id: None,
+                options: BTreeMap::from([("effort".to_owned(), "medium".to_owned())]),
+                work: Some(acp_target("gemini-4-neon")),
+                work_options: BTreeMap::from([("effort".to_owned(), "high".to_owned())]),
+                low_effort_events: true,
+                strict_provider: true,
+                mode: None,
+                updated_at: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn thread_start_uses_agent_work_model_and_enforces_strict_provider() {
+    let app = app().await;
+    seed_acp_and_claude_work_brain(&app).await;
+
+    // Without explicit model/account, thread_start uses AgentBrain.work and attaches strict computeDirective.
+    let started = app
+        .call_tool(
+            "thread_start",
+            json!({ "task_id": 15, "title": "Deep work", "message": "Ship it.", "cwd": "/work/app" }),
+        )
+        .await;
+    assert!(
+        text(&started).starts_with("Session r-88 started"),
+        "{}",
+        text(&started)
+    );
+    let req = app.runners.requests_to("/sessions")[0]
+        .body
+        .clone()
+        .unwrap();
+    assert_eq!(req["model"], "gemini-4-neon-high");
+    assert!(req.get("account").is_none());
+    assert_eq!(req["computeDirective"]["strictDirective"], true);
+    assert_eq!(req["computeDirective"]["target"]["driver"], "acp");
+
+    // Explicit per-call model/account override still wins.
+    let _override = app
+        .call_tool(
+            "thread_start",
+            json!({
+                "task_id": 16,
+                "title": "Explicit",
+                "message": "Run explicitly.",
+                "cwd": "/work/app",
+                "model": "claude-opus-4-6",
+                "account": "claude-a"
+            }),
+        )
+        .await;
+    let override_req = app.runners.requests_to("/sessions")[1]
+        .body
+        .clone()
+        .unwrap();
+    assert_eq!(override_req["model"], "claude-opus-4-6");
+    assert_eq!(override_req["account"], "claude-a");
+
+    // When target runner loses ACP, strict_provider refuses cleanly instead of falling back to Claude.
+    app.runners
+        .answer("build", "/providers", json!({ "instances": [] }));
+    let refused = app
+        .call_tool(
+            "thread_start",
+            json!({ "task_id": 17, "title": "Locked", "message": "No fallback.", "cwd": "/work/app" }),
+        )
+        .await;
+    assert!(
+        text(&refused).contains("locked to provider `acp`"),
+        "expected strict provider refusal, got: {}",
+        text(&refused)
+    );
+}

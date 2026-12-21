@@ -1117,7 +1117,39 @@ How you work:
         t: &Task,
         thread_room: RoomId,
         machine: &str,
-    ) -> Result<(Option<String>, Option<String>), DbError> {
+    ) -> Result<(Option<String>, Option<String>), WorkerError> {
+        let has_explicit_model = t
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|m| !m.is_empty());
+        if !has_explicit_model && let Some(compute) = self.inner.compute.get() {
+            let owner_agent = compute.task_agent(t).await.map_err(|err| match err {
+                ComputeError::Database(db) => WorkerError::Db(db),
+                other => WorkerError::Refused(other.to_string()),
+            })?;
+            match compute
+                .resolve_agent_work(&owner_agent, t.room, machine)
+                .await
+            {
+                Ok(crate::services::compute::roles::WorkResolution::Target(work)) => {
+                    let account = work.account();
+                    return Ok((Some(work.target.model), account));
+                }
+                Ok(crate::services::compute::roles::WorkResolution::LockedDriver { driver }) => {
+                    if driver == ComputeDriverKind::Acp
+                        && !self.inner.parts.runners.runs_acp(machine).await
+                    {
+                        return Err(WorkerError::Refused(format!(
+                            "Agent `{owner_agent}` is locked to provider `acp`, which is not available on `{machine}`."
+                        )));
+                    }
+                }
+                Ok(crate::services::compute::roles::WorkResolution::PolicyDefault) => {}
+                Err(ComputeError::Database(db)) => return Err(WorkerError::Db(db)),
+                Err(other) => return Err(WorkerError::Refused(other.to_string())),
+            }
+        }
         let (model, on_acp) = match t.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
             Some(m) => {
                 // The hut's own ACP agent's models count, beside the server's.
@@ -1162,6 +1194,7 @@ How you work:
             swarm_caps: self.inner.parts.limits.to_swarm_caps(),
             fence_token: None,
             exclude_targets: Vec::new(),
+            work: None,
         };
         match compute.resolve_task_worker(ask).await {
             Ok(Some(resolved))
@@ -1285,7 +1318,41 @@ How you work:
         };
         let models = self.inner.threads.get().map(|rt| &rt.models);
         let swarm_demand = self.ultra_swarm_demand(t).await?;
+        let has_explicit_model = t
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|m| !m.is_empty());
         let resolved_worker = if let Some(compute) = self.inner.compute.get() {
+            let work = if has_explicit_model {
+                None
+            } else {
+                let owner_agent = compute.task_agent(t).await.map_err(|err| match err {
+                    ComputeError::Database(db) => WorkerError::Db(db),
+                    other => WorkerError::Refused(other.to_string()),
+                })?;
+                let res = compute
+                    .resolve_agent_work(
+                        &owner_agent,
+                        t.room,
+                        crate::services::providers::SERVER_DEVICE,
+                    )
+                    .await
+                    .map_err(|err| match err {
+                        ComputeError::Database(db) => WorkerError::Db(db),
+                        other => WorkerError::Refused(other.to_string()),
+                    })?;
+                if (agent.is_some() || t.ultra)
+                    && let crate::services::compute::roles::WorkResolution::Target(ref target) = res
+                    && target.strict_provider
+                    && target.target.driver == ComputeDriverKind::Acp
+                {
+                    return Err(WorkerError::Refused(format!(
+                        "Agent `{owner_agent}` is locked to provider `acp`, which cannot run this task worker."
+                    )));
+                }
+                Some(res)
+            };
             let ask = WorkerComputeAsk {
                 task: t,
                 profile: infer_worker_profile(&t.title, t.body.as_deref(), t.ultra),
@@ -1293,6 +1360,7 @@ How you work:
                 swarm_caps: self.inner.parts.limits.to_swarm_caps(),
                 fence_token: None,
                 exclude_targets: Vec::new(),
+                work,
             };
             match compute.resolve_task_worker(ask).await {
                 Ok(rw) => rw,
@@ -1302,11 +1370,6 @@ How you work:
         } else {
             None
         };
-        let has_explicit_model = t
-            .model
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|m| !m.is_empty());
         let selected_target = (!has_explicit_model)
             .then(|| {
                 resolved_worker

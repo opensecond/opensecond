@@ -204,30 +204,34 @@ pub fn options_for(driver: &DriverKind, levels: &[String]) -> Vec<OptionDescript
     }
 }
 
+/// The model and the level an ACP agent's id names (`gemini-4-neon-high`), when it ends in a
+/// level word.
+#[must_use]
+pub fn acp_level(id: &str) -> Option<(&str, &'static str)> {
+    ACP_LEVELS.iter().find_map(|&(level, _)| {
+        id.strip_suffix(level)
+            .and_then(|base| base.strip_suffix('-'))
+            .filter(|base| !base.is_empty())
+            .map(|base| (base, level))
+    })
+}
+
 /// An ACP agent's models with their thinking levels: ids ending in a level word
 /// (`gemini-4-neon-high`) fold into their base (`gemini-4-neon`) when the agent also has the
 /// base or another level of it; the rest stand alone. In first-seen order.
 #[must_use]
 pub fn acp_models(ids: &[String]) -> Vec<(String, Vec<String>)> {
-    let split = |id: &str| -> Option<(String, String)> {
-        ACP_LEVELS.iter().find_map(|(level, _)| {
-            id.strip_suffix(level)
-                .and_then(|b| b.strip_suffix('-'))
-                .filter(|b| !b.is_empty())
-                .map(|b| (b.to_owned(), (*level).to_owned()))
-        })
-    };
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for id in ids {
-        let folded = split(id).filter(|(base, _)| {
+        let folded = acp_level(id).filter(|(base, _)| {
             ids.iter().any(|o| o == base)
                 || ids
                     .iter()
                     .filter(|o| *o != id)
-                    .any(|o| split(o).is_some_and(|(b, _)| &b == base))
+                    .any(|o| acp_level(o).is_some_and(|(b, _)| b == *base))
         });
         let (base, level) = match folded {
-            Some((b, l)) => (b, Some(l)),
+            Some((b, l)) => (b.to_owned(), Some(l.to_owned())),
             None => (id.clone(), None),
         };
         let at = if let Some(i) = out.iter().position(|(b, _)| *b == base) {
@@ -246,13 +250,20 @@ pub fn acp_models(ids: &[String]) -> Vec<(String, Vec<String>)> {
 }
 
 /// The id an ACP agent takes for `model` at `level`: `<model>-<level>` when the agent listed
-/// that id, otherwise the model as it is.
+/// that id, otherwise the model as it is. A model that names a level already moves to `level`
+/// (`gemini-4-neon-high` at `low` is `gemini-4-neon-low`).
 #[must_use]
 pub fn acp_model_at(model: &str, level: Option<&str>, available: &[String]) -> String {
     if let Some(level) = level {
         let with = format!("{model}-{level}");
         if available.contains(&with) {
             return with;
+        }
+        if let Some((base, _)) = acp_level(model) {
+            let moved = format!("{base}-{level}");
+            if available.contains(&moved) {
+                return moved;
+            }
         }
     }
     model.to_owned()
@@ -382,6 +393,66 @@ mod tests {
             acp_model_at("gemini-4-neon", Some("xhigh"), &ids),
             "gemini-4-neon"
         );
+    }
+
+    #[test]
+    fn helium_is_one_model_with_its_levels() {
+        for base in ["gemini-4-helium", "gemini-helium"] {
+            let mut ids = s(&["gemini-pro-orchestrator-neon", base]);
+            for level in ["low", "medium", "high", "xhigh"] {
+                ids.push(format!("{base}-{level}"));
+            }
+            let got = acp_models(&ids);
+            assert_eq!(
+                got,
+                [
+                    ("gemini-pro-orchestrator-neon".to_owned(), vec![]),
+                    (base.to_owned(), s(&["low", "medium", "high", "xhigh"])),
+                ]
+            );
+            let model = describe(&DriverKind::Acp, base, &got[1].1, true);
+            let OptionDescriptor::Select {
+                id,
+                label,
+                choices,
+                default,
+                ..
+            } = &model.options[0]
+            else {
+                panic!()
+            };
+            assert_eq!((id.as_str(), label.as_str()), (REASONING, "Thinking level"));
+            assert_eq!(default.as_deref(), Some("medium"));
+            let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
+            assert_eq!(labels, ["Low", "Medium", "High", "Extra"]);
+            // The level words overlap (`-high` ends `-xhigh`), and none is read for another.
+            assert_eq!(acp_level(&format!("{base}-xhigh")), Some((base, "xhigh")));
+            assert_eq!(super::super::driver_for_model(base, None), DriverKind::Acp);
+            assert_eq!(
+                super::super::driver_for_model(&format!("{base}-medium"), None),
+                DriverKind::Acp
+            );
+        }
+        assert_eq!(model_name("gemini-4-helium"), "Gemini 4 Helium");
+        assert_eq!(model_name("gemini-helium"), "Gemini Helium");
+        assert_eq!(short_name("Gemini 4 Helium"), "4 Helium");
+        assert_eq!(short_name("Gemini Helium"), "Helium");
+    }
+
+    #[test]
+    fn a_model_at_a_level_moves_to_another() {
+        let ids = s(&["gemini-helium", "gemini-helium-low", "gemini-helium-high"]);
+        assert_eq!(
+            acp_model_at("gemini-helium-high", Some("low"), &ids),
+            "gemini-helium-low"
+        );
+        // A level the agent doesn't list leaves the model as it is.
+        assert_eq!(
+            acp_model_at("gemini-helium-high", Some("medium"), &ids),
+            "gemini-helium-high"
+        );
+        assert_eq!(acp_model_at("m", None, &ids), "m");
+        assert_eq!(acp_level("high"), None);
     }
 
     #[test]

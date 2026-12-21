@@ -424,6 +424,7 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
                     policy_id: Some("p-cross".to_owned()),
                     options: BTreeMap::new(),
                     mode: None,
+                    ..Default::default()
                 })
                 .unwrap()
             ),
@@ -440,6 +441,7 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
                     policy_id: None,
                     options: BTreeMap::new(),
                     mode: None,
+                    ..Default::default()
                 })
                 .unwrap(),
             ),
@@ -478,6 +480,7 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
                     policy_id: Some("p-cross".to_owned()),
                     options: BTreeMap::new(),
                     mode: None,
+                    ..Default::default()
                 })
                 .unwrap(),
             ),
@@ -651,6 +654,75 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
         .status,
         200
     );
+    // Two-role fields: set work + options + toggles, verify partial PUT preserves them, and
+    // verify explicit `"work": null` clears only `work`.
+    let acp_work = sample_target(
+        "build",
+        "acp-a",
+        DriverKindDto::Acp,
+        "acp:acp-a",
+        "gemini-neon",
+        false,
+    );
+    let saved_roles = app
+        .call(
+            Call::put(&paths::agent_brain("main"))
+                .token(&session)
+                .json(&json!({
+                    "options": { "effort": "medium" },
+                    "work": acp_work,
+                    "workOptions": { "effort": "high" },
+                    "lowEffortEvents": true,
+                    "strictProvider": true
+                })),
+        )
+        .await;
+    assert_eq!(saved_roles.status, 200, "{}", saved_roles.text);
+    let view = saved_roles.read_as::<AgentBrainView>();
+    assert_eq!(
+        view.work.as_ref().map(|t| t.model.as_str()),
+        Some("gemini-neon")
+    );
+    assert_eq!(
+        view.work_options.get("effort").map(String::as_str),
+        Some("high")
+    );
+    assert!(view.low_effort_events);
+    assert!(view.strict_provider);
+
+    let kept = app
+        .call(
+            Call::put(&paths::agent_brain("main"))
+                .token(&session)
+                .json(&json!({ "options": { "effort": "medium" } })),
+        )
+        .await;
+    assert_eq!(kept.status, 200, "{}", kept.text);
+    let kept_view = kept.read_as::<AgentBrainView>();
+    assert_eq!(
+        kept_view.work.as_ref().map(|t| t.model.as_str()),
+        Some("gemini-neon")
+    );
+    assert_eq!(
+        kept_view.work_options.get("effort").map(String::as_str),
+        Some("high")
+    );
+    assert!(kept_view.low_effort_events);
+    assert!(kept_view.strict_provider);
+
+    let cleared = app
+        .call(
+            Call::put(&paths::agent_brain("main"))
+                .token(&session)
+                .json(&json!({ "options": {}, "work": null })),
+        )
+        .await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text);
+    let cleared_view = cleared.read_as::<AgentBrainView>();
+    assert!(cleared_view.work.is_none());
+    assert!(cleared_view.low_effort_events);
+    assert!(cleared_view.strict_provider);
+
     assert_eq!(
         app.call(
             Call::put(&paths::space_compute(1))
@@ -660,6 +732,19 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
         .await
         .status,
         200
+    );
+    // An ungranted `work` target is rejected with 403 `space_compute_denied`.
+    let denied_work = app
+        .call(
+            Call::put(&paths::agent_brain("main"))
+                .token(&session)
+                .json(&json!({ "options": {}, "work": acp_work })),
+        )
+        .await;
+    assert_eq!(denied_work.status, 403, "{}", denied_work.text);
+    assert_eq!(
+        denied_work.read_as::<ErrorBody>().code.as_deref(),
+        Some("space_compute_denied")
     );
     assert_eq!(
         app.call(Call::delete(&paths::compute_policy("p-cross")).token(&session))

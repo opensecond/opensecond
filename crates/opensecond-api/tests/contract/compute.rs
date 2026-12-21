@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use garde::Validate as _;
 use opensecond_api::compute::{
-    ActorKindDto, AgentBrainWrite, ComputeDirectiveDto, ComputePolicyWrite, ComputeTargetDto,
-    CostClassDto, DriverKindDto, PolicyTierDto, SpaceComputeGrantDto, SpaceComputeWrite,
-    SwarmModeDto, WorkerProfileDto,
+    ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePolicyWrite,
+    ComputeTargetDto, CostClassDto, DriverKindDto, PolicyTierDto, SpaceComputeGrantDto,
+    SpaceComputeWrite, SwarmModeDto, WorkerProfileDto,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_api::pools::ContinuationOutcome;
@@ -101,12 +101,42 @@ fn compute_request_validation_and_runner_wire_envelopes() {
     assert!(valid_policy.validate().is_ok());
 
     let brain = AgentBrainWrite {
-        primary: Some(valid_target),
+        primary: Some(valid_target.clone()),
         policy_id: Some("coding-default".to_owned()),
         options: BTreeMap::new(),
+        work: Some(Some(valid_target)),
+        work_options: Some(BTreeMap::from([("effort".to_owned(), "high".to_owned())])),
+        low_effort_events: Some(true),
+        strict_provider: Some(true),
         mode: None,
     };
     assert!(brain.validate().is_ok());
+
+    let legacy_view: AgentBrainView = serde_json::from_value(json!({
+        "agentId": "main",
+        "options": { "effort": "medium" }
+    }))
+    .unwrap();
+    assert!(legacy_view.work.is_none());
+    assert!(legacy_view.work_options.is_empty());
+    assert!(!legacy_view.low_effort_events);
+    assert!(!legacy_view.strict_provider);
+
+    let omitted_write: AgentBrainWrite = serde_json::from_value(json!({})).unwrap();
+    assert!(omitted_write.work.is_none());
+    assert!(omitted_write.work_options.is_none());
+    assert!(omitted_write.low_effort_events.is_none());
+    assert!(omitted_write.strict_provider.is_none());
+
+    let clear_work: AgentBrainWrite = serde_json::from_value(json!({
+        "work": null,
+        "lowEffortEvents": true,
+        "strictProvider": true
+    }))
+    .unwrap();
+    assert_eq!(clear_work.work, Some(None));
+    assert_eq!(clear_work.low_effort_events, Some(true));
+    assert_eq!(clear_work.strict_provider, Some(true));
 
     let space_write = SpaceComputeWrite {
         grants: vec![SpaceComputeGrantDto {

@@ -66,6 +66,7 @@ import { ConnectionPill, useConnectionStatus } from "@/features/connection/Conne
 import { isUnreachable } from "@/features/connection/connectionStatus";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
 import { openRoomThread as navigateRoomThread } from "@/navigation/openTask";
+import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
@@ -232,6 +233,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
   const [invitingOutside, setInvitingOutside] = useState(false);
+  const [configAgent, setConfigAgent] = useState<{ id: string; name: string } | null>(null);
   const openRoster = useCallback(() => setRosterOpen(true), []);
   const queryClient = useQueryClient();
   const roster = useMemo(() => rosterOf(current, agent?.id), [current, agent?.id]);
@@ -316,10 +318,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   // Who the room belongs to, to configure: its own agent, or your assistant in the main room; a channel has its roster.
   const ownerId = agent?.id ?? (room === mainRoom ? "main" : null);
   const ownerName = agent ? visible(agent.name) : assistant;
-  const openAgent = useCallback(
-    (a: { id: string; name: string }) => navigation.navigate("AgentDetail", { id: a.id, name: a.name }),
-    [navigation],
-  );
+  const openAgent = useCallback((a: { id: string; name: string }) => setConfigAgent(a), []);
   // A thread's plan, files and question live on its task's page, a tap away; nothing of them is pinned over the chat.
   const threadTask = thread?.task;
   const openTaskDetails = useCallback(() => {
@@ -739,6 +738,14 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             setRosterOpen(false);
             setInvitingOutside(true);
           }}
+        />
+        <AgentConfigSheet
+          visible={configAgent !== null}
+          agentId={configAgent?.id ?? "main"}
+          agentName={configAgent?.name ?? ownerName}
+          room={room}
+          onClose={() => setConfigAgent(null)}
+          onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
         />
         <AddExternalSheet
           visible={invitingOutside}

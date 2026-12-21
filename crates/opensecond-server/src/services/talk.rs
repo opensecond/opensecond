@@ -121,6 +121,8 @@ pub struct Turn {
     pub prompt: String,
     /// The owner's own message started this turn (an event otherwise).
     pub from_owner: bool,
+    /// A server-generated `Event:` turn (watch, check-in, routine), not a person or external channel message.
+    pub is_event: bool,
     /// Cancelled when the owner stops this turn or pauses the assistant: the assistant stops
     /// what it is doing and ends the turn.
     pub interrupt: CancellationToken,
@@ -1489,6 +1491,7 @@ impl TalkService {
             stopping: self.inner.stopping.child_token(),
             prompt,
             from_owner: start.trigger.author == Author::User,
+            is_event: false,
             interrupt: CancellationToken::new(),
             agent_token: self.inner.tokens.for_room(room).ok(),
             fresh_session: false,
@@ -1699,6 +1702,7 @@ impl TalkService {
                 message.text
             ),
             from_owner: false,
+            is_event: false,
             doing: READING.to_owned(),
             marks: Vec::new(),
             replay: false,
@@ -1790,6 +1794,7 @@ impl TalkService {
         let start = Start {
             prompt,
             from_owner: true,
+            is_event: false,
             doing: READING.to_owned(),
             marks: vec![said.id],
             replay: false,
@@ -1902,6 +1907,7 @@ impl TalkService {
                 describe(&files)
             ),
             from_owner: true,
+            is_event: false,
             doing: READING.to_owned(),
             marks: vec![said.id],
             replay: false,
@@ -2072,6 +2078,7 @@ impl TalkService {
         let start = Start {
             prompt,
             from_owner: false,
+            is_event: matches!(framing, Framing::Event),
             doing: about,
             marks: Vec::new(),
             replay: false,
@@ -2211,6 +2218,7 @@ impl TalkService {
         let start = Start {
             prompt: parts.join("\n\n"),
             from_owner: true,
+            is_event: false,
             doing: READING.to_owned(),
             marks: Vec::new(),
             replay: false,
@@ -2348,6 +2356,7 @@ impl TalkService {
         let start = Start {
             prompt: parts.join("\n\n"),
             from_owner: true,
+            is_event: false,
             doing: READING.to_owned(),
             marks: ids,
             replay,
@@ -2982,6 +2991,7 @@ impl TalkService {
             stopping: self.inner.stopping.child_token(),
             prompt,
             from_owner: start.from_owner,
+            is_event: start.is_event,
             interrupt,
             agent_token,
             fresh_session,
@@ -3761,6 +3771,7 @@ fn stopped_through(room: RoomId) -> SettingKey<i64> {
 struct Start {
     prompt: String,
     from_owner: bool,
+    is_event: bool,
     doing: String,
     marks: Vec<MessageId>,
     replay: bool,

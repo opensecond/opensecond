@@ -85,7 +85,16 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
         ],
       }),
       getSpaceCompute: vi.fn().mockResolvedValue({ spaceId: 1, grants: [], explicitGrants: false, workerPolicies: {} }),
-      getAgentBrain: vi.fn().mockResolvedValue({ agentId: "main", policyId: "bal", options: { effort: "medium" }, mode: "auto-edits" }),
+      getAgentBrain: vi.fn().mockResolvedValue({
+        agentId: "main",
+        policyId: "bal",
+        options: { effort: "medium" },
+        work: null,
+        workOptions: { effort: "high" },
+        lowEffortEvents: true,
+        strictProvider: true,
+        mode: "auto-edits",
+      }),
       putAgentBrain,
       createAgent,
       getProviders: vi.fn().mockResolvedValue(previewProvidersPage()),
@@ -98,6 +107,10 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
 
     await screen.findByTestId("agent-brain-editor");
     expect(listAgents).toHaveBeenCalledWith(undefined);
+    await waitFor(() => {
+      expect(screen.getByTestId("agent-brain-low-effort-events")).toBeChecked();
+      expect(screen.getByTestId("agent-brain-strict-provider")).toBeChecked();
+    });
 
     // Space filter triggers ?space=2 and includeGuests toggle
     fireEvent.click(within(screen.getByTestId("agents-space-filter")).getByRole("combobox"));
@@ -107,11 +120,20 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
     fireEvent.click(within(screen.getByTestId("agents-include-guests")).getByRole("checkbox"));
     await waitFor(() => expect(listAgents).toHaveBeenCalledWith({ space: 2, includeGuests: true, includeDisabled: true }));
 
-    // Brain save surfaces 403 space_compute_denied cleanly, then succeeds
+    // Brain save surfaces 403 space_compute_denied cleanly, then succeeds with two-role toggles
     fireEvent.click(screen.getByTestId("agent-brain-save"));
     expect(await screen.findByTestId("agent-brain-error")).toHaveTextContent("not granted to Personal Space");
     fireEvent.click(screen.getByTestId("agent-brain-save"));
     await waitFor(() => expect(putAgentBrain).toHaveBeenCalledTimes(2));
+    expect(putAgentBrain).toHaveBeenLastCalledWith(
+      "main",
+      expect.objectContaining({
+        lowEffortEvents: true,
+        strictProvider: true,
+        work: null,
+        workOptions: { effort: "high" },
+      }),
+    );
 
     // Create Agent blocks external_principal in Personal Space
     fireEvent.click(screen.getByRole("button", { name: "New teammate" }));

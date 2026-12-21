@@ -2078,7 +2078,7 @@ impl RunnerService {
     }
 
     /// Whether the runner on `machine` says it has an ACP agent (`GET /info`'s `engines`).
-    async fn runs_acp(&self, machine: &str) -> bool {
+    pub(crate) async fn runs_acp(&self, machine: &str) -> bool {
         let Ok(info) = self.parts.api.call(machine, Verb::Get, "/info", None).await else {
             return false;
         };

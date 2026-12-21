@@ -164,6 +164,26 @@ impl WorkerService {
                 Wanted::Cli(Some(model.to_owned()), None)
             });
         }
+        if let Some(compute) = self.inner.compute.get()
+            && let Ok(owner_agent) = compute.task_agent(t).await
+            && let Ok(crate::services::compute::roles::WorkResolution::Target(work)) = compute
+                .resolve_agent_work(
+                    &owner_agent,
+                    t.room,
+                    crate::services::providers::SERVER_DEVICE,
+                )
+                .await
+        {
+            let account = work.account();
+            let model = Some(work.target.model).filter(|m| !m.trim().is_empty());
+            return Ok(match work.target.driver {
+                DriverKind::Acp => Wanted::Acp(model),
+                DriverKind::Claude
+                | DriverKind::Codex
+                | DriverKind::OpenCode
+                | DriverKind::Http => Wanted::Cli(model, account),
+            });
+        }
         if let (Some(room), Some(models)) = (thread_room, models)
             && let Some((choice, _)) = models.of(room).await?
         {

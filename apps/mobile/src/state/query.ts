@@ -56,6 +56,7 @@ export const queryKeys = {
   accountMachines: ["account", "machines"] as const,
   agents: ["agents"] as const,
   agent: (id: string) => ["agents", id] as const,
+  agentBrain: (id: string) => ["agents", id, "brain"] as const,
   approvers: ["approvers"] as const,
   trustedRequesters: ["trustedRequesters"] as const,
   /** What the agent thinks with: the saved model provider, never its key. */

@@ -91,6 +91,10 @@ export interface AgentBrainView {
   primary?: ComputeTargetDto | null;
   policyId?: string | null;
   options?: Record<string, string>;
+  work?: ComputeTargetDto | null;
+  workOptions?: Record<string, string>;
+  lowEffortEvents?: boolean;
+  strictProvider?: boolean;
   mode?: AccessMode | null;
   updatedAt?: Instant | null;
 }
@@ -100,6 +104,10 @@ export interface AgentBrainWrite {
   primary?: ComputeTargetDto | null;
   policyId?: string | null;
   options?: Record<string, string>;
+  work?: ComputeTargetDto | null;
+  workOptions?: Record<string, string>;
+  lowEffortEvents?: boolean;
+  strictProvider?: boolean;
   mode?: AccessMode | null;
 }
 
