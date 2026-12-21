@@ -1,5 +1,7 @@
 import type { ConnectionView, InboundMemoryConfig, SpaceView } from "@/api";
-import type { IconName } from "@/ui";
+import { appId, appName } from "./knownApps";
+
+export { appName };
 
 /** How the Apps screen groups its accounts: under each Space they're usable from, or under each app. */
 export type AppsGrouping = "space" | "app";
@@ -17,32 +19,13 @@ export interface AppsSection {
   connections: ConnectionView[];
 }
 
-/** An app's name from its connector (`github` → GitHub), for the "By app" headings. */
-export function appName(connector: string): string {
-  const known: Record<string, string> = {
-    github: "GitHub",
-    gitlab: "GitLab",
-    gmail: "Gmail",
-    gcal: "Google Calendar",
-    gdrive: "Google Drive",
-    slack: "Slack",
-    notion: "Notion",
-    linear: "Linear",
-    whatsapp: "WhatsApp",
-    chrome: "Chrome",
-    mcp: "MCP",
-  };
-  const id = connector.toLowerCase();
-  return known[id] ?? (id === "" ? "Other" : id.charAt(0).toUpperCase() + id.slice(1));
-}
-
 const byLabel = (a: ConnectionView, b: ConnectionView) =>
   a.label.localeCompare(b.label) || (a.account ?? "").localeCompare(b.account ?? "") || a.id.localeCompare(b.id);
 
 /**
  * The accounts in sections. By Space: each Space in its own order with every account usable there (one bound to all
- * Spaces shows under each), then any account in no Space you have. By app: each app (its connector) with every account
- * of it, so two Slack workspaces sit together; apps by name. Empty sections are left out.
+ * Spaces shows under each), then any account in no Space you have. By app: each app (however its connector is written)
+ * with every account of it, so two Slack workspaces sit together; apps by name. Empty sections are left out.
  */
 export function groupConnections(
   connections: readonly ConnectionView[],
@@ -51,9 +34,12 @@ export function groupConnections(
 ): AppsSection[] {
   if (by === "app") {
     const apps = new Map<string, ConnectionView[]>();
-    for (const c of connections) apps.set(c.connector, [...(apps.get(c.connector) ?? []), c]);
+    for (const c of connections) {
+      const id = appId(c.connector);
+      apps.set(id, [...(apps.get(id) ?? []), c]);
+    }
     return [...apps.entries()]
-      .map(([connector, list]) => ({ key: `app:${connector}`, title: appName(connector), connections: [...list].sort(byLabel) }))
+      .map(([id, list]) => ({ key: `app:${id}`, title: appName(id), connections: [...list].sort(byLabel) }))
       .sort((a, b) => a.title.localeCompare(b.title));
   }
   const known = spaces ?? [];
@@ -103,30 +89,6 @@ export function privacyLine(kind: "local" | "memory", value: boolean | null): st
 /** What the Apps page shows: your own accounts, or the place to find and add more (and share memory out). */
 export type AppsView = "yours" | "browse";
 
-/** The glyph in an app's tile (the app has no brand logos): what the app is for, or what kind of connection it is. */
-export function connectorIcon(connector: string, kind?: ConnectionView["kind"]): IconName {
-  const known: Record<string, IconName> = {
-    github: "git-branch-outline",
-    gitlab: "git-branch-outline",
-    gmail: "at",
-    gcal: "today-outline",
-    gdrive: "folder-outline",
-    slack: "hash",
-    notion: "document-text-outline",
-    linear: "checkbox-outline",
-    whatsapp: "chatbubble-outline",
-    imessage: "chatbubble-outline",
-    chrome: "globe-outline",
-    mcp: "cube-outline",
-  };
-  const id = connector.toLowerCase();
-  if (known[id]) return known[id];
-  if (kind === "ai") return "sparkles-outline";
-  if (kind === "device") return "desktop-outline";
-  if (kind === "mcp") return "cube-outline";
-  return "grid-outline";
-}
-
 /** The dot at an app's right: the sun while an account waits on you, green while one works, else a quiet grey. */
 export type AppDot = "waits" | "ok" | "quiet";
 
@@ -162,9 +124,7 @@ const PRIVATE_CHATS = ["whatsapp", "imessage", "signal", "telegram", "sms"];
 
 /** The privacy wall's title: the private-chat apps you connected ("WhatsApp / iMessage"), else private chats at large. */
 export function privateChatsTitle(connections: readonly Pick<ConnectionView, "connector">[]): string {
-  const names = PRIVATE_CHATS.filter((id) => connections.some((c) => c.connector.toLowerCase() === id)).map((id) =>
-    id === "imessage" ? "iMessage" : id === "sms" ? "SMS" : appName(id),
-  );
+  const names = PRIVATE_CHATS.filter((id) => connections.some((c) => appId(c.connector) === id)).map(appName);
   return names.length > 0 ? names.join(" / ") : "Private chats";
 }
 
@@ -172,14 +132,4 @@ export function privateChatsTitle(connections: readonly Pick<ConnectionView, "co
 export function localOnlyTag(value: boolean | null): string {
   if (value === null) return "Not on this server";
   return value ? "Local only" : "Hosted models may read";
-}
-
-/** The apps whose name or an account matches what you typed (every word, any order). */
-export function matchApps(sections: readonly AppsSection[], query: string): AppsSection[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [...sections];
-  return sections.filter((s) => {
-    const text = [s.title, ...s.connections.flatMap((c) => [c.label, c.account ?? ""])].join(" ").toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
 }

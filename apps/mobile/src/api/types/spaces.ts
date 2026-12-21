@@ -48,6 +48,36 @@ export interface ConnectionsPage {
   connections: ConnectionView[];
 }
 
+/** One thing you can connect (`GET /api/connections/catalog`): an app, an MCP server, an AI account or a device. */
+export interface CatalogEntry {
+  /** `gmail`, `linear`, `claude`. */
+  id: string;
+  title: string;
+  /** What it does, in a sentence. */
+  description: string;
+  kind: ConnectionKind;
+  /** Its category's id (`mail_calendar`). */
+  category: string;
+  /** Words it is found by. */
+  tags?: string[];
+  /** It has a connection the requested Space can use. */
+  connected: boolean;
+  /** Those connections' ids. */
+  connectionIds: string[];
+}
+
+export interface CatalogCategory {
+  id: string;
+  label: string;
+  count: number;
+}
+
+/** Everything you can connect, by category, in the order Browse shows it. */
+export interface CatalogPage {
+  categories: CatalogCategory[];
+  entries: CatalogEntry[];
+}
+
 /**
  * Local only (`GET` / `PUT /api/privacy/intake`): with it on, what comes in from your apps is read and routed on your
  * own computer, never by a hosted model.
