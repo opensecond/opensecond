@@ -43,7 +43,7 @@ vi.mock("@/theme", () => ({
 }));
 vi.mock("./Text", () => ({ Text: ({ children }: { children?: ReactNode }) => <span>{children}</span> }));
 
-const { FloatingTopBar, floatingBarBottom, floatingTopInset, topVeil } = await import("./FloatingTopBar");
+const { EDGE_GAP, FloatingTopBar, floatingBarBottom, floatingTopInset, titleCentering, topVeil } = await import("./FloatingTopBar");
 const { SuggestionChips } = await import("./SuggestionChips");
 
 /** How much of the page the veil hides at `y`, read off its gradient. */
@@ -74,9 +74,9 @@ describe("the veil under the floating top bar", () => {
     }
   });
 
-  it("holds behind the bars a room pins under it too", () => {
+  it("is solid behind the bars a room pins under it, so no line shows between or beside them", () => {
     const pinned = topVeil(62, 44, 80);
-    expect(hiddenAt(pinned, floatingBarBottom(62) + 80)).toBeCloseTo(0.94);
+    for (let y = 0; y <= floatingBarBottom(62) + 80; y += 2) expect(hiddenAt(pinned, y)).toBeCloseTo(1);
     expect(pinned.height).toBe(topVeil(62).height + 80);
     expect(topVeil(62, 44, -10)).toEqual(topVeil(62));
   });
@@ -89,6 +89,54 @@ describe("the veil under the floating top bar", () => {
     expect(sheet).toContain(`&quot;height&quot;:${topVeil(12).height}`);
     expect(sheet).toContain("&quot;top&quot;:16");
     expect(sheet).toContain('data-stop="#F8F6F2 1"');
+  });
+});
+
+describe("the title between the floating top bar's edges", () => {
+  /** Where the title lands: the bar's row is the edges at their own width, and the title in what is left, centred in it. */
+  function frame(screen: number, left: number, right: number, natural: number) {
+    const row = screen - 32;
+    const room = { from: left + EDGE_GAP, to: row - right - EDGE_GAP };
+    const at = (pad: { paddingLeft: number; paddingRight: number }) => {
+      const inner = room.to - room.from - pad.paddingLeft - pad.paddingRight;
+      const width = Math.min(natural, inner);
+      return { from: room.from + pad.paddingLeft + (inner - width) / 2, width };
+    };
+    // As the bar does: laid out once unmeasured, then with what was measured.
+    let pad = titleCentering({ row: null, left: null, right: null, title: null });
+    for (let pass = 0; pass < 4; pass++) pad = titleCentering({ row, left, right, title: at(pad).width });
+    const title = at(pad);
+    return { left, row, right: row - right, from: title.from, to: title.from + title.width, width: title.width };
+  }
+
+  it("never reaches an edge at any phone width, whatever sits beside the menu", () => {
+    for (let screen = 320; screen <= 430; screen++) {
+      for (const right of [44, 44 + 8 + 28, 44 + 8 + 44]) {
+        for (const natural of [70, 130, 180, 260, 400]) {
+          const f = frame(screen, 44, right, natural);
+          expect(f.from).toBeGreaterThanOrEqual(f.left + EDGE_GAP);
+          expect(f.to).toBeLessThanOrEqual(f.right - EDGE_GAP);
+          // A short name's capsule (130) is whole on the narrowest phone, a ring and its count beside the menu too.
+          if (natural <= 130) expect(f.width).toBe(natural);
+          // It is in the middle of the screen whenever there is room for it there.
+          if (natural < f.row - 2 * (right + EDGE_GAP) - 1) expect((f.from + f.to) / 2).toBeCloseTo(f.row / 2);
+        }
+      }
+    }
+  });
+
+  it("is laid out beside the edges, not over them", () => {
+    const html = renderToStaticMarkup(<FloatingTopBar left="L" center="Title" right="R" />);
+    const style = (id: string) => {
+      const raw = new RegExp(`data-testid="${id}" data-style="([^"]*)"`).exec(html)![1]!.replaceAll("&quot;", '"');
+      return Object.assign({}, ...(JSON.parse(raw) as object[]).flat()) as Record<string, unknown>;
+    };
+    expect(style("top-bar-center")).toMatchObject({ flex: 1, minWidth: 0, marginHorizontal: EDGE_GAP });
+    expect(style("top-bar-center")).not.toHaveProperty("position");
+    expect(style("top-bar-title")).toEqual({ maxWidth: "100%" });
+    for (const edge of ["top-bar-left", "top-bar-right"]) expect(style(edge)).toMatchObject({ flexShrink: 0 });
+    expect(html.indexOf("top-bar-left")).toBeLessThan(html.indexOf("top-bar-center"));
+    expect(html.indexOf("top-bar-center")).toBeLessThan(html.indexOf("top-bar-right"));
   });
 });
 

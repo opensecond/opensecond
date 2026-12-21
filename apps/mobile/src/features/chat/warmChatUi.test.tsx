@@ -49,6 +49,7 @@ vi.mock("react-native-reanimated", () => {
   };
 });
 
+vi.mock("@/features/tasks/CircularProgressRing", () => ({ CircularProgressRing: () => <i data-ring="true" /> }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => undefined) }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
@@ -123,6 +124,7 @@ vi.mock("@/ui", () => ({
 
 const { ChatTopBar } = await import("./ChatTopBar");
 const { ChatTitle } = await import("./ChatTitle");
+const { LiveWorkRing, LIVE_RING_MAX } = await import("@/features/liveWork/LiveRing");
 const { LivePlanDock } = await import("./LivePlanDock");
 const { AnchorThreadLine } = await import("./AnchorThreadLine");
 const { ProposalCards } = await import("./ProposalCards");
@@ -137,15 +139,14 @@ describe("the room's floating top bar", () => {
       <ChatTopBar
         left={{ kind: "rooms", label: "Team", unreadCount: 3, accessibilityLabel: "Back to your team, 3 unread" }}
         onBack={noop}
-        title={(maxWidth) => (
+        title={
           <ChatTitle
             name="OpenSecond"
             status={{ text: "Ready", tone: "secondary" }}
             face={{ kind: "one", role: "lead", lead: true }}
-            maxWidth={maxWidth}
             onPress={noop}
           />
-        )}
+        }
         menu={chatMenuItems({ agents: null, approvals: null, threads: true, muted: false, links: 0 })}
         onMenu={noop}
         waiting
@@ -160,8 +161,53 @@ describe("the room's floating top bar", () => {
     expect(html).toContain("OpenSecond");
     expect(html).toContain('data-testid="chat-menu"');
     expect(html).toContain('data-dot="sun"');
-    // The capsule may take what the edges leave of a 390pt screen: 390 − 2 × (16 + 44 + 8).
-    expect(html).toContain("&quot;maxWidth&quot;:254");
+  });
+
+  it("keeps live work beside the menu to one small ring, no words to push the room's name out", () => {
+    const work = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        key: `task:${i}`,
+        kind: "task" as const,
+        task: i,
+        session: null,
+        title: "Clean up branches",
+        room: 1,
+        roomName: "Main",
+        threadRoom: null,
+        planDone: null,
+        planTotal: null,
+        step: "Checking every branch by hand",
+        since: null,
+      }));
+    const bar = (n: number) =>
+      renderToStaticMarkup(
+        <ChatTopBar
+          left={{ kind: "rooms", label: "Team", unreadCount: 0, accessibilityLabel: "Back to your team" }}
+          onBack={noop}
+          title={
+            <ChatTitle
+              name="Maya Run"
+              status={{ text: "Working", tone: "secondary" }}
+              face={{ kind: "one", role: "lead", lead: true }}
+              onPress={noop}
+            />
+          }
+          live={<LiveWorkRing items={work(n)} onPress={noop} />}
+          menu={[]}
+          onMenu={noop}
+          waiting={false}
+        />,
+      );
+    expect(LIVE_RING_MAX).toBeLessThanOrEqual(44);
+    const one = bar(1);
+    expect(one).toContain('data-testid="live-work-ring"');
+    expect(one).toContain(`&quot;maxWidth&quot;:${LIVE_RING_MAX}`);
+    // What it is on is read out, never drawn.
+    expect(one).toMatch(/aria-label="1 working · Checking/);
+    expect(one.replace(/<[^>]*>/g, "")).toBe("Maya Run");
+    expect(bar(3).replace(/<[^>]*>/g, "")).toBe("Maya Run3");
+    expect(bar(14).replace(/<[^>]*>/g, "")).toBe("Maya Run9+");
+    expect(bar(0)).not.toContain("live-work-ring");
   });
 
   it("puts a working room's face in its working state, and a sleeping agent's asleep", () => {

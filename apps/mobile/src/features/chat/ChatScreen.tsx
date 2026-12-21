@@ -19,8 +19,9 @@ import { taskKey, type ChatFile, type ChatMsg, type ChatQuote, type Live } from 
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
-import { RuntimeBar } from "@/features/ember/RuntimeBar";
-import { resolveActiveRuntime } from "@/features/ember/runtime";
+import { useBrowserInput } from "@/features/browser/useBrowserInput";
+import { chipText } from "@/features/ember/picker";
+import { resolveActiveRuntime, summarizeRuntime } from "@/features/ember/runtime";
 import { RuntimeSheet } from "@/features/ember/RuntimeSheet";
 import { TargetSheet } from "@/features/ember/TargetSheet";
 import { isTargetOffline } from "@/features/ember/target";
@@ -59,12 +60,14 @@ import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
-import { ErrorState, Loading, Screen, floatingBarBottom, useBarInsets, useSeeThrough } from "@/ui";
+import { ErrorState, Loading, Screen, VEIL_FADE, floatingBarBottom, useBarInsets, useSeeThrough } from "@/ui";
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
+import { isUnreachable } from "@/features/connection/connectionStatus";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
-import { liveWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
-import { LiveWorkPill, LiveWorkSheet } from "@/features/liveWork/LiveWorkPill";
+import { liveWork, uncoveredWork, type LiveWorkItem } from "@/features/liveWork/liveWork";
+import { LiveWorkRing } from "@/features/liveWork/LiveRing";
+import { LiveWorkSheet } from "@/features/liveWork/LiveWorkSheet";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
@@ -80,7 +83,7 @@ import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { ThreadsContextSheet } from "./ThreadsContextSheet";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
-import { hasDisplayableContext } from "./contextFormat";
+import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
 import { computeChatBottomInset } from "./composerSurface";
 import { setDraft } from "./composerText";
 import { LivePlanDock } from "./LivePlanDock";
@@ -94,7 +97,7 @@ import { QueuedTray } from "./QueuedTray";
 import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
 import { appendChatQuote, removeChatQuote } from "./quoteSelection";
 import { quoteExcerptOf, quoteOf } from "./rows";
-import { liveKeys, roomThreads, type RoomThread } from "./roomThreads";
+import { activeRoomThreads, liveKeys, roomThreads, type RoomThread } from "./roomThreads";
 import { islandStore, islandVisible, useIslandHide } from "./islandStore";
 import { IslandRestoreRing, ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland";
 import { opensecondStatus } from "./status";
@@ -175,12 +178,18 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     [picker.data, providers.data, pools.data, target],
   );
   const roomContext = here ? (data?.roomContext ?? live?.context ?? null) : null;
-  const showContextIndicator = data?.showContextIndicator ?? true;
+  // What the room runs on and how full its context is: rows of the room menu, never a strip over the chat.
+  const runtime = useMemo(() => {
+    const summary = summarizeRuntime(picker.data, providers.data, pools.data, target);
+    return summary && { model: chipText(picker.data) ?? summary.modelLabel, device: summary.targetLabel, limited: summary.limited };
+  }, [picker.data, providers.data, pools.data, target]);
+  const contextPercent =
+    (data?.showContextIndicator ?? true) && hasDisplayableContext(roomContext) ? clampContextPercent(roomContext.percent) : null;
   const status = useMemo(
     () => opensecondStatus(data, working, offline !== null, activeRuntime, undefined, { active: emberLiteActive }),
     [data, working, offline, activeRuntime, emberLiteActive],
   );
-  // The room's unified runtime strip (target, model, account/usage) & node details.
+  // The room's runtime (target, model, account/usage), its context & node details, each opened from the room menu.
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [pickingTarget, setPickingTarget] = useState(false);
   const [contextSheetOpen, setContextSheetOpen] = useState(false);
@@ -213,7 +222,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     },
     [navigation],
   );
-  // Your ember's work running anywhere (the header's live pill), and this room's own agent threads (the strip on top).
+  // Your ember's work running anywhere (the header's live ring), and this room's own agent threads (the strip on top).
   const liveItems = useMemo(() => liveWork(data), [data]);
   const [liveOpen, setLiveOpen] = useState(false);
   const openLive = useCallback(() => setLiveOpen(true), []);
@@ -240,33 +249,28 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     },
     [navigation],
   );
-  // The island: live threads only, less the finished ones you cleared; hidden until something new goes live.
+  // The island: only what runs or waits on you here; nothing at all without any, and hidden until something new goes live.
   const islandHide = useIslandHide(room);
-  const islandThreads = useMemo(
-    () => threads.filter((t) => !(t.finished && t.task != null && islandHide.cleared.has(t.task))),
-    [threads, islandHide.cleared],
-  );
+  const islandThreads = useMemo(() => activeRoomThreads(threads), [threads]);
   const islandKeys = useMemo(() => liveKeys(islandThreads), [islandThreads]);
   const islandShown = islandThreads.length > 0 && islandVisible(islandKeys, islandHide.keys);
   useEffect(() => {
     // Back because something new went live: forget the hide, so it doesn't vanish again when that run ends.
     if (islandHide.keys && islandShown) islandStore.show(room);
   }, [islandHide.keys, islandShown, room]);
-  const hideIsland = useCallback(
-    () =>
-      islandStore.hide(
-        room,
-        islandKeys,
-        islandThreads.flatMap((t) => (t.finished && t.task != null ? [t.task] : [])),
-      ),
-    [room, islandKeys, islandThreads],
-  );
+  const hideIsland = useCallback(() => islandStore.hide(room, islandKeys), [room, islandKeys]);
   const islandRing = useMemo(
     () =>
       !thread && !islandShown && islandKeys.length > 0 ? (
         <IslandRestoreRing threads={islandThreads} onPress={() => islandStore.show(room)} />
       ) : null,
     [thread, islandShown, islandKeys.length, islandThreads, room],
+  );
+  // Live work has one place in the room: its island, or the task's own bar in a thread. The header adds one small ring:
+  // the hidden island's, else that of work running elsewhere.
+  const elsewhere = useMemo(
+    () => uncoveredWork(liveItems, thread ? [`task:${thread.task}`] : islandShown ? islandThreads.map((t) => t.id) : []),
+    [liveItems, thread, islandShown, islandThreads],
   );
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -341,12 +345,23 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const agentWaiting = agent ? agentWaitingOnYou(data, agent.id) : 0;
   const leftState = chatHeaderLeftState(thread, unreadOtherRooms);
   const face = useMemo(
-    () => chatFace({ main: room === mainRoom, room, name: current?.name ?? name, agent: agent ?? null, thread: thread !== null }),
-    [room, current?.name, name, agent, thread],
+    () =>
+      chatFace({
+        main: room === mainRoom,
+        room,
+        name: current?.name ?? name,
+        agent: agent ?? null,
+        thread: thread !== null,
+        roster,
+        agents: data?.agents,
+      }),
+    [room, current?.name, name, agent, thread, roster, data?.agents],
   );
   const menu = useMemo(
     () =>
       chatMenuItems({
+        runtime,
+        context: contextPercent,
         agents: rosterPill ? { count: rosterPill.count, working: rosterPill.working } : null,
         approvals: agent ? { name: visible(agent.name), waiting: agentWaiting } : null,
         threads: true,
@@ -354,18 +369,20 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         customized: roomNotifCustomized,
         links: linksCount,
       }),
-    [rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
+    [runtime, contextPercent, rosterPill, agent, agentWaiting, roomNotifMuted, roomNotifCustomized, linksCount],
   );
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
-      if (id === "agents") openRoster();
+      if (id === "runtime") openRuntime();
+      else if (id === "context") openContextSheet();
+      else if (id === "agents") openRoster();
       else if (id === "approvals" && agent) navigation.navigate("Approvals", { agent: agent.id });
       else if (id === "threads") openThreadsContext();
       else if (id === "notifications") openRoomNotifications();
       else if (id === "node") openNodeDetails();
       else if (id === "device") runOnDevice();
     },
-    [openRoster, agent, navigation, openThreadsContext, openRoomNotifications, openNodeDetails, runOnDevice],
+    [openRuntime, openContextSheet, openRoster, agent, navigation, openThreadsContext, openRoomNotifications, openNodeDetails, runOnDevice],
   );
 
   // A draft per room: what's half typed in one room stays there when you switch, and isn't sent to the next.
@@ -411,6 +428,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const openLink = useOpenLink();
   const device = useBrowserDevice();
   const handoff = handoffLine(data?.browser, device);
+  const browserInput = useBrowserInput();
   const client = useQueryClient();
   const settings = useMutation({
     mutationFn: (change: Parameters<typeof api.settings.apply>[0]) => api.settings.apply(change),
@@ -480,8 +498,8 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const footGap = safe.bottom > 0 ? Math.max(4, safe.bottom - 10) : 6;
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
-  const [runtimeBarHeight, setRuntimeBarHeight] = useState(36);
   const [threadBarHeight, setThreadBarHeight] = useState(0);
+  const [islandClearance, setIslandClearance] = useState(ROOM_ISLAND_CLEARANCE);
   const [pinnedRoom, setPinnedRoom] = useState(room);
   const [pinnedBarHeight, setPinnedBarHeight] = useState(36);
   const [pinnedSheetOpen, setPinnedSheetOpen] = useState(false);
@@ -515,25 +533,22 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     const next = Math.ceil(e.nativeEvent.layout.height);
     setDock((prev) => (prev === next ? prev : next));
   }, []);
-  const showContextPill = showContextIndicator && hasDisplayableContext(roomContext);
-  const hasRuntimeBar = Boolean(picker.data || target || showContextPill);
   const targetOfflineName = here && isTargetOffline(target) && target ? target.label : null;
-  const connectionStatus = useConnectionStatus(targetOfflineName, target?.waiting === true);
+  const unreachable = isUnreachable(useConnectionStatus(targetOfflineName, target?.waiting === true));
   // With the keyboard up the box sits right on it (its own 6 above), as before: the lift off the bottom edge gives way.
   const keyboardLift = tabBar + footGap;
   const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
   const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
-  const { runtimeBarTop, threadBarTop, pinnedBarTop, topInset } = computeChatTopInset({
+  const { threadBarTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
     barsTop: bars.top + topBar,
-    hasConnectionPill: connectionStatus !== null,
+    hasConnectionPill: unreachable,
     connectionPillHeight,
-    hasRuntimeBar,
-    runtimeBarHeight,
     hasThreadBar: Boolean(thread) || islandShown,
-    // The room's island floats; the list only keeps its compact pill's clearance free, and none once it is hidden.
-    threadBarHeight: thread ? threadBarHeight : islandShown ? ROOM_ISLAND_CLEARANCE : 0,
+    // The room's island floats; the list keeps its compact pill's clearance free, as measured, and none once it is hidden.
+    threadBarHeight: thread ? threadBarHeight : islandShown ? islandClearance : 0,
     pinnedCount: pinned.length,
     pinnedBarHeight,
+    veilFade: VEIL_FADE,
   });
 
   // Before anything of the room is here, the list shows why (its own empty state), so the list is mounted from the first
@@ -607,37 +622,29 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             mentionHandles={mentionHandles}
           />
         )}
-        {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (connection,
-            runtime, thread, pins) and the island stack above its veil (31). */}
+        {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
+            out of reach, thread, pins) and the island stack above its veil (31). */}
         <ChatTopBar
           left={leftState}
           onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
           onBackLong={() => navigation.navigate("Rooms")}
-          title={(maxWidth) => (
+          title={
             <ChatTitle
               name={name}
               status={status}
               agent={agent}
               face={face}
               working={working}
-              maxWidth={maxWidth}
               onPress={thread ? () => navigation.navigate("Task", { id: thread.task, details: true }) : () => navigation.navigate("Rooms")}
             />
-          )}
-          live={
-            liveItems.length > 0 || islandRing ? (
-              <View style={styles.live}>
-                {islandRing}
-                <LiveWorkPill items={liveItems} onPress={openLive} />
-              </View>
-            ) : null
           }
+          live={islandRing ?? <LiveWorkRing items={elsewhere} onPress={openLive} />}
           menu={menu}
           onMenu={onMenu}
           waiting={agentWaiting > 0}
-          below={topInset - barBottom}
+          below={barsBottom - barBottom}
         />
-        {connectionStatus ? (
+        {unreachable ? (
           <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: bars.top + topBar }}>
             <ConnectionPill
               targetOfflineName={targetOfflineName}
@@ -647,21 +654,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               onServerOnce={() => setTarget.mutate({ serverOnce: true })}
               onChangeTarget={openTarget}
               onHeightChange={setConnectionPillHeight}
-            />
-          </View>
-        ) : null}
-        {hasRuntimeBar ? (
-          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: runtimeBarTop }}>
-            <RuntimeBar
-              picker={picker.data}
-              providers={providers.data}
-              pools={pools.data}
-              target={target}
-              contextUsage={roomContext}
-              showContextIndicator={showContextIndicator}
-              onPress={openRuntime}
-              onPressContext={openContextSheet}
-              onHeightChange={setRuntimeBarHeight}
             />
           </View>
         ) : null}
@@ -704,6 +696,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
               onOpen={openRoomThread}
               onHide={hideIsland}
               onStop={stopThread}
+              onClearanceChange={setIslandClearance}
             />
           </View>
         ) : null}
@@ -726,7 +719,16 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         >
           <View style={styles.accessory}>
             {here && data?.on === false && <PausedBanner onResume={() => settings.mutate({ on: true })} resuming={settings.isPending} />}
-            {handoff && <HandoffBanner line={handoff} onOpen={() => navigation.navigate("Browser")} />}
+            {handoff && (
+              <HandoffBanner
+                line={handoff}
+                onOpen={() => navigation.navigate("Browser")}
+                onDismiss={() =>
+                  browserInput.mutate({ kind: "handback" }, { onError: (error) => Alert.alert("Couldn't dismiss it", error.message) })
+                }
+                dismissing={browserInput.isPending}
+              />
+            )}
             {live?.plan && live.plan.length > 0 ? <LivePlanDock items={live.plan} onStop={working ? stop : undefined} /> : null}
             {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
             {inlineAsk ? (
@@ -900,5 +902,4 @@ const styles = StyleSheet.create({
   dock: { position: "absolute", zIndex: 32, left: 0, right: 0 },
   hidden: { opacity: 0 },
   accessory: { gap: 8, paddingHorizontal: 16 },
-  live: { flexDirection: "row", alignItems: "center", gap: 6 },
 });

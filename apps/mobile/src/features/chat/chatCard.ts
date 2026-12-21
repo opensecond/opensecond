@@ -3,7 +3,7 @@ import type { Theme } from "@/theme/ThemeProvider";
 
 /** The warm frames' card ground, hairlines and lift, as the chat's cards, bubbles and sheets share them. */
 export interface ChatInk {
-  /** A card: white in the Morning, warm charcoal in the Evening. */
+  /** A card: white in the Morning, dark charcoal in the Evening. */
   card: string;
   /** The tone a step up from a card: a Stop button's fill, a check's disc, the sheet's chips. */
   card2: string;
@@ -18,8 +18,8 @@ export function chatInk(theme: Pick<Theme, "scheme" | "colors">): ChatInk {
   return {
     card: dark ? theme.colors.surfaceL2 : theme.colors.surface,
     card2: theme.colors.surfaceL3,
-    line: dark ? "rgba(255, 248, 238, 0.10)" : "rgba(40, 28, 12, 0.10)",
-    line2: dark ? "rgba(255, 248, 238, 0.16)" : "rgba(40, 28, 12, 0.16)",
+    line: dark ? "rgba(255, 255, 255, 0.10)" : "rgba(40, 28, 12, 0.10)",
+    line2: dark ? "rgba(255, 255, 255, 0.16)" : "rgba(40, 28, 12, 0.16)",
   };
 }
 

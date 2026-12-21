@@ -15,14 +15,11 @@ describe("hiding a room's island", () => {
     expect(islandVisible(["w:1"], hidden)).toBe(true);
   });
 
-  it("remembers per room what was live, clears the finished threads for good, and shows again on request", () => {
-    islandStore.hide(5, ["r:1"], [7, 8]);
+  it("remembers per room what was live, and shows again on request", () => {
+    islandStore.hide(5, ["r:1"]);
     expect(islandStore.get(5).keys).toEqual(new Set(["r:1"]));
-    expect(islandStore.get(5).cleared).toEqual(new Set([7, 8]));
     expect(islandStore.get(6).keys).toBeNull();
     islandStore.show(5);
     expect(islandStore.get(5).keys).toBeNull();
-    // The cleared ones stay cleared after the island is back.
-    expect(islandStore.get(5).cleared.has(7)).toBe(true);
   });
 });

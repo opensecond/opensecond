@@ -3,7 +3,7 @@ import { parseInstant } from "@/format/time";
 import { planComplete, threadState } from "@/features/tasks/threadState";
 
 // Every piece of your ember's work, wherever it runs (a worker, a coding session on a device, your own session), as one
-// list: the header's live pill and each room's island both read it (ADR 0044). A session working on a task is that
+// list: the header's live ring and each room's island both read it (ADR 0044). A session working on a task is that
 // task's item, shown once. The server sends the list; for an older server it is built here by the same rules.
 
 export type WorkState = "running" | "queued" | "waiting" | "finished";

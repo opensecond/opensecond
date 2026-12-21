@@ -21,7 +21,7 @@ export function SettingsLabel({ children, note, testID }: { children: string; no
 }
 
 /**
- * A grouped card of the warm frames: white in the Morning, warm charcoal in the Evening, a hairline edge, rounded 20,
+ * A grouped card of the warm frames: white in the Morning, dark charcoal in the Evening, a hairline edge, rounded 20,
  * a hairline between its rows (`inset` from the left, or edge to edge).
  */
 export function SettingsCard({

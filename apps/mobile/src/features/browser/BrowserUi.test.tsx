@@ -23,13 +23,22 @@ function box(tag: "div" | "span") {
 const mock = vi.hoisted(() => ({
   browser: undefined as BrowserInfo | undefined,
   sessionUrl: "https://stream.example.com" as string | null,
+  mutate: vi.fn(),
+  pressed: new Map<string, () => void>(),
 }));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5, absoluteFill: {} },
   View: box("div"),
-  Pressable: box("div"),
+  Pressable: ({ children, testID, accessibilityLabel, onPress }: Props) => {
+    if (accessibilityLabel) mock.pressed.set(accessibilityLabel, onPress as () => void);
+    return (
+      <div data-testid={testID} aria-label={accessibilityLabel}>
+        {children}
+      </div>
+    );
+  },
   TextInput: () => <input />,
   ActivityIndicator: () => <i data-spinner="true" />,
 }));
@@ -45,7 +54,7 @@ vi.mock("@tanstack/react-query", () => ({
     data: mock.sessionUrl ? { url: mock.sessionUrl, user: "u", password: "p", mode: "view" } : undefined,
     isError: false,
   }),
-  useMutation: () => ({ mutate: vi.fn(), error: null, reset: vi.fn() }),
+  useMutation: () => ({ mutate: mock.mutate, error: null, isPending: false, reset: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn(async () => undefined) }),
 }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
@@ -131,6 +140,8 @@ function render(): string {
 describe("the live browser on the phone", () => {
   beforeEach(() => {
     mock.sessionUrl = "https://stream.example.com";
+    mock.mutate.mockClear();
+    mock.pressed.clear();
   });
 
   it("floats back and the Live browser capsule over the page card, with the address row and who drives badged", () => {
@@ -166,6 +177,17 @@ describe("the live browser on the phone", () => {
     expect(html).not.toContain("Take over");
     expect(html).not.toContain(">Give back</button>");
     expect(html).not.toContain('data-testid="browser-agent-badge"');
+  });
+
+  it("offers Dismiss beside Take over while nobody took it, and Dismiss gives it back at once", () => {
+    mock.browser = info({ control: "owner", device: "", handoff: "Sign in to the bank.", driver: "Everyday" });
+    const html = render();
+    expect(html).toContain('data-testid="browser-dismiss"');
+    expect(html).toContain("Dismiss");
+    expect(html).toContain("Take over");
+    expect(html).not.toContain("Yes, continue");
+    mock.pressed.get("Dismiss: gives the browser back to Everyday")!();
+    expect(mock.mutate.mock.calls).toEqual([[{ kind: "handback" }]]);
   });
 
   it("drops the live dot while the stream isn't up", () => {

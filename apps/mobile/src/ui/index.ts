@@ -42,7 +42,7 @@ export { CAST_PARTS, CRESCENT, castLabel, castRoleFor, type CastState } from "./
 export { GlassPill, type GlassPillProps } from "./GlassPill";
 export { CastLineup } from "./CastLineup";
 export { GlassCircle, type GlassCircleProps } from "./GlassCircle";
-export { FloatingTopBar, floatingBarBottom, floatingTopInset, type FloatingTopBarProps } from "./FloatingTopBar";
+export { FloatingTopBar, VEIL_FADE, floatingBarBottom, floatingTopInset, type FloatingTopBarProps } from "./FloatingTopBar";
 export { TitleCapsule, type TitleCapsuleProps } from "./TitleCapsule";
 export { WarmGlow } from "./WarmGlow";
 export { EditorialHeading, editorialStyle, type EditorialHeadingProps } from "./Editorial";

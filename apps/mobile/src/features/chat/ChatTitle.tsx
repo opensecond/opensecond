@@ -19,7 +19,6 @@ export function ChatTitle({
   agent,
   face,
   working = false,
-  maxWidth = 230,
   onPress,
 }: {
   name: string;
@@ -27,15 +26,13 @@ export function ChatTitle({
   agent?: AgentRow;
   face: ChatFace;
   working?: boolean;
-  /** How wide it may grow between the bar's edge controls. */
-  maxWidth?: number;
   onPress: () => void;
 }) {
   const { colors, warm } = useTheme();
   const caption = agent ? agentCaption(agent, status.text) : status.text;
   const asleep = agent !== undefined && !agent.enabled;
   return (
-    <GlassPill interactive style={{ height: warm.capsule, maxWidth }}>
+    <GlassPill interactive style={{ height: warm.capsule, maxWidth: 260 }}>
       <Pressable
         testID="chat-title"
         onPress={() => {

@@ -55,6 +55,6 @@ export function TitleCapsule({ title, leading, sunDot, picker, onPress, accessib
 const styles = StyleSheet.create({
   fill: { flex: 1, justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 7 },
-  title: { fontSize: 16, fontWeight: "600", letterSpacing: -0.29 },
+  title: { flexShrink: 1, fontSize: 16, fontWeight: "600", letterSpacing: -0.29 },
   dot: { width: 8, height: 8, borderRadius: 4 },
 });

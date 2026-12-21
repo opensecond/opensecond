@@ -15,7 +15,7 @@ export function ContextIndicatorSection() {
       <ListRow
         icon="speedometer-outline"
         title="Show in rooms"
-        subtitle={shown ? "Shown in the room bar when context usage is available" : "Hidden in chat rooms"}
+        subtitle={shown ? "Shown in each room's ••• menu when context usage is available" : "Hidden in chat rooms"}
         trailing={
           <Toggle value={shown} onChange={(next) => apply.mutate({ showContextIndicator: next })} label="Show context usage indicator" />
         }

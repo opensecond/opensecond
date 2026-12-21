@@ -1,9 +1,9 @@
 import type { OpenSecondState, TaskStatus } from "@/api";
 import { agentWork } from "@/features/liveWork/agentWork";
 
-// A room's live agent work, for the island floating at its top: what runs now, what waits on you, and what has just
-// finished, whatever runs it (a worker, a coding session on a device, your own session). Never the backlog. It is the
-// same list the header's live pill reads (ADR 0044), only this room's.
+// A room's agent work: what runs now, what waits on you, and what has just finished, whatever runs it (a worker, a coding
+// session on a device, your own session). Never the backlog. It is the same list the header's live ring reads (ADR 0044),
+// only this room's. The Threads sheet lists it all; the island floating at the room's top only what is still active.
 
 export interface RoomThread {
   /** `task:<id>`, or `session:<id>` for a session no task covers. */
@@ -38,7 +38,7 @@ export { FINISHED_MS } from "@/features/liveWork/agentWork";
 
 /**
  * The live agent work of `room` (its tasks' threads, the tasks of its project, sessions working there): running first,
- * then waiting on you, then just finished, newest first in each. Empty: the island hides.
+ * then waiting on you, then just finished, newest first in each.
  */
 export function roomThreads(state: OpenSecondState | undefined, room: number, now: Date = new Date()): RoomThread[] {
   if (!state) return [];
@@ -66,6 +66,15 @@ export function roomThreads(state: OpenSecondState | undefined, room: number, no
         lastAt: w.updated,
       };
     });
+}
+
+/**
+ * What the island shows of a room's threads: only what runs now or waits on you, in the list's own order (running first).
+ * What has finished stays in the room's Threads sheet; a plan with every step done counts as finished whatever its state
+ * says. Empty: no island.
+ */
+export function activeRoomThreads(threads: readonly RoomThread[]): RoomThread[] {
+  return threads.filter((t) => (t.running || t.waiting) && !(t.planTotal && (t.planDone ?? 0) >= t.planTotal));
 }
 
 /** The island's summary line: "2 working · 3 threads". */

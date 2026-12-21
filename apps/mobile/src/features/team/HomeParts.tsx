@@ -3,7 +3,7 @@ import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
 import { minTap, useTheme } from "@/theme";
 import { GlassCircle, GlassPill, Icon, TeammateAvatar, TeammateGroupAvatar, Text } from "@/ui";
-import { DOCK_ITEMS, huddleRoles, waitingPill, type HomeRow } from "./model";
+import { DOCK_ITEMS, waitingPill, type HomeRow } from "./model";
 
 /**
  * The Waiting pill at the top of the home list: a full-width capsule edged in the sun, the sun dot, "Waiting (N)" and
@@ -40,7 +40,7 @@ export function WaitingPill({ count, summary, onPress }: { count: number; summar
 }
 
 /**
- * A row of the home list: a teammate's face (a channel's huddle), its name and when it last spoke, then its last line
+ * A row of the home list: a teammate's face (for a channel, its one bot's, or a huddle of two or more), its name and when it last spoke, then its last line
  * (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
  */
 export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => void }) {
@@ -56,8 +56,8 @@ export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => voi
       accessibilityLabel={[row.name, waiting ? `waiting on you: ${line}` : row.preview].filter(Boolean).join(", ")}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
     >
-      {row.kind === "channel" ? (
-        <TeammateGroupAvatar roles={huddleRoles(row.role)} name={row.name} size={50} />
+      {row.roles.length > 1 ? (
+        <TeammateGroupAvatar roles={row.roles} name={row.name} size={50} />
       ) : (
         <TeammateAvatar
           role={row.role}
