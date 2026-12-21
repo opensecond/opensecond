@@ -37,7 +37,7 @@ export { Text, type TextProps, type TextTone } from "./Text";
 export { TextField, type TextFieldProps } from "./TextField";
 export { Toggle } from "./Toggle";
 export { usePullRefresh } from "./usePullRefresh";
-export { CastFace, TeammateAvatar, TeammateGroupAvatar, type FaceInk, type TeammateAvatarProps } from "./TeammateAvatar";
+export { CastFace, TeammateAvatar, type FaceInk, type TeammateAvatarProps } from "./TeammateAvatar";
 export { CAST_PARTS, CRESCENT, castLabel, castRoleFor, type CastState } from "./cast";
 export { GlassPill, type GlassPillProps } from "./GlassPill";
 export { CastLineup } from "./CastLineup";

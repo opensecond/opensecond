@@ -55,12 +55,15 @@ vi.mock("@/theme", () => ({
 vi.mock("@/ui", () => ({
   GlassPill: box("div"),
   GlassCircle: ({ testID, label }: Props & { label: string }) => <div data-testid={testID} aria-label={label} />,
-  TeammateGroupAvatar: ({ name, roles }: { name: string; roles: readonly string[] }) => (
-    <b data-group={name} data-roles={roles.join(" ")} />
-  ),
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role, state }: { role: string; state: string }) => <b data-role={role} data-state={state} />,
   Text: box("span"),
+}));
+
+vi.mock("@/features/notifications/ChannelIcon", () => ({
+  ChannelIcon: ({ room, icon, working }: { room: number; icon: { kind: string } | null; working: boolean }) => (
+    <b data-channel={room} data-icon-kind={icon?.kind} data-working={working} />
+  ),
 }));
 
 const { HomeDock, HomeRowView, WaitingPill } = await import("./HomeParts");
@@ -70,8 +73,8 @@ const row = (extra: Partial<HomeRow> = {}): HomeRow => ({
   room: 1,
   name: "Juniper",
   kind: "teammate",
-  roles: ["lead"],
   role: "lead",
+  icon: null,
   state: "idle",
   preview: "Done with the draft",
   waiting: 0,
@@ -112,20 +115,15 @@ describe("Home", () => {
     expect(quiet).toContain("Done with the draft");
   });
 
-  it("draws a channel with one bot as that bot's own face, never a huddle", () => {
-    const one = row({ kind: "channel", name: "Team Updates", roles: ["coder"], role: "coder" });
-    const html = renderToStaticMarkup(<HomeRowView row={one} onPress={() => undefined} />);
-    expect(html).toContain('data-role="coder"');
-    expect(html).not.toContain("data-group");
-    expect(html).toContain("# Team Updates");
-  });
-
-  it("draws a channel two bots share as a huddle of those two", () => {
-    const two = row({ kind: "channel", name: "Team Updates", roles: ["lead", "scout"], role: "lead" });
-    const html = renderToStaticMarkup(<HomeRowView row={two} onPress={() => undefined} />);
-    expect(html).toContain('data-group="Team Updates"');
-    expect(html).toContain('data-roles="lead scout"');
+  it("draws a channel with its own icon, never a bot's face", () => {
+    const icon = { kind: "badge" as const, glyph: "🚀", color: "#E0501E" };
+    const channel = row({ kind: "channel", room: 7, name: "Team Updates", role: null, icon, state: "working" });
+    const html = renderToStaticMarkup(<HomeRowView row={channel} onPress={() => undefined} />);
+    expect(html).toContain('data-channel="7"');
+    expect(html).toContain('data-icon-kind="badge"');
+    expect(html).toContain('data-working="true"');
     expect(html).not.toContain("data-role=");
+    expect(html).toContain("# Team Updates");
   });
 
   it("floats a dock of Apps and Search, and nothing else", () => {

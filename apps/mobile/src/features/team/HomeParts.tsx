@@ -1,8 +1,9 @@
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
+import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { minTap, useTheme } from "@/theme";
-import { GlassCircle, GlassPill, Icon, TeammateAvatar, TeammateGroupAvatar, Text } from "@/ui";
+import { GlassCircle, GlassPill, Icon, TeammateAvatar, Text } from "@/ui";
 import { DOCK_ITEMS, waitingPill, type HomeRow } from "./model";
 
 /**
@@ -40,8 +41,8 @@ export function WaitingPill({ count, summary, onPress }: { count: number; summar
 }
 
 /**
- * A row of the home list: a teammate's face (for a channel, its one bot's, or a huddle of two or more), its name and when it last spoke, then its last line
- * (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
+ * A row of the home list: a teammate's face (or a channel's own icon), its name and when it last spoke, then its last
+ * line (or what it waits on) and, at the right, a sun dot while it waits on you. No dividers: the faces hold the rhythm.
  */
 export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => void }) {
   const { colors, warm } = useTheme();
@@ -56,8 +57,8 @@ export function HomeRowView({ row, onPress }: { row: HomeRow; onPress: () => voi
       accessibilityLabel={[row.name, waiting ? `waiting on you: ${line}` : row.preview].filter(Boolean).join(", ")}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
     >
-      {row.roles.length > 1 ? (
-        <TeammateGroupAvatar roles={row.roles} name={row.name} size={50} />
+      {row.role === null ? (
+        <ChannelIcon room={row.room} name={row.name} icon={row.icon} working={row.state === "working"} size={50} />
       ) : (
         <TeammateAvatar
           role={row.role}

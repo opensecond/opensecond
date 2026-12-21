@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, TextInput, View, type TextInp
 import { prefsStore } from "@/services";
 import { monoFont, useTheme, type CastRole, type Theme } from "@/theme";
 import { GlassPill, Icon, LightSwitch, TeammateAvatar, Text, type IconName } from "@/ui";
+import { facePlacement } from "@/ui/cast";
 
 /**
  * The warm pairing and setup pages' shared pieces (welcome, scanner, pairing, the account's computers, the notification
@@ -245,12 +246,12 @@ export function SandField({ ref, icon, mono = false, style, onFocus, onBlur, ...
 
 /** Where each face of the welcome's cast sits in its 236 × 150 box (its disc's centre) and how big it is drawn. */
 export const CAST_SPOTS: readonly { role: CastRole; name: string; x: number; y: number; size: number }[] = [
-  { role: "scout", name: "Scout", x: 35, y: 98, size: 58 },
-  { role: "coder", name: "Coder", x: 76, y: 46, size: 62 },
-  { role: "guard", name: "Guard", x: 204, y: 109, size: 64 },
-  { role: "everyday", name: "Everyday", x: 166, y: 45, size: 58 },
+  { role: "scout", name: "Scout", x: 35, y: 98, size: 63 },
+  { role: "coder", name: "Coder", x: 76, y: 46, size: 67 },
+  { role: "guard", name: "Guard", x: 204, y: 109, size: 69 },
+  { role: "everyday", name: "Everyday", x: 166, y: 45, size: 63 },
   // The lead last, so it is drawn in front of the others.
-  { role: "lead", name: "Lead", x: 104, y: 88, size: 100 },
+  { role: "lead", name: "Lead", x: 104, y: 88, size: 108 },
 ];
 
 /** The welcome's cast: the lead large in front, the other four around it. One picture to a screen reader. */
@@ -261,8 +262,7 @@ export function CastCluster({ testID }: { testID?: string }) {
         <View
           key={spot.role}
           importantForAccessibility="no-hide-descendants"
-          // A face's disc sits 4% below its box's centre (TeammateAvatar).
-          style={{ position: "absolute", left: spot.x - spot.size / 2, top: spot.y - spot.size * 0.54 }}
+          style={{ position: "absolute", ...facePlacement(spot.role, spot.size, spot.x, spot.y) }}
         >
           <TeammateAvatar role={spot.role} name={spot.name} size={spot.size} />
         </View>

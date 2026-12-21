@@ -7,7 +7,7 @@ import { askerOf, nextCardLines } from "./waiting";
 
 /** How far the asker's face rises above the front card, and how big it is: its lower part tucks under the card's edge. */
 export const PEEK_RISE = 100;
-export const PEEK_FACE = 130;
+export const PEEK_FACE = 140;
 
 /** The compact row of the next card, peeking under the front one. */
 export const NEXT_ROW_HEIGHT = 78;

@@ -2,14 +2,15 @@ import * as Haptics from "expo-haptics";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { AgentRow } from "@/api";
 import { agentCaption } from "@/features/approvals/model";
+import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { GlassPill, TeammateAvatar, TeammateGroupAvatar, Text } from "@/ui";
+import { GlassPill, TeammateAvatar, Text } from "@/ui";
 import type { ChatFace } from "./chatHeader";
 import type { OpenSecondStatus } from "./status";
 
 /**
- * The room's title capsule in the floating top bar: a glass capsule with its teammate's face and the room's name (for
+ * The room's title capsule in the floating top bar: a glass capsule with its teammate's face (or the channel's own icon) and the room's name (for
  * Main, the name you gave your ember); a tap lists the rooms. What OpenSecond is doing there is read out with it, and a
  * working room's face wears its blue dot. An agent's room says it is one, and who the agent works for.
  */
@@ -46,8 +47,8 @@ export function ChatTitle({
         style={({ pressed }) => [styles.fill, pressed && styles.pressed]}
       >
         <View style={styles.row}>
-          {face.kind === "group" ? (
-            <TeammateGroupAvatar roles={face.roles} name={name} size={26} />
+          {face.kind === "channel" ? (
+            <ChannelIcon room={face.room} name={name} icon={face.icon} working={working} size={26} />
           ) : (
             <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : working ? "working" : "idle"} />
           )}

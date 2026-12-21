@@ -62,15 +62,11 @@ describe("chatFace", () => {
     expect(thread.kind).toBe("one");
   });
 
-  it("draws a channel's one bot by itself, and a huddle only of two or more bots really in it", () => {
-    const member = (agent: string) => ({ agent, mode: "active" as const, lanePolicy: "per_channel", role: "member" });
+  it("draws a channel with its own icon, whichever bots are in it", () => {
     const channel = { main: false, room: 9, name: "Northstar launch" };
-    expect(chatFace({ ...channel, roster: [member("main")] })).toEqual({ kind: "one", role: "lead", lead: true });
-    expect(chatFace({ ...channel, roster: [member("coder")] })).toEqual({ kind: "one", role: "coder", lead: false });
-    expect(chatFace(channel)).toEqual({ kind: "one", role: "lead", lead: true });
-    expect(chatFace({ ...channel, roster: [member("main"), member("scout")] })).toEqual({ kind: "group", roles: ["lead", "scout"] });
-    const crowd = ["main", "coder", "scout", "guard"].map(member);
-    expect(chatFace({ ...channel, roster: crowd })).toEqual({ kind: "group", roles: ["lead", "coder", "scout"] });
+    const icon = { kind: "geometry" as const, shape: "hex", color: "#5B74A8" };
+    expect(chatFace({ ...channel, icon })).toEqual({ kind: "channel", room: 9, icon });
+    expect(chatFace(channel)).toEqual({ kind: "channel", room: 9, icon: null });
   });
 });
 

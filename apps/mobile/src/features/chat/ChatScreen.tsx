@@ -352,10 +352,9 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         name: current?.name ?? name,
         agent: agent ?? null,
         thread: thread !== null,
-        roster,
-        agents: data?.agents,
+        icon: roomNotifPrefs.icon,
       }),
-    [room, current?.name, name, agent, thread, roster, data?.agents],
+    [room, current?.name, name, agent, thread, roomNotifPrefs.icon],
   );
   const menu = useMemo(
     () =>
