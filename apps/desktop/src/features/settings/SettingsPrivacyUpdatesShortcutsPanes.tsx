@@ -19,6 +19,9 @@ import { bytesToBase64DataUrl } from "@/features/fileViewer/fileViewerUtils.ts";
 import { LocalOnlyCard } from "@/features/privacy/LocalOnlyCard.tsx";
 import { BuiltinAiCard, ChoiceRow } from "./BuiltinAiCard.tsx";
 import { RoomNotificationsOverviewCard } from "@/features/notifications/RoomNotificationsOverviewCard.tsx";
+import { DeleteChannelDialog } from "@/features/shell/ChannelDialogs.tsx";
+import { canDeleteChannel } from "@/features/shell/channels.ts";
+import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { LockSnapshot, UpdaterStatus } from "@/shared/ipc.ts";
@@ -677,6 +680,7 @@ export function SettingsPrivacyPane() {
   const [quiet, setQuiet] = useState<QuietHoursConfig>(() => loadQuietHours());
   const [closeToTray, setCloseToTray] = useState<boolean>(() => loadBoolPref(CLOSE_TO_TRAY_KEY, false));
   const [unarchivingRoomId, setUnarchivingRoomId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const [lockSnapshot, setLockSnapshot] = useState<LockSnapshot | null>(null);
 
   useEffect(() => {
@@ -721,6 +725,7 @@ export function SettingsPrivacyPane() {
   };
 
   const inactiveRooms = useMemo(() => (state?.rooms ?? []).filter((r) => !r.active), [state?.rooms]);
+  const mainRoomId = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
 
   const handleUnarchiveRoom = async (roomId: number, projectId?: number | null) => {
     const client = store.getState().getClient();
@@ -894,28 +899,48 @@ export function SettingsPrivacyPane() {
           ) : (
             inactiveRooms.map((r) => {
               const linkedPid = r.project ?? null;
+              const deletable = canDeleteChannel(r, { mainId: mainRoomId, agents: state?.agents });
               return (
                 <div key={r.id} className="flex items-center justify-between gap-2 py-1 text-caption">
                   <div className="flex items-center gap-2">
                     <span className="text-[var(--eh-text)]">{r.name}</span>
                     <Badge tone="neutral">{r.status ?? "inactive"}</Badge>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    loading={unarchivingRoomId === r.id}
-                    onClick={() => {
-                      handleUnarchiveRoom(r.id, linkedPid).catch(() => undefined);
-                    }}
-                  >
-                    Unarchive
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={unarchivingRoomId === r.id}
+                      onClick={() => {
+                        handleUnarchiveRoom(r.id, linkedPid).catch(() => undefined);
+                      }}
+                    >
+                      Unarchive
+                    </Button>
+                    {deletable && (
+                      <Button
+                        size="sm"
+                        variant="danger-outline"
+                        data-testid={`delete-archived-room-${r.id}`}
+                        onClick={() => setDeleteTarget({ id: r.id, name: r.name })}
+                      >
+                        Delete
+                      </Button>
+                    )}
+                  </div>
                 </div>
               );
             })
           )}
         </CardBody>
       </Card>
+      <DeleteChannelDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null);
+        }}
+        room={deleteTarget}
+      />
     </div>
   );
 }

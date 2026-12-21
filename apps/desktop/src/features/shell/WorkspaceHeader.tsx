@@ -23,7 +23,8 @@ import {
   useRoomSidebarOpenTab,
   useRoomSidebarThreadOpen,
 } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { isStarred } from "./channels.ts";
+import { DeleteChannelDialog } from "./ChannelDialogs.tsx";
+import { canDeleteChannel, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { castRoleFor } from "./castRole.ts";
@@ -120,6 +121,7 @@ export function WorkspaceHeader({
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const isRoom = route.kind === "room";
   const mainRoomId = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
@@ -172,6 +174,7 @@ export function WorkspaceHeader({
           ? { label: "Fallback", tone: "warn" as const }
           : null;
 
+  const deletable = isRoom && canDeleteChannel(room, { mainId: mainRoomId, agents: state?.agents });
   const channelMenuItems: MenuEntry[] = [
     ...(room
       ? [
@@ -205,6 +208,18 @@ export function WorkspaceHeader({
       icon: <Icon name="info" className="h-3.5 w-3.5" />,
       onSelect: () => store.getState().navigate({ kind: "nodeDetails", roomId: activeRoom }),
     },
+    ...(deletable && room
+      ? [
+          { kind: "separator" as const, id: "sep-delete" },
+          {
+            id: "delete-channel",
+            label: "Delete channel…",
+            icon: <Icon name="trash" className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => setDeleteOpen(true),
+          },
+        ]
+      : []),
   ];
 
   // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
@@ -386,6 +401,7 @@ export function WorkspaceHeader({
           <RoomNotificationModal roomId={activeRoom} open={notifModalOpen} onOpenChange={setNotifModalOpen} />
         </Suspense>
       )}
+      {deletable && room && <DeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: room.id, name: room.name }} />}
     </>
   );
 }

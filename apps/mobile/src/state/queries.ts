@@ -723,6 +723,57 @@ export function useRoomTarget(room: number, enabled = true) {
   });
 }
 
+/** Evicts a permanently deleted channel and its bounded child threads from all local caches. */
+export function evictDeletedRoom(client: ReturnType<typeof useQueryClient>, roomId: number): void {
+  const removed = new Set<number>([roomId]);
+  const cachedStates = client.getQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates });
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [, state] of cachedStates) {
+      for (const r of state?.rooms ?? []) {
+        if (r.parent != null && removed.has(r.parent) && !removed.has(r.id)) {
+          removed.add(r.id);
+          grew = true;
+        }
+      }
+    }
+  }
+  client.setQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates }, (prev) => {
+    if (!prev) return prev;
+    const rooms = prev.rooms?.filter((r) => !removed.has(r.id) && (r.parent == null || !removed.has(r.parent)));
+    const starred = prev.starred?.filter((id) => !removed.has(id));
+    const taskThreads = prev.taskThreads?.filter((t) => !removed.has(t.room));
+    return {
+      ...prev,
+      ...(rooms !== undefined ? { rooms } : {}),
+      ...(starred !== undefined ? { starred } : {}),
+      ...(taskThreads !== undefined ? { taskThreads } : {}),
+    };
+  });
+  for (const id of removed) {
+    answeredAt.delete(id);
+    chatStore.getState().forgetRoom(id);
+    stateSnapshot.forgetRoom(id);
+    client.removeQueries({ queryKey: queryKeys.state(id) });
+    client.removeQueries({ queryKey: queryKeys.roomTarget(id) });
+    client.removeQueries({ queryKey: queryKeys.roomNotifications(id) });
+    client.removeQueries({ queryKey: queryKeys.picker(id) });
+  }
+  inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "queries: evictDeletedRoom");
+}
+
+/** Permanently deletes a channel (`DELETE /api/rooms/{id}`) and evicts it from local caches. */
+export function useDeleteRoom() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (roomId: number) => api.scopes.deleteRoom(roomId),
+    onSuccess: (_reply, roomId) => {
+      evictDeletedRoom(client, roomId);
+    },
+  });
+}
+
 /** Updates `room`'s execution target or asks to answer waiting messages on the server once. */
 export function useSetRoomTarget(room: number) {
   const client = useQueryClient();
@@ -1332,6 +1383,16 @@ export function useRoomLive(room: number) {
           },
           onRoomContext: (event) => {
             updateCachedContext(event.room, event.context ?? null);
+          },
+          onRooms: (event) => {
+            if (event.kind === "deleted") {
+              evictDeletedRoom(client, event.room);
+              if (prefsStore.getState().room === event.room) {
+                prefsStore.getState().setRoom(1);
+              }
+            } else {
+              inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "queries: rooms changed");
+            }
           },
         },
       ),

@@ -8,7 +8,7 @@ use crate::open_enum::open_enum;
 use crate::tasks::ProjectStatus;
 use crate::time::{Day, Timestamp};
 
-/// The live stream's SSE event name when a room is created, updated, archived, or restored.
+/// The live stream's SSE event name when a room is created, updated, archived, restored, or deleted.
 pub const ROOMS_EVENT: &str = "rooms";
 
 open_enum! {
@@ -22,18 +22,20 @@ open_enum! {
         Archived = "archived",
         /// An archived room was restored to active.
         Restored = "restored",
+        /// A room was permanently deleted.
+        Deleted = "deleted",
     }
 }
 
 /// Live SSE payload emitted on `event: rooms` (`GET /api/live`) when a room is created,
-/// updated, archived, or restored so clients update their room list immediately.
+/// updated, archived, restored, or deleted so clients update their room list immediately.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoomsEvent {
     /// The affected room.
     pub room: RoomId,
-    /// What changed (`created`, `updated`, `archived`, `restored`).
+    /// What changed (`created`, `updated`, `archived`, `restored`, `deleted`).
     pub kind: RoomsChangeKind,
     /// The room's current name.
     pub name: String,
@@ -310,6 +312,21 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<RoomsEvent>(archived_json).unwrap(),
             archived
+        );
+
+        let deleted = RoomsEvent {
+            room: RoomId::new(7),
+            kind: RoomsChangeKind::Deleted,
+            name: "Design".to_owned(),
+            project: None,
+            archived: false,
+            at: Timestamp::from("2026-12-05T03:00:00.000Z".to_owned()),
+        };
+        let deleted_json = serde_json::to_value(&deleted).unwrap();
+        assert_eq!(deleted_json["kind"], "deleted");
+        assert_eq!(
+            serde_json::from_value::<RoomsEvent>(deleted_json).unwrap(),
+            deleted
         );
     }
 }

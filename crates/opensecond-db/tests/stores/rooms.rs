@@ -623,3 +623,222 @@ async fn owner_room_crud_enforces_unique_names_project_links_and_archiving() {
     let missing = rooms.set_archived(RoomId::new(999), Some(at(7))).await;
     assert!(matches!(missing, Err(RoomStoreError::NotFound(id)) if id == RoomId::new(999)));
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end channel delete guard and cascade test"
+)]
+async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
+    use opensecond_core::agents::{Agent, AgentId};
+    use opensecond_core::scope::{AgentMode, LanePolicy, RosterEntry, ScopeRole};
+    use opensecond_core::task::{TaskId, Who};
+    use opensecond_db::{NewTask, NewThreadRoom, RoomStoreError, SettingKey};
+
+    let (_dir, db) = database().await;
+    let rooms = db.rooms();
+
+    // Protected rooms are refused without mutation.
+    assert!(matches!(
+        rooms.delete_channel(RoomId::MAIN).await,
+        Err(RoomStoreError::MainProtected)
+    ));
+    assert!(matches!(
+        rooms.delete_channel(RoomId::new(9999)).await,
+        Err(RoomStoreError::NotFound(id)) if id == RoomId::new(9999)
+    ));
+
+    let agent = db
+        .agents()
+        .create_in_new_room(
+            &Agent {
+                id: AgentId::parse("helper").unwrap(),
+                name: "Helper".to_owned(),
+                room: RoomId::MAIN,
+                ..Agent::main()
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        rooms.check_deletable(agent.room).await,
+        Err(RoomStoreError::AgentRoomProtected)
+    ));
+    assert!(matches!(
+        rooms.delete_channel(agent.room).await,
+        Err(RoomStoreError::AgentRoomProtected)
+    ));
+
+    let family = db.family().home_room("sam", at(2)).await.unwrap();
+    assert!(matches!(
+        rooms.delete_channel(family.id).await,
+        Err(RoomStoreError::FamilyRoomProtected)
+    ));
+
+    // Create channel, sibling channel, messages, task, bounded thread, and metadata.
+    let chan = rooms
+        .create_owner("release-plan", None, at(3))
+        .await
+        .unwrap();
+    let sibling = rooms.create_owner("general", None, at(4)).await.unwrap();
+    let msg1 = db
+        .messages()
+        .append(
+            NewMessage {
+                room: chan.id,
+                author: Author::User,
+                text: "First note".to_owned(),
+                reply_to: None,
+            },
+            at(5),
+        )
+        .await
+        .unwrap();
+    let msg2 = db
+        .messages()
+        .append(
+            NewMessage {
+                room: chan.id,
+                author: Author::Assistant,
+                text: "Reply".to_owned(),
+                reply_to: Some(msg1.id),
+            },
+            at(6),
+        )
+        .await
+        .unwrap();
+
+    db.pinned_messages().pin(msg1.id, at(7)).await.unwrap();
+    db.room_cards()
+        .set(chan.id, "Release plan summary", "owner", at(8))
+        .await
+        .unwrap();
+    db.room_links()
+        .upsert(
+            chan.id,
+            sibling.id,
+            "informs",
+            Some("feeds"),
+            "owner",
+            at(9),
+        )
+        .await
+        .unwrap();
+    db.room_links()
+        .upsert(sibling.id, chan.id, "relates_to", None, "owner", at(10))
+        .await
+        .unwrap();
+    db.scopes()
+        .put_agent(
+            chan.id,
+            &RosterEntry {
+                agent: AgentId::MAIN,
+                mode: AgentMode::Active,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                added_by: None,
+                added_at: at(11),
+            },
+        )
+        .await
+        .unwrap();
+    db.scopes().star("owner", chan.id, at(12)).await.unwrap();
+    db.scopes()
+        .advance_cursor(chan.id, &AgentId::MAIN, msg2.id, at(13))
+        .await
+        .unwrap();
+
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Ship release".to_owned(),
+                room: Some(chan.id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            at(14),
+        )
+        .await
+        .unwrap();
+    let thread = rooms
+        .create_thread(
+            NewThreadRoom {
+                parent: chan.id,
+                task: TaskId::new(task.id.get()),
+                anchor: Some(msg1.id),
+                name: "Ship release".to_owned(),
+                project: None,
+            },
+            at(15),
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        rooms.delete_channel(thread.id).await,
+        Err(RoomStoreError::TaskThreadNotChannel)
+    ));
+
+    let target_key: SettingKey<String> = SettingKey::named(format!("roomTarget:{}", chan.id));
+    let session_key: SettingKey<String> = SettingKey::named(format!("agentSession:{}", chan.id));
+    let lane_key: SettingKey<String> =
+        SettingKey::named(format!("agentSession:scope:{}/agent:helper", chan.id));
+    let stopped_key: SettingKey<i64> = SettingKey::named(format!("stoppedThrough:{}", chan.id));
+    db.settings()
+        .set(&target_key, &"local".to_owned())
+        .await
+        .unwrap();
+    db.settings()
+        .set(&session_key, &"s1".to_owned())
+        .await
+        .unwrap();
+    db.settings()
+        .set(&lane_key, &"s2".to_owned())
+        .await
+        .unwrap();
+    db.settings()
+        .set(&stopped_key, &msg2.id.get())
+        .await
+        .unwrap();
+
+    let to_stop = rooms.check_deletable(chan.id).await.unwrap();
+    assert_eq!(to_stop, vec![chan.id, thread.id]);
+
+    let deleted = rooms.delete_channel(chan.id).await.unwrap();
+    assert_eq!(deleted.room.id, chan.id);
+    assert_eq!(deleted.removed_room_ids, vec![chan.id, thread.id]);
+
+    // Channel and its bounded child thread are gone; sibling and Main remain.
+    assert!(rooms.get(chan.id).await.unwrap().is_none());
+    assert!(rooms.get(thread.id).await.unwrap().is_none());
+    assert!(rooms.get(RoomId::MAIN).await.unwrap().is_some());
+    assert!(rooms.get(sibling.id).await.unwrap().is_some());
+
+    // Messages, pins, cards, links, scopes, stars, cursors, and settings are cleaned up.
+    assert_eq!(
+        db.messages()
+            .page(chan.id, HistoryQuery::default())
+            .await
+            .unwrap(),
+        []
+    );
+    assert_eq!(
+        db.pinned_messages().list_for_room(chan.id).await.unwrap().0,
+        []
+    );
+    assert_eq!(db.room_cards().get(chan.id).await.unwrap(), None);
+    assert_eq!(db.room_links().touching(sibling.id).await.unwrap(), []);
+    assert_eq!(db.scopes().roster(chan.id).await.unwrap(), []);
+    assert_eq!(db.scopes().stars("owner").await.unwrap(), []);
+    assert_eq!(db.scopes().cursors().await.unwrap(), []);
+    assert!(db.settings().get(&target_key).await.unwrap().is_none());
+    assert!(db.settings().get(&session_key).await.unwrap().is_none());
+    assert!(db.settings().get(&lane_key).await.unwrap().is_none());
+    assert!(db.settings().get(&stopped_key).await.unwrap().is_none());
+
+    // Task is preserved with its room reference cleared.
+    let preserved = db.tasks().get(task.id).await.unwrap().unwrap();
+    assert_eq!(preserved.room, None);
+}

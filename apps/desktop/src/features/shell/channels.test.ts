@@ -3,6 +3,7 @@ import type { OpenSecondState, RoomRow } from "@/api/types.ts";
 import {
   activeMention,
   applyScopeView,
+  canDeleteChannel,
   channelVisibility,
   filterChannels,
   mentionCandidates,
@@ -112,5 +113,20 @@ describe("Channels (ADR 0045)", () => {
   it("says replying to @person only after a message that mentioned an Agent", () => {
     expect(replyingToLine("@Proof can you check?", ["Proof"], "you")).toBe("replying to @you");
     expect(replyingToLine("can you check?", ["Proof"], "you")).toBeNull();
+  });
+
+  it("allows deleting regular, standalone, and archived channels but never Main, agent rooms, or task threads", () => {
+    const agents = [
+      { id: "main", room: 1 },
+      { id: "helper", room: 7 },
+    ];
+    expect(canDeleteChannel(room(2, "general"), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(3, "standalone", { project: null }), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(4, "old", { status: "archived", active: false }), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(1, "Main", { project: null }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(7, "Helper"), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(9, "Task", { task: 12 }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(10, "Thread", { kind: "bounded" }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(undefined, { mainId: 1, agents })).toBe(false);
   });
 });

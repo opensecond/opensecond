@@ -528,9 +528,12 @@ impl ClaudeAssistant {
         drop(self.compute.set(compute));
     }
 
-    /// Closes any open in-memory CLI session for `room` so its next turn starts fresh.
+    /// Closes any open in-memory CLI session belonging to `room` (its own lane and any other
+    /// agent lane scoped to it) so its next turn starts fresh.
     pub fn reset_room_session(&self, room: RoomId) {
-        self.state().open.remove(&SessionLane::own(room));
+        self.state()
+            .open
+            .retain(|lane, _| lane.room() != Some(room));
     }
 
     fn with_pool<R>(&self, f: impl FnOnce(&AccountPool) -> R) -> R {

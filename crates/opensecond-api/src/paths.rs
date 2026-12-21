@@ -115,6 +115,10 @@ pub const MCP_HUT: &str = crate::wire::mcp::HUT_PATH;
 /// ([`crate::room_target`]). `{id}` is the room.
 pub const ROOM_TARGET: &str = "/api/rooms/{id}/target";
 
+/// `DELETE`: permanently delete a channel and its bounded child task threads (never Main, a
+/// configured agent's room, or a family room). `{id}` is the room. A signed-in device only.
+pub const ROOM: &str = "/api/rooms/{id}";
+
 /// Deprecated compatibility route for a room's model picker
 /// ([`crate::providers::picker::PickerPage`], [`crate::providers::picker::PickerChange`]).
 /// Backed by Agent Brain / Space `ComputePolicy` resolution. `{id}` is the room. A signed-in
@@ -211,6 +215,12 @@ pub fn provider_registry_update(device: &str, id: &str) -> String {
 #[must_use]
 pub fn room_target(id: crate::ids::RoomId) -> String {
     format!("/api/rooms/{id}/target")
+}
+
+/// The route of room `id` ([`ROOM`]).
+#[must_use]
+pub fn room(id: crate::ids::RoomId) -> String {
+    format!("/api/rooms/{id}")
 }
 
 /// The Scope view route of room `id` ([`ROOM_SCOPE`]).

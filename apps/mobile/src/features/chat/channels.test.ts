@@ -3,6 +3,7 @@ import type { ExternalConnection, RoomRow } from "@/api";
 import {
   agentsHere,
   assistantName,
+  canDeleteChannel,
   channelRows,
   channelSlug,
   externalPeople,
@@ -141,5 +142,20 @@ describe("channels", () => {
     expect(rosterName({ agent: "ghost" }, agents, "Juniper")).toBe("ghost");
     expect(modeOf({ mode: "listen" })).toBe("listen");
     expect(modeOf({ mode: "weird" as never })).toBe("active");
+  });
+
+  it("allows deleting regular, standalone, and archived channels but never Main, agent rooms, or task threads", () => {
+    const agents = [
+      { id: "main", room: 1 },
+      { id: "helper", room: 7 },
+    ];
+    expect(canDeleteChannel(room(2), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(3, { project: null }), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(4, { status: "archived", active: false }), { mainId: 1, agents })).toBe(true);
+    expect(canDeleteChannel(room(1, { project: null }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(7), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(9, { task: 12 }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(10, { kind: "bounded" }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(undefined, { mainId: 1, agents })).toBe(false);
   });
 });

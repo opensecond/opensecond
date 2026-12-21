@@ -19,6 +19,7 @@ use opensecond_core::RoomId;
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{Invalid, JsonBody, SignedIn, Viewer};
+use crate::services::rooms::RoomDeleteError;
 use crate::services::scopes::ScopeError;
 
 /// Makes a Channel: its name, `#` public or `🔒` private (private when left out), and its
@@ -93,6 +94,73 @@ pub(super) async fn get(
         return not_found();
     };
     answer(app.scope_routes().view(room).await)
+}
+
+/// Permanently deletes a channel, its messages, and its bounded child task threads while
+/// keeping tasks created in it. Refuses `Main`, configured agent primary rooms, family rooms,
+/// and bounded task threads.
+#[utoipa::path(
+    delete,
+    path = "/api/rooms/{id}",
+    tag = "rooms",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "The channel's room id")),
+    responses(
+        (status = 200, description = "The channel was permanently deleted", body = OkReply),
+        (
+            status = 400,
+            description = "The room is a bounded task thread, not a channel",
+            body = ErrorBody
+        ),
+        (
+            status = 401,
+            description = "No signed-in device: deleting a channel needs one in either mode",
+            body = ErrorBody
+        ),
+        (
+            status = 403,
+            description = "Main, a configured agent's room, or a family room cannot be deleted",
+            body = ErrorBody
+        ),
+        (status = 404, description = "No such room", body = ErrorBody),
+    )
+)]
+pub(super) async fn delete_room(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let Some(room) = room_of(path) else {
+        return not_found();
+    };
+    let to_stop = match app.rooms().prepare_delete(room).await {
+        Ok(ids) => ids,
+        Err(error) => return delete_failure(error),
+    };
+    for rid in to_stop {
+        app.talk().stop_room(rid).await;
+    }
+    let deleted = match app.rooms().delete_confirmed(room).await {
+        Ok(deleted) => deleted,
+        Err(error) => return delete_failure(error),
+    };
+    for rid in &deleted.removed_room_ids {
+        app.agent_turns().forget_room(*rid).await;
+    }
+    if let Err(error) = app
+        .activity()
+        .note(format!(
+            "Deleted channel \"{}\" (#{})",
+            deleted.room.name, deleted.room.id
+        ))
+        .await
+    {
+        tracing::warn!(%error, room = %deleted.room.id, "failed to record channel deletion activity");
+    }
+    Json(OkReply::OK).into_response()
 }
 
 /// Replaces a Scope's roster: its Agents, each with its mode (`active`, `listen` or `mention`),
@@ -426,6 +494,36 @@ fn failure(error: ScopeError) -> Response {
         }
         ScopeError::Database(error) => {
             tracing::error!(%error, "a Scope route failed");
+            ApiError::Internal.into_response()
+        }
+    }
+}
+
+fn delete_failure(error: RoomDeleteError) -> Response {
+    match error {
+        RoomDeleteError::NotFound => not_found(),
+        RoomDeleteError::MainProtected => refusal_coded(
+            StatusCode::FORBIDDEN,
+            error.to_string(),
+            "main_room_protected",
+        ),
+        RoomDeleteError::AgentRoomProtected => refusal_coded(
+            StatusCode::FORBIDDEN,
+            error.to_string(),
+            "agent_room_protected",
+        ),
+        RoomDeleteError::FamilyRoomProtected => refusal_coded(
+            StatusCode::FORBIDDEN,
+            error.to_string(),
+            "family_room_protected",
+        ),
+        RoomDeleteError::TaskThreadNotChannel => refusal_coded(
+            StatusCode::BAD_REQUEST,
+            error.to_string(),
+            "task_thread_not_channel",
+        ),
+        RoomDeleteError::Database(err) => {
+            tracing::error!(error = %err, "deleting a channel failed");
             ApiError::Internal.into_response()
         }
     }

@@ -109,3 +109,16 @@ export interface NewExternalConnection {
   /** `thread_guest` (the default) or `member`. */
   role?: ScopeRole;
 }
+
+/** What changed on a room in a live `rooms` SSE event. */
+export type RoomsChangeKind = "created" | "updated" | "archived" | "restored" | "deleted" | (string & {});
+
+/** Payload emitted on `event: rooms` (`GET /api/live`). */
+export interface RoomsEvent {
+  room: number;
+  kind: RoomsChangeKind;
+  name: string;
+  project?: number | null;
+  archived?: boolean;
+  at: Instant;
+}

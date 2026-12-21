@@ -5730,6 +5730,84 @@
         ]
       }
     },
+    "/api/rooms/{id}": {
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Permanently deletes a channel, its messages, and its bounded child task threads while\nkeeping tasks created in it. Refuses `Main`, configured agent primary rooms, family rooms,\nand bounded task threads.",
+        "operationId": "delete_room",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The channel's room id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The channel was permanently deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The room is a bounded task thread, not a channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device: deleting a channel needs one in either mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Main, a configured agent's room, or a family room cannot be deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/rooms/{id}/scope": {
       "get": {
         "tags": [
@@ -52247,17 +52325,18 @@
       },
       "RoomsChangeKind": {
         "type": "string",
-        "description": "One of: created, updated, archived, restored. A newer server may send another word; clients keep it as it is.",
+        "description": "One of: created, updated, archived, restored, deleted. A newer server may send another word; clients keep it as it is.",
         "examples": [
           "created",
           "updated",
           "archived",
-          "restored"
+          "restored",
+          "deleted"
         ]
       },
       "RoomsEvent": {
         "type": "object",
-        "description": "Live SSE payload emitted on `event: rooms` (`GET /api/live`) when a room is created,\nupdated, archived, or restored so clients update their room list immediately.",
+        "description": "Live SSE payload emitted on `event: rooms` (`GET /api/live`) when a room is created,\nupdated, archived, restored, or deleted so clients update their room list immediately.",
         "required": [
           "room",
           "kind",
@@ -52271,7 +52350,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/RoomsChangeKind",
-            "description": "What changed (`created`, `updated`, `archived`, `restored`)."
+            "description": "What changed (`created`, `updated`, `archived`, `restored`, `deleted`)."
           },
           "name": {
             "type": "string",

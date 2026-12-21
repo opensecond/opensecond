@@ -215,6 +215,55 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
     /** Writes what isn't on disk yet: the app is leaving the screen, and may not come back. */
     flush,
 
+    /** Removes a deleted room and any child rooms from the persisted snapshot cache. */
+    forgetRoom(room: number): void {
+      const removed = new Set<number>([room]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const [id, entry] of rooms) {
+          if (entry.part.thread?.parent != null && removed.has(entry.part.thread.parent) && !removed.has(id)) {
+            removed.add(id);
+            grew = true;
+          }
+        }
+        if (latest) {
+          for (const r of [...(latest.state.rooms ?? []), ...(latest.raw.rooms ?? [])]) {
+            if (r.parent != null && removed.has(r.parent) && !removed.has(r.id)) {
+              removed.add(r.id);
+              grew = true;
+            }
+          }
+        }
+      }
+      for (const id of removed) rooms.delete(id);
+      if (latest) {
+        const filterRooms = (list: OpenSecondState["rooms"]) =>
+          list?.filter((r) => !removed.has(r.id) && (r.parent == null || !removed.has(r.parent)));
+        const filterStarred = (list: OpenSecondState["starred"]) => list?.filter((id) => !removed.has(id));
+        const filterTaskThreads = (list: OpenSecondState["taskThreads"]) => list?.filter((t) => !removed.has(t.room));
+        const nextRooms = filterRooms(latest.state.rooms);
+        const nextRawRooms = filterRooms(latest.raw.rooms);
+        latest = {
+          ...latest,
+          state: {
+            ...latest.state,
+            ...(nextRooms !== undefined ? { rooms: nextRooms } : {}),
+            ...(latest.state.starred ? { starred: filterStarred(latest.state.starred) } : {}),
+            ...(latest.state.taskThreads ? { taskThreads: filterTaskThreads(latest.state.taskThreads) } : {}),
+          },
+          raw: {
+            ...latest.raw,
+            ...(nextRawRooms !== undefined ? { rooms: nextRawRooms } : {}),
+            ...(latest.raw.starred ? { starred: filterStarred(latest.raw.starred) } : {}),
+            ...(latest.raw.taskThreads ? { taskThreads: filterTaskThreads(latest.raw.taskThreads) } : {}),
+          },
+        };
+        dirty = true;
+        timer ??= timers.setTimeout(() => inBackground(flush(), "stateSnapshot: write"), writeAfterMs);
+      }
+    },
+
     /** Forgets it all, here and on disk: signed out, or another server. */
     clear(): Promise<void> {
       forget();

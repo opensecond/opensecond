@@ -71,9 +71,10 @@ export function chatFace(input: {
 
 /** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */
 export interface ChatMenuItem {
-  id: "task" | "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device";
+  id: "task" | "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device" | "delete";
   label: string;
   icon: IconName;
+  destructive?: boolean;
 }
 
 /**
@@ -98,6 +99,8 @@ export function chatMenuItems(input: {
   /** The room's notifications differ from your defaults. */
   customized?: boolean;
   links: number;
+  /** True only for deletable channels (never Main, 1:1 agent rooms, or task threads). */
+  canDelete?: boolean;
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
   if (input.thread) {
@@ -133,5 +136,8 @@ export function chatMenuItems(input: {
     icon: "layers-outline",
   });
   items.push({ id: "device", label: "Run on device", icon: "laptop-outline" });
+  if (input.canDelete) {
+    items.push({ id: "delete", label: "Delete channel", icon: "trash-outline", destructive: true });
+  }
   return items;
 }

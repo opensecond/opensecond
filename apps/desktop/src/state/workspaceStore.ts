@@ -332,6 +332,8 @@ export interface WorkspaceState {
   refreshRoomState: (room?: number) => Promise<void>;
   /** Folds a Scope change (a new Channel, a roster, a star, an external connection) into the state at once. */
   applyScope: (view: ScopeView) => void;
+  /** Removes a deleted channel and its bounded child threads from local state and navigates away if currently open. */
+  removeRoomLocally: (roomId: number) => void;
 
   loadEarlier: (roomId: number) => Promise<void>;
   jumpToMessage: (roomId: number, messageId: number) => Promise<boolean>;
@@ -908,6 +910,16 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         onRoomContext: (evt) => {
           activeClient.resetStateCache();
           store.getState().applyRoomContextEvent(evt);
+        },
+        onRooms: (evt) => {
+          activeClient.resetStateCache();
+          if (evt.kind === "deleted") {
+            store.getState().removeRoomLocally(evt.room);
+          }
+          store
+            .getState()
+            .refreshRoomState()
+            .catch(() => undefined);
         },
         onTaskLive: (evt) => {
           activeClient.resetStateCache();
@@ -1499,6 +1511,70 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       },
 
       applyScope: (view) => set((cur) => (cur.state ? { state: applyScopeView(cur.state, view) } : cur)),
+
+      removeRoomLocally: (roomId) => {
+        let switchToMain: number | null = null;
+        set((cur) => {
+          const removed = new Set<number>([roomId]);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const r of cur.state?.rooms ?? []) {
+              if (r.parent != null && removed.has(r.parent) && !removed.has(r.id)) {
+                removed.add(r.id);
+                grew = true;
+              }
+            }
+          }
+          const omitIds = <T>(record: Record<number, T>): Record<number, T> => {
+            const next = { ...record };
+            for (const id of removed) delete next[id];
+            return next;
+          };
+          const nextRooms = cur.state?.rooms?.filter((r) => !removed.has(r.id) && (r.parent == null || !removed.has(r.parent)));
+          const nextStarred = cur.state?.starred?.filter((id) => !removed.has(id));
+          const nextTaskThreads = cur.state?.taskThreads?.filter((t) => !removed.has(t.room));
+          const nextState = cur.state
+            ? {
+                ...cur.state,
+                ...(nextRooms !== undefined ? { rooms: nextRooms } : {}),
+                ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
+                ...(nextTaskThreads !== undefined ? { taskThreads: nextTaskThreads } : {}),
+              }
+            : cur.state;
+
+          const viewingDeleted =
+            removed.has(cur.activeRoom) ||
+            ((cur.route.kind === "room" || cur.route.kind === "nodeDetails") && removed.has(cur.route.roomId));
+          const mainId =
+            nextRooms?.find((r) => r.id === 1)?.id ?? nextRooms?.find((r) => r.project === null || r.project === undefined)?.id ?? 1;
+          if (viewingDeleted) switchToMain = mainId;
+
+          return {
+            state: nextState,
+            roomMessages: omitIds(cur.roomMessages),
+            roomHasEarlier: omitIds(cur.roomHasEarlier),
+            pinnedByRoom: omitIds(cur.pinnedByRoom),
+            roomNotificationsByRoom: omitIds(cur.roomNotificationsByRoom),
+            roomContextByRoom: omitIds(cur.roomContextByRoom),
+            drafts: omitIds(cur.drafts),
+            replyTargets: omitIds(cur.replyTargets),
+            attachments: omitIds(cur.attachments),
+            ...(viewingDeleted
+              ? {
+                  activeRoom: mainId,
+                  route: { kind: "room" as const, roomId: mainId },
+                }
+              : {}),
+          };
+        });
+        if (switchToMain !== null && client && get().connectionMode !== "preview") {
+          startRoomStream(store, client, switchToMain);
+          get()
+            .refreshRoomState(switchToMain)
+            .catch(() => undefined);
+        }
+      },
 
       loadEarlier: async (roomId) => {
         if (get().loadingEarlier[roomId]) return;

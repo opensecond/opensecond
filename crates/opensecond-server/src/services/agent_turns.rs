@@ -318,6 +318,14 @@ impl AgentTurns {
         drop(self.inner.perceive.set(feed));
     }
 
+    /// Drops cached router state so deleted rooms are reloaded cleanly from `agent_cursors` on
+    /// the next routing call.
+    pub async fn forget_room(&self, _room: RoomId) {
+        let mut state = self.inner.router.lock().await;
+        state.router = turns::TurnRouter::default();
+        state.restored = false;
+    }
+
     /// The Scopes.
     #[must_use]
     pub fn scopes(&self) -> &ScopeService {

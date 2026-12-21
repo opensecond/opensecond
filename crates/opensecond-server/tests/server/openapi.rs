@@ -75,6 +75,7 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", paths::TALK),
         ("POST", paths::SEEN),
         ("POST", paths::CHANNELS),
+        ("DELETE", paths::ROOM),
         ("GET", paths::ROOM_SCOPE),
         ("PUT", paths::ROOM_AGENTS),
         ("PUT", paths::ROOM_ROSTER),

@@ -48,6 +48,7 @@ import {
 import { isRoomWorking, liveLine } from "@/state/live";
 import {
   useApplySettings,
+  useDeleteRoom,
   useOpenSecondState,
   useMessagePin,
   usePicker,
@@ -70,8 +71,8 @@ import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
 import { BranchSheet } from "./BranchSheet";
-import { AddExternalSheet, RosterSheet } from "./ChannelSheets";
-import { agentsHere, assistantName, isBounded, keepsRosters, rosterName, rosterOf } from "./channels";
+import { AddExternalSheet, RosterSheet, confirmDeleteChannel } from "./ChannelSheets";
+import { agentsHere, assistantName, canDeleteChannel, isBounded, keepsRosters, rosterName, rosterOf } from "./channels";
 import { liveAgentLabel, workingRosterIds } from "./liveAgents";
 import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms, type ChatMenuItem } from "./chatHeader";
@@ -325,6 +326,21 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     if (threadTask !== undefined) navigation.navigate("Task", { id: threadTask, details: true });
   }, [navigation, threadTask]);
   const taskAsks = thread !== null && threadIssue?.status === "waiting";
+  const deleteRoom = useDeleteRoom();
+  const deletable = !thread && canDeleteChannel(current, { mainId: mainRoom, agents: data?.agents });
+  const requestDeleteChannel = useCallback(() => {
+    if (!current || !deletable) return;
+    confirmDeleteChannel(current.name, () => {
+      deleteRoom.mutate(room, {
+        onSuccess: () => {
+          prefsStore.getState().setRoom(mainRoom);
+          navigation.setParams({ room: undefined });
+          navigation.navigate("Rooms");
+        },
+        onError: (error) => Alert.alert("Couldn't delete channel", error instanceof Error ? error.message : "Something went wrong."),
+      });
+    });
+  }, [current, deletable, deleteRoom, navigation, room]);
   const menu = useMemo(
     () =>
       chatMenuItems({
@@ -337,6 +353,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         muted: roomNotifMuted,
         customized: roomNotifCustomized,
         links: linksCount,
+        canDelete: deletable,
       }),
     [
       ownerId,
@@ -351,6 +368,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       roomNotifMuted,
       roomNotifCustomized,
       linksCount,
+      deletable,
     ],
   );
   const onMenu = useCallback(
@@ -365,6 +383,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       else if (id === "notifications") openRoomNotifications();
       else if (id === "node") openNodeDetails();
       else if (id === "device") runOnDevice();
+      else if (id === "delete") requestDeleteChannel();
     },
     [
       openTaskDetails,
@@ -380,6 +399,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
       openRoomNotifications,
       openNodeDetails,
       runOnDevice,
+      requestDeleteChannel,
     ],
   );
 
@@ -738,6 +758,14 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             setRosterOpen(false);
             setInvitingOutside(true);
           }}
+          onDeleteChannel={
+            deletable
+              ? () => {
+                  setRosterOpen(false);
+                  requestDeleteChannel();
+                }
+              : undefined
+          }
         />
         <AgentConfigSheet
           visible={configAgent !== null}

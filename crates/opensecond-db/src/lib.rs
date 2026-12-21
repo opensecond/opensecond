@@ -166,7 +166,7 @@ pub use room_cards::{RoomCardStore, StoredRoomCard};
 pub use room_context::RoomContextStore;
 pub use room_links::{RoomLinkStore, StoredRoomLink};
 pub use room_notifications::{RoomNotificationStore, StoredRoomNotificationPrefs};
-pub use rooms::{NewThreadRoom, RoomStore, RoomStoreError, ThreadStats};
+pub use rooms::{DeletedRoom, NewThreadRoom, RoomStore, RoomStoreError, ThreadStats};
 pub use runs::RunStore;
 pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;

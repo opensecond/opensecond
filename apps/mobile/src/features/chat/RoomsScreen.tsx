@@ -14,16 +14,17 @@ import type { RootScreenProps } from "@/navigation/types";
 import { api, prefsStore } from "@/services";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
 import { useActions, usePrefs, useRoomNotificationsStore } from "@/state/hooks";
-import { useOpenSecondState } from "@/state/queries";
+import { useOpenSecondState, useDeleteRoom } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { minTap, useTheme } from "@/theme";
-import { ActionSheet, Face, Icon, Loading, Screen, Text, TextField, type IconName, type SheetAction } from "@/ui";
+import { ActionSheet, Face, Icon, Loading, Screen, Text, TextField, type IconName } from "@/ui";
 import { ActivityRing } from "./AgentMarks";
-import { AddExternalSheet, CreateChannelSheet, RosterSheet, ScopeMark } from "./ChannelSheets";
+import { AddExternalSheet, CreateChannelSheet, RosterSheet, ScopeMark, confirmDeleteChannel } from "./ChannelSheets";
 import { workingAgentsAnywhere } from "./liveAgents";
 import {
   assistantName,
+  canDeleteChannel,
   channelRows,
   externalPeople,
   isBounded,
@@ -33,7 +34,7 @@ import {
   type ChannelSort,
   type ExternalPerson,
 } from "./channels";
-import { dayFromNow, isArchived, isPaused, mainRoomOf, roomNeeds, roomNeedsTo, roomsSections, splitAgentRooms } from "./rooms";
+import { isArchived, isPaused, mainRoomOf, roomActions, roomNeeds, roomNeedsTo, roomsSections, splitAgentRooms } from "./rooms";
 
 type SectionKey = "starred" | "external" | "channels" | "paused" | "agents";
 
@@ -92,6 +93,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
     onError: (error) => Alert.alert("Couldn't change the star", error instanceof Error ? error.message : undefined),
   });
+  const deleteRoom = useDeleteRoom();
 
   const gone = useActions((s) => s.gone);
   const notifState = useRoomNotificationsStore((s) => s);
@@ -273,6 +275,20 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
                 agents: menu.id === mainId || agentOf.has(menu.id) ? undefined : () => setRoster(menu),
                 notifications: () => navigation.replace("RoomNotifications", { room: menu.id, roomName: menu.name }),
                 apply: (set) => change.mutate(set),
+                onDelete: canDeleteChannel(menu, { mainId, agents: state.data.agents })
+                  ? () => {
+                      const target = menu;
+                      confirmDeleteChannel(target.name, () => {
+                        deleteRoom.mutate(target.id, {
+                          onSuccess: () => {
+                            if (prefsStore.getState().room === target.id) prefsStore.getState().setRoom(mainId ?? 1);
+                          },
+                          onError: (error) =>
+                            Alert.alert("Couldn't delete channel", error instanceof Error ? error.message : "Something went wrong."),
+                        });
+                      });
+                    }
+                  : undefined,
               })
             : []
         }
@@ -333,45 +349,6 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
       />
     </Screen>
   );
-}
-
-// What you can do with a Scope: star it, its agents, its notifications, and for a project's room pause or archive.
-function roomActions(
-  room: RoomRow,
-  on: {
-    starred: boolean;
-    star: (on: boolean) => void;
-    agents?: () => void;
-    notifications: () => void;
-    apply: (set: { id: number; status: string; pausedUntil?: string }) => void;
-  },
-): SheetAction[] {
-  const actions: SheetAction[] = [
-    on.starred
-      ? { label: "Unstar", icon: "star", onPress: () => on.star(false) }
-      : { label: "Star", icon: "star-outline", onPress: () => on.star(true) },
-    ...(on.agents ? [{ label: "Agents in this channel", icon: "people-outline" as const, onPress: on.agents }] : []),
-    { label: "Notifications", icon: "notifications-outline", onPress: on.notifications },
-  ];
-  const id = room.project;
-  const { apply } = on;
-  if (id === null || id === undefined) return actions;
-  if (isArchived(room)) {
-    return [...actions, { label: "Unarchive", icon: "archive-outline", onPress: () => apply({ id, status: "active" }) }];
-  }
-  return [
-    ...actions,
-    ...(isPaused(room)
-      ? [{ label: "Resume now", icon: "play-circle-outline" as const, onPress: () => apply({ id, status: "active" }) }]
-      : []),
-    { label: "Pause for a week", icon: "pause-circle-outline", onPress: () => apply({ id, status: "paused", pausedUntil: dayFromNow(7) }) },
-    {
-      label: "Pause for a month",
-      icon: "pause-circle-outline",
-      onPress: () => apply({ id, status: "paused", pausedUntil: dayFromNow(30) }),
-    },
-    { label: "Archive", icon: "archive-outline", destructive: true, onPress: () => apply({ id, status: "archived" }) },
-  ];
 }
 
 /** A section's heading: its icon and title with a disclosure triangle that folds it, and its icon buttons on the right. */

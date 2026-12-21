@@ -272,3 +272,63 @@ export function AddExternalPeopleDialog({
     </Dialog>
   );
 }
+
+/** Confirmation dialog before permanently deleting a channel and its messages. */
+export function DeleteChannelDialog({
+  open,
+  onOpenChange,
+  room,
+  onDeleted,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  room: { id: number; name: string } | null;
+  onDeleted?: () => void;
+}) {
+  const actions = useScopeActions();
+  const [deleting, setDeleting] = useState(false);
+
+  const confirm = async () => {
+    if (!room || deleting) return;
+    setDeleting(true);
+    const ok = await actions.deleteChannel(room.id);
+    setDeleting(false);
+    if (ok) {
+      onOpenChange(false);
+      onDeleted?.();
+    }
+  };
+
+  return (
+    <Dialog
+      open={open && room !== null}
+      onOpenChange={onOpenChange}
+      size="sm"
+      title={room ? `Delete #${room.name}?` : "Delete channel?"}
+      description="This permanently deletes the channel and all of its messages. Tasks created here will be kept, and this cannot be undone."
+      data-testid="delete-channel-dialog"
+      footer={
+        <>
+          <Button variant="ghost" disabled={deleting} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            data-testid="delete-channel-confirm"
+            loading={deleting}
+            iconLeft={<Icon name="trash" className="h-3.5 w-3.5" aria-hidden="true" />}
+            onClick={() => fireAndForget(confirm())}
+          >
+            Delete channel
+          </Button>
+        </>
+      }
+    >
+      <DialogBody>
+        <p className="text-caption text-[var(--eh-text-muted)]">
+          Messages, pins, and child threads inside this channel will be removed from this workspace immediately.
+        </p>
+      </DialogBody>
+    </Dialog>
+  );
+}

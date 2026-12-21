@@ -80,6 +80,7 @@ vi.mock("@/state/queries", () => {
   const nothing = () => ({ data: undefined });
   return {
     useApplySettings: change,
+    useDeleteRoom: change,
     useOpenSecondState: () => ({ data: shown.state, isError: false, refetch: vi.fn() }),
     useMessagePin: () => ({ pin: change(), unpin: change() }),
     usePicker: nothing,

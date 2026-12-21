@@ -28,6 +28,7 @@ export const SSE_EVENTS = {
   TURN_END: "turn_end",
   QUEUE: "queue",
   APPROVALS: "approvals",
+  ROOMS: "rooms",
   ROOM_CONTEXT: "room_context",
   ROOM_NOTIFICATIONS: "room_notifications",
   TASK_LIVE: "task_live",

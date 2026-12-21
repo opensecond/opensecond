@@ -7,6 +7,7 @@ import {
   decodeProvisionProgressEvent,
   decodeRoomContextEvent,
   decodeRoomNotificationsEvent,
+  decodeRoomsEvent,
   decodeRoomStreamEvent,
   decodeTaskLiveEvent,
   decodeWorkspaceMigrationEvent,
@@ -16,6 +17,7 @@ import type {
   NewChannel,
   NewExternalConnection,
   NewThreadGuest,
+  RoomsEvent,
   RosterChange,
   ScopeView,
   AcpRegistryPage,
@@ -381,6 +383,7 @@ export interface FollowRoomLiveOptions {
   onApprovals?: (event: ApprovalsEvent) => void;
   onRoomContext?: (event: RoomContextEvent) => void;
   onRoomNotifications?: (event: RoomNotificationsEvent) => void;
+  onRooms?: (event: RoomsEvent) => void;
   onTaskLive?: (event: TaskLiveEvent) => void;
   onGoals?: (event: GoalsEvent) => void;
   onOnboardingChanged?: (event: OnboardingChangedEvent) => void;
@@ -1000,6 +1003,11 @@ export class OpenSecondApiClient {
             if (evt) options.onRoomContext?.(evt);
             continue;
           }
+          if (msg.event === SSE_EVENTS.ROOMS) {
+            const evt = decodeRoomsEvent(msg.data);
+            if (evt) options.onRooms?.(evt);
+            continue;
+          }
           if (msg.event === SSE_EVENTS.TASK_LIVE) {
             const evt = decodeTaskLiveEvent(msg.data);
             if (evt) options.onTaskLive?.(evt);
@@ -1184,6 +1192,11 @@ export class OpenSecondApiClient {
   /** Takes an external connection back. */
   removeExternalConnection(id: number): Promise<Reply> {
     return this.del<Reply>(`/api/external/${id}`);
+  }
+
+  /** Permanently deletes a channel and its bounded child task threads (`DELETE /api/rooms/{id}`). */
+  deleteRoom(room: number): Promise<Reply> {
+    return this.del<Reply>(`/api/rooms/${room}`);
   }
 
   // ---------------------------------------------------------------------------

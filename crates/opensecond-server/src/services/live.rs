@@ -251,6 +251,33 @@ impl LiveHub {
         }
     }
 
+    /// Drops `room`'s live state entry after notifying any connected subscribers that it is idle.
+    pub fn forget_room(&self, room: RoomId) {
+        let mut rooms = self.channels();
+        if let Some(entry) = rooms.remove(&room) {
+            let mut ending = None;
+            entry.watch.send_if_modified(|current| {
+                ending = current.take();
+                ending.is_some()
+            });
+            if !entry.ended {
+                let seq = entry.seq + 1;
+                let (agent_id, agent_name) = attribution(ending.as_ref());
+                entry.send(
+                    RoomStreamEvent::TurnEnd(LiveTurnEnd {
+                        turn: entry.turn,
+                        seq,
+                        reason: TurnEndReason::Idle,
+                        message_id: None,
+                        agent_id,
+                        agent_name,
+                    }),
+                    false,
+                );
+            }
+        }
+    }
+
     /// Changes `room`'s live value with `change` (starting from an empty one when nothing
     /// runs); subscribers hear of it only if it changed.
     pub fn update(&self, room: RoomId, change: impl FnOnce(&mut Live)) {

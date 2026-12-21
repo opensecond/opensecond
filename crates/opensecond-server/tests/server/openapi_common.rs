@@ -121,6 +121,7 @@ const AGENTS_SHARD_PATHS: &[&str] = &[
 /// Paths assigned to the `server_routes` `OpenAPI` integration test shard.
 const ROUTES_SHARD_PATHS: &[&str] = &[
     paths::CHANNELS,
+    paths::ROOM,
     paths::ROOM_SCOPE,
     paths::ROOM_AGENTS,
     paths::ROOM_ROSTER,
