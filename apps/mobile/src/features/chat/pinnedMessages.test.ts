@@ -46,44 +46,38 @@ describe("pinnedMessages helpers", () => {
     expect(formatPinnedClock("2026-11-25T10:15:00.000Z")).toMatch(/^\d{2}:\d{2}$/);
   });
 
-  it("stacks floating bar top and topInset cleanly without overlapping", () => {
-    const none = computeChatTopInset({ barsTop: 44, hasThreadBar: false, threadBarHeight: 0, pinnedCount: 0, pinnedBarHeight: 36 });
+  it("stacks the floating bars and the topInset cleanly without overlapping", () => {
+    const none = computeChatTopInset({ barsTop: 44, pinnedCount: 0, pinnedBarHeight: 36 });
     expect(none.topInset).toBe(44);
 
-    const stacked = computeChatTopInset({ barsTop: 44, hasThreadBar: true, threadBarHeight: 52, pinnedCount: 2, pinnedBarHeight: 40 });
-    expect(stacked.effectiveThreadHeight).toBe(52);
-    expect(stacked.effectivePinnedHeight).toBe(40);
-    expect(stacked.threadBarTop).toBe(44);
-    expect(stacked.pinnedBarTop).toBe(44 + 52);
-    expect(stacked.topInset).toBe(44 + 52 + 40);
+    const pinned = computeChatTopInset({ barsTop: 44, pinnedCount: 2, pinnedBarHeight: 40 });
+    expect(pinned.effectivePinnedHeight).toBe(40);
+    expect(pinned.pinnedBarTop).toBe(44);
+    expect(pinned.topInset).toBe(44 + 40);
 
     const withConnection = computeChatTopInset({
       barsTop: 44,
       hasConnectionPill: true,
       connectionPillHeight: 42,
-      hasThreadBar: true,
-      threadBarHeight: 52,
       pinnedCount: 1,
       pinnedBarHeight: 36,
     });
     expect(withConnection.effectiveConnectionHeight).toBe(42);
-    expect(withConnection.threadBarTop).toBe(44 + 42);
-    expect(withConnection.pinnedBarTop).toBe(44 + 42 + 52);
-    expect(withConnection.topInset).toBe(44 + 42 + 52 + 36);
+    expect(withConnection.pinnedBarTop).toBe(44 + 42);
+    expect(withConnection.topInset).toBe(44 + 42 + 36);
   });
 
   it("starts the list below the bars and the veil's fade, whatever is stacked", () => {
-    const base = { barsTop: 110, threadBarHeight: 50, pinnedBarHeight: 36, veilFade: 20 };
-    // An ordinary room pins nothing under its floating bar: the list starts right below the bar's fade.
-    const bare = computeChatTopInset({ ...base, hasThreadBar: false, pinnedCount: 0 });
+    const base = { barsTop: 110, pinnedBarHeight: 36, veilFade: 20 };
+    // A room or a thread with nothing pinned: the list starts right below the bar's fade.
+    const bare = computeChatTopInset({ ...base, pinnedCount: 0 });
     expect([bare.barsBottom, bare.topInset]).toEqual([110, 130]);
-    const pinned = computeChatTopInset({ ...base, hasThreadBar: true, pinnedCount: 1 });
-    expect(pinned.threadBarTop).toBe(110);
-    expect(pinned.pinnedBarTop).toBe(160);
-    expect(pinned.barsBottom).toBe(196);
-    expect(pinned.topInset).toBe(216);
+    const pinned = computeChatTopInset({ ...base, pinnedCount: 1 });
+    expect(pinned.pinnedBarTop).toBe(110);
+    expect(pinned.barsBottom).toBe(146);
+    expect(pinned.topInset).toBe(166);
     // A pill grown by larger text moves the list down by as much.
-    const grown = computeChatTopInset({ ...base, threadBarHeight: 62, hasThreadBar: true, pinnedCount: 1 });
+    const grown = computeChatTopInset({ ...base, pinnedBarHeight: 48, pinnedCount: 1 });
     expect(grown.topInset - pinned.topInset).toBe(12);
   });
 });

@@ -103,9 +103,14 @@ describe("chatMenuItems", () => {
     expect(items.map((i) => i.id)).not.toContain("agent");
   });
 
-  it("has no row for the threads, which have a button of their own; inside a thread the context gets one", () => {
+  it("has no row for the threads, which have a button of their own; inside a thread its task leads and the context gets one", () => {
     expect(chatMenuItems(room).map((i) => i.id)).toEqual(["notifications", "node", "device"]);
-    expect(chatMenuItems({ ...room, thread: true })[0]).toEqual({ id: "context", label: "Pins, files and context", icon: "list-outline" });
+    const inside = chatMenuItems({ ...room, thread: { asks: false } });
+    expect(inside.slice(0, 2)).toEqual([
+      { id: "task", label: "Task details & plan", icon: "checkbox-outline" },
+      { id: "context", label: "Pins, files and context", icon: "list-outline" },
+    ]);
+    expect(chatMenuItems({ ...room, thread: { asks: true } })[0]!.label).toBe("Task details & plan · waits on you");
   });
 
   it("leaves out what isn't known yet or was hidden, and says a limited model and a muted room", () => {
