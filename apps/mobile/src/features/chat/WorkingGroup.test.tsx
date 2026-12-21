@@ -79,11 +79,31 @@ vi.mock("react-native-svg", () => {
       {children}
     </svg>
   );
+  const Defs = ({ children }: { children?: ReactNode }) => <defs>{children}</defs>;
+  const G = ({ children, transform }: { children?: ReactNode; transform?: string }) => <g transform={transform}>{children}</g>;
   const Path = ({ d, fill }: { d?: string; fill?: string }) => <path d={d} fill={fill} />;
   const Circle = ({ cx, cy, r, fill, opacity }: { cx?: string; cy?: string; r?: string; fill?: string; opacity?: number }) => (
     <circle cx={cx} cy={cy} r={r} fill={fill} opacity={opacity} />
   );
-  return { default: Svg, Svg, Path, Circle };
+  const Ellipse = ({
+    cx,
+    cy,
+    rx,
+    ry,
+    fill,
+    opacity,
+  }: {
+    cx?: number;
+    cy?: number;
+    rx?: number;
+    ry?: number;
+    fill?: string;
+    opacity?: number;
+  }) => <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fill} opacity={opacity} />;
+  const LinearGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <linearGradient id={id}>{children}</linearGradient>;
+  const RadialGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <radialGradient id={id}>{children}</radialGradient>;
+  const Stop = ({ offset, stopColor }: { offset?: string; stopColor?: string }) => <stop offset={offset} stopColor={stopColor} />;
+  return { default: Svg, Svg, Defs, G, Path, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
 });
 
 vi.mock("@/theme", () => ({
@@ -132,10 +152,14 @@ vi.mock("./useTextPacer", () => ({
 
 vi.mock("@/ui", async () => {
   const { ActivityGlyph, ActivityLoader } = await import("@/ui/ActivityLoader");
+  const { CastFace } = await import("@/ui/TeammateAvatar");
+  const { castRoleFor } = await import("@/ui/cast");
   const { Text } = await import("@/ui/Text");
   return {
     ActivityGlyph,
     ActivityLoader,
+    CastFace,
+    castRoleFor,
     Text,
     Icon: ({ name }: { name: string }) => <span data-icon={name} />,
     StreamingMarkdown: ({ text }: { text: string }) => <div data-testid="streaming-markdown">{text}</div>,
@@ -195,8 +219,8 @@ describe("Mobile grouped working pill", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops]} />);
     expect(faceCount(html)).toBe(2);
     expect(html).toContain("Research Analyst &amp; Release Ops");
-    expect(html).toContain("RA");
-    expect(html).toContain("RO");
+    expect(html).toContain("M-20 -35 C-7 -48");
+    expect(html).toContain("M-34 -30a11 11");
     expect(html).toContain("· 3");
     expect(html).toContain('aria-label="Research Analyst and Release Ops working, show steps"');
     expect(html).toContain('aria-expanded="false"');
@@ -241,7 +265,8 @@ describe("Mobile grouped working pill", () => {
   it("stacks header faces in a cutout with no ring of their own, unlike a lone working emblem", () => {
     const face = renderToStaticMarkup(<StackedFace id="analyst" name="Research Analyst" size={18} />);
     expect(face).toContain('data-testid="stacked-face-analyst"');
-    expect(face).toContain("RA");
+    expect(face).toContain("<svg");
+    expect(face).toContain("M-20 -35 C-7 -48");
     expect(face).not.toContain("agent-activity-ring");
     const lone = renderToStaticMarkup(<AgentEmblem id="analyst" name="Research Analyst" active />);
     expect(lone).toContain("agent-activity-ring");

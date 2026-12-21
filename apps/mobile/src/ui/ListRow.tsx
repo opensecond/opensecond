@@ -7,6 +7,7 @@ import { Text } from "./Text";
 export interface ListRowProps {
   title: string;
   subtitle?: string;
+  leading?: ReactNode;
   icon?: IconName;
   iconWeight?: IconWeight;
   /** On the right: a count, a state, a switch. */
@@ -20,6 +21,7 @@ export interface ListRowProps {
 export function ListRow({
   title,
   subtitle,
+  leading,
   icon,
   iconWeight,
   trailing,
@@ -44,7 +46,8 @@ export function ListRow({
         },
       ]}
     >
-      {icon && <Icon name={icon} weight={iconWeight} color={destructive ? colors.statusErrorText : colors.textSecondary} />}
+      {leading ??
+        (icon ? <Icon name={icon} weight={iconWeight} color={destructive ? colors.statusErrorText : colors.textSecondary} /> : null)}
       <View style={styles.text}>
         <Text tone={destructive ? "danger" : "primary"} numberOfLines={2}>
           {title}

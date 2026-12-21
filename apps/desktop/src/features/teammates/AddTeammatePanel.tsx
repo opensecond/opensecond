@@ -1,7 +1,8 @@
 import { useState, type DragEvent } from "react";
 import { parseTeammateImport } from "@/app/routes.ts";
-import { CastTile, Icon, InitialsTile } from "@/design-system/index.ts";
+import { CastTile, Icon } from "@/design-system/index.ts";
 import { WarmButton, WarmOption, WarmSeg } from "@/design-system/warm/Warm.tsx";
+import { castRoleFor } from "@/features/shell/castRole.ts";
 import { TEAMMATE_TEMPLATES, type TeammateDraft } from "./teammatesModel.ts";
 
 export type AddTab = "describe" | "template" | "import";
@@ -112,7 +113,7 @@ export function AddTeammatePanel({
               </div>
               <div className="wk-card tm-draft" data-testid="teammate-draft">
                 <div className="tm-who">
-                  <InitialsTile name={shownName || "?"} size={40} radius={12} />
+                  <CastTile role={castRoleFor({ id: shownName || "new", name: shownName })} size={40} radius={12} />
                   <div className="min-w-0 flex-1">
                     <div className="tm-draft-name">
                       {drafted ? (

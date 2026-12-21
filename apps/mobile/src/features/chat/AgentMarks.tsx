@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg from "react-native-svg";
+import { BOT_CAST, BOT_FACE_INK, BOT_VIEW_BOX } from "@opensecond/bot-icons";
 import Animated, {
   Easing,
   cancelAnimation,
@@ -13,9 +14,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { CastFace, Icon, Text, castRoleFor } from "@/ui";
 import { helperHueColor, type HelperGlyph } from "./agentSurfaces";
-import { MAIN_AGENT_ID, agentInitial, liveRowText } from "./liveAgents";
+import { MAIN_AGENT_ID, liveRowText } from "./liveAgents";
 
 const GRID = [0, 1, 2];
 /** The ground-coloured cutout around each stacked face, and how far each face tucks under the one before. */
@@ -106,50 +107,31 @@ export function ActivityRing({ size, reduced }: { size: number; reduced: boolean
   );
 }
 
-/** The person's assistant's mark, drawn in the text colour: the eclipse, a disc and its crescent. */
-function AssistantMark({ size }: { size: number }) {
-  const { colors } = useTheme();
-  return (
-    <Svg width={size} height={size} viewBox="-54 -54 108 108" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Circle cx={-14} cy={0} r={35} fill={colors.text} />
-      <Path d="M14 -35A35 35 0 0 1 14 35A44.82187 44.82187 0 0 0 14 -35Z" fill={colors.text} />
-    </Svg>
-  );
-}
-
 /**
- * An Agent's compact emblem: the assistant's monochrome mark, or another Agent's initial on a neutral disc; with a
- * breathing ring while it runs a live turn.
+ * An Agent's compact emblem: its official character icon on a soft tinted disc, with a breathing ring while it runs a
+ * live turn.
  */
 export function AgentEmblem({ id, name, size = 18, active = false }: { id: string; name: string; size?: number; active?: boolean }) {
-  const { colors } = useTheme();
+  const { scheme } = useTheme();
   const reduced = useReducedMotion();
+  const role = castRoleFor({ id, name, lead: id === MAIN_AGENT_ID });
+  const member = BOT_CAST[role];
+  const bg = scheme === "dark" ? `${member.disc}26` : `${member.disc}33`;
+  const iconSize = Math.round(size * 0.9);
   return (
     <View testID={`agent-emblem-${id}`} style={{ width: size, height: size }} importantForAccessibility="no-hide-descendants">
       {active ? <ActivityRing size={size} reduced={reduced} /> : null}
-      {id === MAIN_AGENT_ID ? (
-        <View style={[styles.emblem, { width: size, height: size, borderRadius: size / 2 }]}>
-          <AssistantMark size={Math.round(size * 0.86)} />
-        </View>
-      ) : (
-        <View
-          style={[
-            styles.emblem,
-            {
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: colors.controlFill,
-              borderColor: colors.border,
-              borderWidth: StyleSheet.hairlineWidth,
-            },
-          ]}
+      <View style={[styles.emblem, { width: size, height: size, borderRadius: size / 2, backgroundColor: bg }]}>
+        <Svg
+          width={iconSize}
+          height={iconSize}
+          viewBox={BOT_VIEW_BOX}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
         >
-          <Text tone="secondary" weight="600" style={initialsStyle(agentInitial(name), size)}>
-            {agentInitial(name)}
-          </Text>
-        </View>
-      )}
+          <CastFace role={role} ink={{ fill: member.disc, deep: member.deep, eye: BOT_FACE_INK, asleep: false }} centered={false} />
+        </Svg>
+      </View>
     </View>
   );
 }

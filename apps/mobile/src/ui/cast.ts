@@ -1,38 +1,39 @@
+import { BOT_CAST, BOT_HAIRSTYLES, resolveBotRole, type BotHairstyle, type BotHairstyleCode } from "@opensecond/bot-icons";
 import type { CastRole } from "@/theme/warm";
 
 /**
- * The cast as opensecond.ai draws it: small characters cut from the mark's disc and its crescent. Where the crescent
- * sits makes the character; its colour says which teammate it is. A face is decoration: the name beside it says the same.
+ * The official OpenSecond cast: five rounded characters with signature hairstyles from the 25-style library. A face is
+ * decoration: the name beside it says the same.
  */
 
-/** The crescent, in the disc's own frame (r = 35 around the origin). */
+/** The moon crescent, kept for the Morning/Evening sky scene. */
 export const CRESCENT = "M28 -35A35 35 0 0 1 28 35A44.82 44.82 0 0 0 28 -35Z";
 
-/** Where each member's crescents sit, drawn behind the disc: the lead's one sun-cut, the scout's two ears, and so on. */
-export const CAST_PARTS: Readonly<Record<CastRole, readonly string[]>> = {
-  lead: ["rotate(-6)"],
-  scout: ["rotate(-132) translate(12 0) scale(.64)", "rotate(-48) translate(12 0) scale(.64)"],
-  coder: ["rotate(180) translate(8 0) scale(.72)", "translate(8 0) scale(.72)"],
-  guard: ["rotate(-90) translate(-6 0)"],
-  everyday: ["rotate(-78) translate(-4 0)"],
+/** Each cast role's signature hairstyle from the shared library. */
+export const CAST_STYLES: Readonly<Record<CastRole, BotHairstyle>> = {
+  lead: BOT_HAIRSTYLES[BOT_CAST.lead.defaultStyle],
+  coder: BOT_HAIRSTYLES[BOT_CAST.coder.defaultStyle],
+  scout: BOT_HAIRSTYLES[BOT_CAST.scout.defaultStyle],
+  everyday: BOT_HAIRSTYLES[BOT_CAST.everyday.defaultStyle],
+  guard: BOT_HAIRSTYLES[BOT_CAST.guard.defaultStyle],
 };
 
 /**
- * The side of the square a face is drawn in, in the disc's units: it holds the widest character (the coder, 107 across)
- * whole. A native canvas cuts off whatever is drawn past its edge, so every crescent has to end inside this.
+ * The side of the square a face is drawn in, in the disc's units: holds every official hairstyle (up to 90.3 tall,
+ * 79.9 wide) and optional hands whole. A native canvas clips past its edge, so every drawing stays centered inside.
  */
 export const FACE_SIDE = 108;
 
 /**
- * The middle of each member's whole silhouette, crescents and all, from its disc's centre. Each is drawn around this
- * point, so it sits in the middle of its box whichever way its crescents reach.
+ * The middle of each member's whole silhouette, hairstyle and all, from its disc's centre. Each is drawn around this
+ * point, so it sits in the middle of its box without clipping.
  */
 export const CAST_MIDDLE: Readonly<Record<CastRole, { x: number; y: number }>> = {
-  lead: { x: 13.9, y: -1.5 },
-  scout: { x: 0, y: -4.8 },
-  coder: { x: 0, y: 0 },
-  guard: { x: 0, y: -11 },
-  everyday: { x: 2.5, y: -11.7 },
+  lead: CAST_STYLES.lead.center,
+  coder: CAST_STYLES.coder.center,
+  scout: CAST_STYLES.scout.center,
+  everyday: CAST_STYLES.everyday.center,
+  guard: CAST_STYLES.guard.center,
 };
 
 /** Where to put a face of `size` so that its disc's centre (not its box's) lands on `x`, `y`: how scenes place the cast. */
@@ -45,27 +46,17 @@ export function facePlacement(role: CastRole, size: number, x: number, y: number
 /** What a face shows: at rest, at work, waiting on you (a sun dot beside it), or asleep (its eyes shut). */
 export type CastState = "idle" | "working" | "waiting" | "sleep";
 
-/** The words a role is known by, first match wins; anything else is an everyday teammate. */
-const ROLE_WORDS: readonly [CastRole, RegExp][] = [
-  ["coder", /\b(code|coder|coding|dev|developer|engineer|build|builder|programm\w*|software|repo)\b/i],
-  ["scout", /\b(scout|research\w*|search\w*|find\w*|explor\w*|analyst|read\w*|news)\b/i],
-  ["guard", /\b(guard|security|secure|review\w*|approv\w*|audit\w*|compliance|safety|watch\w*)\b/i],
-];
-
 /**
- * Which member of the cast a teammate is drawn as: your own assistant is always the lead; the others by the words in
- * their name or slug, and failing that by a stable pick from their id so each keeps one face across launches.
+ * Which member of the cast a teammate is drawn as: your own assistant is always the lead; matching roles, design roles,
+ * or legacy presets map directly; everyone else gets a stable non-lead character for their id.
  */
-export function castRoleFor(teammate: { id?: string | number | null; name?: string | null; lead?: boolean }): CastRole {
-  if (teammate.lead) return "lead";
-  const words = `${teammate.name ?? ""} ${typeof teammate.id === "string" ? teammate.id.replace(/[-_]/g, " ") : ""}`;
-  for (const [role, pattern] of ROLE_WORDS) if (pattern.test(words)) return role;
-  const key = String(teammate.id ?? teammate.name ?? "");
-  if (key === "") return "everyday";
-  const others: readonly CastRole[] = ["coder", "scout", "everyday", "guard"];
-  let hash = 0;
-  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return others[hash % others.length]!;
+export function castRoleFor(teammate: {
+  id?: string | number | null;
+  name?: string | null;
+  lead?: boolean;
+  preset?: string | null;
+}): CastRole {
+  return resolveBotRole(teammate);
 }
 
 /** A face's words for screen readers: its name and what it is doing. */
@@ -81,3 +72,5 @@ export function castLabel(name: string, state: CastState): string {
       return name;
   }
 }
+
+export type { BotHairstyle, BotHairstyleCode };

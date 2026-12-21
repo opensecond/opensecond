@@ -426,13 +426,12 @@ describe("WorkspaceSidebar external agent separation", () => {
     expect(sidebar).toHaveAttribute("data-sidebar-stage", "active");
     expect(within(sidebar).queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("button", { name: /^Vault/ })).not.toBeInTheDocument();
-    // Generic + button and 16px / 4px-radius avatars with 11px OpenSecond mark.
+    // Generic + button and official Lead cast tile avatar on the home row.
     expect(screen.getByTestId("sidebar-new")).toHaveAttribute("aria-label", "New");
     const homeRow = screen.getByTestId("sidebar-nav-home");
-    const homeSvg = homeRow.querySelector("svg");
-    expect(homeSvg).toHaveAttribute("width", "11");
-    expect(homeSvg).toHaveAttribute("height", "11");
-    expect(homeSvg?.parentElement).toHaveClass("h-4", "w-4", "rounded-[4px]");
+    const homeTile = homeRow.querySelector('[data-role="lead"]');
+    expect(homeTile).not.toBeNull();
+    expect(homeTile?.querySelector("svg path[data-part='hair']")).not.toBeNull();
 
     // Collapse button announces Cmd+\ on macOS.
     const collapseBtn = screen.getByRole("button", { name: "Collapse sidebar" });

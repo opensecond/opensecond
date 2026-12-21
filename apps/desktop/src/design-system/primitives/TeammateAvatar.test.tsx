@@ -1,3 +1,4 @@
+import { BOT_HAIRSTYLES } from "@opensecond/bot-icons";
 import fs from "node:fs";
 import path from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -23,18 +24,38 @@ describe("TeammateAvatar", () => {
   });
 
   for (const role of TEAMMATE_ROLES) {
-    it(`draws ${role} as one disc in its own colour with its crescents behind it`, () => {
+    it(`draws ${role} with its official shaded disc and signature hairstyle behind it`, () => {
       render(<TeammateAvatar role={role} data-testid="mate" />);
       const mate = screen.getByTestId("mate");
       expect(mate).toHaveAttribute("data-role", role);
+      expect(mate).toHaveAttribute("data-hairstyle", TEAMMATE_CAST[role].style);
       expect(mate).toHaveAccessibleName(`${TEAMMATE_CAST[role].label}, here`);
-      const disc = mate.querySelector("circle[r='35']");
-      expect(disc).toHaveAttribute("fill", COLOURS[role]);
-      // Each crescent part plus the soft inner one, all in the role's deep colour.
-      const crescents = mate.querySelectorAll(`path[fill='${TEAMMATE_CAST[role].deep}']`);
-      expect(crescents).toHaveLength(TEAMMATE_CAST[role].parts.length + 1);
+      const disc = mate.querySelector("circle[data-part='disc'][r='35']");
+      expect(disc?.getAttribute("fill")).toMatch(/^url\(#.*-body\)$/);
+      const bodyMidStop = mate.querySelector("radialGradient stop[offset='0.5']");
+      expect(bodyMidStop).toHaveAttribute("stop-color", COLOURS[role]);
+      const hair = mate.querySelector("path[data-part='hair']");
+      expect(hair).toHaveAttribute("d", TEAMMATE_CAST[role].hairPath);
+      expect(hair?.getAttribute("fill")).toMatch(/^url\(#.*-hair\)$/);
+      const hairEndStop = mate.querySelector("linearGradient stop[offset='1']");
+      expect(hairEndStop).toHaveAttribute("stop-color", TEAMMATE_CAST[role].deep);
     });
   }
+
+  it("supports hairstyle overrides, optional hands, and legacy preset resolution", () => {
+    const { rerender } = render(<TeammateAvatar role="guard" hairstyle={BOT_HAIRSTYLES.C4} hands data-testid="mate" />);
+    const mate = screen.getByTestId("mate");
+    expect(mate).toHaveAttribute("data-role", "guard");
+    expect(mate).toHaveAttribute("data-hairstyle", "C4");
+    expect(mate.querySelector("[data-part='hands']")).not.toBeNull();
+    expect(mate.querySelector("path[data-part='hair']")).toHaveAttribute("d", BOT_HAIRSTYLES.C4.path);
+
+    rerender(<TeammateAvatar preset="auto-renewal-watcher" data-testid="mate" />);
+    const legacy = screen.getByTestId("mate");
+    expect(legacy).toHaveAttribute("data-role", "everyday");
+    expect(legacy).toHaveAttribute("data-hairstyle", "B3");
+    expect(legacy.querySelector("[data-part='hands']")).toBeNull();
+  });
 
   it("shows each live state on the face and in its name", () => {
     const parts: Record<(typeof TEAMMATE_STATES)[number], { show: string[]; hide: string[]; words: string }> = {

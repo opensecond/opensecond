@@ -161,9 +161,9 @@ html:not([data-theme="light"]) .place-strip{background:linear-gradient(var(--pap
 .face .disc{fill:var(--disc)}
 .face .deep{fill:var(--deep)}
 .face .soft{opacity:.32}
-.face :is(.lid,.gaze) ellipse{fill:#1b1410}
+.face :is(.lid,.gaze) ellipse{fill:#241d16}
 .face .spark{fill:#fff}
-.face :is(.happy,.shut){fill:none;stroke:#1b1410;stroke-width:4.2;stroke-linecap:round;stroke-linejoin:round}
+.face :is(.happy,.shut){fill:none;stroke:#241d16;stroke-width:4.2;stroke-linecap:round;stroke-linejoin:round}
 .face text{font:800 34px var(--font-ui,system-ui),system-ui,sans-serif}
 .face :is(.happy,.shut,.dots,.ask,.zz){display:none}
 .face .gaze{transform:translate(var(--gx,0),var(--gy,0));transition:transform .12s ease-out}

@@ -6,7 +6,21 @@ import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import { useAgents, useApprovers, useCreateApprover, useDeleteApprover, useUpdateApprover } from "@/state/queries";
 import { useTheme } from "@/theme";
-import { Button, Chip, ErrorState, ListRow, Loading, Screen, Section, Text, TextField, Toggle, usePullRefresh } from "@/ui";
+import {
+  Button,
+  Chip,
+  ErrorState,
+  ListRow,
+  Loading,
+  Screen,
+  Section,
+  TeammateAvatar,
+  Text,
+  TextField,
+  Toggle,
+  castRoleFor,
+  usePullRefresh,
+} from "@/ui";
 
 /**
  * Owner Settings -> Agents screen: lists every agent (tapping opens AgentDetail for persona, multi-approver policies,
@@ -113,7 +127,14 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
           {agents.data.map((agent) => (
             <ListRow
               key={agent.id}
-              icon="person-outline"
+              leading={
+                <TeammateAvatar
+                  role={castRoleFor({ id: agent.id, name: agent.name, lead: agent.id === "main" })}
+                  name={agent.name}
+                  lead={agent.id === "main"}
+                  size={36}
+                />
+              }
               title={agent.name}
               subtitle={agentCaption(agent, agent.id === "main" ? "Default" : "Configured")}
               trailing={agent.pendingApprovals > 0 ? <Chip label={`${agent.pendingApprovals} pending`} /> : undefined}
