@@ -1163,3 +1163,28 @@ pub fn thread_work(id: &str) -> String {
 pub fn thread_assign(id: &str) -> String {
     format!("{THREADS}/{id}/assign")
 }
+
+/// `POST`: fan out delegated child Threads under `{id}`.
+pub const THREAD_DELEGATE: &str = "/api/threads/{id}/delegate";
+/// `GET`: list delegation groups created under `{id}`.
+pub const THREAD_DELEGATIONS: &str = "/api/threads/{id}/delegations";
+/// `POST`: cancel delegated work under `{id}` (`single` or `cascade`).
+pub const THREAD_CANCEL_DELEGATION: &str = "/api/threads/{id}/delegation/cancel";
+
+/// [`THREAD_DELEGATE`] for thread reference `id`.
+#[must_use]
+pub fn thread_delegate(id: &str) -> String {
+    format!("{THREADS}/{id}/delegate")
+}
+
+/// [`THREAD_DELEGATIONS`] for thread reference `id`.
+#[must_use]
+pub fn thread_delegations(id: &str) -> String {
+    format!("{THREADS}/{id}/delegations")
+}
+
+/// [`THREAD_CANCEL_DELEGATION`] for thread reference `id`.
+#[must_use]
+pub fn thread_cancel_delegation(id: &str) -> String {
+    format!("{THREADS}/{id}/delegation/cancel")
+}

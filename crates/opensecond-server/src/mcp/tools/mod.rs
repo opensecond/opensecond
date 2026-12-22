@@ -31,6 +31,7 @@ mod agent_tasks;
 mod agents;
 mod alerts;
 mod approvals;
+mod delegation;
 mod external_memory;
 mod facts;
 mod files;
@@ -70,6 +71,7 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(thread_ops::ThreadList),
         tool(thread_ops::ThreadPropose),
         tool(thread_ops::ThreadAssign),
+        tool(delegation::ThreadDelegate),
         tool(agents::AgentDm),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
@@ -386,6 +388,14 @@ pub(crate) enum ToolError {
     /// The tool refuses this call; the text says why, for the agent.
     #[error("{0}")]
     Refused(String),
+    /// Caller lacks permission; HTTP MCP returns `403` with `code`.
+    #[error("{message}")]
+    Forbidden {
+        /// Stable machine-readable wire code.
+        code: &'static str,
+        /// Human-readable reason.
+        message: String,
+    },
     /// Something failed underneath (the database, a service).
     #[error("{0}")]
     Failed(#[source] Box<dyn std::error::Error + Send + Sync>),

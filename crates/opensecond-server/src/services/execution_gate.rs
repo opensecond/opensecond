@@ -15,7 +15,7 @@ use opensecond_core::approvals::ActionKind;
 use opensecond_core::execution_gate::{
     BudgetSnapshot, GateInput, GateRefusal, GateVerdict, evaluate_execution_gate, policy_tools,
 };
-use opensecond_db::{AgentStore, DbError, TaskStore};
+use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, TaskStore};
 
 use crate::mcp::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
 use crate::mcp::tools::AGENT_TOOLS;
@@ -69,6 +69,7 @@ impl ExecutionGateError {
 pub struct ExecutionGateService {
     agents: AgentStore,
     tasks: TaskStore,
+    budget_ledger: Option<BudgetLedgerStore>,
     tokens: ExecutionTokenRegistry,
     revokers: Arc<Mutex<Vec<Arc<dyn LeaseRevoker>>>>,
 }
@@ -80,9 +81,17 @@ impl ExecutionGateService {
         Self {
             agents,
             tasks,
+            budget_ledger: None,
             tokens,
             revokers: Arc::default(),
         }
+    }
+
+    /// Attaches the USD [`BudgetLedgerStore`] so gate checks include Thread budget snapshots.
+    #[must_use]
+    pub fn with_budget_ledger(mut self, ledger: BudgetLedgerStore) -> Self {
+        self.budget_ledger = Some(ledger);
+        self
     }
 
     /// Registers a [`LeaseRevoker`] hook invoked on agent disable and thread fence bumps.
@@ -149,12 +158,29 @@ impl ExecutionGateService {
             agent_tools.insert(requested_tool.to_owned());
         }
 
+        let (thread_limit_cents, thread_spent_cents) =
+            if let (Some(ledger), Some(thread_id)) = (&self.budget_ledger, identity.thread_id) {
+                match ledger
+                    .snapshot(
+                        &identity.actor_agent_id,
+                        Some(thread_id),
+                        jiff::Timestamp::now(),
+                    )
+                    .await
+                {
+                    Ok(snap) => (snap.thread_allocated_cents, snap.thread_spent_cents),
+                    Err(_) => (None, 0),
+                }
+            } else {
+                (None, 0)
+            };
+
         let budget_snapshot = match agent.as_ref() {
             Some(a) => BudgetSnapshot {
                 agent_limit_cents: a.budget_limit_cents,
                 agent_spent_cents: a.budget_spent_cents,
-                thread_limit_cents: None,
-                thread_spent_cents: 0,
+                thread_limit_cents,
+                thread_spent_cents,
                 escalation_policy: a.escalation_policy,
                 manager_unavailable: false,
             },

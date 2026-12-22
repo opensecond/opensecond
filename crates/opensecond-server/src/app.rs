@@ -168,6 +168,9 @@ pub(crate) struct Inner {
     room_context: crate::services::room_context::RoomContextService,
     execution_tokens: ExecutionTokenRegistry,
     execution_gate: ExecutionGateService,
+    budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
+    delegation: crate::services::delegation::DelegationService,
+    kernel_events: opensecond_plugin_sdk::KernelEventPublisher,
     history: HistoryService,
     messages: MessageStore,
     message_traces: MessageTraceStore,
@@ -609,7 +612,8 @@ impl AppState {
             db.rooms(),
         );
         let execution_gate =
-            ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone());
+            ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone())
+                .with_budget_ledger(db.budget_ledger());
         let runner_token =
             crate::mcp::runner_token::RunnerToken::kept_in(Arc::clone(&random), &secrets_dir);
         let (secrets_dir_for_messaging, public_url_for_messaging) =
@@ -719,6 +723,26 @@ impl AppState {
             live.clone(),
             Arc::clone(&clock),
             registered_plugins,
+        );
+        let kernel_events = plugins
+            .events()
+            .publisher_for(opensecond_plugin_sdk::KERNEL_PLUGIN_ID);
+        let budget_ledger = crate::services::budget_ledger::BudgetLedgerService::new(
+            db.budget_ledger(),
+            kernel_events.clone(),
+            Arc::clone(&clock),
+            Arc::clone(&random),
+        );
+        let delegation = crate::services::delegation::DelegationService::new(
+            db.delegation(),
+            db.agents(),
+            db.rooms(),
+            db.scopes(),
+            db.spaces(),
+            execution_gate.clone(),
+            kernel_events.clone(),
+            Arc::clone(&clock),
+            Arc::clone(&random),
         );
         let readiness_reader = Arc::new(crate::plugins::KernelWorkspaceReadinessReader::new(
             db.clone(),
@@ -1534,6 +1558,9 @@ impl AppState {
             room_context,
             execution_tokens,
             execution_gate,
+            budget_ledger,
+            delegation,
+            kernel_events,
             history,
             messages: db.messages(),
             message_traces: db.message_traces(),
@@ -1840,6 +1867,24 @@ impl AppState {
     #[must_use]
     pub fn execution_gate(&self) -> &ExecutionGateService {
         &self.inner.execution_gate
+    }
+
+    /// The USD LLM execution and delegation budget ledger service.
+    #[must_use]
+    pub fn budget_ledger(&self) -> &crate::services::budget_ledger::BudgetLedgerService {
+        &self.inner.budget_ledger
+    }
+
+    /// The formal 8-state Thread delegation engine service.
+    #[must_use]
+    pub fn delegation(&self) -> &crate::services::delegation::DelegationService {
+        &self.inner.delegation
+    }
+
+    /// The kernel-scoped `PluginEvent` publisher (`plugin_id = "kernel"`).
+    #[must_use]
+    pub fn kernel_events(&self) -> &opensecond_plugin_sdk::KernelEventPublisher {
+        &self.inner.kernel_events
     }
 
     /// The guard rails: the owner's OKs, outward steps, Go ahead cards, the ask guard and the

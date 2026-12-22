@@ -353,6 +353,18 @@ pub(crate) struct ThreadOpenArgs {
     #[serde(default)]
     #[garde(skip)]
     force: bool,
+    /// Optional Agent id assigned to own this bounded Thread.
+    #[serde(default, alias = "assigneeAgentId")]
+    #[garde(skip)]
+    assignee_agent_id: Option<String>,
+    /// Optional USD execution budget allocated to this bounded Thread in cents.
+    #[serde(default, alias = "budgetAllocatedCents")]
+    #[garde(skip)]
+    budget_allocated_cents: Option<u64>,
+    /// Optional delegation rollup policy (`on_all_siblings_terminal`, `on_each_terminal`, `manual`).
+    #[serde(default, alias = "rollupPolicy")]
+    #[garde(skip)]
+    rollup_policy: Option<String>,
 }
 
 impl Tool for ThreadOpen {
@@ -506,6 +518,53 @@ impl Tool for ThreadOpen {
                 let parent = target_room.unwrap_or(RoomId::MAIN);
                 (rid, made.id, parent, made.title)
             };
+
+        if let Some(agent_raw) = a
+            .assignee_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let _ = ctx
+                .app
+                .canonical_threads()
+                .assign(
+                    &format!("thread-{}", thread_room.get()),
+                    opensecond_api::canonical_threads::AssignThreadRequest {
+                        assignee_kind: opensecond_api::canonical_threads::ThreadAssigneeKind::Agent,
+                        assignee_agent_id: Some(opensecond_api::ids::ConfiguredAgentId::new(
+                            agent_raw,
+                        )),
+                        guest: false,
+                        handoff_note: None,
+                        transfer_worktree: false,
+                    },
+                    Some(ctx.room),
+                )
+                .await
+                .map_err(|e| ToolError::refused(e.to_string()))?;
+        }
+        if a.budget_allocated_cents.is_some() || a.rollup_policy.is_some() {
+            let policy = match a.rollup_policy.as_deref() {
+                None => None,
+                Some(raw) => Some(
+                    opensecond_core::delegation::RollupPolicy::parse(raw).ok_or_else(|| {
+                        ToolError::refused(format!("invalid rollup_policy `{raw}`"))
+                    })?,
+                ),
+            };
+            ctx.app
+                .delegation()
+                .store()
+                .configure_thread_delegation(
+                    thread_room,
+                    a.budget_allocated_cents,
+                    policy,
+                    ctx.app.clock().now(),
+                )
+                .await
+                .map_err(ToolError::failed)?;
+        }
 
         if let Some(files) = a.files.as_deref()
             && !files.is_empty()
@@ -1287,6 +1346,10 @@ impl Tool for ThreadRead {
          worker or runner session to read your own Thread."
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "aggregates transcript, live state, plan, card, links, sessions, sub-threads, and delegation metadata"
+    )]
     async fn call(&self, ctx: &ToolContext, a: ThreadReadArgs) -> Result<ToolOutput, ToolError> {
         let (room_id, task_id) = resolve_thread(ctx, a.thread.as_ref(), false).await?;
         let tasks = ctx.app.tasks();
@@ -1362,6 +1425,35 @@ impl Tool for ThreadRead {
             .linked_sessions(task_id)
             .await
             .map_err(ToolError::failed)?;
+        let delegation_meta = ctx
+            .app
+            .delegation()
+            .store()
+            .get_thread_delegation_meta(room_id)
+            .await
+            .map_err(ToolError::failed)?;
+        let delegation_groups = ctx
+            .app
+            .delegation()
+            .list_groups(&format!("thread-{}", room_id.get()))
+            .await
+            .map_or_default(|r| r.groups);
+        let delegation_json = delegation_meta.map(|m| {
+            json!({
+                "state": m.delegation_state.map(opensecond_core::delegation::DelegationState::as_str),
+                "depth": m.delegation_depth,
+                "rootThreadId": m.root_thread_id.map(RoomId::get),
+                "parentThreadId": m.parent_thread_id.map(RoomId::get),
+                "assigneeAgentId": m.assignee_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
+                "delegatedByAgentId": m.delegated_by_agent_id.as_ref().map(opensecond_core::agents::AgentId::as_str),
+                "fanoutGroupId": m.fanout_group_id,
+                "rollupPolicy": m.rollup_policy.as_str(),
+                "fenceToken": m.fence_token,
+                "budgetAllocatedCents": m.budget_allocated_cents,
+                "budgetSpentCents": m.budget_spent_cents,
+                "groups": delegation_groups,
+            })
+        });
         let payload = json!({
             "thread_id": room_id.get(),
             "handle": format!("thread-{}", room_id.get()),
@@ -1377,6 +1469,7 @@ impl Tool for ThreadRead {
             "artifacts": detail.as_ref().map_or_default(|d| d.task.artifacts.clone()),
             "sessions": sessions,
             "subThreads": sub_threads,
+            "delegation": delegation_json,
             "messages": messages,
         });
         ToolOutput::json(&payload)
@@ -1408,6 +1501,14 @@ pub(crate) struct ThreadListArgs {
     /// Return structured JSON tree instead of compact outline text.
     #[garde(skip)]
     full: Option<bool>,
+    /// Filter by assigned Agent id.
+    #[serde(default, alias = "assigneeAgentId")]
+    #[garde(skip)]
+    assignee_agent_id: Option<String>,
+    /// Filter by 8-state delegation lifecycle state.
+    #[serde(default, alias = "delegationState")]
+    #[garde(skip)]
+    delegation_state: Option<String>,
 }
 
 impl Tool for ThreadList {
@@ -1419,8 +1520,9 @@ impl Tool for ThreadList {
 
     fn description(&self) -> &'static str {
         "List Threads as trees (every line shows thread-<id>, state mark, and title), filtered \
-         by space_id, channel_id, status (needs_you, working, not_started, done), or owner. Set \
-         include_capacity: true to also receive runner machine and account capacity."
+         by space_id, channel_id, status (needs_you, working, not_started, done), owner, \
+         assignee_agent_id, or delegation_state. Set include_capacity: true to also receive \
+         runner machine and account capacity."
     }
 
     async fn call(&self, ctx: &ToolContext, a: ThreadListArgs) -> Result<ToolOutput, ToolError> {
@@ -1431,8 +1533,63 @@ impl Tool for ThreadList {
         let space = a.space_id.and_then(whole);
         let channel = a.channel_id.and_then(whole);
         let include_capacity = a.include_capacity == Some(true);
-        if a.full == Some(true) || include_capacity {
-            let threads = tasks.thread_list_json(space, channel, &filter).await?;
+        let has_delegation_filter = a.assignee_agent_id.is_some() || a.delegation_state.is_some();
+        if a.full == Some(true) || include_capacity || has_delegation_filter {
+            let raw_val = tasks.thread_list_json(space, channel, &filter).await?;
+            let raw_threads = raw_val.as_array().cloned().unwrap_or_default();
+            let mut threads = Vec::with_capacity(raw_threads.len());
+            for mut item in raw_threads {
+                let meta = item
+                    .get("threadId")
+                    .or_else(|| item.get("thread_id"))
+                    .and_then(Value::as_i64)
+                    .map(RoomId::new);
+                if let Some(room_id) = meta
+                    && let Ok(Some(d)) = ctx
+                        .app
+                        .delegation()
+                        .store()
+                        .get_thread_delegation_meta(room_id)
+                        .await
+                {
+                    if let Some(ref wanted_agent) = a.assignee_agent_id
+                        && d.assignee_agent_id
+                            .as_ref()
+                            .map(opensecond_core::agents::AgentId::as_str)
+                            != Some(wanted_agent.as_str())
+                    {
+                        continue;
+                    }
+                    if let Some(ref wanted_state) = a.delegation_state
+                        && d.delegation_state
+                            .map(opensecond_core::delegation::DelegationState::as_str)
+                            != Some(wanted_state.as_str())
+                    {
+                        continue;
+                    }
+                    if let Value::Object(ref mut map) = item {
+                        map.insert(
+                            "assigneeAgentId".to_owned(),
+                            d.assignee_agent_id
+                                .as_ref()
+                                .map_or(Value::Null, |id| Value::String(id.as_str().to_owned())),
+                        );
+                        map.insert(
+                            "delegationState".to_owned(),
+                            d.delegation_state
+                                .map_or(Value::Null, |s| Value::String(s.as_str().to_owned())),
+                        );
+                        map.insert(
+                            "delegationDepth".to_owned(),
+                            Value::from(d.delegation_depth),
+                        );
+                        map.insert("fenceToken".to_owned(), Value::from(d.fence_token));
+                    }
+                } else if has_delegation_filter {
+                    continue;
+                }
+                threads.push(item);
+            }
             let mut body = json!({ "threads": threads });
             if include_capacity {
                 let accounts = ctx.app.accounts().all().await.map_err(ToolError::failed)?;

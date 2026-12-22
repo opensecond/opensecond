@@ -15,11 +15,11 @@ use opensecond_core::task::TaskId;
 
 use super::{
     AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_tasks, agents, approvals,
-    room_tools, task_plan, thread_ops, tool, ultra, workers,
+    delegation, room_tools, task_plan, thread_ops, tool, ultra, workers,
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 11] = [
+pub(crate) const AGENT_TOOLS: [&str; 12] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -31,6 +31,7 @@ pub(crate) const AGENT_TOOLS: [&str; 11] = [
     "fact_drop",
     "agent_dm",
     "thread_assign",
+    "thread_delegate",
 ];
 
 /// The room tools an agent may list that act only in the room that called: its check-ins and
@@ -119,6 +120,7 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(agent_memory::AgentFactDrop),
         tool(agents::AgentDm),
         tool(thread_ops::ThreadAssign),
+        tool(delegation::ThreadDelegate),
     ]
 }
 

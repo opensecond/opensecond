@@ -399,3 +399,211 @@ pub(crate) async fn thread_assign_covers_all_documented_statuses() {
         403
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises all documented statuses for delegate, delegations list, and delegation/cancel"
+)]
+pub(crate) async fn thread_delegation_covers_all_documented_statuses() {
+    use opensecond_core::task::Who;
+    use opensecond_db::{Database, NewTask};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+
+    for id in ["del-a", "del-b", "del-off"] {
+        assert_eq!(
+            app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+                "id": id,
+                "name": id,
+                "principal": "owner",
+                "createDmRoom": false
+            })))
+            .await
+            .status,
+            200
+        );
+    }
+    assert_eq!(
+        app.call(
+            Call::patch(&format!("{}/del-off", paths::AGENTS))
+                .token(&session)
+                .json(&json!({ "enabled": false }))
+        )
+        .await
+        .status,
+        200
+    );
+
+    let parent_task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Delegate root".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let parent_room = db
+        .rooms()
+        .of_task(parent_task.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let delegate_path = paths::thread_delegate(&format!("thread-{}", parent_room.get()));
+    let list_path = paths::thread_delegations(&format!("thread-{}", parent_room.get()));
+    let cancel_path = paths::thread_cancel_delegation(&format!("thread-{}", parent_room.get()));
+
+    // 401 unauthenticated.
+    assert_eq!(
+        app.call(Call::post(&delegate_path).json(&json!({ "children": [] })))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(app.call(Call::get(&list_path)).await.status, 401);
+    assert_eq!(
+        app.call(Call::post(&cancel_path).json(&json!({ "mode": "cascade" })))
+            .await
+            .status,
+        401
+    );
+
+    // 404 missing thread.
+    assert_eq!(
+        app.call(
+            Call::post(&paths::thread_delegate("thread-999999"))
+                .token(&session)
+                .json(&json!({ "children": [{ "title": "C", "assigneeAgentId": "del-a" }] }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::get(&paths::thread_delegations("thread-999999")).token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&paths::thread_cancel_delegation("thread-999999"))
+                .token(&session)
+                .json(&json!({ "mode": "cascade" }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // 400 invalid ref / empty batch.
+    assert_eq!(
+        app.call(
+            Call::post(&delegate_path)
+                .token(&session)
+                .json(&json!({ "children": [] }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::get(&paths::thread_delegations("bad-id")).token(&session))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&paths::thread_cancel_delegation("bad-id"))
+                .token(&session)
+                .json(&json!({ "mode": "cascade" }))
+        )
+        .await
+        .status,
+        400
+    );
+
+    // 403 disabled target agent.
+    assert_eq!(
+        app.call(
+            Call::post(&delegate_path)
+                .token(&session)
+                .json(&json!({ "children": [{ "title": "Off", "assigneeAgentId": "del-off" }] }))
+        )
+        .await
+        .status,
+        403
+    );
+
+    // 422 fan-out limit exceeded (7 > 6).
+    let seven: Vec<_> = (0..7)
+        .map(|i| json!({ "title": format!("S{i}"), "assigneeAgentId": "del-a" }))
+        .collect();
+    assert_eq!(
+        app.call(
+            Call::post(&delegate_path)
+                .token(&session)
+                .json(&json!({ "children": seven }))
+        )
+        .await
+        .status,
+        422
+    );
+
+    // 200 delegate valid child.
+    let ok = app
+        .call(Call::post(&delegate_path).token(&session).json(&json!({
+            "children": [{ "title": "Child 1", "assigneeAgentId": "del-a" }],
+            "suspendParent": true
+        })))
+        .await;
+    assert_eq!(ok.status, 200, "delegate ok: {}", ok.text);
+
+    // 409 parent is now waiting_children (cannot re-suspend into waiting_children? Actually
+    // self-delegate non-reentry or cycle triggers 409).
+    let child_id =
+        serde_json::from_str::<serde_json::Value>(&ok.text).unwrap()["children"][0]["threadId"]
+            .as_i64()
+            .unwrap();
+    let child_delegate_path = paths::thread_delegate(&format!("thread-{child_id}"));
+    assert_eq!(
+        app.call(
+            Call::post(&child_delegate_path)
+                .token(&session)
+                .json(&json!({
+                    "children": [{ "title": "Cycle", "assigneeAgentId": "del-a" }],
+                    "suspendParent": false
+                })),
+        )
+        .await
+        .status,
+        409
+    );
+
+    // 200 list delegations.
+    assert_eq!(
+        app.call(Call::get(&list_path).token(&session)).await.status,
+        200
+    );
+
+    // 200 cancel delegation cascade.
+    assert_eq!(
+        app.call(
+            Call::post(&cancel_path)
+                .token(&session)
+                .json(&json!({ "mode": "cascade" }))
+        )
+        .await
+        .status,
+        200
+    );
+}

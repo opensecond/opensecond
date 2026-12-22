@@ -457,6 +457,9 @@ fn the_document_lists_the_slice_s_routes() {
         ("GET", "/api/agents/{id}/dm"),
         ("POST", "/api/agents/{id}/dm"),
         ("POST", "/api/threads/{id}/assign"),
+        ("POST", "/api/threads/{id}/delegate"),
+        ("GET", "/api/threads/{id}/delegations"),
+        ("POST", "/api/threads/{id}/delegation/cancel"),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_owned(), path.to_owned()))

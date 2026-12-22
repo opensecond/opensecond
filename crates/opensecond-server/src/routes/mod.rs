@@ -36,6 +36,7 @@ mod connect;
 pub(crate) mod connections;
 mod connections_browse;
 mod dark;
+mod delegation;
 mod document;
 mod ember_name;
 mod engine_setup;
@@ -417,6 +418,9 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::send_message))
         .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
+        .routes(routes!(delegation::delegate))
+        .routes(routes!(delegation::list))
+        .routes(routes!(delegation::cancel))
         .routes(routes!(tasks::list, tasks::create))
         .routes(routes!(tasks::detail, tasks::rename))
         .routes(routes!(tasks::message))

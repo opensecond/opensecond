@@ -27,6 +27,7 @@ mod approvals;
 mod areas;
 mod artifacts;
 mod backup;
+mod budget_ledger;
 mod builds;
 mod calendar;
 mod calls;
@@ -37,6 +38,7 @@ mod connectors;
 mod conversation;
 mod corrections;
 mod dark;
+mod delegation;
 mod dependencies;
 mod device_keys;
 mod entity;
@@ -103,6 +105,11 @@ pub use approvals::{
 pub use areas::{AreaChange, AreaStore, AreaStoreError};
 pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
 pub use backup::{BackupStore, verify_sqlite_integrity};
+pub use budget_ledger::{
+    BudgetLedgerError, BudgetLedgerStore, ReleasedBudgetReservation, ReservationKind,
+    ReserveTurnRequest, SettledBudgetReservation, StoredBudgetReservation, StoredBudgetSnapshot,
+    period_month,
+};
 pub use builds::BuildStore;
 pub use calendar::{CalendarStore, DayEvent};
 pub use calls::{CallStore, LiveCall};
@@ -116,6 +123,13 @@ pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
 pub use corrections::{CorrectionStore, TrialEnd};
 pub use dark::{DARK_FILE, DarkLine, DarkStore};
+pub use delegation::{
+    CancelDelegationDbResult, ClaimSlotOutcome, ClaimedRollupWake, ClaimedThread,
+    CreateDelegationBatch, CreatedDelegationBatch, CreatedDelegationChild,
+    DELEGATION_GROUP_BLOCK_KIND, DEPENDS_ON_LINK_KIND, DelegationDbError, DelegationStore,
+    GroupTerminalCounts, NewDelegationChild, RecoverySweepData, RevokedThreadRecord,
+    StoredDelegationGroup, StoredGroupChild, ThreadDelegationMeta, TransitionResult,
+};
 pub use dependencies::{
     ConnectionOutage, DependencyLink, DependencyStore, LinkOrigin, SubjectKind,
 };
@@ -737,6 +751,18 @@ impl Database {
     #[must_use]
     pub fn token_leases(&self) -> ExecutionTokenLeaseStore {
         ExecutionTokenLeaseStore::new(self.conn.clone())
+    }
+
+    /// The store of USD LLM execution and delegation budget reservations.
+    #[must_use]
+    pub fn budget_ledger(&self) -> BudgetLedgerStore {
+        BudgetLedgerStore::new(self.conn.clone())
+    }
+
+    /// The transactional 8-state delegation engine store.
+    #[must_use]
+    pub fn delegation(&self) -> DelegationStore {
+        DelegationStore::new(self.conn.clone())
     }
 
     /// The store of the calendar's days.

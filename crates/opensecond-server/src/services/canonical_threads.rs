@@ -1729,35 +1729,24 @@ impl CanonicalThreadService {
                 check_agent_roster_membership(&space_access, &agent, meta, space_kind, role)
                     .map_err(|e| CanonicalThreadError::Forbidden(e.to_string()))?;
 
-                // Ancestor acyclicity check (I-DEL-1): refuse assigning to an agent that already
-                // owns an ancestor bounded Thread in this chain.
-                if let Some(task_id) = room.task {
-                    let mut cursor = self
-                        .app
-                        .tasks()
-                        .store()
-                        .get(task_id)
-                        .await?
-                        .and_then(|t| t.parent);
-                    for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
-                        let Some(parent_tid) = cursor else {
-                            break;
-                        };
-                        let Some(parent_row) = self.app.tasks().store().get(parent_tid).await?
-                        else {
-                            break;
-                        };
-                        if parent_row.assignee_agent_id.as_ref() == Some(&agent_id) {
-                            return Err(CanonicalThreadError::Conflict {
-                                message: format!(
-                                    "assigning to '{agent_id}' would create a delegation cycle"
-                                ),
-                                code: "delegation_cycle",
-                            });
-                        }
-                        cursor = parent_row.parent;
-                    }
-                }
+                // Combined acyclicity check (I-DEL-1): refuse assigning to an agent that already
+                // owns any ancestor/upstream or descendant/downstream Thread along BOTH
+                // `parent_thread_id` and `room_links(kind='depends_on')`.
+                self.app
+                    .delegation()
+                    .check_assign_acyclicity(room.id, &agent_id)
+                    .await
+                    .map_err(|e| match e {
+                        crate::services::delegation::DelegationServiceError::Refused(
+                            opensecond_core::delegation::DelegationRefusal::DelegationCycle {
+                                reason,
+                            },
+                        ) => CanonicalThreadError::Conflict {
+                            message: reason,
+                            code: "delegation_cycle",
+                        },
+                        other => CanonicalThreadError::Refused(other.to_string()),
+                    })?;
                 ThreadAssignee::Agent(agent_id)
             }
         };
@@ -1808,6 +1797,23 @@ impl CanonicalThreadService {
             ThreadAssignee::Human => ThreadAssigneeKind::Human,
             ThreadAssignee::Agent(_) => ThreadAssigneeKind::Agent,
         };
+        let assigned_event = opensecond_plugin_sdk::ThreadAssignedEvent {
+            thread_id: room.id.get(),
+            assignee_kind: match assignee_kind {
+                ThreadAssigneeKind::Human => "human".to_owned(),
+                ThreadAssigneeKind::Agent => "agent".to_owned(),
+            },
+            assignee_agent_id: target_assignee.agent_id().map(|id| id.as_str().to_owned()),
+            previous_agent_id: previous_agent_id.as_ref().map(|id| id.as_str().to_owned()),
+            fence_token: new_fence,
+            space_id: meta.space.get(),
+        };
+        if let Err(err) = self.app.kernel_events().publish_typed(
+            opensecond_plugin_sdk::TOPIC_THREAD_ASSIGNED,
+            &assigned_event,
+        ) {
+            tracing::warn!(%err, room = %room.id, "failed to publish kernel.thread.assigned");
+        }
         Ok(AssignThreadResponse {
             thread_id: room_to_api(room.id),
             assignee_kind,

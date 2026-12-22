@@ -34,6 +34,13 @@ pub(crate) enum Answer {
     Reply(RpcResponse),
     /// The body is not a request the endpoint can read (400).
     Unreadable(RpcResponse),
+    /// Caller lacks permission for the requested action (403 with stable error code).
+    Forbidden {
+        /// Stable machine-readable error code.
+        code: &'static str,
+        /// Human-readable reason.
+        message: String,
+    },
     /// A notification or a client's answer: taken, nothing to say (202).
     Accepted,
 }
@@ -77,7 +84,10 @@ pub(crate) async fn answer(body: &[u8], tools: &ToolSet, ctx: &ToolContext) -> A
     let Some(id) = request.id else {
         return Answer::Accepted;
     };
-    Answer::Reply(respond(id, &request.method, request.params, tools, ctx).await)
+    match respond(id, &request.method, request.params, tools, ctx).await {
+        Ok(resp) => Answer::Reply(resp),
+        Err((code, message)) => Answer::Forbidden { code, message },
+    }
 }
 
 async fn respond(
@@ -86,26 +96,30 @@ async fn respond(
     params: Option<Value>,
     tools: &ToolSet,
     ctx: &ToolContext,
-) -> RpcResponse {
+) -> Result<RpcResponse, (&'static str, String)> {
     let result = match method {
         methods::INITIALIZE => to_value(&initialize(params)),
         methods::PING => Value::Object(Map::new()),
         methods::TOOLS_LIST => to_value(&list(tools)),
         methods::TOOLS_CALL => {
             let Some(params) = params.and_then(|params| serde_json::from_value(params).ok()) else {
-                return RpcResponse::error(
+                return Ok(RpcResponse::error(
                     id,
                     codes::INVALID_PARAMS,
                     "Invalid params: tools/call takes { name, arguments? }",
-                );
+                ));
             };
-            to_value(&call(params, tools, ctx).await)
+            to_value(&call(params, tools, ctx).await?)
         }
         _ => {
-            return RpcResponse::error(id, codes::METHOD_NOT_FOUND, "Method not found");
+            return Ok(RpcResponse::error(
+                id,
+                codes::METHOD_NOT_FOUND,
+                "Method not found",
+            ));
         }
     };
-    RpcResponse::result(id, result)
+    Ok(RpcResponse::result(id, result))
 }
 
 /// `initialize`: the client's revision when the server speaks it, else the newest.
@@ -141,12 +155,16 @@ fn list(tools: &ToolSet) -> ToolsList {
 
 /// `tools/call`: every outcome is a result; an error is one with `isError`, worded the way
 /// MCP libraries word it where the agent may match on it.
-async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> CallToolResult {
+async fn call(
+    params: CallToolParams,
+    tools: &ToolSet,
+    ctx: &ToolContext,
+) -> Result<CallToolResult, (&'static str, String)> {
     let name = params.name;
     let Some(tool) = tools.get(&name) else {
-        return result(ToolOutput::error(format!(
+        return Ok(result(ToolOutput::error(format!(
             "MCP error -32602: Tool {name} not found"
-        )));
+        ))));
     };
     let args = Value::Object(params.arguments.unwrap_or_default());
     let mut call_ctx = ctx.clone();
@@ -167,7 +185,7 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
         {
             crate::services::connections::Admission::Run(pass) => Some(pass),
             crate::services::connections::Admission::Refused(why) => {
-                return result(ToolOutput::error(why));
+                return Ok(result(ToolOutput::error(why)));
             }
         }
     } else {
@@ -186,9 +204,9 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
             }
             // And one the gate can't place never runs.
             (Some(_), None) => {
-                return result(ToolOutput::error(format!(
+                return Ok(result(ToolOutput::error(format!(
                     "inbound_not_gated: {name} isn't open to outside clients."
-                )));
+                ))));
             }
             (None, bound) => bound,
         };
@@ -196,7 +214,7 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
             Some(gated) => match Box::pin(ctx.app.connections().admit(&ctx.app, &gated)).await {
                 crate::services::connections::Admission::Run(pass) => Some(pass),
                 crate::services::connections::Admission::Refused(why) => {
-                    return result(ToolOutput::error(why));
+                    return Ok(result(ToolOutput::error(why)));
                 }
             },
             None => None,
@@ -204,6 +222,9 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
     };
     let output = match tool.call(&call_ctx, args).await {
         Ok(output) => output,
+        Err(ToolError::Forbidden { code, message }) => {
+            return Err((code, message));
+        }
         Err(ToolError::Invalid(reason)) => ToolOutput::error(format!(
             "MCP error -32602: Input validation error: Invalid arguments for tool {name}: {reason}"
         )),
@@ -229,7 +250,7 @@ async fn call(params: CallToolParams, tools: &ToolSet, ctx: &ToolContext) -> Cal
         });
         ctx.app.connections().finish(pass, error).await;
     }
-    result(output)
+    Ok(result(output))
 }
 
 fn result(output: ToolOutput) -> CallToolResult {
