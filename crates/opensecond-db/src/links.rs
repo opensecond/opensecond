@@ -7,10 +7,11 @@ use opensecond_core::task::TaskId;
 use sea_orm::sea_query::{Expr, ExprTrait, Func, OnConflict};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 
 use crate::DbError;
-use crate::entity::link;
+use crate::entity::{link, thread_work};
 
 /// A task's link.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,22 @@ impl LinkStore {
         Self { conn }
     }
 
+    async fn room_of(&self, task: TaskId) -> Result<i64, DbError> {
+        let found: Option<i64> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
+            .into_tuple()
+            .one(&self.conn)
+            .await?;
+        found.ok_or_else(|| {
+            DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+                "no thread_work for task {}",
+                task.get()
+            )))
+        })
+    }
+
     /// Links `reference` (a ticket's in capitals) to the task, replacing a link it had to it.
     ///
     /// # Errors
@@ -48,24 +65,26 @@ impl LinkStore {
         reference: &str,
         machine: Option<&str>,
     ) -> Result<(), DbError> {
+        let thread_id = self.room_of(task).await?;
         let reference = if kind == "ticket" {
             reference.to_uppercase()
         } else {
             reference.to_owned()
         };
         link::Entity::insert(link::ActiveModel {
-            issue: Set(task.get()),
+            thread_id: Set(thread_id),
+            issue: Set(Some(task.get())),
             kind: Set(kind.to_owned()),
             reference: Set(reference),
             machine: Set(machine.map(str::to_owned)),
         })
         .on_conflict(
             OnConflict::columns([
-                link::Column::Issue,
+                link::Column::ThreadId,
                 link::Column::Kind,
                 link::Column::Reference,
             ])
-            .update_column(link::Column::Machine)
+            .update_columns([link::Column::Machine, link::Column::Issue])
             .to_owned(),
         )
         .exec(&self.conn)
@@ -103,7 +122,24 @@ impl LinkStore {
             .all(&self.conn)
             .await?
             .into_iter()
-            .map(from_row)
+            .filter_map(from_row)
+            .collect())
+    }
+
+    /// The links of Thread `room`, by kind and reference.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn of_thread(&self, room: opensecond_core::RoomId) -> Result<Vec<Link>, DbError> {
+        Ok(link::Entity::find()
+            .filter(link::Column::ThreadId.eq(room.get()))
+            .order_by_asc(link::Column::Kind)
+            .order_by_asc(link::Column::Reference)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .filter_map(from_row)
             .collect())
     }
 
@@ -124,8 +160,9 @@ impl LinkStore {
             .all(&self.conn)
             .await?
         {
-            let link = from_row(row);
-            by_task.entry(link.task).or_default().push(link);
+            if let Some(link) = from_row(row) {
+                by_task.entry(link.task).or_default().push(link);
+            }
         }
         Ok(by_task)
     }
@@ -139,11 +176,12 @@ impl LinkStore {
         Ok(link::Entity::find()
             .filter(link::Column::Kind.eq(kind))
             .filter(link::Column::Reference.eq(reference))
+            .filter(link::Column::Issue.is_not_null())
             .order_by_asc(link::Column::Issue)
             .all(&self.conn)
             .await?
             .into_iter()
-            .map(|row| TaskId::new(row.issue))
+            .filter_map(|row| row.issue.map(TaskId::new))
             .collect())
     }
 
@@ -164,24 +202,27 @@ impl LinkStore {
         for row in link::Entity::find()
             .filter(link::Column::Kind.eq(kind))
             .filter(link::Column::Reference.is_in(references.iter().cloned()))
+            .filter(link::Column::Issue.is_not_null())
             .order_by_asc(link::Column::Issue)
             .all(&self.conn)
             .await?
         {
-            by_reference
-                .entry(row.reference)
-                .or_default()
-                .push(TaskId::new(row.issue));
+            if let Some(issue) = row.issue {
+                by_reference
+                    .entry(row.reference)
+                    .or_default()
+                    .push(TaskId::new(issue));
+            }
         }
         Ok(by_reference)
     }
 }
 
-fn from_row(row: link::Model) -> Link {
-    Link {
-        task: TaskId::new(row.issue),
+fn from_row(row: link::Model) -> Option<Link> {
+    Some(Link {
+        task: TaskId::new(row.issue?),
         kind: row.kind,
         reference: row.reference,
         machine: row.machine,
-    }
+    })
 }

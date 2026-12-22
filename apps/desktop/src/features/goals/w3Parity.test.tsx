@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { MemoryPage, trialDays } from "@/features/memory/MemoryPage.tsx";
@@ -27,6 +28,7 @@ function renderPage(node: ReactNode, { demo = false } = {}) {
 
 afterEach(() => {
   cleanup();
+  resetRoomSidebar();
   window.history.replaceState({}, "", "/");
 });
 
@@ -87,7 +89,8 @@ describe("Work pages on real workspace data", () => {
     const done = store.getState().state?.report?.done ?? [];
     expect(done.length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText(done[0]!.title));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: done[0]!.id });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe(`task:${done[0]!.id}`);
   });
 
   it("Review's This week tab keeps the 8-week trend", () => {

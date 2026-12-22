@@ -1,6 +1,6 @@
 //! What the workers and ultra runs keep: each run's sub-agents (`agents`), how far each
 //! worker's stream has been read (`streams`), and an ultra task's run and its worker's
-//! current stream file (columns of `issues`).
+//! current stream file (columns of `thread_work`).
 
 use jiff::Timestamp;
 use opensecond_core::task::TaskId;
@@ -12,7 +12,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{agent, issue, stream};
+use crate::entity::{agent, stream, thread_work};
 use crate::time::{instant, millis};
 
 /// One sub-agent of a task's run.
@@ -475,9 +475,10 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn run_of(&self, task: TaskId) -> Result<Option<String>, DbError> {
-        let run: Option<Option<String>> = issue::Entity::find_by_id(task.get())
+        let run: Option<Option<String>> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::UltraRun)
+            .column(thread_work::Column::UltraRun)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple()
             .one(&self.conn)
             .await?;
@@ -490,10 +491,10 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn set_run(&self, task: TaskId, run: &str, now: Timestamp) -> Result<(), DbError> {
-        issue::Entity::update_many()
-            .col_expr(issue::Column::UltraRun, Expr::value(run))
-            .col_expr(issue::Column::Updated, Expr::value(millis(now)))
-            .filter(issue::Column::Id.eq(task.get()))
+        thread_work::Entity::update_many()
+            .col_expr(thread_work::Column::UltraRun, Expr::value(run))
+            .col_expr(thread_work::Column::Updated, Expr::value(millis(now)))
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .exec(&self.conn)
             .await?;
         Ok(())
@@ -505,12 +506,12 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn set_turn_file(&self, task: TaskId, file: Option<&str>) -> Result<(), DbError> {
-        issue::Entity::update_many()
+        thread_work::Entity::update_many()
             .col_expr(
-                issue::Column::TurnFile,
+                thread_work::Column::TurnFile,
                 Expr::value(file.map(str::to_owned)),
             )
-            .filter(issue::Column::Id.eq(task.get()))
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .exec(&self.conn)
             .await?;
         Ok(())
@@ -523,9 +524,9 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn set_requested(&self, task: TaskId, requested: &str) -> Result<(), DbError> {
-        issue::Entity::update_many()
-            .col_expr(issue::Column::Requested, Expr::value(requested))
-            .filter(issue::Column::Id.eq(task.get()))
+        thread_work::Entity::update_many()
+            .col_expr(thread_work::Column::Requested, Expr::value(requested))
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .exec(&self.conn)
             .await?;
         Ok(())
@@ -537,15 +538,19 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn take_next(&self, task: TaskId) -> Result<Option<String>, DbError> {
-        let next: Option<Option<String>> = issue::Entity::find_by_id(task.get())
+        let next: Option<Option<String>> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Next)
+            .column(thread_work::Column::Next)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple()
             .one(&self.conn)
             .await?;
-        issue::Entity::update_many()
-            .col_expr(issue::Column::Next, Expr::value(Option::<String>::None))
-            .filter(issue::Column::Id.eq(task.get()))
+        thread_work::Entity::update_many()
+            .col_expr(
+                thread_work::Column::Next,
+                Expr::value(Option::<String>::None),
+            )
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .exec(&self.conn)
             .await?;
         Ok(next.flatten().filter(|n| !n.trim().is_empty()))
@@ -557,10 +562,11 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn ultra_caps(&self, task: TaskId) -> Result<(Option<i32>, Option<i64>), DbError> {
-        let caps: Option<(Option<i32>, Option<i64>)> = issue::Entity::find_by_id(task.get())
+        let caps: Option<(Option<i32>, Option<i64>)> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::UltraParallel)
-            .column(issue::Column::UltraBudget)
+            .column(thread_work::Column::UltraParallel)
+            .column(thread_work::Column::UltraBudget)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple()
             .one(&self.conn)
             .await?;
@@ -573,14 +579,14 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn working(&self) -> Result<Vec<WorkingUnit>, DbError> {
-        let rows: Vec<WorkingRow> = issue::Entity::find()
+        let rows: Vec<WorkingRow> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Id)
-            .column(issue::Column::Unit)
-            .column(issue::Column::Session)
-            .column(issue::Column::TurnFile)
-            .filter(issue::Column::Unit.is_not_null())
-            .order_by_asc(issue::Column::Id)
+            .column(thread_work::Column::TaskId)
+            .column(thread_work::Column::Unit)
+            .column(thread_work::Column::Session)
+            .column(thread_work::Column::TurnFile)
+            .filter(thread_work::Column::Unit.is_not_null())
+            .order_by_asc(thread_work::Column::TaskId)
             .into_tuple()
             .all(&self.conn)
             .await?;
@@ -603,9 +609,10 @@ impl WorkerStore {
     ///
     /// [`DbError`].
     pub async fn turn_file(&self, task: TaskId) -> Result<Option<String>, DbError> {
-        let file: Option<Option<String>> = issue::Entity::find_by_id(task.get())
+        let file: Option<Option<String>> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::TurnFile)
+            .column(thread_work::Column::TurnFile)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
             .into_tuple()
             .one(&self.conn)
             .await?;

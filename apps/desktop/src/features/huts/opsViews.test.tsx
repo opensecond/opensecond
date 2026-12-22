@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpenSecondApiClient } from "@/api/client.ts";
 import type { Machine, MachinePoint, MachinesPage } from "@/api/types.ts";
@@ -15,6 +16,7 @@ import { HutsPage } from "./HutsPage.tsx";
 
 afterEach(() => {
   cleanup();
+  resetRoomSidebar();
 });
 
 function renderWithWorkspace(node: React.ReactNode, options?: { demoMode?: string | null }) {
@@ -48,7 +50,9 @@ describe("Devices, Activity, Scheduled & Connection Diagnostics views", () => {
 
     // Session cross-link inside HutCard
     fireEvent.click(screen.getByTestId("hut-session-r-demo01"));
-    expect(store.getState().route).toEqual({ kind: "session", sessionId: "r-demo01" });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    const activeThread = Object.values(roomSidebarStore.getState().rooms).find((r) => r.activeThreadId)?.activeThreadId;
+    expect(activeThread).toMatch(/^(task:204|session:r-demo01)$/);
 
     // Role banner link to Device settings
     fireEvent.click(screen.getByTestId("machines-devices-link"));
@@ -74,7 +78,8 @@ describe("Devices, Activity, Scheduled & Connection Diagnostics views", () => {
     fireEvent.click(screen.getByTestId("job-machine-link-unit:vite-dev"));
     expect(store.getState().route).toEqual({ kind: "machines" });
     fireEvent.click(screen.getByTestId("job-task-link-unit:vite-dev"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 204 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe("task:204");
 
     // Device runs tab
     fireEvent.click(screen.getByRole("tab", { name: /Device runs/i }));

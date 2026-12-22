@@ -11,7 +11,7 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "dependency_links")]
 pub(crate) struct Model {
-    /// `task`, `plan_step` or `routine`.
+    /// `task`, `thread`, `plan_step` or `routine`.
     #[sea_orm(primary_key, auto_increment = false)]
     pub(crate) subject_kind: String,
     /// The subject's id (`42`, `42:3`, `morning_brief`).
@@ -25,6 +25,8 @@ pub(crate) struct Model {
     pub(crate) capability: String,
     /// `declared` or `observed`.
     pub(crate) origin: String,
+    /// Its Thread room (`rooms.id`), when linked to a task, thread or plan step.
+    pub(crate) thread_id: Option<i64>,
     /// When it was first recorded (epoch millis).
     pub(crate) created_at_ms: i64,
     /// When a call last used it (epoch millis).

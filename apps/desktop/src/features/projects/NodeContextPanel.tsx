@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { LinkKind, NodeCard, NodeLink } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, CardHeader, CardTitle, Chip, Icon, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const CARD_MAX_CHARS = 1500;
@@ -19,7 +20,7 @@ export interface NodeContextPanelProps {
   initialLinks?: NodeLink[] | null;
 }
 
-/** Shared ADR 0038 Node Card + Sideways Links editor used by NodeDetailsView and TaskDetailPage. */
+/** Shared ADR 0038 Node Card + Sideways Links editor used by NodeDetailsView and ThreadPane. */
 export function NodeContextPanel({ roomId, compact = false, initialCard, initialLinks }: NodeContextPanelProps) {
   const store = useWorkspaceStoreApi();
   const phaseClient = usePhase3Client();
@@ -201,7 +202,7 @@ export function NodeContextPanel({ roomId, compact = false, initialCard, initial
 
   const openPeer = (link: NodeLink) => {
     if (typeof link.peerTask === "number") {
-      store.getState().navigate({ kind: "task", taskId: link.peerTask });
+      openThreadInPane(store, { kind: "task", taskId: link.peerTask });
     } else {
       store.getState().selectRoom(link.peer);
     }

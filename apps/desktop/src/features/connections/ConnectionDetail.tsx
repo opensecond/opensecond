@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { ConnectionActivity, ConnectionView, DependencyLinkView, GroupPolicy, SpaceView } from "@/api/types.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { formatAuthLabel, formatDecisionLabel, formatHealthLabel, markForConnector } from "./connectorMarks.ts";
 import { CATEGORIES, type DirectoryEntry } from "./directory.ts";
@@ -607,7 +608,7 @@ export function ConnectionDetail({
                       <button
                         key={`t-${task.id}`}
                         type="button"
-                        onClick={() => store.getState().navigate({ kind: "task", taskId: task.id })}
+                        onClick={() => openThreadInPane(store, { kind: "task", taskId: task.id })}
                         className="flex w-full items-center gap-3 py-3 text-left hover:bg-[var(--eh-surface-raised)]/50"
                       >
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -624,7 +625,7 @@ export function ConnectionDetail({
                       <button
                         key={`s-${step.task}-${step.step}`}
                         type="button"
-                        onClick={() => store.getState().navigate({ kind: "task", taskId: step.task })}
+                        onClick={() => openThreadInPane(store, { kind: "task", taskId: step.task })}
                         className="flex w-full items-center gap-3 py-3 text-left hover:bg-[var(--eh-surface-raised)]/50"
                       >
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

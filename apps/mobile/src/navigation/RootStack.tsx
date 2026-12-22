@@ -35,16 +35,12 @@ import { MachinesScreen } from "@/features/machines/MachinesScreen";
 import { NotificationsSettingsScreen } from "@/features/notifications/NotificationsSettingsScreen";
 import { RoomNotificationsScreen } from "@/features/notifications/RoomNotificationsScreen";
 import { RunOnDeviceScreen } from "@/features/tasks/RunOnDeviceScreen";
-import { MoveToTaskScreen } from "@/features/sessions/MoveToTaskScreen";
-import { SessionScreen } from "@/features/sessions/SessionScreen";
 import { groupName } from "@/features/settings/entries";
 import { SettingsGroupScreen } from "@/features/settings/SettingsGroupScreen";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
 import { AreaScreen } from "@/features/tasks/AreaScreen";
 import { ProjectScreen } from "@/features/tasks/ProjectScreen";
 import { RenameTaskScreen } from "@/features/tasks/RenameTaskScreen";
-import { TaskRunScreen } from "@/features/tasks/TaskRunScreen";
-import { TaskScreen } from "@/features/tasks/TaskScreen";
 import { TasksScreen } from "@/features/tasks/TasksScreen";
 import { TodayScreen } from "@/features/tasks/TodayScreen";
 import { shouldShowSignIn } from "@/features/account/onboardingGate";
@@ -53,6 +49,7 @@ import { forceRefreshRoom } from "@/services";
 import { useLite, useSession } from "@/state/hooks";
 import { handleNotificationOpen } from "@/state/roomSync";
 import { useTheme } from "@/theme";
+import { SessionRedirectScreen, TaskRedirectScreen } from "./LegacyThreadRedirect";
 import { Tabs } from "./Tabs";
 import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
 import { TopBar } from "./TopBar";
@@ -181,15 +178,17 @@ export function RootStack() {
             component={ImportTeammateScreen}
             options={{ title: "Add a teammate", presentation: "modal" }}
           />
-          <Stack.Screen name="Task" component={TaskScreen} options={{ title: "Task" }} />
+          <Stack.Screen name="Task" component={TaskRedirectScreen} options={{ title: "Thread" }} />
           <Stack.Screen name="Project" component={ProjectScreen} options={{ title: "Project" }} />
           <Stack.Screen name="Area" component={AreaScreen} options={{ title: "Area" }} />
           <Stack.Screen name="Today" component={TodayScreen} options={{ title: "Today" }} />
-          <Stack.Screen name="Session" component={SessionScreen} options={({ route }) => ({ title: route.params.title ?? "Session" })} />
+          <Stack.Screen
+            name="Session"
+            component={SessionRedirectScreen}
+            options={({ route }) => ({ title: route.params.title ?? "Thread" })}
+          />
           <Stack.Screen name="RunOnDevice" component={RunOnDeviceScreen} options={{ title: "Run on device", presentation: "modal" }} />
-          <Stack.Screen name="MoveToTask" component={MoveToTaskScreen} options={{ title: "Move to task", presentation: "modal" }} />
           <Stack.Screen name="RenameTask" component={RenameTaskScreen} options={{ title: "Rename task", presentation: "modal" }} />
-          <Stack.Screen name="TaskRun" component={TaskRunScreen} options={{ title: "Run", presentation: "modal" }} />
           <Stack.Screen
             name="Browser"
             component={BrowserScreen}

@@ -6,6 +6,7 @@ import { PREVIEW_ISSUES, fireAndForget, goalDotVar, todayIsoDay, usePhase3Client
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { connectionOutageLabel } from "./connectionBlocking.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -472,7 +473,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
       today={today}
       emberName={emberName}
       hideProject={hideProject}
-      onOpen={() => store.getState().navigate({ kind: "task", taskId: task.id })}
+      onOpen={() => openThreadInPane(store, { kind: "task", taskId: task.id })}
       onToggleDone={() => fireAndForget(handleToggleDone(task))}
       onSchedule={(choice) => fireAndForget(handleSchedule(task, choice))}
       onHandoff={() => setHandoffTask(task)}
@@ -539,7 +540,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
         data-testid={`${kind}-task-${t.id}`}
         aria-current={selected?.id === t.id}
         onClick={() => setSelectedId(t.id)}
-        onDoubleClick={() => store.getState().navigate({ kind: "task", taskId: t.id })}
+        onDoubleClick={() => openThreadInPane(store, { kind: "task", taskId: t.id })}
         className="tw-row"
       >
         <span className="tw-mk">
@@ -593,7 +594,7 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
         channelName: selected.channelId ? (channelNameById.get(selected.channelId) ?? null) : null,
         agents,
         page: selectedPage?.id === selected.id ? selectedPage.page : null,
-        onOpenTask: () => store.getState().navigate({ kind: "task", taskId: selected.id }),
+        onOpenTask: () => openThreadInPane(store, { kind: "task", taskId: selected.id }),
         onOpenChat:
           (selected.threadRoom ?? selected.channelId)
             ? () => store.getState().selectRoom((selected.threadRoom ?? selected.channelId)!)

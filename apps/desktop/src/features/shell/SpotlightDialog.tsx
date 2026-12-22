@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute, type RouteKind, type SettingsPane } from "@/app/routes.ts";
 import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -281,7 +282,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         badge: issue.status,
         icon: <Icon name="check-square" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
         run: () => {
-          store.getState().navigate({ kind: "task", taskId: issue.id });
+          openThreadInPane(store, { kind: "task", taskId: issue.id });
           close();
         },
       });

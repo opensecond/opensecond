@@ -17,8 +17,8 @@ use super::ImportStore;
 use crate::DbError;
 use crate::entity::{
     area, artifact, call, call_hint, call_line, correction, doc, doc_vector, file, health_day,
-    issue, issue_event, link, message, message_file, message_ref, note, project, room, run,
-    screentime_day, setting, voice_note,
+    link, message, message_file, message_ref, note, project, room, run, screentime_day, setting,
+    thread_work, thread_work_seq, voice_note,
 };
 
 /// Rows per insert, under SQLite's limit on a statement's values for the widest table.
@@ -153,201 +153,187 @@ imported! {
     }
 }
 
-imported! {
-    /// A task (`issues`).
-    ImportedTask in issue,
-    insert insert_tasks,
-    read tasks_by_id by id (Id: i64) {
-        /// Its id.
-        id: i64,
-        /// Its title.
-        title: String,
-        /// Its brief.
-        body: Option<String>,
-        /// Whose it is.
-        owner: String,
-        /// Its status, in the source's spelling.
-        status: String,
-        /// Its goal's id.
-        goal: Option<i64>,
-        /// Its project, by name.
-        project: Option<String>,
-        /// Its project, by id.
-        pid: Option<i64>,
-        /// Whether its date is hard.
-        hard: bool,
-        /// Its size.
-        size: Option<String>,
-        /// Its priority.
-        priority: i32,
-        /// Its due day.
-        due: Option<String>,
-        /// Whether it is for today.
-        today: bool,
-        /// When it is parked until: a day or an instant, as given.
-        parked_until: Option<String>,
-        /// The day a decision is needed by.
-        decide_by: Option<String>,
-        /// Its ask, as JSON text.
-        decision: Option<String>,
-        /// The history line of its latest ask.
-        last_ask: Option<i64>,
-        /// What it asks for.
-        action: Option<String>,
-        /// When it was made, in milliseconds.
-        created: i64,
-        /// When it last changed, in milliseconds.
-        updated: i64,
-        /// When it was done, in milliseconds.
-        done_at: Option<i64>,
-        /// Its newest history line.
-        last_note: Option<String>,
-        /// Its parent task.
-        parent: Option<i64>,
-        /// Its progress.
-        progress: Option<i64>,
-        /// Its progress's total.
-        total: Option<i64>,
-        /// What its progress counts.
-        count_unit: Option<String>,
-        /// Whether it is tracked.
-        tracked: bool,
-        /// When it should be done, as given.
-        eta: Option<String>,
-        /// Whether it runs as an ultra run.
-        ultra: bool,
-        /// Its ultra run's lanes.
-        ultra_parallel: Option<i32>,
-        /// Its ultra run's budget.
-        ultra_budget: Option<i64>,
-        /// Its model.
-        model: Option<String>,
-        /// Its area.
-        area: Option<i64>,
-        /// Its kind.
-        kind: Option<String>,
-        /// Where its work landed.
-        landed: Option<String>,
-        /// The task that fixed it.
-        fixed_by: Option<i64>,
-        /// Its worker's runner.
-        runner: Option<String>,
-        /// Its worker's next step.
-        next: Option<String>,
-        /// Its worker's unit.
-        unit: Option<String>,
-        /// Its worker's session.
-        session: Option<String>,
-        /// Who asked for it, as given.
-        requested: Option<String>,
-        /// Its room.
-        room: Option<i64>,
-        /// Its ultra run.
-        ultra_run: Option<String>,
-        /// Its worker's turn file.
-        turn_file: Option<String>,
-        /// Who else asked for it, as JSON text.
-        requested_by: Option<String>,
-    }
-    fresh { plan_updated, plan_last_step, unplanned_turn, made_for_session, verified_requester, space_id }
+/// A task image (`thread_work` joined with its bounded `rooms` row).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a column of the imported task schema"
+)]
+pub struct ImportedTask {
+    /// Its legacy task id.
+    pub id: i64,
+    /// Its title (`rooms.name`).
+    pub title: String,
+    /// Its brief.
+    pub body: Option<String>,
+    /// Whose it is.
+    pub owner: String,
+    /// Its status, in the source's spelling.
+    pub status: String,
+    /// Its goal's id.
+    pub goal: Option<i64>,
+    /// Its project, by name.
+    pub project: Option<String>,
+    /// Its project, by id.
+    pub pid: Option<i64>,
+    /// Whether its date is hard.
+    pub hard: bool,
+    /// Its size.
+    pub size: Option<String>,
+    /// Its priority.
+    pub priority: i32,
+    /// Its due day.
+    pub due: Option<String>,
+    /// Whether it is for today.
+    pub today: bool,
+    /// When it is parked until: a day or an instant, as given.
+    pub parked_until: Option<String>,
+    /// The day a decision is needed by.
+    pub decide_by: Option<String>,
+    /// Its ask, as JSON text.
+    pub decision: Option<String>,
+    /// The history line of its latest ask.
+    pub last_ask: Option<i64>,
+    /// What it asks for.
+    pub action: Option<String>,
+    /// When it was made, in milliseconds (`rooms.created_at`).
+    pub created: i64,
+    /// When it last changed, in milliseconds.
+    pub updated: i64,
+    /// When it was done, in milliseconds.
+    pub done_at: Option<i64>,
+    /// Its newest history line.
+    pub last_note: Option<String>,
+    /// Its parent task.
+    pub parent: Option<i64>,
+    /// Its progress.
+    pub progress: Option<i64>,
+    /// Its progress's total.
+    pub total: Option<i64>,
+    /// What its progress counts.
+    pub count_unit: Option<String>,
+    /// Whether it is tracked.
+    pub tracked: bool,
+    /// When it should be done, as given.
+    pub eta: Option<String>,
+    /// Whether it runs as an ultra run.
+    pub ultra: bool,
+    /// Its ultra run's lanes.
+    pub ultra_parallel: Option<i32>,
+    /// Its ultra run's budget.
+    pub ultra_budget: Option<i64>,
+    /// Its model.
+    pub model: Option<String>,
+    /// Its area.
+    pub area: Option<i64>,
+    /// Its kind.
+    pub kind: Option<String>,
+    /// Where its work landed.
+    pub landed: Option<String>,
+    /// The task that fixed it.
+    pub fixed_by: Option<i64>,
+    /// Its worker's runner.
+    pub runner: Option<String>,
+    /// Its worker's next step.
+    pub next: Option<String>,
+    /// Its worker's unit.
+    pub unit: Option<String>,
+    /// Its worker's session.
+    pub session: Option<String>,
+    /// Who asked for it, as given.
+    pub requested: Option<String>,
+    /// Its origin Channel (`thread_work.origin_room`).
+    pub room: Option<i64>,
+    /// Its ultra run.
+    pub ultra_run: Option<String>,
+    /// Its worker's turn file.
+    pub turn_file: Option<String>,
+    /// Who else asked for it, as JSON text.
+    pub requested_by: Option<String>,
 }
 
-imported! {
-    /// A line of a task's history (`issue_events`).
-    ImportedTaskEvent in issue_event,
-    insert insert_task_events,
-    read task_events_by_id by id (Id: i64) {
-        /// Its id.
-        id: i64,
-        /// Its task.
-        issue: i64,
-        /// When, in milliseconds.
-        at: i64,
-        /// Who wrote it.
-        who: String,
-        /// What it says.
-        text: String,
-        /// The ask it answers.
-        answers: Option<i64>,
-    }
-    fresh { kind, round }
+/// A line of a task's history (`messages` with `event_who IS NOT NULL`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedTaskEvent {
+    /// Its legacy event id (`messages.legacy_event_id`).
+    pub id: i64,
+    /// Its task id.
+    pub issue: i64,
+    /// When, in milliseconds.
+    pub at: i64,
+    /// Who wrote it.
+    pub who: String,
+    /// What it says.
+    pub text: String,
+    /// The ask it answers.
+    pub answers: Option<i64>,
 }
 
-imported! {
-    /// Something a task produced (`artifacts`).
-    ImportedArtifact in artifact,
-    insert insert_artifacts,
-    read artifacts_by_id by id (Id: i64) {
-        /// Its id.
-        id: i64,
-        /// Its task.
-        issue: i64,
-        /// A path or a URL.
-        reference: String,
-        /// Its kind.
-        kind: String,
-        /// Its caption.
-        caption: Option<String>,
-        /// When, in milliseconds.
-        at: i64,
-        /// Its data, as JSON text.
-        data: Option<String>,
-    }
-    fresh { round, round_label, position }
+/// Something a task produced (`artifacts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedArtifact {
+    /// Its id.
+    pub id: i64,
+    /// Its task.
+    pub issue: i64,
+    /// A path or a URL.
+    pub reference: String,
+    /// Its kind.
+    pub kind: String,
+    /// Its caption.
+    pub caption: Option<String>,
+    /// When, in milliseconds.
+    pub at: i64,
+    /// Its data, as JSON text.
+    pub data: Option<String>,
 }
 
-imported! {
-    /// What moves a task (`links`).
-    ImportedLink in link,
-    insert insert_links,
-    read links_by_task by issue (Issue: i64) {
-        /// Its task.
-        issue: i64,
-        /// Its kind.
-        kind: String,
-        /// What it links.
-        reference: String,
-        /// The machine it is on.
-        machine: Option<String>,
-    }
+/// What moves a task (`links`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedLink {
+    /// Its task.
+    pub issue: i64,
+    /// Its kind.
+    pub kind: String,
+    /// What it links.
+    pub reference: String,
+    /// The machine it is on.
+    pub machine: Option<String>,
 }
 
-imported! {
-    /// A turn of work on a task (`runs`).
-    ImportedRun in run,
-    insert insert_runs,
-    read runs_by_id by id (Id: i64) {
-        /// Its id.
-        id: i64,
-        /// Its task.
-        task: Option<i64>,
-        /// The machine it ran on.
-        machine: String,
-        /// The thread or session it ran in.
-        thread: String,
-        /// The thread's turn.
-        turn: Option<String>,
-        /// Its kind, in the source's spelling.
-        kind: String,
-        /// What it was asked.
-        asked: Option<String>,
-        /// When it was asked for, in milliseconds.
-        requested: Option<i64>,
-        /// When it started, in milliseconds.
-        started: Option<i64>,
-        /// When it ended, in milliseconds.
-        ended: Option<i64>,
-        /// How it ended, in the source's spelling.
-        outcome: Option<String>,
-        /// Its last words.
-        last: Option<String>,
-        /// Its status line.
-        status_line: Option<String>,
-        /// Whether its task was inferred.
-        inferred: bool,
-        /// Whether its result was applied to the task.
-        applied: bool,
-    }
+/// A turn of work on a task (`runs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedRun {
+    /// Its id.
+    pub id: i64,
+    /// Its task.
+    pub task: Option<i64>,
+    /// The machine it ran on.
+    pub machine: String,
+    /// The thread or session it ran in.
+    pub thread: String,
+    /// The thread's turn.
+    pub turn: Option<String>,
+    /// Its kind, in the source's spelling.
+    pub kind: String,
+    /// What it was asked.
+    pub asked: Option<String>,
+    /// When it was asked for, in milliseconds.
+    pub requested: Option<i64>,
+    /// When it started, in milliseconds.
+    pub started: Option<i64>,
+    /// When it ended, in milliseconds.
+    pub ended: Option<i64>,
+    /// How it ended, in the source's spelling.
+    pub outcome: Option<String>,
+    /// Its last words.
+    pub last: Option<String>,
+    /// Its status line.
+    pub status_line: Option<String>,
+    /// Whether its task was inferred.
+    pub inferred: bool,
+    /// Whether its result was applied to the task.
+    pub applied: bool,
 }
 
 imported! {
@@ -830,6 +816,11 @@ impl ImportStore {
                 created_at: Set(row.created_at),
                 reply_to_id: Set(row.reply_to_id),
                 turn: NotSet,
+                event_kind: NotSet,
+                event_who: NotSet,
+                event_answers: NotSet,
+                event_round: NotSet,
+                legacy_event_id: NotSet,
             });
             message::Entity::insert_many(models).exec(&self.txn).await?;
         }
@@ -909,4 +900,662 @@ impl ImportStore {
         }
         Ok(found)
     }
+
+    /// Inserts imported tasks into bounded `rooms` + `thread_work` (keeping `thread_work_seq`
+    /// monotonic).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "inserts each imported task across rooms and thread_work"
+    )]
+    pub async fn insert_tasks(&self, rows: &[ImportedTask]) -> Result<(), DbError> {
+        use sea_orm::{ActiveModelTrait as _, QuerySelect as _, sea_query::Expr};
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut max_id = 0_i64;
+        let mut task_rooms: std::collections::BTreeMap<i64, i64> =
+            std::collections::BTreeMap::new();
+
+        for row in rows {
+            max_id = max_id.max(row.id);
+            let existing_room: Option<i64> = room::Entity::find()
+                .select_only()
+                .column(room::Column::Id)
+                .filter(room::Column::Task.eq(row.id))
+                .into_tuple()
+                .one(&self.txn)
+                .await?;
+            let room_id = if let Some(rid) = existing_room {
+                room::Entity::update_many()
+                    .col_expr(room::Column::Name, Expr::value(row.title.clone()))
+                    .col_expr(room::Column::CreatedAt, Expr::value(row.created))
+                    .filter(room::Column::Id.eq(rid))
+                    .exec(&self.txn)
+                    .await?;
+                rid
+            } else {
+                let parent_room = row.room.unwrap_or(1);
+                let space_id = room::Entity::find_by_id(parent_room)
+                    .one(&self.txn)
+                    .await?
+                    .map_or(opensecond_core::SpaceId::PERSONAL.get(), |r| r.space_id);
+                let inserted = room::ActiveModel {
+                    name: Set(row.title.clone()),
+                    created_at: Set(row.created),
+                    seen_at: Set(None),
+                    seen_through: Set(None),
+                    project_id: Set(row.pid),
+                    parent: Set(Some(parent_room)),
+                    task: Set(Some(row.id)),
+                    anchor: Set(None),
+                    archived_at: Set(None),
+                    space_id: Set(space_id),
+                    visibility: Set("public".to_owned()),
+                    kind: Set("bounded".to_owned()),
+                    ..Default::default()
+                }
+                .insert(&self.txn)
+                .await?;
+                inserted.id
+            };
+            task_rooms.insert(row.id, room_id);
+            let last_ask = match row.last_ask {
+                Some(ev) => event_message_id(&self.txn, ev).await?.or(Some(ev)),
+                None => None,
+            };
+            thread_work::Entity::insert(thread_work::ActiveModel {
+                room_id: Set(room_id),
+                task_id: Set(row.id),
+                body: Set(row.body.clone()),
+                owner: Set(row.owner.clone()),
+                status: Set(row.status.clone()),
+                goal: Set(row.goal),
+                project: Set(row.project.clone()),
+                pid: Set(row.pid),
+                hard: Set(row.hard),
+                size: Set(row.size.clone()),
+                priority: Set(row.priority),
+                due: Set(row.due.clone()),
+                today: Set(row.today),
+                parked_until: Set(row.parked_until.clone()),
+                decide_by: Set(row.decide_by.clone()),
+                decision: Set(row.decision.clone()),
+                last_ask: Set(last_ask),
+                action: Set(row.action.clone()),
+                updated: Set(row.updated),
+                done_at: Set(row.done_at),
+                last_note: Set(row.last_note.clone()),
+                parent_thread_id: Set(None),
+                progress: Set(row.progress),
+                total: Set(row.total),
+                count_unit: Set(row.count_unit.clone()),
+                tracked: Set(row.tracked),
+                eta: Set(row.eta.clone()),
+                ultra: Set(row.ultra),
+                ultra_parallel: Set(row.ultra_parallel),
+                ultra_budget: Set(row.ultra_budget),
+                model: Set(row.model.clone()),
+                area: Set(row.area),
+                kind: Set(row.kind.clone()),
+                landed: Set(row.landed.clone()),
+                fixed_by_thread_id: Set(None),
+                runner: Set(row.runner.clone()),
+                next: Set(row.next.clone()),
+                unit: Set(row.unit.clone()),
+                session: Set(row.session.clone()),
+                requested: Set(row.requested.clone()),
+                origin_room: Set(row.room),
+                ultra_run: Set(row.ultra_run.clone()),
+                turn_file: Set(row.turn_file.clone()),
+                requested_by: Set(row.requested_by.clone()),
+                verified_requester: Set(None),
+                plan_updated: Set(None),
+                plan_last_step: Set(None),
+                unplanned_turn: Set(None),
+                made_for_session: Set(None),
+            })
+            .on_conflict(
+                OnConflict::column(thread_work::Column::RoomId)
+                    .update_columns([
+                        thread_work::Column::TaskId,
+                        thread_work::Column::Body,
+                        thread_work::Column::Owner,
+                        thread_work::Column::Status,
+                        thread_work::Column::Goal,
+                        thread_work::Column::Project,
+                        thread_work::Column::Pid,
+                        thread_work::Column::Hard,
+                        thread_work::Column::Size,
+                        thread_work::Column::Priority,
+                        thread_work::Column::Due,
+                        thread_work::Column::Today,
+                        thread_work::Column::ParkedUntil,
+                        thread_work::Column::DecideBy,
+                        thread_work::Column::Decision,
+                        thread_work::Column::LastAsk,
+                        thread_work::Column::Action,
+                        thread_work::Column::Updated,
+                        thread_work::Column::DoneAt,
+                        thread_work::Column::LastNote,
+                        thread_work::Column::Progress,
+                        thread_work::Column::Total,
+                        thread_work::Column::CountUnit,
+                        thread_work::Column::Tracked,
+                        thread_work::Column::Eta,
+                        thread_work::Column::Ultra,
+                        thread_work::Column::UltraParallel,
+                        thread_work::Column::UltraBudget,
+                        thread_work::Column::Model,
+                        thread_work::Column::Area,
+                        thread_work::Column::Kind,
+                        thread_work::Column::Landed,
+                        thread_work::Column::Runner,
+                        thread_work::Column::Next,
+                        thread_work::Column::Unit,
+                        thread_work::Column::Session,
+                        thread_work::Column::Requested,
+                        thread_work::Column::OriginRoom,
+                        thread_work::Column::UltraRun,
+                        thread_work::Column::TurnFile,
+                        thread_work::Column::RequestedBy,
+                    ])
+                    .to_owned(),
+            )
+            .exec(&self.txn)
+            .await?;
+        }
+
+        // Resolve parent_thread_id and fixed_by_thread_id after all rows exist.
+        for row in rows {
+            if row.parent.is_some() || row.fixed_by.is_some() {
+                let Some(&rid) = task_rooms.get(&row.id) else {
+                    continue;
+                };
+                let parent_rid = match row.parent {
+                    Some(p) => match task_rooms.get(&p).copied() {
+                        Some(v) => Some(v),
+                        None => task_room_id(&self.txn, p).await?,
+                    },
+                    None => None,
+                };
+                let fixed_rid = match row.fixed_by {
+                    Some(f) => match task_rooms.get(&f).copied() {
+                        Some(v) => Some(v),
+                        None => task_room_id(&self.txn, f).await?,
+                    },
+                    None => None,
+                };
+                thread_work::Entity::update_many()
+                    .col_expr(thread_work::Column::ParentThreadId, Expr::value(parent_rid))
+                    .col_expr(thread_work::Column::FixedByThreadId, Expr::value(fixed_rid))
+                    .filter(thread_work::Column::RoomId.eq(rid))
+                    .exec(&self.txn)
+                    .await?;
+            }
+        }
+
+        // Bump monotonic sequence.
+        let min_next = max_id.saturating_add(1).max(1);
+        let existing_seq = thread_work_seq::Entity::find_by_id(1)
+            .one(&self.txn)
+            .await?;
+        match existing_seq {
+            Some(seq) => {
+                if min_next > seq.next_task_id {
+                    thread_work_seq::Entity::update_many()
+                        .col_expr(thread_work_seq::Column::NextTaskId, Expr::value(min_next))
+                        .filter(thread_work_seq::Column::Id.eq(1))
+                        .exec(&self.txn)
+                        .await?;
+                }
+            }
+            None => {
+                thread_work_seq::Entity::insert(thread_work_seq::ActiveModel {
+                    id: Set(1),
+                    next_task_id: Set(min_next),
+                })
+                .exec(&self.txn)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads imported tasks back by `task_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "joins thread_work with rooms and converts all task columns in one pass"
+    )]
+    pub async fn tasks_by_id(&self, ids: &[i64]) -> Result<Vec<ImportedTask>, DbError> {
+        use sea_orm::QuerySelect as _;
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(KEYS) {
+            let tw_rows = thread_work::Entity::find()
+                .filter(thread_work::Column::TaskId.is_in(chunk.iter().copied()))
+                .all(&self.txn)
+                .await?;
+            if tw_rows.is_empty() {
+                continue;
+            }
+            let mut room_ids: Vec<i64> = tw_rows.iter().map(|r| r.room_id).collect();
+            for r in &tw_rows {
+                if let Some(p) = r.parent_thread_id {
+                    room_ids.push(p);
+                }
+                if let Some(f) = r.fixed_by_thread_id {
+                    room_ids.push(f);
+                }
+            }
+            room_ids.sort_unstable();
+            room_ids.dedup();
+            let room_meta: std::collections::HashMap<i64, (String, i64)> = room::Entity::find()
+                .select_only()
+                .columns([
+                    room::Column::Id,
+                    room::Column::Name,
+                    room::Column::CreatedAt,
+                ])
+                .filter(room::Column::Id.is_in(room_ids.clone()))
+                .into_tuple::<(i64, String, i64)>()
+                .all(&self.txn)
+                .await?
+                .into_iter()
+                .map(|(id, name, created)| (id, (name, created)))
+                .collect();
+            let room_task: std::collections::HashMap<i64, i64> = thread_work::Entity::find()
+                .select_only()
+                .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
+                .filter(thread_work::Column::RoomId.is_in(room_ids))
+                .into_tuple::<(i64, i64)>()
+                .all(&self.txn)
+                .await?
+                .into_iter()
+                .collect();
+            for r in tw_rows {
+                let (title, created) = room_meta.get(&r.room_id).cloned().unwrap_or_default();
+                let last_ask = match r.last_ask {
+                    Some(mid) => message::Entity::find_by_id(mid)
+                        .one(&self.txn)
+                        .await?
+                        .and_then(|m| m.legacy_event_id)
+                        .or(Some(mid)),
+                    None => None,
+                };
+                found.push(ImportedTask {
+                    id: r.task_id,
+                    title,
+                    body: r.body,
+                    owner: r.owner,
+                    status: r.status,
+                    goal: r.goal,
+                    project: r.project,
+                    pid: r.pid,
+                    hard: r.hard,
+                    size: r.size,
+                    priority: r.priority,
+                    due: r.due,
+                    today: r.today,
+                    parked_until: r.parked_until,
+                    decide_by: r.decide_by,
+                    decision: r.decision,
+                    last_ask,
+                    action: r.action,
+                    created,
+                    updated: r.updated,
+                    done_at: r.done_at,
+                    last_note: r.last_note,
+                    parent: r
+                        .parent_thread_id
+                        .and_then(|rid| room_task.get(&rid).copied()),
+                    progress: r.progress,
+                    total: r.total,
+                    count_unit: r.count_unit,
+                    tracked: r.tracked,
+                    eta: r.eta,
+                    ultra: r.ultra,
+                    ultra_parallel: r.ultra_parallel,
+                    ultra_budget: r.ultra_budget,
+                    model: r.model,
+                    area: r.area,
+                    kind: r.kind,
+                    landed: r.landed,
+                    fixed_by: r
+                        .fixed_by_thread_id
+                        .and_then(|rid| room_task.get(&rid).copied()),
+                    runner: r.runner,
+                    next: r.next,
+                    unit: r.unit,
+                    session: r.session,
+                    requested: r.requested,
+                    room: r.origin_room,
+                    ultra_run: r.ultra_run,
+                    turn_file: r.turn_file,
+                    requested_by: r.requested_by,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Inserts imported task history lines into unified `messages`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn insert_task_events(&self, rows: &[ImportedTaskEvent]) -> Result<(), DbError> {
+        use sea_orm::sea_query::Expr;
+        for row in rows {
+            let room_id = task_room_id(&self.txn, row.issue).await?.ok_or_else(|| {
+                DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+                    "no thread room for task {}",
+                    row.issue
+                )))
+            })?;
+            let author = if row.who == "person" {
+                message::Author::User
+            } else if row.text == "Created" || row.text == "Created by the assistant" {
+                message::Author::Event
+            } else {
+                message::Author::Assistant
+            };
+            message::Entity::insert(message::ActiveModel {
+                room_id: Set(room_id),
+                author: Set(author),
+                text: Set(row.text.clone()),
+                created_at: Set(row.at),
+                reply_to_id: Set(None),
+                turn: Set(None),
+                event_kind: Set(None),
+                event_who: Set(Some(row.who.clone())),
+                event_answers: Set(row.answers),
+                event_round: Set(None),
+                legacy_event_id: Set(Some(row.id)),
+                ..Default::default()
+            })
+            .exec(&self.txn)
+            .await?;
+        }
+        for row in rows {
+            if let Some(ans) = row.answers
+                && let Some(target_mid) = event_message_id(&self.txn, ans).await?
+            {
+                message::Entity::update_many()
+                    .col_expr(message::Column::EventAnswers, Expr::value(target_mid))
+                    .filter(message::Column::LegacyEventId.eq(row.id))
+                    .exec(&self.txn)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads imported task history lines back by legacy event id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn task_events_by_id(&self, ids: &[i64]) -> Result<Vec<ImportedTaskEvent>, DbError> {
+        use sea_orm::QuerySelect as _;
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(KEYS) {
+            let msgs = message::Entity::find()
+                .filter(message::Column::LegacyEventId.is_in(chunk.iter().copied()))
+                .all(&self.txn)
+                .await?;
+            if msgs.is_empty() {
+                continue;
+            }
+            let room_ids: Vec<i64> = msgs.iter().map(|m| m.room_id).collect();
+            let room_task: std::collections::HashMap<i64, i64> = thread_work::Entity::find()
+                .select_only()
+                .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
+                .filter(thread_work::Column::RoomId.is_in(room_ids))
+                .into_tuple::<(i64, i64)>()
+                .all(&self.txn)
+                .await?
+                .into_iter()
+                .collect();
+            for m in msgs {
+                let answers = match m.event_answers {
+                    Some(mid) => message::Entity::find_by_id(mid)
+                        .one(&self.txn)
+                        .await?
+                        .and_then(|t| t.legacy_event_id)
+                        .or(Some(mid)),
+                    None => None,
+                };
+                found.push(ImportedTaskEvent {
+                    id: m.legacy_event_id.unwrap_or(m.id),
+                    issue: room_task.get(&m.room_id).copied().unwrap_or(0),
+                    at: m.created_at,
+                    who: m.event_who.unwrap_or_default(),
+                    text: m.text,
+                    answers,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Inserts imported artifacts keyed to their task's Thread room.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn insert_artifacts(&self, rows: &[ImportedArtifact]) -> Result<(), DbError> {
+        for row in rows {
+            let thread_id = task_room_id(&self.txn, row.issue).await?.ok_or_else(|| {
+                DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+                    "no thread room for task {}",
+                    row.issue
+                )))
+            })?;
+            artifact::Entity::insert(artifact::ActiveModel {
+                id: Set(row.id),
+                thread_id: Set(thread_id),
+                issue: Set(row.issue),
+                reference: Set(row.reference.clone()),
+                kind: Set(row.kind.clone()),
+                caption: Set(row.caption.clone()),
+                at: Set(row.at),
+                data: Set(row.data.clone()),
+                round: NotSet,
+                round_label: NotSet,
+                position: NotSet,
+            })
+            .exec(&self.txn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Reads imported artifacts back by id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn artifacts_by_id(&self, ids: &[i64]) -> Result<Vec<ImportedArtifact>, DbError> {
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(KEYS) {
+            found.extend(
+                artifact::Entity::find()
+                    .filter(artifact::Column::Id.is_in(chunk.iter().copied()))
+                    .all(&self.txn)
+                    .await?
+                    .into_iter()
+                    .map(|row| ImportedArtifact {
+                        id: row.id,
+                        issue: row.issue,
+                        reference: row.reference,
+                        kind: row.kind,
+                        caption: row.caption,
+                        at: row.at,
+                        data: row.data,
+                    }),
+            );
+        }
+        Ok(found)
+    }
+
+    /// Inserts imported links keyed to their task's Thread room.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn insert_links(&self, rows: &[ImportedLink]) -> Result<(), DbError> {
+        for row in rows {
+            let thread_id = task_room_id(&self.txn, row.issue).await?.ok_or_else(|| {
+                DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+                    "no thread room for task {}",
+                    row.issue
+                )))
+            })?;
+            link::Entity::insert(link::ActiveModel {
+                thread_id: Set(thread_id),
+                issue: Set(Some(row.issue)),
+                kind: Set(row.kind.clone()),
+                reference: Set(row.reference.clone()),
+                machine: Set(row.machine.clone()),
+            })
+            .exec(&self.txn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Reads imported links back by task id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn links_by_task(&self, ids: &[i64]) -> Result<Vec<ImportedLink>, DbError> {
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(KEYS) {
+            found.extend(
+                link::Entity::find()
+                    .filter(link::Column::Issue.is_in(chunk.iter().copied()))
+                    .all(&self.txn)
+                    .await?
+                    .into_iter()
+                    .filter_map(|row| {
+                        Some(ImportedLink {
+                            issue: row.issue?,
+                            kind: row.kind,
+                            reference: row.reference,
+                            machine: row.machine,
+                        })
+                    }),
+            );
+        }
+        Ok(found)
+    }
+
+    /// Inserts imported runs linked to their task's Thread room when present.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn insert_runs(&self, rows: &[ImportedRun]) -> Result<(), DbError> {
+        for row in rows {
+            let thread_id = match row.task {
+                Some(t) => task_room_id(&self.txn, t).await?,
+                None => None,
+            };
+            run::Entity::insert(run::ActiveModel {
+                id: Set(row.id),
+                thread_id: Set(thread_id),
+                task: Set(row.task),
+                machine: Set(row.machine.clone()),
+                thread: Set(row.thread.clone()),
+                turn: Set(row.turn.clone()),
+                kind: Set(row.kind.clone()),
+                asked: Set(row.asked.clone()),
+                requested: Set(row.requested),
+                started: Set(row.started),
+                ended: Set(row.ended),
+                outcome: Set(row.outcome.clone()),
+                last: Set(row.last.clone()),
+                status_line: Set(row.status_line.clone()),
+                inferred: Set(row.inferred),
+                applied: Set(row.applied),
+            })
+            .exec(&self.txn)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Reads imported runs back by id.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn runs_by_id(&self, ids: &[i64]) -> Result<Vec<ImportedRun>, DbError> {
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(KEYS) {
+            found.extend(
+                run::Entity::find()
+                    .filter(run::Column::Id.is_in(chunk.iter().copied()))
+                    .all(&self.txn)
+                    .await?
+                    .into_iter()
+                    .map(|row| ImportedRun {
+                        id: row.id,
+                        task: row.task,
+                        machine: row.machine,
+                        thread: row.thread,
+                        turn: row.turn,
+                        kind: row.kind,
+                        asked: row.asked,
+                        requested: row.requested,
+                        started: row.started,
+                        ended: row.ended,
+                        outcome: row.outcome,
+                        last: row.last,
+                        status_line: row.status_line,
+                        inferred: row.inferred,
+                        applied: row.applied,
+                    }),
+            );
+        }
+        Ok(found)
+    }
+}
+
+pub(super) async fn task_room_id(
+    conn: &impl sea_orm::ConnectionTrait,
+    task_id: i64,
+) -> Result<Option<i64>, DbError> {
+    use sea_orm::QuerySelect as _;
+    thread_work::Entity::find()
+        .select_only()
+        .column(thread_work::Column::RoomId)
+        .filter(thread_work::Column::TaskId.eq(task_id))
+        .into_tuple::<i64>()
+        .one(conn)
+        .await
+        .map_err(Into::into)
+}
+
+pub(super) async fn event_message_id(
+    conn: &impl sea_orm::ConnectionTrait,
+    legacy_event_id: i64,
+) -> Result<Option<i64>, DbError> {
+    use sea_orm::QuerySelect as _;
+    message::Entity::find()
+        .select_only()
+        .column(message::Column::Id)
+        .filter(message::Column::LegacyEventId.eq(legacy_event_id))
+        .into_tuple::<i64>()
+        .one(conn)
+        .await
+        .map_err(Into::into)
 }

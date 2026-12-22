@@ -233,6 +233,52 @@ impl ThreadService {
         Ok(self.store.unfollow(id).await?)
     }
 
+    /// Returns the bounded Thread room linked to runner session `id` (optionally scoped to
+    /// `machine`), if any.
+    ///
+    /// # Errors
+    ///
+    /// [`ThreadError::Database`].
+    pub async fn thread_room_of(
+        &self,
+        id: &str,
+        machine: Option<&str>,
+    ) -> Result<Option<RoomId>, ThreadError> {
+        Ok(self.store.thread_room_of(id, machine).await?)
+    }
+
+    /// Attaches `room` to the runner session `(machine, id)`.
+    ///
+    /// # Errors
+    ///
+    /// [`ThreadError::Database`].
+    pub async fn set_thread_room(
+        &self,
+        machine: &str,
+        id: &str,
+        room: RoomId,
+    ) -> Result<bool, ThreadError> {
+        Ok(self.store.set_thread_room(machine, id, room).await?)
+    }
+
+    /// Ensures runner session `(machine, id)` has a bounded Thread room and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// [`ThreadError::Database`].
+    pub async fn ensure_thread_room(
+        &self,
+        machine: &str,
+        id: &str,
+        title: &str,
+        at: Timestamp,
+    ) -> Result<RoomId, ThreadError> {
+        Ok(self
+            .store
+            .ensure_thread_room(machine, id, title, at)
+            .await?)
+    }
+
     /// The state's `threads`: the newest top-level threads.
     ///
     /// # Errors

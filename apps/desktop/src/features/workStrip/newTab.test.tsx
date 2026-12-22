@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Issue } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { resetIslands } from "@/features/chat/roomIslandStore.ts";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { resetRoomFocusStates } from "@/plugins/focus/roomFocusState.ts";
 import { WorkspaceStoreProvider, useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -16,6 +17,7 @@ beforeEach(() => {
   resetWorkStrip();
   resetRoomFocusStates();
   resetIslands();
+  resetRoomSidebar();
 });
 
 afterEach(() => {
@@ -211,7 +213,8 @@ describe("New tab", () => {
 
     // One click opens a shortcut right here.
     fireEvent.click(within(working).getByTestId("new-tab-row-301"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
   });
 
   it("filters live by key or title, and Enter opens the highlighted task in place of New tab", async () => {
@@ -236,7 +239,8 @@ describe("New tab", () => {
     expect(screen.getByTestId("new-tab-row-301")).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
     expect(screen.queryByTestId("work-strip-tab-new-tab")).not.toBeInTheDocument();
     expect(screen.getByTestId("work-strip-tab-task-301")).toHaveAttribute("data-active", "true");
     expect(workStripStore.getState().rooms[3]?.newTab).toBe(false);
@@ -251,7 +255,8 @@ describe("New tab", () => {
     const input = await openNewTabWithPlus();
     fireEvent.change(input, { target: { value: outside.key } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(store.getState().route).toEqual({ kind: "task", taskId: outside.id });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe(`task:${outside.id}`);
     expect(screen.getByTestId(`work-strip-tab-task-${outside.id}`)).toHaveAttribute("data-active", "true");
 
     act(() => store.getState().selectRoom(3));
@@ -272,11 +277,11 @@ describe("New tab", () => {
     expect(screen.getByTestId("new-tab-create")).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
 
-    await waitFor(() => expect(store.getState().route.kind).toBe("task"));
+    await waitFor(() => expect(roomSidebarStore.getState().open).toBe(true));
     const issues = store.getState().state!.issues!;
     expect(issues).toHaveLength(before + 1);
     const made = issues.find((i) => i.title === "Plan the spring offsite")!;
-    expect(store.getState().route).toEqual({ kind: "task", taskId: made.id });
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe(`task:${made.id}`);
     expect(screen.getByTestId(`work-strip-tab-task-${made.id}`)).toHaveAttribute("data-active", "true");
     expect(screen.queryByTestId("work-strip-tab-new-tab")).not.toBeInTheDocument();
   });
@@ -287,7 +292,7 @@ describe("New tab", () => {
     const input = await openNewTabWithPlus();
     fireEvent.change(input, { target: { value: "onboarding" } });
     fireEvent.click(screen.getByTestId("new-tab-create"));
-    await waitFor(() => expect(store.getState().route.kind).toBe("task"));
+    await waitFor(() => expect(roomSidebarStore.getState().open).toBe(true));
     expect(store.getState().state!.issues!.some((i) => i.title === "onboarding")).toBe(true);
   });
 });

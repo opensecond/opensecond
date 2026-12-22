@@ -998,6 +998,51 @@ impl RunnerService {
             }
             working_on = linked;
         }
+        if let Some(&task) = working_on.first() {
+            match self.parts.tasks.ensure_thread_room(task).await {
+                Ok(Some(room)) => {
+                    if let Err(error) = self
+                        .parts
+                        .threads
+                        .set_thread_room(machine, &id, room.id)
+                        .await
+                    {
+                        tracing::warn!(
+                            %machine,
+                            session = %id,
+                            task = task.get(),
+                            %error,
+                            "could not link runner session to task thread room"
+                        );
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %machine,
+                        session = %id,
+                        task = task.get(),
+                        %error,
+                        "could not ensure task thread room for runner session"
+                    );
+                }
+            }
+        } else if matches!(
+            self.parts.threads.thread_room_of(&id, Some(machine)).await,
+            Ok(None)
+        ) && let Err(error) = self
+            .parts
+            .threads
+            .ensure_thread_room(machine, &id, &thread.title, at)
+            .await
+        {
+            tracing::warn!(
+                %machine,
+                session = %id,
+                %error,
+                "could not ensure thread room for direct runner session"
+            );
+        }
         if let Some(end) = end {
             self.tell_end(&end, &working_on).await;
         }

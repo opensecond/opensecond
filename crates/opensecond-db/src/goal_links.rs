@@ -13,7 +13,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::goal_link;
+use crate::entity::{goal_link, thread_work};
 use crate::time::millis;
 
 /// Reads and writes goal links.
@@ -35,10 +35,24 @@ async fn insert(
     link: GoalLink,
     at: Timestamp,
 ) -> Result<bool, DbError> {
+    use sea_orm::QuerySelect as _;
+    let thread_id = match link.kind {
+        LinkKind::Task => {
+            thread_work::Entity::find()
+                .select_only()
+                .column(thread_work::Column::RoomId)
+                .filter(thread_work::Column::TaskId.eq(link.target))
+                .into_tuple::<i64>()
+                .one(conn)
+                .await?
+        }
+        LinkKind::Space | LinkKind::Channel => None,
+    };
     let done = goal_link::Entity::insert(goal_link::ActiveModel {
         goal_id: Set(link.goal.get()),
         target_kind: Set(link.kind.as_str().to_owned()),
         target_id: Set(link.target.to_string()),
+        thread_id: Set(thread_id),
         created_at_ms: Set(millis(at)),
     })
     .on_conflict(

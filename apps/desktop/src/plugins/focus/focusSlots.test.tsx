@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type {
@@ -234,6 +235,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetRoomSidebar();
   clearPluginSlotRegistry();
   resetFocusSummaryCache();
   localStorage.clear();
@@ -454,7 +456,8 @@ describe("Focus Desktop plugin UI slots", () => {
     expect(screen.queryByText("Review the onboarding email sequence.")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("T-42"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 42 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe("task:42");
   });
 
   it("lists return-stack frames first, then other open frames, in one Paused list with no sweep", async () => {

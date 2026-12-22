@@ -361,7 +361,8 @@ async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
     let history = db.tasks().history(task.id).await.unwrap();
     assert!(history.iter().any(|line| line.text == "Anything else?"));
 
-    // A task made before every task had a Scope gets one when its page is read.
+    // Phase 4: every task is 1:1 keyed on its thread room (`ON DELETE CASCADE`), so its page
+    // exposes `threadRoom` immediately and deleting the room cascades the task.
     let legacy = db
         .tasks()
         .create(
@@ -375,15 +376,6 @@ async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
         .await
         .unwrap();
     let old_scope = db.rooms().of_task(legacy.id).await.unwrap().unwrap();
-    let conn = sea_orm::Database::connect(app.url.as_str()).await.unwrap();
-    sea_orm::ConnectionTrait::execute_unprepared(
-        &conn,
-        &format!("DELETE FROM rooms WHERE id = {}", old_scope.id.get()),
-    )
-    .await
-    .unwrap();
-    conn.close().await.unwrap();
-    assert!(db.rooms().of_task(legacy.id).await.unwrap().is_none());
     let page = app
         .call(
             Call::get(&paths::task(opensecond_api::ids::TaskId::new(
@@ -393,11 +385,29 @@ async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
         )
         .await
         .json();
-    assert!(
-        page["threadRoom"].as_i64().is_some(),
-        "made when read: {page}"
+    assert_eq!(
+        page["threadRoom"].as_i64(),
+        Some(old_scope.id.get()),
+        "backed 1:1 by its thread room: {page}"
     );
-    assert!(db.rooms().of_task(legacy.id).await.unwrap().is_some());
+    let conn = sea_orm::Database::connect(app.url.as_str()).await.unwrap();
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &conn,
+        &format!("DELETE FROM rooms WHERE id = {}", old_scope.id.get()),
+    )
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    assert!(db.rooms().of_task(legacy.id).await.unwrap().is_none());
+    let deleted = app
+        .call(
+            Call::get(&paths::task(opensecond_api::ids::TaskId::new(
+                legacy.id.get(),
+            )))
+            .token(&session),
+        )
+        .await;
+    assert_eq!(deleted.status, 404);
     app.settle().await;
 }
 
@@ -1142,9 +1152,8 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     assert!(!snapshot.metas.contains_key(&room_id));
     assert!(!snapshot.stored.contains_key(&room_id));
 
-    // Task survives with room cleared, child thread is removed.
-    let preserved = db.tasks().get(task.id).await.unwrap().unwrap();
-    assert_eq!(preserved.room, None);
+    // Bounded child thread and its thread_work cascade with the deleted channel.
+    assert!(db.tasks().get(task.id).await.unwrap().is_none());
     assert!(db.rooms().get(thread.id).await.unwrap().is_none());
 
     // Archived channel can also be permanently deleted.

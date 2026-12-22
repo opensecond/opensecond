@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { Drawer } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "./sidebar/openThread.ts";
 import { TraceStepsList, formatTraceSummary } from "./TraceStepsList.tsx";
 
 // Developer Mode only: the gates' math for the turn, in the Lab's own chunk.
@@ -31,7 +32,7 @@ export function TraceDrawer() {
           sessionId={drawer.trace.session}
           onOpenSession={(sessionId) => {
             store.getState().closeTrace();
-            store.getState().navigate({ kind: "session", sessionId });
+            openThreadInPane(store, { kind: "session", sessionId });
           }}
         />
       )}

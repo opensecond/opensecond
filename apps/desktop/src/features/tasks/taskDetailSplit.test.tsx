@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskArtifact, TaskPage } from "@/api/types.ts";
@@ -6,7 +6,6 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { PREVIEW_ISSUES } from "@/features/phase3Data.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { SPLIT_MIN_WIDTH, TaskDetailPage } from "./TaskDetailPage.tsx";
 import { MediaGallery } from "./MediaGallery.tsx";
 import { isLogArtifact, isTraceMoment, mediaKind, splitOutputs } from "./threadState.ts";
 
@@ -109,9 +108,7 @@ function renderLive(task: TaskPage, ui?: ReactNode) {
   render(
     <ThemeProvider>
       <ToastProvider>
-        <WorkspaceStoreProvider value={store}>
-          {ui ?? <TaskDetailPage taskId={906} isMac={false} onOpenExternal={() => undefined} />}
-        </WorkspaceStoreProvider>
+        <WorkspaceStoreProvider value={store}>{ui}</WorkspaceStoreProvider>
       </ToastProvider>
     </ThemeProvider>,
   );
@@ -134,110 +131,6 @@ describe("Task details, split workspace: outputs first", () => {
     expect(split.media.map((a) => a.id)).toEqual([10846, 10845]);
     expect(split.logs.map((a) => a.id)).toEqual([10811]);
     expect(split.files).toEqual([]);
-  });
-
-  it("shows the outputs while the task needs you, never behind an evidence fold", async () => {
-    const { htmlCalls } = renderLive(waitingTask());
-    expect(await screen.findByTestId("task-status-badge")).toHaveTextContent("Needs you");
-
-    const summary = await screen.findByTestId("task-result");
-    expect(summary).toHaveAttribute("data-state", "waiting");
-    expect(summary).toHaveTextContent("recommends");
-    expect(summary).toHaveTextContent("I'd take the primary handle");
-    expect(within(summary).getByTestId("task-result-callout")).toHaveTextContent("Which email address");
-
-    const preview = screen.getByTestId("task-result-file-10854");
-    expect(preview).toHaveAttribute("data-preview", "html");
-    expect(within(preview).getByRole("button", { name: "Open" })).toBeInTheDocument();
-    expect(within(preview).getByRole("button", { name: "Expand" })).toBeInTheDocument();
-    await waitFor(() => expect(htmlCalls.length).toBeGreaterThan(0));
-    expect(await within(preview).findByTitle("profile-preview.html")).toBeInTheDocument();
-
-    const gallery = screen.getByTestId("task-media-gallery");
-    expect(gallery).toHaveTextContent("2 images · 1 log in Activity");
-    expect(within(gallery).getByTestId("media-thumb-10846")).toBeInTheDocument();
-    expect(within(gallery).getByTestId("media-thumb-10845")).toBeInTheDocument();
-    expect(gallery).not.toHaveTextContent("task-906.md");
-    expect(screen.queryByTestId("task-output-files")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("evidence-toggle-906")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Show evidence/)).not.toBeInTheDocument();
-  });
-
-  it("answers the decision in a flat card: no Decide button, no repeated title, key or project, the recommended option preselected, then Confirm", async () => {
-    renderLive(waitingTask());
-    const card = await screen.findByTestId("decision-card-906");
-    expect(card).toHaveAttribute("data-flat", "true");
-    expect(screen.queryByTestId("task-waiting-hero")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Decide$/ })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("task-primary-action")).not.toBeInTheDocument();
-    expect(card).not.toHaveTextContent("Launch social profile");
-    expect(card).not.toHaveTextContent("E-906");
-    expect(card).not.toHaveTextContent("Launch");
-    expect(card).toHaveTextContent("Needs you");
-    expect(card).toHaveTextContent("Pick a handle from the shortlist");
-
-    const recommended = within(card).getByRole("button", { name: /^Park until naming is settled/ });
-    expect(recommended).toHaveAttribute("aria-pressed", "true");
-    expect(recommended).toHaveTextContent("Suggested");
-    // Picking an option only selects it; the Confirm button sends it.
-    fireEvent.click(within(card).getByRole("button", { name: /^I signed up/ }));
-    expect(within(card).getByRole("button", { name: /^I signed up/ })).toHaveAttribute("aria-pressed", "true");
-    expect(within(card).getByRole("button", { name: "Confirm · I signed up" })).toBeInTheDocument();
-  });
-
-  it("keeps the conversation to real words; lifecycle lines and the browser log live in Activity & logs", async () => {
-    renderLive(waitingTask());
-    const thread = await screen.findByTestId("task-unified-thread");
-    expect(thread).toHaveTextContent("All four shortlist handles are available");
-    expect(thread).not.toHaveTextContent("Requested by the owner");
-    expect(thread).not.toHaveTextContent("A worker started on it");
-    expect(thread).not.toHaveTextContent("Re-checked");
-    expect(thread).not.toHaveTextContent("task-906.md");
-
-    const activity = screen.getByTestId("task-trace");
-    expect(activity).toHaveAttribute("data-open", "false");
-    expect(activity).toHaveTextContent("Activity & logs");
-    fireEvent.click(within(activity).getByRole("button", { name: /^Activity & logs/ }));
-    expect(activity).toHaveTextContent("Requested by the owner");
-    expect(activity).toHaveTextContent("A worker started on it");
-    expect(within(activity).getByTestId("task-thread-artifact-10811")).toHaveTextContent("task-906.md");
-
-    expect(screen.getByTestId("task-brief-fold")).toHaveAttribute("data-open", "false");
-    expect(screen.getByTestId("task-details-fold")).toHaveAttribute("data-open", "false");
-    expect(screen.getByLabelText("Message or steer task")).toHaveAttribute("placeholder", "Ask for a change or a follow-up…");
-  });
-
-  it("puts the rail beside the outputs when wide, and stacks it under them when narrow", async () => {
-    renderLive(waitingTask());
-    const workspace = await screen.findByTestId("task-workspace");
-    // jsdom measures 0 wide: one column, the rail between the outputs and the conversation.
-    expect(workspace).toHaveAttribute("data-layout", "stacked");
-    const canvas = screen.getByTestId("task-canvas");
-    const order = Array.from(canvas.children).map((el) => el.getAttribute("data-testid"));
-    expect(order.indexOf("task-result")).toBeLessThan(order.indexOf("task-rail"));
-    expect(order.indexOf("task-rail")).toBeLessThan(order.indexOf("task-unified-thread"));
-    expect(screen.queryByRole("complementary", { name: "Decision and details" })).not.toBeInTheDocument();
-    cleanup();
-
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: SPLIT_MIN_WIDTH + 340 } as DOMRect);
-    renderLive(waitingTask());
-    await screen.findByTestId("decision-card-906");
-    expect(screen.getByTestId("task-workspace")).toHaveAttribute("data-layout", "split");
-    const rail = screen.getByRole("complementary", { name: "Decision and details" });
-    expect(within(rail).getByTestId("decision-card-906")).toBeInTheDocument();
-    expect(within(rail).getByTestId("task-trace")).toBeInTheDocument();
-    expect(within(screen.getByTestId("task-canvas")).queryByTestId("task-rail")).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("task-canvas")).getByTestId("task-result-file-10854")).toBeInTheDocument();
-  });
-
-  it("keeps one header row: key, state and facts, with the room as the way back", async () => {
-    renderLive(waitingTask());
-    const header = await screen.findByTestId("task-header");
-    await waitFor(() => expect(within(header).getByTestId("task-status-badge")).toHaveTextContent("Needs you"));
-    expect(within(header).getByTestId("task-breadcrumb")).toHaveTextContent("E-906");
-    expect(within(header).getByTestId("task-meta")).toHaveTextContent(/Asked .* · Decide by/);
-    expect(within(header).queryByText("Launch social profile: pick handle and prepare assets")).not.toBeInTheDocument();
-    expect(screen.getByTestId("task-title")).toHaveTextContent("Launch social profile: pick handle and prepare assets");
   });
 });
 
@@ -437,40 +330,5 @@ describe("Task details: result rounds", () => {
     expect(isTraceMoment({ who: "worker", text: "Committed aa40e2ed per-agent rows" })).toBe(true);
     expect(isTraceMoment({ who: "worker", text: "Each active agent now has its own row. Ready for a first look." })).toBe(false);
     expect(isTraceMoment({ who: "owner", text: "Group the working circles together" })).toBe(false);
-  });
-
-  it("keeps the conversation to people and checkpoints, and a round pill opens its round in the gallery", async () => {
-    URL.createObjectURL = vi.fn(() => "blob:media");
-    URL.revokeObjectURL = vi.fn();
-    const task: TaskPage = {
-      ...waitingTask(),
-      artifacts: twoRounds,
-      history: [
-        { at: at(5), who: "assistant", text: "Created by the assistant", kind: "trace" },
-        { at: at(6), who: "assistant", text: "Plan set: 5 steps", kind: "trace" },
-        { at: at(10), who: "worker", text: "Each active agent now has its own live row.", kind: "checkpoint", round: 1 },
-        { at: at(11), who: "worker", text: "Note on the roster: popover marks the speaker", kind: "trace" },
-        { at: at(30), who: "owner", text: "Group the working circles together.", kind: "message" },
-        { at: at(50), who: "worker", text: "Grouped the agents into one pill.", kind: "checkpoint", round: 2 },
-        { at: at(55), who: "assistant", text: "Ship round 2?", kind: "ask" },
-      ],
-    };
-    renderLive(task);
-    const thread = await screen.findByTestId("task-unified-thread");
-    expect(within(thread).getByTestId("task-conversation-note")).toHaveTextContent("People and checkpoints only");
-    expect(thread).toHaveTextContent("Each active agent now has its own live row.");
-    expect(thread).toHaveTextContent("Group the working circles together.");
-    expect(thread).not.toHaveTextContent("Plan set");
-    expect(thread).not.toHaveTextContent("Note on the roster");
-    expect(thread).not.toHaveTextContent("Ship round 2?");
-
-    const pill = within(thread).getByTestId("task-round-pill-1");
-    expect(pill).toHaveTextContent("Round 1 · 4 images");
-    expect(within(pill).getByTestId("round-tag-superseded")).toHaveTextContent("Superseded");
-    const gallery = screen.getByTestId("task-media-gallery");
-    expect(gallery).toHaveAttribute("data-round", "2");
-    fireEvent.click(pill);
-    expect(gallery).toHaveAttribute("data-round", "1");
-    expect(screen.getByTestId("media-superseded")).toBeInTheDocument();
   });
 });

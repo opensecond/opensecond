@@ -5,8 +5,8 @@ import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { FocusRoomStateResponse, Issue, PluginDescriptor } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
-import { TaskDetailPage } from "@/features/tasks/TaskDetailPage.tsx";
 import { resetIslands } from "@/features/chat/roomIslandStore.ts";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import type { RoomAgentThread } from "@/features/shell/liveAgentWork.ts";
 import { resetRoomFocusStates } from "@/plugins/focus/roomFocusState.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -28,6 +28,7 @@ beforeEach(() => {
   resetWorkStrip();
   resetRoomFocusStates();
   resetIslands();
+  resetRoomSidebar();
 });
 
 afterEach(() => {
@@ -166,10 +167,11 @@ describe("Work strip", () => {
   });
 
   it("keeps the room's task open as the active tab, shown as the filled tab", async () => {
-    const store = roomThree();
+    roomThree();
     await screen.findByTestId("work-strip-tab-chat");
     fireEvent.click(within(screen.getByTestId("work-strip-tab-task-301")).getByRole("tab"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
     const tab = screen.getByTestId("work-strip-tab-task-301");
     expect(tab).toHaveAttribute("data-active", "true");
     expect(tab.style.background).toBe("var(--eh-surface-raised)");
@@ -319,27 +321,6 @@ describe("Work strip", () => {
     expect([301, 302, 304].map((id) => statusOf(store, id))).toEqual(["working", "waiting", "working"]);
   });
 
-  it("Task Details docks itself beside Chat in one click, and its Mark done takes its tab off the strip", async () => {
-    const store = roomThree(
-      <>
-        <WorkStrip isMac={false} />
-        <TaskDetailPage taskId={304} isMac={false} onOpenExternal={() => undefined} />
-      </>,
-    );
-    act(() => store.getState().navigate({ kind: "task", taskId: 304 }));
-    await screen.findByTestId("work-strip-tab-task-304");
-    fireEvent.click(screen.getByTestId("task-split-with-chat"));
-    expect(workStripStore.getState().rooms[3]?.split).toBe(304);
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
-
-    const markDone = screen.getByTestId("task-primary-action");
-    expect(markDone).toHaveTextContent("Mark done");
-    fireEvent.click(markDone);
-    expect(workStripStore.getState().finished).toEqual([304]);
-    expect(workStripStore.getState().rooms[3]?.split).toBeNull();
-    expect(screen.queryByTestId("work-strip-tab-task-304")).not.toBeInTheDocument();
-  });
-
   it("hover shows only × on a tab; split lives in the right-click menu, whose Close tab never finishes the task", async () => {
     const store = roomThree();
     await screen.findByTestId("work-strip-tab-chat");
@@ -377,7 +358,9 @@ describe("Work strip", () => {
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Close split", "Open full view", "Close tab"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open full view" }));
     expect(workStripStore.getState().rooms[3]?.split).toBeNull();
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().expanded).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
 
     // Docked again: Close split from the pair's menu only closes the split.
     act(() => openSplit(3, 301));

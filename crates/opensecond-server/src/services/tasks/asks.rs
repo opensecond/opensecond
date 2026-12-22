@@ -56,36 +56,6 @@ pub struct MessageFile {
     pub path: Option<String>,
 }
 
-fn format_decision_markdown(action: &str, decision: &api::tasks::Decision) -> String {
-    let mut out = String::new();
-    let headline = mask_secrets(action.trim(), &[], None);
-    if !headline.is_empty() {
-        out.push_str("**");
-        out.push_str(&headline);
-        out.push_str("**\n\n");
-    }
-    out.push_str(mask_secrets(decision.question.trim(), &[], None).as_ref());
-    for bullet in decision.brief.iter().flatten() {
-        let trimmed = mask_secrets(bullet.trim(), &[], None);
-        if !trimmed.is_empty() {
-            out.push_str("\n- ");
-            out.push_str(&trimmed);
-        }
-    }
-    for (idx, option) in decision.options.iter().enumerate() {
-        let label = mask_secrets(option.trim(), &[], None);
-        if label.is_empty() {
-            continue;
-        }
-        out.push_str("\n- ");
-        out.push_str(&label);
-        if decision.recommend == Some(i32::try_from(idx).unwrap_or(-1)) {
-            out.push_str(" (recommended)");
-        }
-    }
-    out
-}
-
 fn card(c: &Card) -> api::choices::Choice {
     api::choices::Choice {
         label: c.label.clone(),
@@ -244,7 +214,7 @@ impl TaskService {
         }
         self.scan(id, &named, true, None).await?;
         if !input.same {
-            self.mirror_ask_to_thread(id, &action, &decision).await;
+            self.mirror_ask_to_thread(id, ask, &action, &decision).await;
             self.maybe_rollup(id, api::node::RollupTrigger::Ask, &input.question)
                 .await;
         }
@@ -751,50 +721,26 @@ impl TaskService {
     async fn mirror_ask_to_thread(
         &self,
         id: TaskId,
+        ask: AskId,
         action: &str,
         decision: &api::tasks::Decision,
     ) {
         let Ok(Some(room)) = self.rooms.of_task(id).await else {
             return;
         };
-        let markdown = format_decision_markdown(action, decision);
-        if markdown.trim().is_empty() {
-            return;
-        }
-        let already = self
-            .messages
-            .page(room.id, HistoryQuery::default())
-            .await
-            .ok()
-            .and_then(|page| {
-                page.into_iter()
-                    .rfind(|m| m.author == Author::Assistant)
-                    .map(|m| m.text.trim() == markdown.trim())
-            })
-            .unwrap_or(false);
-        if already {
-            return;
-        }
-        let now = self.now();
         let msg = match self
             .messages
-            .append(
-                NewMessage {
-                    room: room.id,
-                    author: Author::Assistant,
-                    text: markdown,
-                    reply_to: None,
-                },
-                now,
-            )
+            .get(opensecond_core::MessageId::new(ask.get()))
             .await
         {
-            Ok(msg) => msg,
+            Ok(Some(msg)) => msg,
+            Ok(None) => return,
             Err(error) => {
-                tracing::warn!(%error, task = id.get(), "ask card could not be mirrored to thread");
+                tracing::warn!(%error, task = id.get(), "ask message could not be loaded for decision card");
                 return;
             }
         };
+        let now = self.now();
         let block = MessageBlock::Decision(Box::new(DecisionCardBlock {
             task_id: Some(crate::convert::task_to_api(id)),
             thread_id: Some(crate::convert::room_to_api(room.id)),

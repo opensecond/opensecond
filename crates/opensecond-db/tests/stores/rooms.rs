@@ -749,6 +749,24 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
         .await
         .unwrap();
 
+    let outside_task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Kept outside channel".to_owned(),
+                thread: Some(opensecond_db::NewTaskThread {
+                    parent: sibling.id,
+                    anchor: None,
+                    name: Some("Kept outside channel".to_owned()),
+                }),
+                room: Some(chan.id),
+                ..NewTask::default()
+            },
+            Who::Person,
+            at(14),
+        )
+        .await
+        .unwrap();
     let task = db
         .tasks()
         .create(
@@ -838,7 +856,9 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
     assert!(db.settings().get(&lane_key).await.unwrap().is_none());
     assert!(db.settings().get(&stopped_key).await.unwrap().is_none());
 
-    // Task is preserved with its room reference cleared.
-    let preserved = db.tasks().get(task.id).await.unwrap().unwrap();
+    // Bounded child thread and its thread_work cascade with the deleted channel; unrelated work
+    // thread outside the channel survives with its origin_room pointer cleared.
+    assert!(db.tasks().get(task.id).await.unwrap().is_none());
+    let preserved = db.tasks().get(outside_task.id).await.unwrap().unwrap();
     assert_eq!(preserved.room, None);
 }

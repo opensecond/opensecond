@@ -61,20 +61,26 @@ async fn imported() -> TestApp {
              (2, 'Garden', {ms}, 3), (5, 'Old', {ms}, 4)"
         ),
         format!(
-            "INSERT INTO issues (id, title, owner, status, pid, created, updated, requested, \
-             requested_by, action, decision) VALUES \
-             (7, 'Plant bulbs', '{person}', 'waiting', 3, {ms}, {ms}, \
-              '{{\"at\":\"{AT}\",\"msg\":10,\"room\":2}}', \
-              '{{\"who\":\"Someone\",\"at\":\"{AT}\",\"how\":\"named\"}}', 'Pick a spot', NULL), \
-             (8, 'Water them', '{assistant}', 'todo', 3, {ms}, {ms}, NULL, NULL, NULL, NULL), \
-             (9, 'Old ask', '{person}', 'waiting', 4, {ms}, {ms}, NULL, NULL, NULL, \
-              '{{\"question\":\"Keep it?\",\"options\":[\"Yes\",\"No\"]}}')"
+            "INSERT INTO rooms (id, name, created_at, project_id, parent, task, space_id, visibility, kind) VALUES \
+             (107, 'Plant bulbs', {ms}, 3, 2, 7, 1, 'public', 'bounded'), \
+             (108, 'Water them', {ms}, 3, 107, 8, 1, 'public', 'bounded'), \
+             (109, 'Old ask', {ms}, 4, 5, 9, 1, 'public', 'bounded')"
         ),
-        "UPDATE issues SET parent = 7 WHERE id = 8".to_owned(),
         format!(
-            "INSERT INTO runs (id, task, machine, thread, turn, kind, asked, requested, started, \
+            "INSERT INTO thread_work (room_id, task_id, owner, status, pid, updated, requested, \
+             requested_by, action, decision, parent_thread_id) VALUES \
+             (107, 7, '{person}', 'waiting', 3, {ms}, \
+              '{{\"at\":\"{AT}\",\"msg\":10,\"room\":2}}', \
+              '{{\"who\":\"Someone\",\"at\":\"{AT}\",\"how\":\"named\"}}', 'Pick a spot', NULL, NULL), \
+             (108, 8, '{assistant}', 'todo', 3, {ms}, NULL, NULL, NULL, NULL, 107), \
+             (109, 9, '{person}', 'waiting', 4, {ms}, NULL, NULL, NULL, \
+              '{{\"question\":\"Keep it?\",\"options\":[\"Yes\",\"No\"]}}', NULL)"
+        ),
+        "INSERT OR REPLACE INTO thread_work_seq (id, next_task_id) VALUES (1, 10)".to_owned(),
+        format!(
+            "INSERT INTO runs (id, thread_id, task, machine, thread, turn, kind, asked, requested, started, \
              ended, outcome, inferred, applied) VALUES \
-             (4, 7, 'build', 'th-1', 'turn-1', 'thread', 'Plant them', {ms}, {ms}, {ms}, 'done', \
+             (4, 107, 7, 'build', 'th-1', 'turn-1', 'thread', 'Plant them', {ms}, {ms}, {ms}, 'done', \
               0, 1)"
         ),
         format!(

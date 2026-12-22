@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Issue, TaskArtifact } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -11,6 +12,7 @@ import { liveDetailModel, livePlan, liveRounds, taskTeammate, whenLabel } from "
 
 afterEach(() => {
   cleanup();
+  resetRoomSidebar();
   window.history.replaceState(null, "", "/");
 });
 
@@ -149,7 +151,8 @@ describe("Tasks W4.1 from the workspace's own tasks", () => {
     expect(within(detail).queryByTestId("tasks-detail-ask")).not.toBeInTheDocument();
 
     fireEvent.click(within(detail).getByTestId("tasks-detail-title"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 7002 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe("task:7002");
   });
 
   it("says where tasks will open when no teammate is on one", () => {

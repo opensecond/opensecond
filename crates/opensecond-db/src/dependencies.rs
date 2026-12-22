@@ -18,7 +18,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{connection_outage, dependency_link};
+use crate::entity::{connection_outage, dependency_link, thread_work};
 use crate::time::{instant, millis};
 
 /// What needs a connection.
@@ -143,12 +143,14 @@ impl DependencyStore {
         capability: &str,
         at: Timestamp,
     ) -> Result<(), DbError> {
+        let thread_id = resolve_dep_thread_id(&self.conn, subject_kind, subject_id).await?;
         dependency_link::Entity::insert(dependency_link::ActiveModel {
             subject_kind: Set(subject_kind.as_str().to_owned()),
             subject_id: Set(subject_id.to_owned()),
             connection_id: Set(connection_id.to_owned()),
             capability: Set(capability.to_owned()),
             origin: Set(LinkOrigin::Observed.as_str().to_owned()),
+            thread_id: Set(thread_id),
             created_at_ms: Set(millis(at)),
             last_used_at_ms: Set(Some(millis(at))),
         })
@@ -203,6 +205,7 @@ impl DependencyStore {
                 .await?;
             changed = true;
         }
+        let thread_id = resolve_dep_thread_id(&txn, subject_kind, subject_id).await?;
         for (connection, capability) in wanted.difference(&had) {
             // An observed link of the same key becomes declared: the routine says so now.
             dependency_link::Entity::insert(dependency_link::ActiveModel {
@@ -211,6 +214,7 @@ impl DependencyStore {
                 connection_id: Set(connection.clone()),
                 capability: Set(capability.clone()),
                 origin: Set(LinkOrigin::Declared.as_str().to_owned()),
+                thread_id: Set(thread_id),
                 created_at_ms: Set(millis(at)),
                 last_used_at_ms: Set(None),
             })
@@ -317,12 +321,26 @@ impl DependencyStore {
     ///
     /// [`DbError::Query`] (a reason the table doesn't take, too).
     pub async fn put_outage(&self, outage: &ConnectionOutage) -> Result<(), DbError> {
+        use sea_orm::QuerySelect as _;
+        let alert_thread_id = match outage.alert_task {
+            Some(task_id) => {
+                thread_work::Entity::find()
+                    .select_only()
+                    .column(thread_work::Column::RoomId)
+                    .filter(thread_work::Column::TaskId.eq(task_id))
+                    .into_tuple::<i64>()
+                    .one(&self.conn)
+                    .await?
+            }
+            None => None,
+        };
         connection_outage::Entity::insert(connection_outage::ActiveModel {
             connection_id: Set(outage.connection_id.clone()),
             reason: Set(outage.reason.clone()),
             label: Set(outage.label.clone()),
             since_ms: Set(millis(outage.since)),
             alert_task: Set(outage.alert_task),
+            alert_thread_id: Set(alert_thread_id),
             alert_snoozed: Set(i32::from(outage.alert_snoozed)),
         })
         .on_conflict(
@@ -332,6 +350,7 @@ impl DependencyStore {
                     connection_outage::Column::Label,
                     connection_outage::Column::SinceMs,
                     connection_outage::Column::AlertTask,
+                    connection_outage::Column::AlertThreadId,
                     connection_outage::Column::AlertSnoozed,
                 ])
                 .to_owned(),
@@ -417,6 +436,33 @@ impl DependencyStore {
             .exec(&self.conn)
             .await?;
         Ok(())
+    }
+}
+
+async fn resolve_dep_thread_id(
+    conn: &impl sea_orm::ConnectionTrait,
+    subject_kind: SubjectKind,
+    subject_id: &str,
+) -> Result<Option<i64>, DbError> {
+    use sea_orm::QuerySelect as _;
+    let task_id: Option<i64> = match subject_kind {
+        SubjectKind::Task => subject_id.parse().ok(),
+        SubjectKind::PlanStep => subject_id
+            .split(':')
+            .next()
+            .and_then(|head| head.parse().ok()),
+        SubjectKind::Routine => None,
+    };
+    match task_id {
+        Some(tid) => thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::TaskId.eq(tid))
+            .into_tuple::<i64>()
+            .one(conn)
+            .await
+            .map_err(Into::into),
+        None => Ok(None),
     }
 }
 

@@ -14,7 +14,9 @@ pub(crate) struct Model {
     /// Its id.
     #[sea_orm(primary_key)]
     pub(crate) id: i64,
-    /// Its task.
+    /// Its Thread room (`rooms.id`), when linked.
+    pub(crate) thread_id: Option<i64>,
+    /// Its legacy task id.
     pub(crate) task: Option<i64>,
     /// The machine it ran on.
     pub(crate) machine: String,

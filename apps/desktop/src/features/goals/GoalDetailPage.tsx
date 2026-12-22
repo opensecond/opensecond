@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CompassGoal, DriftNudge, GoalHealth, GoalLinkKind, GoalLinkRef, SettingsChange, Todo } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Select, cn, useToast, Icon } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { MomentumSparkline, ProgressRing } from "./ProgressRing.tsx";
@@ -229,7 +230,7 @@ export function GoalDetailPage({ goalId }: GoalDetailPageProps) {
       if (Number.isFinite(roomId)) store.getState().navigate({ kind: "room", roomId });
     } else if (link.targetKind === "task") {
       const taskId = Number.parseInt(link.targetId, 10);
-      if (Number.isFinite(taskId)) store.getState().navigate({ kind: "task", taskId });
+      if (Number.isFinite(taskId)) openThreadInPane(store, { kind: "task", taskId });
     } else {
       const spaceId = Number.parseInt(link.targetId, 10);
       if (Number.isFinite(spaceId)) {

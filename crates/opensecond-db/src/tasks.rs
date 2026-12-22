@@ -1,12 +1,19 @@
-//! Tasks, their history and their tree. A change goes through `opensecond-core`'s rules and, with all
-//! that follows from it (its subtree's area and project, its parent's rollup, the asks that only
-//! pointed at it), is one transaction.
+//! Tasks, their history and their tree, unified on `rooms` (identity, title, creation time,
+//! `space_id`), `thread_work` (1:1 optional work facet keyed on `room_id`), and `messages`
+//! (unified timeline & structured event history).
+//!
+//! Every change goes through `opensecond-core`'s rules and, with all that follows from it (its
+//! subtree's area and project, its parent's rollup, the asks that only pointed at it), runs in
+//! one transaction.
 
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
+use opensecond_core::message::{Author, Message};
+use opensecond_core::room::Room;
 use opensecond_core::task::rollup::{Family, Light};
 use opensecond_core::task::search::TaskSearch;
 use opensecond_core::task::{
@@ -14,13 +21,13 @@ use opensecond_core::task::{
     Status, Task, TaskChange, TaskId, TaskRefusal, Who, settle_change,
 };
 use opensecond_core::{RoomId, SpaceId};
-use sea_orm::sea_query::{Expr, ExprTrait, Func, LikeExpr, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
-    EntityTrait, IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{area, issue, issue_event, room, space};
+use crate::entity::{area, message, room, space, thread_work, thread_work_seq};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -194,12 +201,12 @@ impl LineKind {
     }
 }
 
-fn history_line(row: issue_event::Model) -> Result<HistoryLine, DbError> {
+fn history_line(row: message::Model) -> Result<HistoryLine, DbError> {
     Ok(HistoryLine {
-        at: instant(row.at)?,
-        who: Who::parse(&row.who),
-        kind: row.kind.as_deref().and_then(LineKind::parse),
-        round: row.round,
+        at: instant(row.created_at)?,
+        who: Who::parse(row.event_who.as_deref().unwrap_or("assistant")),
+        kind: row.event_kind.as_deref().and_then(LineKind::parse),
+        round: row.event_round,
         text: row.text,
     })
 }
@@ -243,12 +250,12 @@ impl TaskStore {
             .iter()
             .map(|s| s.as_str())
             .collect();
-        let rows: Vec<i64> = issue::Entity::find()
+        let rows: Vec<i64> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Id)
-            .filter(issue::Column::Id.is_in(ids.iter().map(|id| id.get())))
-            .filter(issue::Column::Status.is_in(open))
-            .order_by_asc(issue::Column::Id)
+            .column(thread_work::Column::TaskId)
+            .filter(thread_work::Column::TaskId.is_in(ids.iter().map(|id| id.get())))
+            .filter(thread_work::Column::Status.is_in(open))
+            .order_by_asc(thread_work::Column::TaskId)
             .into_tuple()
             .all(&self.conn)
             .await?;
@@ -261,9 +268,7 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn count_all(&self) -> Result<u64, DbError> {
-        use sea_orm::PaginatorTrait as _;
-
-        Ok(issue::Entity::find().count(&self.conn).await?)
+        Ok(thread_work::Entity::find().count(&self.conn).await?)
     }
 
     /// The task `id`, if there is one.
@@ -275,6 +280,21 @@ impl TaskStore {
         find(&self.conn, id).await
     }
 
+    /// The task linked to Thread room `room`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn get_by_thread(&self, room: RoomId) -> Result<Option<Task>, DbError> {
+        let Some(tw) = thread_work::Entity::find_by_id(room.get())
+            .one(&self.conn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        materialize_one(&self.conn, tw).await.map(Some)
+    }
+
     /// The tasks `ids` that exist, by id.
     ///
     /// # Errors
@@ -284,13 +304,12 @@ impl TaskStore {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Id.is_in(ids.iter().map(|id| id.get())))
-                .order_by_asc(issue::Column::Id)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.is_in(ids.iter().map(|id| id.get())))
+            .order_by_asc(thread_work::Column::TaskId)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Every task's place in the tree.
@@ -302,9 +321,8 @@ impl TaskStore {
         family(&self.conn).await
     }
 
-    /// The tasks the app lists: open ones (those parked until later left out), those done since
-    /// `since`, and the subtasks of open ones; findings never. Waiting first, then working, then
-    /// to do; Today's first, then by priority, deadline and id.
+    /// What the board lists: open tasks (unless parked until later, or their parent is open),
+    /// tasks done since `since`, and findings never.
     ///
     /// # Errors
     ///
@@ -312,38 +330,41 @@ impl TaskStore {
     pub async fn listed(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Task>, DbError> {
         let open = [Status::Todo, Status::Working, Status::Waiting].map(Status::as_str);
         let now_text = now.to_string();
-        let open_ids: Vec<i64> = issue::Entity::find()
+        let open_rooms: Vec<i64> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Id)
-            .filter(issue::Column::Status.is_in(open))
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::Status.is_in(open))
             .into_tuple()
             .all(&self.conn)
             .await?;
-        let shown = issue::Column::Status.is_in(open).and(
-            issue::Column::ParkedUntil
+        let shown = thread_work::Column::Status.is_in(open).and(
+            thread_work::Column::ParkedUntil
                 .is_null()
-                .or(issue::Column::ParkedUntil.lte(now_text)),
+                .or(thread_work::Column::ParkedUntil.lte(now_text)),
         );
-        let done = issue::Column::Status
+        let done = thread_work::Column::Status
             .eq(Status::Done.as_str())
-            .and(issue::Column::DoneAt.gte(millis(since)));
-        let mut tasks = rows(
-            issue::Entity::find()
-                .filter(issue::Column::Kind.is_null())
-                .filter(shown.or(done).or(issue::Column::Parent.is_in(open_ids)))
-                .all(&self.conn)
-                .await?,
-        )?;
-        let rank = |s: Status| match s {
-            Status::Waiting => 0,
-            Status::Working => 1,
-            Status::Todo => 2,
-            Status::Done | Status::Canceled => 3,
-        };
+            .and(thread_work::Column::DoneAt.gte(millis(since)));
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Kind.is_null())
+            .filter(
+                shown
+                    .or(done)
+                    .or(thread_work::Column::ParentThreadId.is_in(open_rooms)),
+            )
+            .all(&self.conn)
+            .await?;
+        let mut tasks = materialize(&self.conn, rows).await?;
         tasks.sort_by(|a, b| {
-            rank(a.status)
-                .cmp(&rank(b.status))
-                .then_with(|| b.today.cmp(&a.today))
+            let order = |s: Status| match s {
+                Status::Waiting => 0,
+                Status::Working => 1,
+                Status::Todo => 2,
+                Status::Done => 3,
+                Status::Canceled => 4,
+            };
+            order(a.status)
+                .cmp(&order(b.status))
                 .then_with(|| a.priority.cmp(&b.priority))
                 .then_with(|| match (a.due, b.due) {
                     (Some(a), Some(b)) => a.cmp(&b),
@@ -368,24 +389,23 @@ impl TaskStore {
         now: Timestamp,
     ) -> Result<Vec<Task>, DbError> {
         let open = [Status::Todo, Status::Working, Status::Waiting].map(Status::as_str);
-        let parked = issue::Column::Status
+        let parked = thread_work::Column::Status
             .is_in(open)
-            .and(issue::Column::ParkedUntil.gt(now.to_string()));
-        let finished = Expr::expr(Func::coalesce([
-            Expr::col(issue::Column::DoneAt),
-            Expr::col(issue::Column::Updated),
+            .and(thread_work::Column::ParkedUntil.gt(now.to_string()));
+        let finished = Expr::expr(sea_orm::sea_query::Func::coalesce([
+            Expr::col(thread_work::Column::DoneAt),
+            Expr::col(thread_work::Column::Updated),
         ]));
-        let closed = issue::Column::Status
+        let closed = thread_work::Column::Status
             .is_in([Status::Done.as_str(), Status::Canceled.as_str()])
             .and(finished.gte(millis(since)));
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Kind.is_null())
-                .filter(issue::Column::Parent.is_null())
-                .filter(parked.or(closed))
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Kind.is_null())
+            .filter(thread_work::Column::ParentThreadId.is_null())
+            .filter(parked.or(closed))
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Any task, done and canceled ones too: a key that matches first, then tasks with every
@@ -396,99 +416,93 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn search(&self, s: &TaskSearch) -> Result<Vec<Task>, DbError> {
-        let like = |word: &str| {
-            let escaped: String = word
-                .chars()
-                .flat_map(|c| {
-                    if matches!(c, '\\' | '%' | '_') {
-                        vec!['\\', c]
-                    } else {
-                        vec![c]
+        let all_rows = thread_work::Entity::find().all(&self.conn).await?;
+        let mut tasks = materialize(&self.conn, all_rows).await?;
+
+        let words_lower: Vec<String> = s.words.iter().map(|w| w.to_lowercase()).collect();
+        tasks.retain(|t| {
+            let key_hit = s.key.is_some_and(|key| t.id == key);
+            if !key_hit {
+                if let Some(_key) = s.key
+                    && words_lower.is_empty()
+                {
+                    return false;
+                }
+                if !words_lower.is_empty() {
+                    let hay_title = t.title.to_lowercase();
+                    let hay_body = t.body.as_deref().unwrap_or_default().to_lowercase();
+                    if !words_lower
+                        .iter()
+                        .all(|w| hay_title.contains(w) || hay_body.contains(w))
+                    {
+                        return false;
                     }
+                }
+            }
+            if let Some(project) = s.project {
+                match project {
+                    None if t.pid.is_some() => return false,
+                    Some(pid) if t.pid != Some(pid) => return false,
+                    _ => {}
+                }
+            }
+            if let Some(area) = s.area
+                && t.area.map(AreaId::get) != Some(area)
+            {
+                return false;
+            }
+            if let Some(space) = s.space
+                && t.space != Some(space)
+            {
+                return false;
+            }
+            if let Some(room) = s.room
+                && t.room != Some(room)
+            {
+                return false;
+            }
+            if !s.statuses.is_empty() && !s.statuses.contains(&t.status) {
+                return false;
+            }
+            if let Some(owner) = s.owner
+                && t.owner != owner
+            {
+                return false;
+            }
+            if s.is_list() && t.finding {
+                return false;
+            }
+            if s.closed && !t.status.is_closed() {
+                return false;
+            }
+            if s.archived && t.status != Status::Canceled {
+                return false;
+            }
+            true
+        });
+
+        tasks.sort_by(|a, b| {
+            let key_rank = |t: &Task| i32::from(s.key == Some(t.id));
+            let title_rank = |t: &Task| {
+                if words_lower.is_empty() {
+                    0
+                } else {
+                    let title = t.title.to_lowercase();
+                    i32::from(words_lower.iter().all(|w| title.contains(w)))
+                }
+            };
+            key_rank(b)
+                .cmp(&key_rank(a))
+                .then_with(|| title_rank(b).cmp(&title_rank(a)))
+                .then_with(|| {
+                    let a_ts = a.done_at.unwrap_or(a.updated);
+                    let b_ts = b.done_at.unwrap_or(b.updated);
+                    b_ts.cmp(&a_ts)
                 })
-                .collect();
-            LikeExpr::new(format!("%{escaped}%")).escape('\\')
-        };
-        let mut query = issue::Entity::find();
-        if !s.words.is_empty() {
-            let mut all = sea_orm::Condition::all();
-            for word in &s.words {
-                all = all.add(
-                    issue::Column::Title
-                        .like(like(word))
-                        .or(Expr::expr(Func::coalesce([
-                            Expr::col(issue::Column::Body),
-                            Expr::val(""),
-                        ]))
-                        .like(like(word))),
-                );
-            }
-            let mut either = sea_orm::Condition::any().add(all);
-            if let Some(key) = s.key {
-                either = either.add(issue::Column::Id.eq(key.get()));
-            }
-            query = query.filter(either);
-        }
-        match s.project {
-            Some(None) => query = query.filter(issue::Column::Pid.is_null()),
-            Some(Some(pid)) => query = query.filter(issue::Column::Pid.eq(pid.get())),
-            None => {}
-        }
-        if let Some(area) = s.area {
-            query = query.filter(issue::Column::Area.eq(area));
-        }
-        if let Some(space) = s.space {
-            query = query.filter(issue::Column::SpaceId.eq(space.get()));
-        }
-        if let Some(room) = s.room {
-            query = query.filter(issue::Column::Room.eq(room.get()));
-        }
-        if !s.statuses.is_empty() {
-            query =
-                query.filter(issue::Column::Status.is_in(s.statuses.iter().map(|st| st.as_str())));
-        }
-        if let Some(owner) = s.owner {
-            query = query.filter(issue::Column::Owner.eq(owner.as_str()));
-        }
-        if s.is_list() {
-            query = query.filter(issue::Column::Kind.is_null());
-        }
-        if s.closed {
-            query = query.filter(
-                issue::Column::Status.is_in([Status::Done.as_str(), Status::Canceled.as_str()]),
-            );
-        }
-        if s.archived {
-            query = query.filter(issue::Column::Status.eq(Status::Canceled.as_str()));
-        }
-        if let Some(key) = s.key {
-            query = query.order_by(Expr::col(issue::Column::Id).eq(key.get()), Order::Desc);
-        }
-        if !s.words.is_empty() {
-            let mut in_title: Option<SimpleExpr> = None;
-            for word in &s.words {
-                let hit = issue::Column::Title.like(like(word));
-                in_title = Some(match in_title {
-                    Some(all) => all.and(hit),
-                    None => hit,
-                });
-            }
-            if let Some(in_title) = in_title {
-                query = query.order_by(in_title, Order::Desc);
-            }
-        }
-        let newest = Expr::expr(Func::coalesce([
-            Expr::col(issue::Column::DoneAt),
-            Expr::col(issue::Column::Updated),
-        ]));
-        rows(
-            query
-                .order_by(newest, Order::Desc)
-                .order_by_desc(issue::Column::Id)
-                .limit(s.limit)
-                .all(&self.conn)
-                .await?,
-        )
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        tasks.truncate(usize::try_from(s.limit).unwrap_or(usize::MAX));
+        Ok(tasks)
     }
 
     /// Its subtasks (not its findings), by id.
@@ -515,13 +529,12 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn in_area(&self, area: AreaId) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Area.eq(area.get()))
-                .order_by_asc(issue::Column::Id)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Area.eq(area.get()))
+            .order_by_asc(thread_work::Column::TaskId)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// The findings filed under any of `scans`.
@@ -533,13 +546,22 @@ impl TaskStore {
         if scans.is_empty() {
             return Ok(Vec::new());
         }
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Kind.eq(FINDING))
-                .filter(issue::Column::Parent.is_in(scans.iter().map(|id| id.get())))
-                .all(&self.conn)
-                .await?,
-        )
+        let parent_rooms: Vec<i64> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::TaskId.is_in(scans.iter().map(|id| id.get())))
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        if parent_rooms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Kind.eq(FINDING))
+            .filter(thread_work::Column::ParentThreadId.is_in(parent_rooms))
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Every open task (to do, working or waiting), findings left out.
@@ -548,18 +570,16 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn open(&self) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Kind.is_null())
-                .filter(
-                    issue::Column::Status.is_in(
-                        [Status::Todo, Status::Working, Status::Waiting].map(Status::as_str),
-                    ),
-                )
-                .order_by_asc(issue::Column::Id)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Kind.is_null())
+            .filter(
+                thread_work::Column::Status
+                    .is_in([Status::Todo, Status::Working, Status::Waiting].map(Status::as_str)),
+            )
+            .order_by_asc(thread_work::Column::TaskId)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Tasks (findings too) changed after `after` (every one without it), the least recently
@@ -573,18 +593,17 @@ impl TaskStore {
         after: Option<Timestamp>,
         limit: u64,
     ) -> Result<Vec<Task>, DbError> {
-        let mut query = issue::Entity::find();
+        let mut query = thread_work::Entity::find();
         if let Some(after) = after {
-            query = query.filter(issue::Column::Updated.gt(millis(after)));
+            query = query.filter(thread_work::Column::Updated.gt(millis(after)));
         }
-        rows(
-            query
-                .order_by_asc(issue::Column::Updated)
-                .order_by_asc(issue::Column::Id)
-                .limit(limit)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = query
+            .order_by_asc(thread_work::Column::Updated)
+            .order_by_asc(thread_work::Column::TaskId)
+            .limit(limit)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Every task's history lines after line `after`, oldest first, at most `limit`.
@@ -593,31 +612,52 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn lines_after(&self, after: i64, limit: u64) -> Result<Vec<TaskLine>, DbError> {
-        let lines = issue_event::Entity::find()
-            .filter(issue_event::Column::Id.gt(after))
-            .order_by_asc(issue_event::Column::Id)
+        let lines = message::Entity::find()
+            .filter(message::Column::EventWho.is_not_null())
+            .filter(message::Column::Id.gt(after))
+            .order_by_asc(message::Column::Id)
             .limit(limit)
             .all(&self.conn)
             .await?;
-        let ids: Vec<i64> = lines.iter().map(|line| line.issue).collect();
-        let titles: std::collections::HashMap<i64, String> = issue::Entity::find()
-            .filter(issue::Column::Id.is_in(ids))
-            .all(&self.conn)
-            .await?
-            .into_iter()
-            .map(|row| (row.id, row.title))
-            .collect();
-        lines
-            .into_iter()
-            .map(|row| {
-                Ok(TaskLine {
-                    id: row.id,
-                    task: TaskId::new(row.issue),
-                    title: titles.get(&row.issue).cloned().unwrap_or_default(),
-                    line: history_line(row)?,
-                })
-            })
-            .collect()
+        let room_ids: Vec<i64> = lines.iter().map(|line| line.room_id).collect();
+        if room_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let meta: HashMap<i64, (i64, String)> = {
+            let tw_rows: Vec<(i64, i64)> = thread_work::Entity::find()
+                .select_only()
+                .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
+                .filter(thread_work::Column::RoomId.is_in(room_ids.clone()))
+                .into_tuple()
+                .all(&self.conn)
+                .await?;
+            let names: HashMap<i64, String> = room::Entity::find()
+                .select_only()
+                .columns([room::Column::Id, room::Column::Name])
+                .filter(room::Column::Id.is_in(room_ids))
+                .into_tuple::<(i64, String)>()
+                .all(&self.conn)
+                .await?
+                .into_iter()
+                .collect();
+            tw_rows
+                .into_iter()
+                .map(|(rid, tid)| (rid, (tid, names.get(&rid).cloned().unwrap_or_default())))
+                .collect()
+        };
+        let mut out = Vec::with_capacity(lines.len());
+        for row in lines {
+            let Some((task_id, title)) = meta.get(&row.room_id).cloned() else {
+                continue;
+            };
+            out.push(TaskLine {
+                id: row.id,
+                task: TaskId::new(task_id),
+                title,
+                line: history_line(row)?,
+            });
+        }
+        Ok(out)
     }
 
     /// When the assistant or a worker last changed each of `ids` that they did: the time of its
@@ -630,30 +670,46 @@ impl TaskStore {
     pub async fn last_worked(
         &self,
         ids: &[TaskId],
-    ) -> Result<std::collections::BTreeMap<TaskId, Timestamp>, DbError> {
+    ) -> Result<BTreeMap<TaskId, Timestamp>, DbError> {
         if ids.is_empty() {
-            return Ok(std::collections::BTreeMap::new());
+            return Ok(BTreeMap::new());
         }
-        let mut query = issue_event::Entity::find()
+        let room_map: HashMap<i64, TaskId> = thread_work::Entity::find()
             .select_only()
-            .column(issue_event::Column::Issue)
-            .column_as(issue_event::Column::At.max(), "at")
-            .filter(issue_event::Column::Issue.is_in(ids.iter().map(|id| id.get())))
-            .filter(
-                issue_event::Column::Who.is_in([Who::Assistant.as_str(), Who::Worker.as_str()]),
-            );
-        for pattern in opensecond_core::task::session::bookkeeping_patterns() {
-            query = query.filter(issue_event::Column::Text.not_like(pattern));
-        }
-        query
-            .group_by(issue_event::Column::Issue)
-            .into_tuple::<(i64, Option<i64>)>()
+            .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
+            .filter(thread_work::Column::TaskId.is_in(ids.iter().map(|id| id.get())))
+            .into_tuple::<(i64, i64)>()
             .all(&self.conn)
             .await?
             .into_iter()
-            .filter_map(|(id, at)| at.map(|at| (id, at)))
-            .map(|(id, at)| Ok((TaskId::new(id), instant(at)?)))
-            .collect()
+            .map(|(rid, tid)| (rid, TaskId::new(tid)))
+            .collect();
+        if room_map.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut query = message::Entity::find()
+            .select_only()
+            .column(message::Column::RoomId)
+            .column_as(message::Column::CreatedAt.max(), "at")
+            .filter(message::Column::RoomId.is_in(room_map.keys().copied()))
+            .filter(
+                message::Column::EventWho.is_in([Who::Assistant.as_str(), Who::Worker.as_str()]),
+            );
+        for pattern in opensecond_core::task::session::bookkeeping_patterns() {
+            query = query.filter(message::Column::Text.not_like(pattern));
+        }
+        let rows = query
+            .group_by(message::Column::RoomId)
+            .into_tuple::<(i64, Option<i64>)>()
+            .all(&self.conn)
+            .await?;
+        let mut out = BTreeMap::new();
+        for (room_id, at) in rows {
+            if let (Some(&task_id), Some(at)) = (room_map.get(&room_id), at) {
+                out.insert(task_id, instant(at)?);
+            }
+        }
+        Ok(out)
     }
 
     /// Its history, oldest first.
@@ -662,9 +718,14 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn history(&self, id: TaskId) -> Result<Vec<HistoryLine>, DbError> {
-        issue_event::Entity::find()
-            .filter(issue_event::Column::Issue.eq(id.get()))
-            .order_by_asc(issue_event::Column::Id)
+        let Some(room_id) = opt_thread_room_of(&self.conn, id).await? else {
+            return Ok(Vec::new());
+        };
+        message::Entity::find()
+            .filter(message::Column::RoomId.eq(room_id))
+            .filter(message::Column::EventWho.is_not_null())
+            .order_by_asc(message::Column::CreatedAt)
+            .order_by_asc(message::Column::Id)
             .all(&self.conn)
             .await?
             .into_iter()
@@ -717,6 +778,30 @@ impl TaskStore {
         Ok(true)
     }
 
+    /// [`Self::note_as`], returning the inserted unified `messages` row so callers can broadcast
+    /// it over `LiveHub` without appending a duplicate message.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn note_as_returning_message(
+        &self,
+        id: TaskId,
+        who: Who,
+        text: &str,
+        kind: LineKind,
+        round: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Option<Message>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        if find(&txn, id).await?.is_none() {
+            return Ok(None);
+        }
+        let msg = note_answering_row(&txn, id, who, text, None, (kind, round), now).await?;
+        txn.commit().await?;
+        Ok(Some(crate::messages::from_row(msg)?))
+    }
+
     /// Dates a done task's finish `at` (the day it really happened, for its week): false when
     /// there is no such task or it isn't done.
     ///
@@ -724,25 +809,21 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn done_on(&self, id: TaskId, at: Timestamp) -> Result<bool, DbError> {
-        let Some(row) = issue::Entity::find_by_id(id.get()).one(&self.conn).await? else {
-            return Ok(false);
-        };
-        if row.status != Status::Done.as_str() {
-            return Ok(false);
-        }
-        let mut active = row.into_active_model();
-        active.done_at = Set(Some(millis(at)));
-        active.update(&self.conn).await?;
-        Ok(true)
+        let done = thread_work::Entity::update_many()
+            .col_expr(thread_work::Column::DoneAt, Expr::value(millis(at)))
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
+            .exec(&self.conn)
+            .await?;
+        Ok(done.rows_affected > 0)
     }
 
-    /// Makes a task, as `by` asked, and settles its parent.
+    /// Makes a task (and its bounded Thread room atomically), as `by` asked.
     ///
     /// # Errors
     ///
-    /// [`TaskStoreError::Refused`] when a rule says no (no such parent or area, a finding with
-    /// no scan, a tree too deep), [`TaskStoreError::Tree`] when creating a thread violates tree
-    /// invariants, [`TaskStoreError::Db`] when the database fails.
+    /// [`TaskStoreError::Refused`] when a rule says no, [`TaskStoreError::Tree`] when creating a
+    /// thread violates tree invariants, [`TaskStoreError::Db`] when the database fails.
     pub async fn create(
         &self,
         new: NewTask,
@@ -777,8 +858,7 @@ impl TaskStore {
 
     /// Puts the ask in front of the person: the task waits, with its decision (JSON), its
     /// action and its decide-by day, and comes back from an archive's park; `line` goes to its
-    /// history, and that line is the ask's id (every ask, a re-check too, has its own): the
-    /// task's latest ask from now on.
+    /// thread's unified `messages` stream, and that message's id is the ask's id.
     ///
     /// # Errors
     ///
@@ -795,7 +875,8 @@ impl TaskStore {
         now: Timestamp,
     ) -> Result<(Task, AskId), TaskStoreError> {
         let txn = begin_write(&self.conn).await?;
-        let row = issue::Entity::find_by_id(id.get())
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .one(&txn)
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
@@ -810,9 +891,9 @@ impl TaskStore {
         }
         active.update(&txn).await?;
         let ask = note_kind(&txn, id, by, line, LineKind::Ask, now).await?;
-        issue::Entity::update_many()
-            .col_expr(issue::Column::LastAsk, Expr::value(ask))
-            .filter(issue::Column::Id.eq(id.get()))
+        thread_work::Entity::update_many()
+            .col_expr(thread_work::Column::LastAsk, Expr::value(ask))
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .exec(&txn)
             .await?;
         plan::reconcile_for_status(&txn, id, Status::Waiting, now).await?;
@@ -835,7 +916,11 @@ impl TaskStore {
         now: Timestamp,
     ) -> Result<bool, DbError> {
         let txn = begin_write(&self.conn).await?;
-        let Some(row) = issue::Entity::find_by_id(id.get()).one(&txn).await? else {
+        let Some(row) = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .one(&txn)
+            .await?
+        else {
             return Ok(false);
         };
         let ask = row.last_ask.map(AskId::new);
@@ -850,10 +935,14 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn last_ask(&self, id: TaskId) -> Result<Option<AskId>, DbError> {
-        Ok(issue::Entity::find_by_id(id.get())
+        Ok(thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::LastAsk)
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .into_tuple::<Option<i64>>()
             .one(&self.conn)
             .await?
-            .and_then(|row| row.last_ask)
+            .flatten()
             .map(AskId::new))
     }
 
@@ -863,10 +952,14 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn answers_to(&self, id: TaskId, ask: AskId) -> Result<Vec<HistoryLine>, DbError> {
-        issue_event::Entity::find()
-            .filter(issue_event::Column::Issue.eq(id.get()))
-            .filter(issue_event::Column::Answers.eq(ask.get()))
-            .order_by_asc(issue_event::Column::Id)
+        let Some(room_id) = opt_thread_room_of(&self.conn, id).await? else {
+            return Ok(Vec::new());
+        };
+        message::Entity::find()
+            .filter(message::Column::RoomId.eq(room_id))
+            .filter(message::Column::EventAnswers.eq(ask.get()))
+            .order_by_asc(message::Column::CreatedAt)
+            .order_by_asc(message::Column::Id)
             .all(&self.conn)
             .await?
             .into_iter()
@@ -888,7 +981,8 @@ impl TaskStore {
         now: Timestamp,
     ) -> Result<(), TaskStoreError> {
         let txn = begin_write(&self.conn).await?;
-        let row = issue::Entity::find_by_id(id.get())
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .one(&txn)
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
@@ -919,12 +1013,11 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn count_done(&self, from: Timestamp, to: Timestamp) -> Result<u64, DbError> {
-        use sea_orm::PaginatorTrait as _;
-        Ok(issue::Entity::find()
-            .filter(issue::Column::Status.eq(Status::Done.as_str()))
-            .filter(issue::Column::Parent.is_null())
-            .filter(issue::Column::DoneAt.gte(millis(from)))
-            .filter(issue::Column::DoneAt.lt(millis(to)))
+        Ok(thread_work::Entity::find()
+            .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
+            .filter(thread_work::Column::ParentThreadId.is_null())
+            .filter(thread_work::Column::DoneAt.gte(millis(from)))
+            .filter(thread_work::Column::DoneAt.lt(millis(to)))
             .count(&self.conn)
             .await?)
     }
@@ -935,15 +1028,14 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn done_since(&self, since: Timestamp) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Status.eq(Status::Done.as_str()))
-                .filter(issue::Column::Parent.is_null())
-                .filter(issue::Column::DoneAt.gte(millis(since)))
-                .order_by_desc(issue::Column::DoneAt)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
+            .filter(thread_work::Column::ParentThreadId.is_null())
+            .filter(thread_work::Column::DoneAt.gte(millis(since)))
+            .order_by_desc(thread_work::Column::DoneAt)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Every task (subtasks too, findings never) done from `from` to just before `to`, oldest
@@ -953,20 +1045,18 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn done_between(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Status.eq(Status::Done.as_str()))
-                .filter(issue::Column::Kind.is_null())
-                .filter(issue::Column::DoneAt.gte(millis(from)))
-                .filter(issue::Column::DoneAt.lt(millis(to)))
-                .order_by_asc(issue::Column::DoneAt)
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
+            .filter(thread_work::Column::Kind.is_null())
+            .filter(thread_work::Column::DoneAt.gte(millis(from)))
+            .filter(thread_work::Column::DoneAt.lt(millis(to)))
+            .order_by_asc(thread_work::Column::DoneAt)
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
-    /// Gives every task without a Space one: its Channel's, else its project's room's, else its
-    /// parent's, else the Personal Space; how many it filled in.
+    /// Ensures every work thread's `rooms.space_id` is populated (no-op when already set).
     ///
     /// # Errors
     ///
@@ -990,10 +1080,20 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn first_created(&self) -> Result<Option<Timestamp>, DbError> {
-        let first: Option<i64> = issue::Entity::find()
+        let room_ids: Vec<i64> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Created)
-            .order_by_asc(issue::Column::Created)
+            .column(thread_work::Column::RoomId)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        if room_ids.is_empty() {
+            return Ok(None);
+        }
+        let first: Option<i64> = room::Entity::find()
+            .select_only()
+            .column(room::Column::CreatedAt)
+            .filter(room::Column::Id.is_in(room_ids))
+            .order_by_asc(room::Column::CreatedAt)
             .into_tuple()
             .one(&self.conn)
             .await?;
@@ -1006,13 +1106,12 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn asking(&self) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Status.eq(Status::Waiting.as_str()))
-                .filter(issue::Column::Decision.is_not_null())
-                .all(&self.conn)
-                .await?,
-        )
+        let rows = thread_work::Entity::find()
+            .filter(thread_work::Column::Status.eq(Status::Waiting.as_str()))
+            .filter(thread_work::Column::Decision.is_not_null())
+            .all(&self.conn)
+            .await?;
+        materialize(&self.conn, rows).await
     }
 
     /// Writes its worker's columns as the worker area keeps them: its unit while one runs, and
@@ -1027,7 +1126,8 @@ impl TaskStore {
         unit: Option<String>,
         session: Option<String>,
     ) -> Result<(), TaskStoreError> {
-        let row = issue::Entity::find_by_id(id.get())
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .one(&self.conn)
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
@@ -1047,12 +1147,12 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn set_made_for_session(&self, id: TaskId, session: &str) -> Result<bool, DbError> {
-        Ok(issue::Entity::update_many()
+        Ok(thread_work::Entity::update_many()
             .col_expr(
-                issue::Column::MadeForSession,
+                thread_work::Column::MadeForSession,
                 Expr::value(session.to_owned()),
             )
-            .filter(issue::Column::Id.eq(id.get()))
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .exec(&self.conn)
             .await?
             .rows_affected
@@ -1065,10 +1165,14 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn made_for_session(&self, id: TaskId) -> Result<Option<String>, DbError> {
-        Ok(issue::Entity::find_by_id(id.get())
+        Ok(thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::MadeForSession)
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .into_tuple::<Option<String>>()
             .one(&self.conn)
             .await?
-            .and_then(|row| row.made_for_session))
+            .flatten())
     }
 }
 
@@ -1079,63 +1183,225 @@ pub(crate) fn date(text: Option<&str>) -> Option<Date> {
     text.and_then(|text| text.parse::<Date>().ok())
 }
 
-fn from_row(row: issue::Model) -> Result<Task, DbError> {
-    Ok(Task {
-        id: TaskId::new(row.id),
-        owner: Owner::parse(&row.owner).unwrap_or(Owner::Person),
-        status: Status::parse(&row.status).unwrap_or(Status::Todo),
-        goal: row.goal.map(GoalId::new),
-        pid: row.pid.map(ProjectId::new),
-        size: row.size.as_deref().and_then(Size::parse),
-        due: date(row.due.as_deref()),
-        decide_by: date(row.decide_by.as_deref()),
-        created: instant(row.created)?,
-        updated: instant(row.updated)?,
-        done_at: row.done_at.map(instant).transpose()?,
-        parent: row.parent.map(TaskId::new),
-        area: row.area.map(AreaId::new),
-        finding: row.kind.as_deref() == Some(FINDING),
-        landed: row.landed.as_deref().and_then(Landed::parse),
-        fixed_by: row.fixed_by.map(TaskId::new),
-        title: row.title,
-        body: row.body,
-        project: row.project,
-        hard: row.hard,
-        priority: row.priority,
-        today: row.today,
-        parked_until: row.parked_until,
-        decision: row.decision,
-        action: row.action,
-        last: row.last_note,
-        progress: row.progress,
-        total: row.total,
-        unit: row.count_unit,
-        tracked: row.tracked,
-        eta: row.eta,
-        ultra: row.ultra,
-        model: row.model,
-        runner: row.runner,
-        next: row.next,
-        worker: row.unit,
-        session: row.session,
-        requested: row.requested,
-        requested_by: row.requested_by,
-        verified_requester: row.verified_requester,
-        space: row.space_id.map(SpaceId::new),
-        room: row.room.map(RoomId::new),
+pub(super) async fn opt_thread_room_of(
+    conn: &impl ConnectionTrait,
+    id: TaskId,
+) -> Result<Option<i64>, DbError> {
+    thread_work::Entity::find()
+        .select_only()
+        .column(thread_work::Column::RoomId)
+        .filter(thread_work::Column::TaskId.eq(id.get()))
+        .into_tuple::<i64>()
+        .one(conn)
+        .await
+        .map_err(Into::into)
+}
+
+pub(super) async fn thread_room_of(
+    conn: &impl ConnectionTrait,
+    id: TaskId,
+) -> Result<i64, DbError> {
+    opt_thread_room_of(conn, id).await?.ok_or_else(|| {
+        DbError::Query(DbErr::RecordNotFound(format!(
+            "no thread_work for task {}",
+            id.get()
+        )))
     })
 }
 
-fn rows(rows: Vec<issue::Model>) -> Result<Vec<Task>, DbError> {
-    rows.into_iter().map(from_row).collect()
+pub(super) async fn next_task_id(conn: &impl ConnectionTrait) -> Result<TaskId, DbError> {
+    let max_existing: Option<i64> = thread_work::Entity::find()
+        .select_only()
+        .column_as(thread_work::Column::TaskId.max(), "max_id")
+        .into_tuple::<Option<i64>>()
+        .one(conn)
+        .await?
+        .flatten();
+    let min_next = Ord::max(max_existing.unwrap_or(0).saturating_add(1), 1);
+    let seq_row = thread_work_seq::Entity::find_by_id(1).one(conn).await?;
+    let next = if let Some(row) = seq_row {
+        let chosen = Ord::max(row.next_task_id, min_next);
+        let mut active = row.into_active_model();
+        active.next_task_id = Set(chosen.saturating_add(1));
+        active.update(conn).await?;
+        chosen
+    } else {
+        thread_work_seq::Entity::insert(thread_work_seq::ActiveModel {
+            id: Set(1),
+            next_task_id: Set(min_next.saturating_add(1)),
+        })
+        .exec(conn)
+        .await?;
+        min_next
+    };
+    Ok(TaskId::new(next))
+}
+
+async fn materialize_one(
+    conn: &impl ConnectionTrait,
+    tw: thread_work::Model,
+) -> Result<Task, DbError> {
+    let mut list = materialize(conn, vec![tw]).await?;
+    list.pop()
+        .ok_or_else(|| DbError::Query(DbErr::RecordNotFound("thread room missing".to_owned())))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "joins thread_work rows with room identity, space, and timestamp fields"
+)]
+async fn materialize(
+    conn: &impl ConnectionTrait,
+    rows: Vec<thread_work::Model>,
+) -> Result<Vec<Task>, DbError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut room_ids: Vec<i64> = rows.iter().map(|r| r.room_id).collect();
+    for r in &rows {
+        if let Some(p) = r.parent_thread_id {
+            room_ids.push(p);
+        }
+        if let Some(f) = r.fixed_by_thread_id {
+            room_ids.push(f);
+        }
+    }
+    room_ids.sort_unstable();
+    room_ids.dedup();
+
+    let rooms_meta: HashMap<i64, (String, i64, i64)> = room::Entity::find()
+        .select_only()
+        .columns([
+            room::Column::Id,
+            room::Column::Name,
+            room::Column::CreatedAt,
+            room::Column::SpaceId,
+        ])
+        .filter(room::Column::Id.is_in(room_ids.clone()))
+        .into_tuple::<(i64, String, i64, i64)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(|(id, name, created, space_id)| (id, (name, created, space_id)))
+        .collect();
+
+    let mut ref_rooms: Vec<i64> = rows
+        .iter()
+        .flat_map(|r| {
+            [r.parent_thread_id, r.fixed_by_thread_id]
+                .into_iter()
+                .flatten()
+        })
+        .collect();
+    ref_rooms.sort_unstable();
+    ref_rooms.dedup();
+    let room_to_task: HashMap<i64, TaskId> = if ref_rooms.is_empty() {
+        HashMap::new()
+    } else {
+        thread_work::Entity::find()
+            .select_only()
+            .columns([thread_work::Column::RoomId, thread_work::Column::TaskId])
+            .filter(thread_work::Column::RoomId.is_in(ref_rooms))
+            .into_tuple::<(i64, i64)>()
+            .all(conn)
+            .await?
+            .into_iter()
+            .map(|(rid, tid)| (rid, TaskId::new(tid)))
+            .collect()
+    };
+
+    rows.into_iter()
+        .map(|row| {
+            let (title, created, space_id) =
+                rooms_meta.get(&row.room_id).cloned().ok_or_else(|| {
+                    DbError::Query(DbErr::RecordNotFound(format!(
+                        "missing room {} for thread_work task {}",
+                        row.room_id, row.task_id
+                    )))
+                })?;
+            Ok(Task {
+                id: TaskId::new(row.task_id),
+                owner: Owner::parse(&row.owner).unwrap_or(Owner::Person),
+                status: Status::parse(&row.status).unwrap_or(Status::Todo),
+                goal: row.goal.map(GoalId::new),
+                pid: row.pid.map(ProjectId::new),
+                size: row.size.as_deref().and_then(Size::parse),
+                due: date(row.due.as_deref()),
+                decide_by: date(row.decide_by.as_deref()),
+                created: instant(created)?,
+                updated: instant(row.updated)?,
+                done_at: row.done_at.map(instant).transpose()?,
+                parent: row
+                    .parent_thread_id
+                    .and_then(|rid| room_to_task.get(&rid).copied()),
+                area: row.area.map(AreaId::new),
+                finding: row.kind.as_deref() == Some(FINDING),
+                landed: row.landed.as_deref().and_then(Landed::parse),
+                fixed_by: row
+                    .fixed_by_thread_id
+                    .and_then(|rid| room_to_task.get(&rid).copied()),
+                title,
+                body: row.body,
+                project: row.project,
+                hard: row.hard,
+                priority: row.priority,
+                today: row.today,
+                parked_until: row.parked_until,
+                decision: row.decision,
+                action: row.action,
+                last: row.last_note,
+                progress: row.progress,
+                total: row.total,
+                unit: row.count_unit,
+                tracked: row.tracked,
+                eta: row.eta,
+                ultra: row.ultra,
+                model: row.model,
+                runner: row.runner,
+                next: row.next,
+                worker: row.unit,
+                session: row.session,
+                requested: row.requested,
+                requested_by: row.requested_by,
+                verified_requester: row.verified_requester,
+                space: Some(SpaceId::new(space_id)),
+                room: row.origin_room.map(RoomId::new),
+            })
+        })
+        .collect()
+}
+
+pub(super) async fn find_many_ordered(
+    conn: &impl ConnectionTrait,
+    ordered_ids: &[i64],
+) -> Result<Vec<Task>, DbError> {
+    if ordered_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = thread_work::Entity::find()
+        .filter(thread_work::Column::TaskId.is_in(ordered_ids.iter().copied()))
+        .all(conn)
+        .await?;
+    let mut by_id: HashMap<i64, Task> = materialize(conn, rows)
+        .await?
+        .into_iter()
+        .map(|t| (t.id.get(), t))
+        .collect();
+    Ok(ordered_ids
+        .iter()
+        .filter_map(|id| by_id.remove(id))
+        .collect())
 }
 
 async fn find(conn: &impl ConnectionTrait, id: TaskId) -> Result<Option<Task>, DbError> {
-    issue::Entity::find_by_id(id.get())
+    let Some(tw) = thread_work::Entity::find()
+        .filter(thread_work::Column::TaskId.eq(id.get()))
         .one(conn)
         .await?
-        .map(from_row)
-        .transpose()
+    else {
+        return Ok(None);
+    };
+    materialize_one(conn, tw).await.map(Some)
 }
 
 async fn under(
@@ -1143,22 +1409,25 @@ async fn under(
     id: TaskId,
     findings: bool,
 ) -> Result<Vec<Task>, DbError> {
-    let kind = if findings {
-        issue::Column::Kind.eq(FINDING)
-    } else {
-        issue::Column::Kind.is_null()
+    let Some(parent_room) = opt_thread_room_of(conn, id).await? else {
+        return Ok(Vec::new());
     };
-    rows(
-        issue::Entity::find()
-            .filter(issue::Column::Parent.eq(id.get()))
-            .filter(kind)
-            .order_by_asc(issue::Column::Id)
-            .all(conn)
-            .await?,
-    )
+    let kind = if findings {
+        thread_work::Column::Kind.eq(FINDING)
+    } else {
+        thread_work::Column::Kind.is_null()
+    };
+    let rows = thread_work::Entity::find()
+        .filter(thread_work::Column::ParentThreadId.eq(parent_room))
+        .filter(kind)
+        .order_by_asc(thread_work::Column::TaskId)
+        .all(conn)
+        .await?;
+    materialize(conn, rows).await
 }
 
 type LightRow = (
+    i64,
     i64,
     Option<i64>,
     String,
@@ -1169,24 +1438,29 @@ type LightRow = (
 );
 
 async fn family(conn: &impl ConnectionTrait) -> Result<Family, DbError> {
-    let rows: Vec<LightRow> = issue::Entity::find()
+    let rows: Vec<LightRow> = thread_work::Entity::find()
         .select_only()
         .columns([
-            issue::Column::Id,
-            issue::Column::Parent,
-            issue::Column::Status,
-            issue::Column::Progress,
-            issue::Column::Total,
-            issue::Column::CountUnit,
-            issue::Column::Kind,
+            thread_work::Column::RoomId,
+            thread_work::Column::TaskId,
+            thread_work::Column::ParentThreadId,
+            thread_work::Column::Status,
+            thread_work::Column::Progress,
+            thread_work::Column::Total,
+            thread_work::Column::CountUnit,
+            thread_work::Column::Kind,
         ])
         .into_tuple()
         .all(conn)
         .await?;
+    let room_to_task: HashMap<i64, TaskId> = rows
+        .iter()
+        .map(|(rid, tid, ..)| (*rid, TaskId::new(*tid)))
+        .collect();
     Ok(Family::new(rows.into_iter().map(
-        |(id, parent, status, progress, total, unit, kind)| Light {
+        |(_rid, id, parent_room, status, progress, total, unit, kind)| Light {
             id: TaskId::new(id),
-            parent: parent.map(TaskId::new),
+            parent: parent_room.and_then(|pr| room_to_task.get(&pr).copied()),
             status: Status::parse(&status).unwrap_or(Status::Todo),
             progress,
             total,
@@ -1196,7 +1470,7 @@ async fn family(conn: &impl ConnectionTrait) -> Result<Family, DbError> {
     )))
 }
 
-/// Adds a trace line to a task's history (and makes it the task's last line); its id.
+/// Adds a trace line to a task's history (and makes it the task's last line); its message id.
 async fn note(
     conn: &impl ConnectionTrait,
     id: TaskId,
@@ -1219,9 +1493,22 @@ async fn note_kind(
     note_answering(conn, id, who, text, None, (kind, None), now).await
 }
 
-/// [`note`], of a kind and with the result round it published, for the person's answer to
-/// `answers` (none: not an answer to an ask).
 async fn note_answering(
+    conn: &impl ConnectionTrait,
+    id: TaskId,
+    who: Who,
+    text: &str,
+    answers: Option<AskId>,
+    kind_round: (LineKind, Option<i64>),
+    now: Timestamp,
+) -> Result<i64, DbError> {
+    let row = note_answering_row(conn, id, who, text, answers, kind_round, now).await?;
+    Ok(row.id)
+}
+
+/// Inserts a unified history/event row into `messages` on the task's Thread room and updates
+/// `thread_work.updated` + `thread_work.last_note`.
+async fn note_answering_row(
     conn: &impl ConnectionTrait,
     id: TaskId,
     who: Who,
@@ -1229,32 +1516,44 @@ async fn note_answering(
     answers: Option<AskId>,
     (kind, round): (LineKind, Option<i64>),
     now: Timestamp,
-) -> Result<i64, DbError> {
-    let line = issue_event::ActiveModel {
-        issue: Set(id.get()),
-        at: Set(millis(now)),
-        who: Set(who.as_str().to_owned()),
+) -> Result<message::Model, DbError> {
+    let room_id = thread_room_of(conn, id).await?;
+    let author = match kind {
+        LineKind::Trace => Author::Event,
+        LineKind::Checkpoint | LineKind::Message | LineKind::Ask => match who {
+            Who::Person => Author::User,
+            Who::Assistant | Who::Worker => Author::Assistant,
+        },
+    };
+    let line = message::ActiveModel {
+        room_id: Set(room_id),
+        author: Set(author.into()),
         text: Set(text.to_owned()),
-        answers: Set(answers.map(AskId::get)),
-        kind: Set(Some(kind.as_str().to_owned())),
-        round: Set(round),
+        created_at: Set(millis(now)),
+        reply_to_id: Set(None),
+        turn: Set(None),
+        event_kind: Set(Some(kind.as_str().to_owned())),
+        event_who: Set(Some(who.as_str().to_owned())),
+        event_answers: Set(answers.map(AskId::get)),
+        event_round: Set(round),
+        legacy_event_id: Set(None),
         ..Default::default()
     }
     .insert(conn)
     .await?;
-    issue::Entity::update_many()
-        .col_expr(issue::Column::Updated, Expr::value(millis(now)))
-        .col_expr(issue::Column::LastNote, Expr::value(text.to_owned()))
-        .filter(issue::Column::Id.eq(id.get()))
+    thread_work::Entity::update_many()
+        .col_expr(thread_work::Column::Updated, Expr::value(millis(now)))
+        .col_expr(thread_work::Column::LastNote, Expr::value(text.to_owned()))
+        .filter(thread_work::Column::TaskId.eq(id.get()))
         .exec(conn)
         .await?;
-    Ok(line.id)
+    Ok(line)
 }
 
 async fn touch(conn: &impl ConnectionTrait, id: TaskId, now: Timestamp) -> Result<(), DbError> {
-    issue::Entity::update_many()
-        .col_expr(issue::Column::Updated, Expr::value(millis(now)))
-        .filter(issue::Column::Id.eq(id.get()))
+    thread_work::Entity::update_many()
+        .col_expr(thread_work::Column::Updated, Expr::value(millis(now)))
+        .filter(thread_work::Column::TaskId.eq(id.get()))
         .exec(conn)
         .await?;
     Ok(())
@@ -1267,38 +1566,15 @@ async fn area_pid(conn: &impl ConnectionTrait, id: AreaId) -> Result<Option<Proj
         .map(|row| ProjectId::new(row.pid)))
 }
 
-/// Gives every task without a Space one, as the migration that added Spaces to tasks did: its
-/// Channel's, else its project's room's, else its parent's, else the Personal Space. For rows
-/// written without one (an imported archive). How many it filled in.
-pub(crate) async fn fill_task_spaces(conn: &impl ConnectionTrait) -> Result<u64, DbError> {
-    const FROM_ROOM: &str = "UPDATE issues SET space_id = \
-         (SELECT r.space_id FROM rooms r WHERE r.id = issues.room) \
-         WHERE space_id IS NULL AND room IS NOT NULL \
-         AND EXISTS (SELECT 1 FROM rooms r WHERE r.id = issues.room)";
-    const FROM_PROJECT: &str = "UPDATE issues SET space_id = \
-         (SELECT r.space_id FROM rooms r WHERE r.project_id = issues.pid ORDER BY r.id LIMIT 1) \
-         WHERE space_id IS NULL AND pid IS NOT NULL \
-         AND EXISTS (SELECT 1 FROM rooms r WHERE r.project_id = issues.pid)";
-    const FROM_PARENT: &str = "UPDATE issues SET space_id = \
-         (SELECT p.space_id FROM issues p WHERE p.id = issues.parent) \
-         WHERE space_id IS NULL AND parent IS NOT NULL AND EXISTS \
-         (SELECT 1 FROM issues p WHERE p.id = issues.parent AND p.space_id IS NOT NULL)";
-    const PERSONAL: &str = "UPDATE issues SET space_id = COALESCE( \
-         (SELECT MIN(id) FROM spaces WHERE kind = 'personal'), 1) WHERE space_id IS NULL";
-    let mut filled = conn.execute_unprepared(FROM_ROOM).await?.rows_affected();
-    filled += conn.execute_unprepared(FROM_PROJECT).await?.rows_affected();
-    for _ in 0..MAX_DEPTH * 4 {
-        let more = conn.execute_unprepared(FROM_PARENT).await?.rows_affected();
-        if more == 0 {
-            break;
-        }
-        filled += more;
-    }
-    filled += conn.execute_unprepared(PERSONAL).await?.rows_affected();
-    Ok(filled)
+#[expect(
+    clippy::unused_async,
+    reason = "kept async for callers inside the migration transaction helper"
+)]
+pub(crate) async fn fill_task_spaces(_conn: &impl ConnectionTrait) -> Result<u64, DbError> {
+    // Under Phase 4, `space_id` lives exclusively on `rooms` and is non-null by schema.
+    Ok(0)
 }
 
-/// The Space of the room `id`, when there is such a room.
 async fn room_space(conn: &impl ConnectionTrait, id: RoomId) -> Result<Option<SpaceId>, DbError> {
     Ok(room::Entity::find_by_id(id.get())
         .one(conn)
@@ -1306,7 +1582,6 @@ async fn room_space(conn: &impl ConnectionTrait, id: RoomId) -> Result<Option<Sp
         .map(|row| SpaceId::new(row.space_id)))
 }
 
-/// Whether the Space `id` exists.
 async fn space_exists(conn: &impl ConnectionTrait, id: SpaceId) -> Result<bool, DbError> {
     Ok(space::Entity::find_by_id(id.get())
         .one(conn)
@@ -1314,7 +1589,6 @@ async fn space_exists(conn: &impl ConnectionTrait, id: SpaceId) -> Result<bool, 
         .is_some())
 }
 
-/// The Space of the first room of the project `pid`, when it has one.
 async fn project_space(
     conn: &impl ConnectionTrait,
     pid: ProjectId,
@@ -1327,8 +1601,6 @@ async fn project_space(
         .map(|row| SpaceId::new(row.space_id)))
 }
 
-/// The Space a new task belongs to: the one given (which must exist), else its Channel's,
-/// else its parent's, else its project's room's, else the Personal Space.
 async fn new_space(
     conn: &impl ConnectionTrait,
     given: Option<SpaceId>,
@@ -1358,8 +1630,6 @@ async fn new_space(
     Ok(SpaceId::PERSONAL)
 }
 
-/// The parent a task may go under: any task but a finding, as long as the tree stays a tree
-/// and no deeper than [`MAX_DEPTH`] (a finding hangs off its scan, at any depth).
 async fn parent_of(
     conn: &impl ConnectionTrait,
     parent: Option<TaskId>,
@@ -1394,14 +1664,15 @@ async fn parent_of(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "a new task's rules and its row, in order"
+    reason = "creates bounded room, thread_work row, and Created trace in one transaction"
 )]
 async fn create(
     txn: &impl ConnectionTrait,
     mut new: NewTask,
     by: Who,
     now: Timestamp,
-) -> Result<Task, TaskStoreError> {
+) -> Result<(Task, Room), TaskStoreError> {
+    let requested_thread = new.thread.take();
     let title = new.title.trim().to_owned();
     if title.is_empty() {
         return Err(TaskRefusal::NoTitle.into());
@@ -1412,12 +1683,19 @@ async fn create(
     if !new.finding && (new.landed.is_some() || new.fixed_by.is_some()) {
         return Err(TaskRefusal::FindingFieldsOnTask.into());
     }
-    if let Some(fix) = new.fixed_by
-        && find(txn, fix).await?.is_none()
-    {
-        return Err(TaskRefusal::NoFix(fix).into());
-    }
+    let fixed_by_thread_id = match new.fixed_by {
+        Some(fix) => Some(
+            opt_thread_room_of(txn, fix)
+                .await?
+                .ok_or(TaskRefusal::NoFix(fix))?,
+        ),
+        None => None,
+    };
     let parent = parent_of(txn, new.parent, None, new.finding).await?;
+    let parent_thread_id = match &parent {
+        Some(p) => Some(thread_room_of(txn, p.id).await?),
+        None => None,
+    };
     let channel = new.room;
     if let Some(p) = &parent {
         new.owner = Some(if new.finding {
@@ -1429,14 +1707,8 @@ async fn create(
         new.goal = new.goal.or(p.goal);
         new.area = p.area;
         new.tracked = new.tracked || p.tracked;
-        // A subtask or a finding is made in its parent's room: an agent's task's are the
-        // agent's too, never the owner's.
         if new.room.is_none() {
-            new.room = issue::Entity::find_by_id(p.id.get())
-                .one(txn)
-                .await?
-                .and_then(|row| row.room)
-                .map(RoomId::new);
+            new.room = p.room;
         }
     } else if let Some(area) = new.area.filter(|a| a.get() != 0) {
         let pid = area_pid(txn, area)
@@ -1453,8 +1725,73 @@ async fn create(
     let space = new_space(txn, new.space, channel, parent.as_ref(), new.pid).await?;
     let landed = new.finding.then(|| new.landed.unwrap_or(Landed::Unchecked));
     let status = landed.map_or(Status::Todo, Landed::status);
-    let row = issue::ActiveModel {
-        title: Set(title),
+
+    let id = next_task_id(txn).await?;
+
+    // Allocate the bounded Thread room FIRST (so thread_work.room_id FK is satisfied immediately).
+    let thread_room = if let Some(spec) = requested_thread {
+        crate::rooms::insert_thread(
+            txn,
+            &crate::rooms::NewThreadRoom {
+                parent: spec.parent,
+                task: id,
+                anchor: spec.anchor,
+                name: spec.name.unwrap_or_else(|| title.clone()),
+                project: new.pid,
+            },
+            parent_thread_id.map(RoomId::new),
+            now,
+        )
+        .await?
+    } else {
+        let home = match parent_thread_id {
+            Some(pr) => RoomId::new(pr),
+            None => threads::home_room(txn, id, new.pid, new.room).await?,
+        };
+        let spec = crate::rooms::NewThreadRoom {
+            parent: home,
+            task: id,
+            anchor: None,
+            name: title.clone(),
+            project: new.pid,
+        };
+        match crate::rooms::insert_thread(txn, &spec, parent_thread_id.map(RoomId::new), now).await
+        {
+            Ok(r) => r,
+            Err(crate::rooms::RoomStoreError::Tree(_)) if home != RoomId::MAIN => {
+                crate::rooms::insert_thread(
+                    txn,
+                    &crate::rooms::NewThreadRoom {
+                        parent: RoomId::MAIN,
+                        ..spec
+                    },
+                    None,
+                    now,
+                )
+                .await?
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+
+    // Align the Thread room's space_id when an explicit space was given or differs from `space`.
+    let current_space = room::Entity::find_by_id(thread_room.id.get())
+        .select_only()
+        .column(room::Column::SpaceId)
+        .into_tuple::<i64>()
+        .one(txn)
+        .await?;
+    if new.space.is_some() || current_space != Some(space.get()) {
+        room::Entity::update_many()
+            .col_expr(room::Column::SpaceId, Expr::value(space.get()))
+            .filter(room::Column::Id.eq(thread_room.id.get()))
+            .exec(txn)
+            .await?;
+    }
+
+    thread_work::ActiveModel {
+        room_id: Set(thread_room.id.get()),
+        task_id: Set(id.get()),
         body: Set(new.body),
         owner: Set(new.owner.unwrap_or(Owner::Person).as_str().to_owned()),
         status: Set(status.as_str().to_owned()),
@@ -1469,12 +1806,12 @@ async fn create(
         parked_until: Set(new.parked_until),
         decide_by: Set(None),
         decision: Set(None),
+        last_ask: Set(None),
         action: Set(None),
-        created: Set(millis(now)),
         updated: Set(millis(now)),
         done_at: Set((status == Status::Done).then(|| millis(now))),
         last_note: Set(None),
-        parent: Set(parent.as_ref().map(|p| p.id.get())),
+        parent_thread_id: Set(parent_thread_id),
         progress: Set(parent.as_ref().and(new.progress)),
         total: Set(parent.as_ref().and(new.total)),
         count_unit: Set(parent.as_ref().and(new.unit)),
@@ -1487,7 +1824,7 @@ async fn create(
         area: Set(new.area.filter(|a| a.get() != 0).map(AreaId::get)),
         kind: Set(new.finding.then(|| FINDING.to_owned())),
         landed: Set(landed.map(|l| l.as_str().to_owned())),
-        fixed_by: Set(new.fixed_by.map(TaskId::get)),
+        fixed_by_thread_id: Set(fixed_by_thread_id),
         runner: Set(None),
         next: Set(None),
         unit: Set(None),
@@ -1497,13 +1834,19 @@ async fn create(
         } else {
             None
         }),
-        room: Set(new.room.map(RoomId::get)),
-        space_id: Set(Some(space.get())),
+        origin_room: Set(new.room.map(RoomId::get)),
+        ultra_run: Set(None),
+        turn_file: Set(None),
         requested_by: Set(new.requested_by),
         verified_requester: Set(new.verified_requester),
-        ..Default::default()
-    };
-    let id = TaskId::new(row.insert(txn).await?.id);
+        plan_updated: Set(None),
+        plan_last_step: Set(None),
+        unplanned_turn: Set(None),
+        made_for_session: Set(None),
+    }
+    .insert(txn)
+    .await?;
+
     let line = match (&parent, landed) {
         (Some(p), Some(landed)) => {
             format!("Filed as a finding of {}: {}", p.id.key(), landed.words())
@@ -1517,7 +1860,14 @@ async fn create(
     {
         settle(txn, p.id, now, 0).await?;
     }
-    Ok(find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?)
+    let task = find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
+    let final_room = crate::rooms::from_row(
+        room::Entity::find_by_id(thread_room.id.get())
+            .one(txn)
+            .await?
+            .ok_or(TaskRefusal::NoTask(id))?,
+    )?;
+    Ok((task, final_room))
 }
 
 fn put<T>(field: Patch<T>, column: &mut sea_orm::ActiveValue<Option<T>>)
@@ -1545,13 +1895,29 @@ fn update<'a, C: ConnectionTrait>(
 ) -> Boxed<'a, Task> {
     Box::pin(async move {
         let before = find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
-        if let Some(Some(fix)) = change.fixed_by
-            && (fix == id || find(txn, fix).await?.is_none())
-        {
-            return Err(TaskRefusal::NoFix(fix).into());
-        }
+        let fixed_by_thread_id_patch = match change.fixed_by {
+            Some(Some(fix)) => {
+                if fix == id {
+                    return Err(TaskRefusal::NoFix(fix).into());
+                }
+                let rid = opt_thread_room_of(txn, fix)
+                    .await?
+                    .ok_or(TaskRefusal::NoFix(fix))?;
+                Some(Some(rid))
+            }
+            Some(None) => Some(None),
+            None => None,
+        };
         let new_parent = match change.parent {
             Some(parent) => parent_of(txn, parent, Some(id), before.finding).await?,
+            None => None,
+        };
+        let parent_thread_id_patch = match change.parent {
+            Some(Some(_)) => match &new_parent {
+                Some(p) => Some(Some(thread_room_of(txn, p.id).await?)),
+                None => Some(None),
+            },
+            Some(None) => Some(None),
             None => None,
         };
         if let (Some(area), None, Some(parent)) = (change.area, change.parent, before.parent)
@@ -1584,13 +1950,19 @@ fn update<'a, C: ConnectionTrait>(
             _ => false,
         };
         let change = settle_change(&before, change)?;
-        let row = issue::Entity::find_by_id(id.get())
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .one(txn)
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
+        let my_room_id = row.room_id;
         let mut active = row.into_active_model();
         if let Some(title) = change.title.clone() {
-            active.title = Set(title);
+            room::Entity::update_many()
+                .col_expr(room::Column::Name, Expr::value(title))
+                .filter(room::Column::Id.eq(my_room_id))
+                .exec(txn)
+                .await?;
         }
         put(change.body.clone(), &mut active.body);
         if let Some(owner) = change.owner {
@@ -1619,10 +1991,7 @@ fn update<'a, C: ConnectionTrait>(
             change.size.map(|s| s.map(|s| s.as_str().to_owned())),
             &mut active.size,
         );
-        put(
-            change.parent.map(|p| p.map(TaskId::get)),
-            &mut active.parent,
-        );
+        put(parent_thread_id_patch, &mut active.parent_thread_id);
         if let Some(progress) = change.progress {
             active.progress = Set(Some(progress));
         }
@@ -1650,13 +2019,13 @@ fn update<'a, C: ConnectionTrait>(
         if let Some(landed) = change.landed {
             active.landed = Set(Some(landed.as_str().to_owned()));
         }
+        put(fixed_by_thread_id_patch, &mut active.fixed_by_thread_id);
         put(
-            change.fixed_by.map(|f| f.map(TaskId::get)),
-            &mut active.fixed_by,
+            change.room.map(|r| r.map(RoomId::get)),
+            &mut active.origin_room,
         );
-        put(change.room.map(|r| r.map(RoomId::get)), &mut active.room);
         if leaves_channel {
-            active.room = Set(None);
+            active.origin_room = Set(None);
         }
         let moved = change.status.filter(|status| *status != before.status);
         if let Some(status) = moved {
@@ -1688,13 +2057,13 @@ fn update<'a, C: ConnectionTrait>(
         if let Some(status) = moved {
             note(txn, id, by, said.unwrap_or(status.note()), now).await?;
             if status == Status::Waiting {
-                issue::Entity::update_many()
+                thread_work::Entity::update_many()
                     .col_expr(
-                        issue::Column::ParkedUntil,
+                        thread_work::Column::ParkedUntil,
                         Expr::value(Option::<String>::None),
                     )
-                    .filter(issue::Column::Id.eq(id.get()))
-                    .filter(issue::Column::ParkedUntil.eq(PARKED_BY_ARCHIVE))
+                    .filter(thread_work::Column::TaskId.eq(id.get()))
+                    .filter(thread_work::Column::ParkedUntil.eq(PARKED_BY_ARCHIVE))
                     .exec(txn)
                     .await?;
             }
@@ -1702,10 +2071,10 @@ fn update<'a, C: ConnectionTrait>(
         let tree = family(txn).await?;
         let below = tree.descendants(id);
         if let Some(tracked) = change.tracked {
-            issue::Entity::update_many()
-                .col_expr(issue::Column::Tracked, Expr::value(tracked))
-                .filter(issue::Column::Id.is_in(below.iter().map(|d| d.get())))
-                .filter(issue::Column::Kind.is_null())
+            thread_work::Entity::update_many()
+                .col_expr(thread_work::Column::Tracked, Expr::value(tracked))
+                .filter(thread_work::Column::TaskId.is_in(below.iter().map(|d| d.get())))
+                .filter(thread_work::Column::Kind.is_null())
                 .exec(txn)
                 .await?;
         }
@@ -1723,12 +2092,20 @@ fn update<'a, C: ConnectionTrait>(
         if let Some(space) = moved_to
             && Some(space) != before.space
         {
-            issue::Entity::update_many()
-                .col_expr(issue::Column::SpaceId, Expr::value(space.get()))
-                .filter(issue::Column::Id.is_in(subtree.clone()))
-                .exec(txn)
+            let subtree_rooms: Vec<i64> = thread_work::Entity::find()
+                .select_only()
+                .column(thread_work::Column::RoomId)
+                .filter(thread_work::Column::TaskId.is_in(subtree.clone()))
+                .into_tuple()
+                .all(txn)
                 .await?;
-            // What moved leaves the Channels of the Space it left.
+            if !subtree_rooms.is_empty() {
+                room::Entity::update_many()
+                    .col_expr(room::Column::SpaceId, Expr::value(space.get()))
+                    .filter(room::Column::Id.is_in(subtree_rooms))
+                    .exec(txn)
+                    .await?;
+            }
             let here: Vec<i64> = room::Entity::find()
                 .select_only()
                 .column(room::Column::Id)
@@ -1736,11 +2113,14 @@ fn update<'a, C: ConnectionTrait>(
                 .into_tuple()
                 .all(txn)
                 .await?;
-            issue::Entity::update_many()
-                .col_expr(issue::Column::Room, Expr::value(Option::<i64>::None))
-                .filter(issue::Column::Id.is_in(subtree.clone()))
-                .filter(issue::Column::Room.is_not_null())
-                .filter(issue::Column::Room.is_not_in(here))
+            thread_work::Entity::update_many()
+                .col_expr(
+                    thread_work::Column::OriginRoom,
+                    Expr::value(Option::<i64>::None),
+                )
+                .filter(thread_work::Column::TaskId.is_in(subtree.clone()))
+                .filter(thread_work::Column::OriginRoom.is_not_null())
+                .filter(thread_work::Column::OriginRoom.is_not_in(here))
                 .exec(txn)
                 .await?;
         }
@@ -1758,13 +2138,15 @@ fn update<'a, C: ConnectionTrait>(
                 (None, Some(area)) => area_pid(txn, area).await?,
                 (None, None) => None,
             };
-            let mut query = issue::Entity::update_many()
-                .col_expr(issue::Column::Area, Expr::value(area.map(AreaId::get)));
+            let mut query = thread_work::Entity::update_many().col_expr(
+                thread_work::Column::Area,
+                Expr::value(area.map(AreaId::get)),
+            );
             if let Some(pid) = pid {
-                query = query.col_expr(issue::Column::Pid, Expr::value(pid.get()));
+                query = query.col_expr(thread_work::Column::Pid, Expr::value(pid.get()));
             }
             query
-                .filter(issue::Column::Id.is_in(subtree.clone()))
+                .filter(thread_work::Column::TaskId.is_in(subtree.clone()))
                 .exec(txn)
                 .await?;
         } else if let Some(pid) = change.pid
@@ -1774,21 +2156,26 @@ fn update<'a, C: ConnectionTrait>(
                 Some(area) => area_pid(txn, area).await? == pid,
                 None => true,
             };
-            let mut query = issue::Entity::update_many()
-                .col_expr(issue::Column::Pid, Expr::value(pid.map(ProjectId::get)));
+            let mut query = thread_work::Entity::update_many().col_expr(
+                thread_work::Column::Pid,
+                Expr::value(pid.map(ProjectId::get)),
+            );
             if !keep {
-                query = query.col_expr(issue::Column::Area, Expr::value(Option::<i64>::None));
+                query = query.col_expr(thread_work::Column::Area, Expr::value(Option::<i64>::None));
             }
             query
-                .filter(issue::Column::Id.is_in(subtree.clone()))
+                .filter(thread_work::Column::TaskId.is_in(subtree.clone()))
                 .exec(txn)
                 .await?;
         }
         let after = find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
-        let mut fix = issue::Entity::update_many();
+        let mut fix = thread_work::Entity::update_many();
         let mut fixing = false;
         if after.decide_by.is_some() && after.status != Status::Waiting {
-            fix = fix.col_expr(issue::Column::DecideBy, Expr::value(Option::<String>::None));
+            fix = fix.col_expr(
+                thread_work::Column::DecideBy,
+                Expr::value(Option::<String>::None),
+            );
             fixing = true;
         }
         let brief = match &change.body {
@@ -1806,11 +2193,13 @@ fn update<'a, C: ConnectionTrait>(
                 Some(was) if !was.is_empty() => format!("{was}\n\n{line}"),
                 _ => line,
             };
-            fix = fix.col_expr(issue::Column::Next, Expr::value(next));
+            fix = fix.col_expr(thread_work::Column::Next, Expr::value(next));
             fixing = true;
         }
         if fixing {
-            fix.filter(issue::Column::Id.eq(id.get())).exec(txn).await?;
+            fix.filter(thread_work::Column::TaskId.eq(id.get()))
+                .exec(txn)
+                .await?;
         }
         touch(txn, id, now).await?;
         if depth < 50 {
@@ -1821,10 +2210,10 @@ fn update<'a, C: ConnectionTrait>(
             }
             if before.status == Status::Waiting && after.status != Status::Waiting {
                 let key = id.key();
-                let pointing = issue::Entity::find()
-                    .filter(issue::Column::Status.eq(Status::Waiting.as_str()))
-                    .filter(issue::Column::Decision.is_null())
-                    .filter(issue::Column::Action.contains(&key))
+                let pointing = thread_work::Entity::find()
+                    .filter(thread_work::Column::Status.eq(Status::Waiting.as_str()))
+                    .filter(thread_work::Column::Decision.is_null())
+                    .filter(thread_work::Column::Action.contains(&key))
                     .all(txn)
                     .await?;
                 for row in pointing {
@@ -1833,7 +2222,16 @@ fn update<'a, C: ConnectionTrait>(
                             action: Some(None),
                             ..TaskChange::default()
                         };
-                        update(txn, TaskId::new(row.id), clear, by, None, now, depth + 1).await?;
+                        update(
+                            txn,
+                            TaskId::new(row.task_id),
+                            clear,
+                            by,
+                            None,
+                            now,
+                            depth + 1,
+                        )
+                        .await?;
                     }
                 }
             }
@@ -1912,7 +2310,6 @@ mod tests {
 
     use super::*;
 
-    /// Task `n`'s key, as the tasks spell it.
     fn key(n: u32) -> String {
         format!("{KEY_PREFIX}{n}")
     }

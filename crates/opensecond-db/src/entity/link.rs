@@ -11,9 +11,11 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "links")]
 pub(crate) struct Model {
-    /// Its task.
+    /// Its Thread room (`rooms.id`).
     #[sea_orm(primary_key, auto_increment = false)]
-    pub(crate) issue: i64,
+    pub(crate) thread_id: i64,
+    /// Its legacy task id, when linked to a work facet.
+    pub(crate) issue: Option<i64>,
     /// `thread`, `ticket` or `chat`.
     #[sea_orm(primary_key, auto_increment = false)]
     pub(crate) kind: String,

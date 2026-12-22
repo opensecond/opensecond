@@ -14,7 +14,9 @@ pub(crate) struct Model {
     /// Its row's id.
     #[sea_orm(primary_key)]
     pub(crate) id: i64,
-    /// Its task.
+    /// Its Thread room (`rooms.id`).
+    pub(crate) thread_id: i64,
+    /// Its legacy task id.
     pub(crate) issue: i64,
     /// Its id within its task's plan.
     pub(crate) step: i32,

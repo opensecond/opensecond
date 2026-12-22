@@ -1,4 +1,7 @@
-//! Atomic creation of tasks alongside their task thread rooms (`BEGIN IMMEDIATE`).
+//! Atomic creation of tasks alongside their Thread rooms (`BEGIN IMMEDIATE`).
+//!
+//! Under Phase 4 storage unification every work facet (`thread_work`) is keyed 1:1 on its
+//! bounded Thread room (`rooms.id`). Title, creation time, and `space_id` live solely on `rooms`.
 
 use jiff::Timestamp;
 use opensecond_core::message::Author;
@@ -6,12 +9,15 @@ use opensecond_core::room::Room;
 use opensecond_core::task::{Owner, ProjectId, Status, Task, TaskId, TaskRefusal, Who};
 use opensecond_core::tree::TreeRefusal;
 use opensecond_core::{MessageId, RoomId};
-use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
+use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect,
+};
 
 use super::{LineKind, NewTask, TaskStore, TaskStoreError, create, find, note_kind};
 use crate::begin_write;
-use crate::entity::{family_room, link, message, room};
+use crate::entity::{family_room, link, message, room, thread_work};
 use crate::rooms::{NewThreadRoom, insert_thread, is_empty_thread, move_thread, thread_of_task};
 use crate::time::millis;
 
@@ -58,10 +64,8 @@ pub struct TrackedSessionCreated {
 }
 
 impl TaskStore {
-    /// Creates a task and its bounded Scope (its task thread room) in the same `BEGIN IMMEDIATE`
-    /// transaction: the thread `new.thread` asks for, else one under its parent task's thread,
-    /// the room it was made in, its project's room, or Main ([`TaskStore::ensure_thread`] has
-    /// the rule). The room is always `Some`.
+    /// Creates a task and its bounded Scope (its Thread room) atomically in one
+    /// `BEGIN IMMEDIATE` transaction. The room is always `Some`.
     ///
     /// # Errors
     ///
@@ -70,47 +74,19 @@ impl TaskStore {
     /// [`TaskStoreError::Db`] for SQLite errors.
     pub async fn create_with_thread(
         &self,
-        mut new: NewTask,
+        new: NewTask,
         by: Who,
         now: Timestamp,
     ) -> Result<(Task, Option<Room>), TaskStoreError> {
-        let requested_thread = new.thread.take();
         let txn = begin_write(&self.conn).await?;
-        let task = create(&txn, new, by, now).await?;
-
-        let parent_task_thread = match task.parent {
-            Some(parent_id) => thread_of_task(&txn, parent_id).await?,
-            None => None,
-        };
-
-        // Every task owns a bounded Scope (ADR 0045): the one asked for, else one under its
-        // parent task's, the room it was made in, its project's room, or Main.
-        let thread_room = match requested_thread {
-            Some(spec) => {
-                insert_thread(
-                    &txn,
-                    &NewThreadRoom {
-                        parent: spec.parent,
-                        task: task.id,
-                        anchor: spec.anchor,
-                        name: spec.name.unwrap_or_else(|| task.title.clone()),
-                        project: task.pid,
-                    },
-                    parent_task_thread,
-                    now,
-                )
-                .await?
-            }
-            None => insert_home_thread(&txn, &task, parent_task_thread, now).await?,
-        };
-
+        let (task, thread_room) = create(&txn, new, by, now).await?;
         txn.commit().await?;
         Ok((task, Some(thread_room)))
     }
 
     /// Atomically creates (or reuses) a tracked task for an existing direct runner session,
-    /// writes the anchor event message into `new.room`, links the session, and creates the task
-    /// thread room in one `BEGIN IMMEDIATE` transaction.
+    /// writes the anchor event message into `new.room`, links the session, and ensures its Thread
+    /// room is placed under `new.room` in one `BEGIN IMMEDIATE` transaction.
     ///
     /// # Errors
     ///
@@ -149,44 +125,48 @@ impl TaskStore {
 
         let parent_task = target_room.task.map(TaskId::new);
         let parent_task_thread = parent_task.map(|_| new.room);
-        let (task, reused_task) = ensure_tracked_session_task(
+        let (task, thread_room, reused_task) = ensure_tracked_session_task(
             &txn,
             &new,
+            &target_room,
+            anchor,
             target_room.project_id.map(ProjectId::new),
             parent_task,
+            rehome,
+            parent_task_thread,
             now,
         )
         .await?;
 
         link::Entity::insert(link::ActiveModel {
-            issue: Set(task.id.get()),
+            thread_id: Set(thread_room.id.get()),
+            issue: Set(Some(task.id.get())),
             kind: Set("thread".to_owned()),
             reference: Set(new.session.clone()),
             machine: Set(Some(new.machine.clone())),
         })
         .on_conflict(
             OnConflict::columns([
-                link::Column::Issue,
+                link::Column::ThreadId,
                 link::Column::Kind,
                 link::Column::Reference,
             ])
-            .update_column(link::Column::Machine)
+            .update_columns([link::Column::Machine, link::Column::Issue])
             .to_owned(),
         )
         .exec(&txn)
         .await?;
 
-        let thread = NewThreadRoom {
-            parent: new.room,
-            task: task.id,
-            anchor: Some(anchor),
-            name: task.title.clone(),
-            project: task.pid,
-        };
-        let thread_room = match rehome {
-            Some(room_id) => move_thread(&txn, room_id, &target_room, &thread).await?,
-            None => insert_thread(&txn, &thread, parent_task_thread, now).await?,
-        };
+        // Keep threads.thread_id aligned if the runner session row already exists.
+        crate::entity::thread::Entity::update_many()
+            .col_expr(
+                crate::entity::thread::Column::ThreadId,
+                Expr::value(thread_room.id.get()),
+            )
+            .filter(crate::entity::thread::Column::Machine.eq(new.machine.as_str()))
+            .filter(crate::entity::thread::Column::Id.eq(new.session.as_str()))
+            .exec(&txn)
+            .await?;
 
         txn.commit().await?;
         Ok(TrackedSessionCreated {
@@ -196,34 +176,114 @@ impl TaskStore {
             reused_task,
         })
     }
+
+    /// Returns the task's bounded Thread room id (always present under Phase 4).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskStoreError::Refused`] when there is no such task, [`TaskStoreError::Db`] on SQLite
+    /// errors.
+    pub async fn ensure_thread(
+        &self,
+        id: TaskId,
+        now: Timestamp,
+    ) -> Result<Option<RoomId>, TaskStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(task) = find(&txn, id).await? else {
+            return Ok(None);
+        };
+        if let Some(existing) = thread_of_task(&txn, id).await? {
+            return Ok(Some(existing));
+        }
+        let parent_task_thread = match task.parent {
+            Some(parent) => thread_of_task(&txn, parent).await?,
+            None => None,
+        };
+        let room = insert_home_thread(&txn, &task, parent_task_thread, now).await?;
+        txn.commit().await?;
+        Ok(Some(room.id))
+    }
+
+    /// Gives every task without a bounded Scope its own, parents before their subtasks; how
+    /// many were made (always 0 under Phase 4's 1:1 `thread_work` schema).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskStoreError`] as [`TaskStore::ensure_thread`].
+    pub async fn ensure_all_threads(&self, now: Timestamp) -> Result<usize, TaskStoreError> {
+        let threaded: Vec<i64> = room::Entity::find()
+            .select_only()
+            .column(room::Column::Task)
+            .filter(room::Column::Task.is_not_null())
+            .into_tuple::<Option<i64>>()
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
+        let missing: Vec<i64> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::TaskId)
+            .filter(thread_work::Column::TaskId.is_not_in(threaded))
+            .order_by_asc(thread_work::Column::TaskId)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        let mut made = 0;
+        for id in missing {
+            if self.ensure_thread(TaskId::new(id), now).await?.is_some() {
+                made += 1;
+            }
+        }
+        Ok(made)
+    }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "transactionally updates or creates the tracked session work thread"
+)]
 async fn ensure_tracked_session_task(
     txn: &sea_orm::DatabaseTransaction,
     new: &TrackedSessionTask,
+    target_room: &room::Model,
+    anchor: MessageId,
     room_project: Option<ProjectId>,
     parent_task: Option<TaskId>,
+    rehome: Option<RoomId>,
+    parent_task_thread: Option<RoomId>,
     now: Timestamp,
-) -> Result<(Task, bool), TaskStoreError> {
+) -> Result<(Task, Room, bool), TaskStoreError> {
     if let Some(existing_id) = new.existing_task {
-        let existing_row = crate::entity::issue::Entity::find_by_id(existing_id.get())
+        let tw = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(existing_id.get()))
             .one(txn)
             .await?
             .ok_or(TaskRefusal::NoTask(existing_id))?;
-        let mut active = existing_row.clone().into_active_model();
+        let mut active = tw.clone().into_active_model();
         let mut changed = false;
-        if existing_row.pid.is_none()
+        if tw.pid.is_none()
             && let Some(pid) = room_project
         {
             active.pid = Set(Some(pid.get()));
             changed = true;
         }
         let title = new.title.trim();
-        if !title.is_empty() && existing_row.title != title {
-            active.title = Set(title.to_owned());
+        let existing_room = room::Entity::find_by_id(tw.room_id)
+            .one(txn)
+            .await?
+            .ok_or(TaskRefusal::NoTask(existing_id))?;
+        let next_name = if !title.is_empty() && existing_room.name != title {
+            let mut r_active = existing_room.clone().into_active_model();
+            r_active.name = Set(title.to_owned());
+            r_active.update(txn).await?;
             changed = true;
-        }
-        if existing_row.made_for_session.is_none() {
+            title.to_owned()
+        } else {
+            existing_room.name.clone()
+        };
+        if tw.made_for_session.is_none() {
             active.made_for_session = Set(Some(new.session.clone()));
             changed = true;
         }
@@ -243,31 +303,51 @@ async fn ensure_tracked_session_task(
         let updated = find(txn, existing_id)
             .await?
             .ok_or(TaskRefusal::NoTask(existing_id))?;
-        return Ok((updated, true));
+        let thread = NewThreadRoom {
+            parent: new.room,
+            task: updated.id,
+            anchor: Some(anchor),
+            name: next_name,
+            project: updated.pid,
+        };
+        let thread_room = match rehome {
+            Some(room_id) => move_thread(txn, room_id, target_room, &thread).await?,
+            None => insert_thread(txn, &thread, parent_task_thread, now).await?,
+        };
+        return Ok((updated, thread_room, true));
     }
 
-    let created = create(
+    let (created, thread_room) = create(
         txn,
         NewTask {
             title: new.title.clone(),
             owner: Some(Owner::Person),
             pid: room_project,
             parent: parent_task,
+            thread: Some(NewTaskThread {
+                parent: new.room,
+                anchor: Some(anchor),
+                name: Some(new.title.clone()),
+            }),
             ..NewTask::default()
         },
         Who::Person,
         now,
     )
     .await?;
-    let row = crate::entity::issue::Entity::find_by_id(created.id.get())
-        .one(txn)
-        .await?
-        .ok_or(TaskRefusal::NoTask(created.id))?;
-    let mut active = row.into_active_model();
-    active.status = Set(Status::Working.as_str().to_owned());
-    active.made_for_session = Set(Some(new.session.clone()));
-    active.updated = Set(millis(now));
-    active.update(txn).await?;
+    thread_work::Entity::update_many()
+        .col_expr(
+            thread_work::Column::Status,
+            Expr::value(Status::Working.as_str().to_owned()),
+        )
+        .col_expr(
+            thread_work::Column::MadeForSession,
+            Expr::value(Some(new.session.clone())),
+        )
+        .col_expr(thread_work::Column::Updated, Expr::value(millis(now)))
+        .filter(thread_work::Column::TaskId.eq(created.id.get()))
+        .exec(txn)
+        .await?;
     note_kind(
         txn,
         created.id,
@@ -280,83 +360,11 @@ async fn ensure_tracked_session_task(
     let updated = find(txn, created.id)
         .await?
         .ok_or(TaskRefusal::NoTask(created.id))?;
-    Ok((updated, false))
-}
-
-impl TaskStore {
-    /// The bounded Scope of task `id`, made now under the room `insert_home_thread` picks when
-    /// the task has none (a task made before every task had one). `None` when there is no such
-    /// task.
-    ///
-    /// # Errors
-    ///
-    /// [`TaskStoreError::Tree`] when no room can take the thread, or [`TaskStoreError::Db`].
-    pub async fn ensure_thread(
-        &self,
-        id: TaskId,
-        now: Timestamp,
-    ) -> Result<Option<RoomId>, TaskStoreError> {
-        if let Some(room) = thread_of_task(&self.conn, id).await? {
-            return Ok(Some(room));
-        }
-        let txn = begin_write(&self.conn).await?;
-        let Some(task) = find(&txn, id).await? else {
-            return Ok(None);
-        };
-        if let Some(room) = thread_of_task(&txn, id).await? {
-            return Ok(Some(room));
-        }
-        let parent_task_thread = match task.parent {
-            Some(parent) => thread_of_task(&txn, parent).await?,
-            None => None,
-        };
-        let room = insert_home_thread(&txn, &task, parent_task_thread, now).await?;
-        txn.commit().await?;
-        Ok(Some(room.id))
-    }
-
-    /// Gives every task without a bounded Scope its own, parents before their subtasks; how
-    /// many were made.
-    ///
-    /// # Errors
-    ///
-    /// [`TaskStoreError`] as [`TaskStore::ensure_thread`].
-    pub async fn ensure_all_threads(&self, now: Timestamp) -> Result<usize, TaskStoreError> {
-        use sea_orm::{ColumnTrait as _, QueryFilter as _, QueryOrder as _, QuerySelect as _};
-
-        let threaded: Vec<i64> = room::Entity::find()
-            .select_only()
-            .column(room::Column::Task)
-            .filter(room::Column::Task.is_not_null())
-            .into_tuple::<Option<i64>>()
-            .all(&self.conn)
-            .await?
-            .into_iter()
-            .flatten()
-            .collect();
-        let missing: Vec<i64> = crate::entity::issue::Entity::find()
-            .select_only()
-            .column(crate::entity::issue::Column::Id)
-            .filter(crate::entity::issue::Column::Id.is_not_in(threaded))
-            .order_by_asc(crate::entity::issue::Column::Id)
-            .into_tuple()
-            .all(&self.conn)
-            .await?;
-        let mut made = 0;
-        for id in missing {
-            // A subtask's parent is older (a smaller id), so it has its thread by now.
-            if self.ensure_thread(TaskId::new(id), now).await?.is_some() {
-                made += 1;
-            }
-        }
-        Ok(made)
-    }
+    Ok((updated, thread_room, false))
 }
 
 /// Makes `task`'s bounded Scope under its home: its parent task's thread, else the room it was
-/// made in (`issues.room`), else its project's room (the oldest top-level room of the project
-/// that is not archived, not Main and not an Agent's own room), else Main. A home a tree rule
-/// refuses (a family room, a tree too deep) falls back to Main.
+/// made in (`origin_room`), else its project's room, else Main.
 pub(crate) async fn insert_home_thread<C: sea_orm::ConnectionTrait>(
     conn: &C,
     task: &Task,
@@ -365,7 +373,7 @@ pub(crate) async fn insert_home_thread<C: sea_orm::ConnectionTrait>(
 ) -> Result<Room, TaskStoreError> {
     let home = match parent_task_thread {
         Some(thread) => thread,
-        None => home_room(conn, task).await?,
+        None => home_room(conn, task.id, task.pid, task.room).await?,
     };
     let new = NewThreadRoom {
         parent: home,
@@ -390,22 +398,25 @@ pub(crate) async fn insert_home_thread<C: sea_orm::ConnectionTrait>(
     }
 }
 
-async fn home_room<C: sea_orm::ConnectionTrait>(
+pub(super) async fn home_room<C: sea_orm::ConnectionTrait>(
     conn: &C,
-    task: &Task,
+    _task_id: TaskId,
+    pid: Option<ProjectId>,
+    made_in: Option<RoomId>,
 ) -> Result<RoomId, TaskStoreError> {
-    use sea_orm::QuerySelect as _;
-
-    let made_in = crate::entity::issue::Entity::find_by_id(task.id.get())
-        .one(conn)
-        .await?
-        .and_then(|row| row.room);
     if let Some(made_in) = made_in
-        && room::Entity::find_by_id(made_in).one(conn).await?.is_some()
+        && room::Entity::find_by_id(made_in.get())
+            .one(conn)
+            .await?
+            .is_some()
+        && family_room::Entity::find_by_id(made_in.get())
+            .one(conn)
+            .await?
+            .is_none()
     {
-        return Ok(RoomId::new(made_in));
+        return Ok(made_in);
     }
-    if let Some(pid) = task.pid {
+    if let Some(pid) = pid {
         let agent_rooms: Vec<i64> = crate::entity::configured_agent::Entity::find()
             .select_only()
             .column(crate::entity::configured_agent::Column::RoomId)

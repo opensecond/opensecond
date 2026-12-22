@@ -58,6 +58,8 @@ pub(crate) struct Model {
     pub(crate) effort: Option<String>,
     /// A question it waits on.
     pub(crate) question: Option<String>,
+    /// The bounded Thread room (`rooms.id`) hosting this session.
+    pub(crate) thread_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

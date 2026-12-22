@@ -816,6 +816,43 @@ impl Database {
     }
 }
 
+/// Test helper: migrates `url` to the exact schema immediately preceding the Phase 4 storage
+/// unification migration.
+///
+/// # Errors
+///
+/// [`DbError`].
+#[doc(hidden)]
+pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
+    let conn = open(url, true, Timing::SERVER).await?;
+    let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
+    migration::Migrator::up(&txn, None)
+        .await
+        .map_err(DbError::Migrate)?;
+    migration::Migrator::down(&txn, Some(1))
+        .await
+        .map_err(DbError::Migrate)?;
+    txn.commit().await.map_err(DbError::Migrate)?;
+    conn.close().await.map_err(DbError::Query)
+}
+
+/// Test helper: invokes the Phase 4 storage unification migration `up()` directly on `url`
+/// to verify idempotency on an already-migrated database.
+///
+/// # Errors
+///
+/// [`DbError`].
+#[doc(hidden)]
+pub async fn run_phase4_up_again_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
+    let conn = open(url, false, Timing::SERVER).await?;
+    let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
+    migration::run_phase4_up(&txn)
+        .await
+        .map_err(DbError::Migrate)?;
+    txn.commit().await.map_err(DbError::Migrate)?;
+    conn.close().await.map_err(DbError::Query)
+}
+
 /// A pool on `url`, making the file when `create` is set.
 ///
 /// Opening a new file can find it locked: a connection switches the file to the write-ahead

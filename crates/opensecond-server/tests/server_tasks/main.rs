@@ -77,6 +77,7 @@ mod goals;
 mod message_queue;
 mod nodes_openapi;
 mod openapi;
+mod phase4_migration;
 mod pins;
 mod proposals;
 mod room_context;

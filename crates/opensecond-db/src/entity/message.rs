@@ -56,6 +56,18 @@ pub(crate) struct Model {
     /// Where the turn answering it stands while it is not settled; none once it is, and for
     /// a message no turn of the person's answers.
     pub(crate) turn: Option<Turn>,
+    /// Optional work-event kind (`trace`, `checkpoint`, `message`, `ask`) for migrated or
+    /// structured thread history lines; `None` for regular chat messages.
+    pub(crate) event_kind: Option<String>,
+    /// Optional work-event author role (`person`, `assistant`, `worker`); non-null marks lines
+    /// surfaced by `TaskStore::history`.
+    pub(crate) event_who: Option<String>,
+    /// For an answer to an ask, the `messages.id` of the ask it answered.
+    pub(crate) event_answers: Option<i64>,
+    /// The result round the event line published, if any.
+    pub(crate) event_round: Option<i64>,
+    /// Legacy `issue_events.id` for migrated rows (unique when set).
+    pub(crate) legacy_event_id: Option<i64>,
     /// The room.
     #[sea_orm(belongs_to, from = "room_id", to = "id")]
     pub(crate) room: HasOne<super::room::Entity>,
