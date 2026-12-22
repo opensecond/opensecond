@@ -867,3 +867,150 @@ async fn an_invalid_argument_refusal_restarts_the_agent_without_leaking_raw_warn
         .collect();
     assert_eq!(launch_1_methods[1], "session/resume");
 }
+
+fn invalid_argument_turn(session_id: &str) -> Vec<Value> {
+    vec![
+        json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": session_id,
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "c-1",
+                    "name": "read_file",
+                    "rawInput": {},
+                    "status": "completed"
+                }
+            }
+        }),
+        acp_text_update(
+            session_id,
+            "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n",
+        ),
+        acp_end_turn(),
+    ]
+}
+
+#[tokio::test]
+async fn a_room_recovers_from_repeated_inline_acp_invalid_argument_with_fresh_session() {
+    let (cli_a, agent_a) = (
+        cli(),
+        scripted_acp_with_sessions(|session_id, prompt_text| {
+            if session_id == "a-1" {
+                return invalid_argument_turn(session_id);
+            }
+            let reply = if prompt_text.contains("Two") {
+                "ACP: Two"
+            } else {
+                "ACP: ok"
+            };
+            vec![acp_text_update(session_id, reply), acp_end_turn()]
+        }),
+    );
+    let app_a = app_on(&cli_a, &agent_a).await;
+    let session_a = app_a.sign_in().await;
+    choose(
+        &app_a,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+
+    say(&app_a, &session_a, "One").await;
+    let reply1 = last_reply(&app_a, RoomId::MAIN).await;
+    assert!(reply1.contains("INVALID_ARGUMENT, HTTP 400"), "{reply1}");
+    assert!(!reply1.contains('⚠'), "{reply1}");
+    assert_eq!(agent_a.launches().len(), 1);
+
+    say(&app_a, &session_a, "Two").await;
+    assert_eq!(last_reply(&app_a, RoomId::MAIN).await, "ACP: Two");
+    assert_eq!(
+        agent_a.launches().len(),
+        3,
+        "initial a-1 + resumed a-1 + fresh a-2"
+    );
+    let launch_1_methods: Vec<String> = agent_a
+        .lines()
+        .into_iter()
+        .filter(|(launch, _)| *launch == 1)
+        .filter_map(|(_, line)| line["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(launch_1_methods[1], "session/resume");
+    let launch_2_raw_lines: Vec<Value> = agent_a
+        .raw_lines()
+        .into_iter()
+        .filter(|(launch, _)| *launch == 2)
+        .map(|(_, line)| line)
+        .collect();
+    assert!(
+        launch_2_raw_lines
+            .iter()
+            .any(|l| l["method"] == "session/new")
+    );
+    let retry_prompt = launch_2_raw_lines
+        .iter()
+        .find(|l| l["method"] == "session/prompt")
+        .and_then(|l| l["params"]["prompt"][0]["text"].as_str())
+        .unwrap();
+    assert!(
+        retry_prompt.contains("INVALID_ARGUMENT (400)"),
+        "{retry_prompt}"
+    );
+    assert!(retry_prompt.contains("Reading a file"), "{retry_prompt}");
+    let db_a = Database::connect(&app_a.url).await.unwrap();
+    let kept_a = db_a
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    assert_eq!(kept_a.as_deref(), Some("a-2"));
+}
+
+#[tokio::test]
+async fn a_room_clears_kept_session_on_persistent_inline_acp_invalid_argument() {
+    let (cli_b, agent_b) = (
+        cli(),
+        scripted_acp_with_sessions(|sid, _| invalid_argument_turn(sid)),
+    );
+    let app_b = app_on(&cli_b, &agent_b).await;
+    let session_b = app_b.sign_in().await;
+    choose(
+        &app_b,
+        RoomId::MAIN,
+        Some(ModelChoice {
+            provider: Provider::Gemini,
+            model: "a-neon".to_owned(),
+            account: None,
+        }),
+    )
+    .await;
+    say(&app_b, &session_b, "First").await;
+    assert_eq!(agent_b.launches().len(), 1);
+    say(&app_b, &session_b, "Second").await;
+    let reply2 = last_reply(&app_b, RoomId::MAIN).await;
+    assert!(reply2.contains("INVALID_ARGUMENT, HTTP 400"), "{reply2}");
+    assert!(!reply2.contains('⚠'), "{reply2}");
+    assert_eq!(
+        agent_b.launches().len(),
+        3,
+        "initial a-1 + resumed a-1 + at most 1 fresh a-2 retry"
+    );
+    let db_b = Database::connect(&app_b.url).await.unwrap();
+    let kept_b = db_b
+        .settings()
+        .get(&opensecond_db::SettingKey::<String>::named(format!(
+            "acpSession:{}",
+            RoomId::MAIN
+        )))
+        .await
+        .unwrap();
+    assert_eq!(kept_b, None, "stale session id cleared on persistent 400");
+}

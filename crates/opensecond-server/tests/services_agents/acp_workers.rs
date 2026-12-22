@@ -689,3 +689,68 @@ async fn an_acp_worker_recovers_from_inline_not_found_with_a_fresh_session() {
     assert_eq!(kept(&app, task).await.as_deref(), Some("acp:g-2"));
     assert_eq!(cli.launches().len(), 0);
 }
+
+#[tokio::test]
+async fn a_resumed_acp_worker_recovers_from_invalid_argument_with_a_fresh_session() {
+    let cli = answering_cli("Claude did it.");
+    let (driven, mut wires) = Driven::new();
+    let app = app_on(&cli, Some(&driven)).await;
+    let task = task_on(&app, "the 400 recovery", Some(NEON), false).await;
+    let workers = app.state.workers();
+
+    // First run establishes kept session acp:g-1.
+    workers.start(task, None).await.unwrap();
+    let mut first_wire = next_wire(&mut wires).await;
+    let (_, prompt1) = first_wire.start("session/new", NEON).await;
+    first_wire.update(&json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Waiting on answer." }
+    }));
+    first_wire.reply(&prompt1, &json!({ "stopReason": "end_turn" }));
+    until_ended(&app, task).await;
+    assert_eq!(kept(&app, task).await.as_deref(), Some("acp:g-1"));
+
+    // Second run resumes g-1, hits INVALID_ARGUMENT (400), and retries once in fresh g-2.
+    workers
+        .start(task, Some("Carry on.".to_owned()))
+        .await
+        .unwrap();
+    let mut second_wire = next_wire(&mut wires).await;
+    let (_, prompt2) = second_wire.start("session/resume", NEON).await;
+    second_wire.update(&json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n" }
+    }));
+    second_wire.reply(&prompt2, &json!({ "stopReason": "end_turn" }));
+
+    let new_req = second_wire.expect("session/new").await;
+    second_wire.reply(&new_req, &json!({ "sessionId": "g-2" }));
+    let set_model = second_wire.expect("session/set_model").await;
+    assert_eq!(set_model["params"]["sessionId"], "g-2");
+    assert_eq!(set_model["params"]["modelId"], NEON);
+    second_wire.reply(&set_model, &json!({}));
+
+    let prompt3 = second_wire.expect("session/prompt").await;
+    assert_eq!(prompt3["params"]["sessionId"], "g-2");
+    let brief3 = prompt3["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(brief3.contains("INVALID_ARGUMENT (400)"), "{brief3}");
+    assert!(brief3.contains("Carry on."), "{brief3}");
+    assert!(brief3.contains("Carry on with T-1."), "{brief3}");
+
+    second_wire.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "g-2",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Recovered cleanly from 400." }
+            }
+        }
+    }));
+    second_wire.reply(&prompt3, &json!({ "stopReason": "end_turn" }));
+    until_ended(&app, task).await;
+
+    assert_eq!(kept(&app, task).await.as_deref(), Some("acp:g-2"));
+    assert_eq!(cli.launches().len(), 0);
+}

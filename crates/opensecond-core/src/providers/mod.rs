@@ -29,7 +29,7 @@ pub mod schema;
 pub mod secrets;
 pub mod write;
 
-pub use acp_error::{AcpModelError, is_not_found_error};
+pub use acp_error::{AcpModelError, is_invalid_argument_error, is_not_found_error};
 pub use compaction::{CompactionPolicy, IdleCompactionMode};
 pub use continuation::{
     ContinuationOutcome, ContinuationStrategy, STARTED_AFRESH_PREFACE, claude_project_slug,

@@ -4,7 +4,7 @@
 //! assistant text line such as `⚠ NOT_FOUND (code 404): Requested entity was not found.` while
 //! still ending `session/prompt` with `stopReason: "end_turn"`. This module extracts those lines
 //! cleanly so OpenSecond never mistakes an upstream failure for a finished reply, and identifies
-//! `NOT_FOUND` (404) session/entity errors for automatic fresh-session recovery.
+//! `NOT_FOUND` (404) and `INVALID_ARGUMENT` (400) errors for automatic fresh-session recovery.
 
 use std::fmt;
 
@@ -50,6 +50,12 @@ impl AcpModelError {
     #[must_use]
     pub fn is_not_found(&self) -> bool {
         self.code == 404 || self.status == "NOT_FOUND"
+    }
+
+    /// Whether this error is a rejected / invalid request failure (`INVALID_ARGUMENT`, HTTP 400).
+    #[must_use]
+    pub fn is_invalid_argument(&self) -> bool {
+        self.code == 400 || self.status == "INVALID_ARGUMENT"
     }
 
     /// Whether this error is a plan quota or rate-limit refusal (`RESOURCE_EXHAUSTED`, HTTP 429).
@@ -113,6 +119,22 @@ pub fn is_not_found_error(text: &str) -> bool {
         || lower.contains("unknown session")
 }
 
+/// Returns `true` when an error, RPC, or refusal string describes an ACP
+/// `INVALID_ARGUMENT (400)` refusal.
+///
+/// Intended strictly for error/RPC/refusal messages, never arbitrary assistant prose.
+#[must_use]
+pub fn is_invalid_argument_error(text: &str) -> bool {
+    if AcpModelError::split_from_text(text).is_some_and(|(err, _)| err.is_invalid_argument()) {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    lower.contains("request contains an invalid argument")
+        || (lower.contains("invalid_argument")
+            && (lower.contains("400") || lower.contains("invalid argument")))
+        || (lower.contains("invalidargument") && lower.contains("400"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +163,8 @@ mod tests {
             "⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
         )
         .unwrap();
+        assert!(invalid.is_invalid_argument());
+        assert!(!invalid.is_not_found());
         assert_eq!(
             invalid.to_string(),
             "Gemini refused this request: Request contains an invalid argument (INVALID_ARGUMENT, HTTP 400)"
@@ -215,6 +239,34 @@ mod tests {
         ] {
             assert!(
                 !is_not_found_error(unrelated),
+                "unexpected match: {unrelated}"
+            );
+        }
+    }
+
+    #[test]
+    fn classifies_invalid_argument_errors_without_false_positives() {
+        for matched in [
+            "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n",
+            "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.",
+            "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+            "Gemini refused this request: Request contains an invalid argument (INVALID_ARGUMENT, HTTP 400)",
+            "Gemini refused this request: bad field (INVALID_ARGUMENT, HTTP 400)",
+            "InvalidArgument (400): rejected",
+        ] {
+            assert!(
+                is_invalid_argument_error(matched),
+                "expected match: {matched}"
+            );
+        }
+
+        for unrelated in [
+            "The API returned 400 for /users",
+            "NOT_FOUND (code 404): Requested entity was not found.",
+            "quota exhausted",
+        ] {
+            assert!(
+                !is_invalid_argument_error(unrelated),
                 "unexpected match: {unrelated}"
             );
         }

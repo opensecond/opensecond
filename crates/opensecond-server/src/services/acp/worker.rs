@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use opensecond_acp::{Client, Event, Events, PendingPrompt, PromptAnswer, StopReason, text_block};
-use opensecond_core::providers::{AcpModelError, is_not_found_error};
+use opensecond_core::providers::{AcpModelError, is_invalid_argument_error, is_not_found_error};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -499,7 +499,9 @@ impl AcpWorkerSession {
             text: String::new(),
             answer: String::new(),
             last_model_error: None,
+            resumed_kept: false,
             retried_not_found: false,
+            retried_invalid_argument: false,
             open_calls: HashSet::new(),
             held: Vec::new(),
             follow_ups: 0,
@@ -580,8 +582,12 @@ struct Driver {
     answer: String,
     /// Parsed inline ACP error on the turn's last line, if any.
     last_model_error: Option<AcpModelError>,
+    /// Whether the session was resumed from a kept session id.
+    resumed_kept: bool,
     /// Whether this run has already retried once after a `NOT_FOUND (404)` failure.
     retried_not_found: bool,
+    /// Whether this run has already retried once after an `INVALID_ARGUMENT (400)` failure.
+    retried_invalid_argument: bool,
     /// The tool calls whose end has not been written.
     open_calls: HashSet<String>,
     /// The steps held back in the turn under way: what each was and why.
@@ -608,7 +614,19 @@ impl Driver {
                     if let Some(err) = self.last_model_error.take() {
                         if err.is_not_found() && !self.retried_not_found {
                             self.retried_not_found = true;
-                            if self.recover_not_found(&stop).await {
+                            self.resumed_kept = false;
+                            if self.recover_fresh(&stop, "NOT_FOUND (404)").await {
+                                continue;
+                            }
+                            return;
+                        }
+                        if err.is_invalid_argument()
+                            && self.resumed_kept
+                            && !self.retried_invalid_argument
+                        {
+                            self.retried_invalid_argument = true;
+                            self.resumed_kept = false;
+                            if self.recover_fresh(&stop, "INVALID_ARGUMENT (400)").await {
                                 continue;
                             }
                             return;
@@ -627,7 +645,19 @@ impl Driver {
                 TurnEnd::Answered(Err(why)) => {
                     if is_not_found_error(&why) && !self.retried_not_found {
                         self.retried_not_found = true;
-                        if self.recover_not_found(&stop).await {
+                        self.resumed_kept = false;
+                        if self.recover_fresh(&stop, "NOT_FOUND (404)").await {
+                            continue;
+                        }
+                        return;
+                    }
+                    if is_invalid_argument_error(&why)
+                        && self.resumed_kept
+                        && !self.retried_invalid_argument
+                    {
+                        self.retried_invalid_argument = true;
+                        self.resumed_kept = false;
+                        if self.recover_fresh(&stop, "INVALID_ARGUMENT (400)").await {
                             continue;
                         }
                         return;
@@ -639,10 +669,10 @@ impl Driver {
         }
     }
 
-    async fn recover_not_found(&mut self, stop: &CancellationToken) -> bool {
+    async fn recover_fresh(&mut self, stop: &CancellationToken, reason: &str) -> bool {
         let reopened = tokio::select! {
             () = stop.cancelled() => return false,
-            reopened = tokio::time::timeout(START_WITHIN, self.open_fresh()) => reopened,
+            reopened = tokio::time::timeout(START_WITHIN, self.open_fresh(reason)) => reopened,
         };
         match reopened {
             Ok(Ok(())) => true,
@@ -686,7 +716,7 @@ impl Driver {
         );
     }
 
-    async fn open_fresh(&mut self) -> Result<(), String> {
+    async fn open_fresh(&mut self, reason: &str) -> Result<(), String> {
         self.session = None;
         let params = self.worker_session_params();
         let id = match self.client.new_session(&params).await {
@@ -710,7 +740,7 @@ impl Driver {
         self.session = Some(id.clone());
         self.emit_init(&id);
         self.run.brief = format!(
-            "(Your earlier ACP session hit NOT_FOUND (404) and was reset to a fresh session. \
+            "(Your earlier ACP session hit {reason} and was reset to a fresh session. \
              Read your task with the task tool and inspect current workspace state before continuing \
              so completed edits or side effects are not repeated.)\n\n{}",
             self.base_brief
@@ -775,6 +805,7 @@ impl Driver {
                     .set_model(&id, model)
                     .await
                     .map_err(|err| said(&err, |w| format!("it couldn't run on {model} ({w})")))?;
+                resumed = false;
                 self.run.brief = format!(
                     "(Your earlier session couldn't be resumed: read your task with the task \
                      tool first.)\n\n{}",
@@ -785,6 +816,7 @@ impl Driver {
             }
         }
         self.emit_init(&id);
+        self.resumed_kept = resumed;
         self.session = Some(id);
         Ok(())
     }

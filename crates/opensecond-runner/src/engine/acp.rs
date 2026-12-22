@@ -34,7 +34,7 @@ use opensecond_acp::{
     PendingPrompt, PromptAnswer, SessionAnswer, SessionParams, Spawn, Stderr, permission,
     text_block,
 };
-use opensecond_core::providers::{AcpModelError, is_not_found_error};
+use opensecond_core::providers::{AcpModelError, is_invalid_argument_error, is_not_found_error};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -1454,6 +1454,7 @@ impl Translator {
                     "code": err.code,
                     "message": err.message,
                     "not_found": err.is_not_found(),
+                    "invalid_argument": err.is_invalid_argument(),
                 },
                 "usage": Value::Object(usage_obj),
             }));
@@ -1478,19 +1479,30 @@ impl Translator {
             "errors": if fine { json!([]) } else { json!([format!("Turn ended: {stop}")]) },
             "usage": Value::Object(usage_obj),
         });
-        if !ok
-            && is_not_found_error(&stop)
-            && let Some(map) = result_msg.as_object_mut()
-        {
-            map.insert(
-                "acp_model_error".to_owned(),
-                json!({
-                    "status": "NOT_FOUND",
-                    "code": 404,
-                    "message": stop,
-                    "not_found": true,
-                }),
-            );
+        if !ok && let Some(map) = result_msg.as_object_mut() {
+            if is_not_found_error(&stop) {
+                map.insert(
+                    "acp_model_error".to_owned(),
+                    json!({
+                        "status": "NOT_FOUND",
+                        "code": 404,
+                        "message": stop,
+                        "not_found": true,
+                        "invalid_argument": false,
+                    }),
+                );
+            } else if is_invalid_argument_error(&stop) {
+                map.insert(
+                    "acp_model_error".to_owned(),
+                    json!({
+                        "status": "INVALID_ARGUMENT",
+                        "code": 400,
+                        "message": stop,
+                        "not_found": false,
+                        "invalid_argument": true,
+                    }),
+                );
+            }
         }
         out.push(result_msg);
         out
@@ -2214,6 +2226,40 @@ mod tests {
         let end_prose = tr_prose.end(&Ok(json!({ "stopReason": "end_turn" })));
         assert_eq!(end_prose.last().unwrap()["is_error"], false);
         assert_eq!(end_prose.last().unwrap()["subtype"], "success");
+    }
+
+    #[test]
+    fn translator_converts_inline_and_rpc_invalid_argument_to_structured_error() {
+        let mut tr_inline = Translator::new(Vec::new());
+        tr_inline.begin();
+        let _ = tr_inline.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n" }
+        }));
+        let end_inline = tr_inline.end(&Ok(json!({ "stopReason": "end_turn" })));
+        assert!(
+            !end_inline.iter().any(|m| m["type"] == "assistant"),
+            "raw ⚠ line must not be emitted as assistant text: {end_inline:?}"
+        );
+        let result_inline = end_inline.last().unwrap();
+        assert_eq!(result_inline["is_error"], true);
+        assert_eq!(result_inline["acp_model_error"]["invalid_argument"], true);
+        assert_eq!(result_inline["acp_model_error"]["not_found"], false);
+        assert_eq!(result_inline["acp_model_error"]["code"], 400);
+        assert!(!result_inline["result"].as_str().unwrap().contains('⚠'));
+
+        let mut tr_rpc = Translator::new(Vec::new());
+        tr_rpc.begin();
+        let end_rpc = tr_rpc.end(&Err(
+            "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument."
+                .to_owned(),
+        ));
+        let result_rpc = end_rpc.last().unwrap();
+        assert_eq!(result_rpc["is_error"], true);
+        assert_eq!(result_rpc["acp_model_error"]["invalid_argument"], true);
+        assert_eq!(result_rpc["acp_model_error"]["not_found"], false);
+        assert_eq!(result_rpc["acp_model_error"]["code"], 400);
+        assert!(!result_rpc["result"].as_str().unwrap().contains('⚠'));
     }
 
     #[tokio::test]
