@@ -207,9 +207,13 @@ pub(crate) async fn the_persons_own_session_works_for_a_task_made_for_it() {
         opened["meta"],
         json!({ "direct": true, "task": made.get() })
     );
+    let made_handle = {
+        let room = app.state.tasks().scope_of(made).await.unwrap();
+        format!("thread-{}", room.get())
+    };
     assert_eq!(
         opened["prompt"],
-        format!("{message}\n\n{}", session_rule(&made.key())),
+        format!("{message}\n\n{}", session_rule(&made_handle)),
         "the first message asks for the plan"
     );
 
@@ -551,14 +555,22 @@ pub(crate) async fn a_session_started_by_another_works_for_its_parents_tasks() {
         "{}",
         text(&started)
     );
-    let opened = app.runners.requests_to("/sessions")[0]
+    let opened = app
+        .runners
+        .requests()
+        .into_iter()
+        .find(|r| r.verb == "POST" && r.path == "/sessions")
+        .unwrap()
         .body
-        .clone()
         .unwrap();
     assert_eq!(opened["meta"], json!({ "parent": "r-1" }));
+    let lexer_handle = {
+        let room = app.state.tasks().scope_of(lexer).await.unwrap();
+        format!("thread-{}", room.get())
+    };
     assert_eq!(
         opened["prompt"],
-        format!("Write them.\n\n{}", session_rule(&lexer.key()))
+        format!("Write them.\n\n{}", session_rule(&lexer_handle))
     );
     // Named outright, the parent is carried too.
     let named = as_room(
@@ -574,9 +586,14 @@ pub(crate) async fn a_session_started_by_another_works_for_its_parents_tasks() {
         "{}",
         text(&named)
     );
-    let opened = app.runners.requests_to("/sessions")[1]
+    let opened = app
+        .runners
+        .requests()
+        .into_iter()
+        .filter(|r| r.verb == "POST" && r.path == "/sessions")
+        .nth(1)
+        .unwrap()
         .body
-        .clone()
         .unwrap();
     assert_eq!(
         opened["meta"],
@@ -625,9 +642,13 @@ pub(crate) async fn a_session_the_assistant_starts_with_no_task_gets_one() {
         .clone()
         .unwrap();
     assert_eq!(opened["meta"], json!({ "task": made.get() }));
+    let made_handle = {
+        let room = app.state.tasks().scope_of(made).await.unwrap();
+        format!("thread-{}", room.get())
+    };
     assert_eq!(
         opened["prompt"],
-        format!("The build fails.\n\n{}", session_rule(&made.key()))
+        format!("The build fails.\n\n{}", session_rule(&made_handle))
     );
 
     // Its session moves to another task: the task made for it had nothing else, so it goes.

@@ -19,22 +19,22 @@ pub(crate) struct ProposeTask;
 pub(crate) struct ProposeTaskArgs {
     /// A few words: the card's title.
     #[garde(length(chars, min = 1, max = 120))]
-    title: String,
+    pub(super) title: String,
     /// What it would do, a sentence or two.
     #[garde(length(chars, min = 1, max = 600))]
-    summary: String,
+    pub(super) summary: String,
     /// What it covers, on one short line.
     #[garde(length(chars, max = 160))]
-    scope: Option<String>,
+    pub(super) scope: Option<String>,
     /// About how long it would take ("about an hour").
     #[garde(length(chars, max = 60))]
-    eta: Option<String>,
+    pub(super) eta: Option<String>,
     /// "task" (default): work done once; "routine": something done again on a schedule.
     #[garde(length(max = 16))]
-    kind: Option<String>,
+    pub(super) kind: Option<String>,
     /// More for the thread that works it if started: what done looks like, what to prepare.
     #[garde(length(chars, max = 20_000))]
-    brief: Option<String>,
+    pub(super) brief: Option<String>,
 }
 
 /// Text with its ends trimmed, none when that leaves nothing.
@@ -70,9 +70,9 @@ impl Tool for ProposeTask {
 }
 
 /// Queues the proposal on the room's turn: nothing to wait on.
-fn propose(ctx: &ToolContext, args: ProposeTaskArgs) -> Result<ToolOutput, ToolError> {
+pub(super) fn propose(ctx: &ToolContext, args: ProposeTaskArgs) -> Result<ToolOutput, ToolError> {
     let kind = match args.kind.as_deref().map(str::trim) {
-        None | Some("" | "task") => ProposalKind::Task,
+        None | Some("" | "task" | "thread") => ProposalKind::Task,
         Some("routine") => ProposalKind::Routine,
         Some(other) => {
             return Err(ToolError::refused(format!(

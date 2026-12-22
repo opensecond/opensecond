@@ -137,15 +137,20 @@ impl TaskService {
     ) -> Result<(String, String), TaskError> {
         match kind {
             StallKind::MissingHandler => {
+                let handle = self
+                    .rooms
+                    .of_task(task.id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or_else(|| task.key(), |r| format!("thread-{}", r.id.get()));
                 let text = format!(
-                    "{} \"{}\" is stalled (missing handler): marked {}, has no brief (body) and \
-                     no active thread, worker, or unit to run it. Give it a brief (task_update \
-                     body), start a session (thread_start with task_id {}), ask the person \
-                     (task_ask), or close it (task_update). You hear of this stall once.",
-                    task.key(),
+                    "Thread \"{}\" ({handle}) is stalled (missing handler): marked {}, has no \
+                     brief and no active runner session, worker, or unit. Add a brief \
+                     (thread_update), start a runner in it (thread_open), ask the owner \
+                     (thread_ask), or close it (thread_update). You hear of this stall once.",
                     task.title,
                     task.status.as_str(),
-                    task.id.get()
                 );
                 let agent_news = "is stalled (missing handler): it has no brief and no live \
                                   runner or unit (add a brief, start it, or close it)"
@@ -187,9 +192,15 @@ impl TaskService {
                     .await
             }
             TaskOwner::Agent(agent) => {
+                let handle = self
+                    .rooms
+                    .of_task(task.id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or_else(|| task.key(), |r| format!("thread-{}", r.id.get()));
                 let news = format!(
-                    "Your task {} \"{}\" {agent_news}. Read it with tasks (its id) if you need to.",
-                    task.key(),
+                    "Your thread \"{}\" ({handle}) {agent_news}. Read it with thread_read if you need to.",
                     task.title
                 );
                 self.tell_in_as(

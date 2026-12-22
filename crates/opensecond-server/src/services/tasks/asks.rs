@@ -3,6 +3,7 @@
 
 use jiff::SignedDuration;
 use opensecond_api as api;
+use opensecond_api::chat::{DecisionCardBlock, MessageBlock};
 use opensecond_core::RoomId;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::{Author, HistoryQuery, NewMessage};
@@ -53,6 +54,36 @@ pub struct MessageFile {
     pub kind: Option<String>,
     /// Where it is kept.
     pub path: Option<String>,
+}
+
+fn format_decision_markdown(action: &str, decision: &api::tasks::Decision) -> String {
+    let mut out = String::new();
+    let headline = mask_secrets(action.trim(), &[], None);
+    if !headline.is_empty() {
+        out.push_str("**");
+        out.push_str(&headline);
+        out.push_str("**\n\n");
+    }
+    out.push_str(mask_secrets(decision.question.trim(), &[], None).as_ref());
+    for bullet in decision.brief.iter().flatten() {
+        let trimmed = mask_secrets(bullet.trim(), &[], None);
+        if !trimmed.is_empty() {
+            out.push_str("\n- ");
+            out.push_str(&trimmed);
+        }
+    }
+    for (idx, option) in decision.options.iter().enumerate() {
+        let label = mask_secrets(option.trim(), &[], None);
+        if label.is_empty() {
+            continue;
+        }
+        out.push_str("\n- ");
+        out.push_str(&label);
+        if decision.recommend == Some(i32::try_from(idx).unwrap_or(-1)) {
+            out.push_str(" (recommended)");
+        }
+    }
+    out
 }
 
 fn card(c: &Card) -> api::choices::Choice {
@@ -204,7 +235,7 @@ impl TaskService {
             .map_err(|error| TaskError::refused(format!("the ask could not be kept: {error}")))?;
         let (_, ask) = self
             .tasks
-            .ask(id, json, action, decide_by, &line, by, now)
+            .ask(id, json, action.clone(), decide_by, &line, by, now)
             .await?;
         let mut named = input.question.clone();
         for line in input.brief.iter().flatten() {
@@ -213,6 +244,7 @@ impl TaskService {
         }
         self.scan(id, &named, true, None).await?;
         if !input.same {
+            self.mirror_ask_to_thread(id, &action, &decision).await;
             self.maybe_rollup(id, api::node::RollupTrigger::Ask, &input.question)
                 .await;
         }
@@ -519,15 +551,23 @@ impl TaskService {
             None,
         )
         .await?;
+        let handle = self
+            .rooms
+            .of_task(id)
+            .await
+            .ok()
+            .flatten()
+            .map_or_else(|| task.key(), |r| format!("thread-{}", r.id.get()));
         self.tell_about(
             &task,
             "owner",
             format!(
-                "{} \"{}\": {said}\nThey wrote it on the task's page, so answer them there (task_note with your reply and kind checkpoint, or task_ask if it needs them again) and carry the task on; don't answer in the chat.",
-                task.key(),
+                "Thread \"{}\" ({handle}): {said}\nReply directly in this Thread using \
+                 thread_reply (or thread_ask if it needs a decision from the owner) and carry the \
+                 work forward.",
                 task.title
             ),
-            "has a message from the owner on its page",
+            "has a new reply from the owner",
             None,
         )
         .await?;
@@ -681,7 +721,8 @@ impl TaskService {
         if already {
             return;
         }
-        if let Err(error) = self
+        let now = self.now();
+        match self
             .messages
             .append(
                 NewMessage {
@@ -690,11 +731,110 @@ impl TaskService {
                     text: text.to_owned(),
                     reply_to: None,
                 },
-                self.now(),
+                now,
             )
             .await
         {
-            tracing::warn!(%error, task = id.get(), "done summary could not be mirrored to thread");
+            Ok(msg) => {
+                if let Some(live) = self.room_live.get() {
+                    let chat_msg =
+                        crate::services::runners::chat_message_from_stored(&msg, now, Vec::new());
+                    live.push_message(room.id, None, chat_msg);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, task = id.get(), "done summary could not be mirrored to thread");
+            }
+        }
+    }
+
+    async fn mirror_ask_to_thread(
+        &self,
+        id: TaskId,
+        action: &str,
+        decision: &api::tasks::Decision,
+    ) {
+        let Ok(Some(room)) = self.rooms.of_task(id).await else {
+            return;
+        };
+        let markdown = format_decision_markdown(action, decision);
+        if markdown.trim().is_empty() {
+            return;
+        }
+        let already = self
+            .messages
+            .page(room.id, HistoryQuery::default())
+            .await
+            .ok()
+            .and_then(|page| {
+                page.into_iter()
+                    .rfind(|m| m.author == Author::Assistant)
+                    .map(|m| m.text.trim() == markdown.trim())
+            })
+            .unwrap_or(false);
+        if already {
+            return;
+        }
+        let now = self.now();
+        let msg = match self
+            .messages
+            .append(
+                NewMessage {
+                    room: room.id,
+                    author: Author::Assistant,
+                    text: markdown,
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+        {
+            Ok(msg) => msg,
+            Err(error) => {
+                tracing::warn!(%error, task = id.get(), "ask card could not be mirrored to thread");
+                return;
+            }
+        };
+        let block = MessageBlock::Decision(Box::new(DecisionCardBlock {
+            task_id: Some(crate::convert::task_to_api(id)),
+            thread_id: Some(crate::convert::room_to_api(room.id)),
+            session_id: None,
+            action: Some(mask_secrets(action, &[], None)),
+            question: mask_secrets(&decision.question, &[], None),
+            options: decision
+                .options
+                .iter()
+                .map(|o| mask_secrets(o, &[], None))
+                .collect(),
+            brief: decision.brief.as_ref().map(|items| {
+                items
+                    .iter()
+                    .map(|item| mask_secrets(item, &[], None))
+                    .collect()
+            }),
+            recommend: decision.recommend,
+            draft: decision
+                .draft
+                .as_deref()
+                .map(|d| mask_secrets(d, &[], None)),
+            chat: decision.chat.clone(),
+            kind: decision.kind.clone(),
+            multi_select: false,
+        }));
+        if let Err(error) = crate::services::message_blocks::keep(
+            &self.blocks,
+            msg.id,
+            std::slice::from_ref(&block),
+            now,
+        )
+        .await
+        {
+            tracing::warn!(%error, task = id.get(), "ask decision block could not be saved");
+        }
+        if let Some(live) = self.room_live.get() {
+            let chat_msg =
+                crate::services::runners::chat_message_from_stored(&msg, now, vec![block]);
+            live.push_message(room.id, None, chat_msg);
         }
     }
 

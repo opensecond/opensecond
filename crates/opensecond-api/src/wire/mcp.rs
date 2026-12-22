@@ -36,6 +36,13 @@ pub const SESSION_HEADER: &str = "x-opensecond-session";
 /// [`SESSION_HEADER`] and its pre-rename spelling accepted inbound.
 pub const SESSION_HEADERS: crate::wire::Renamed = [SESSION_HEADER, "x-emberhut-session"];
 
+/// The request header naming the caller's Thread room id (`thread-<id>` or `<id>`), so Thread and
+/// plan tools default to the caller's own Thread.
+pub const THREAD_HEADER: &str = "x-opensecond-thread";
+
+/// [`THREAD_HEADER`] and its pre-rename spelling accepted inbound.
+pub const THREAD_HEADERS: crate::wire::Renamed = [THREAD_HEADER, "x-emberhut-thread"];
+
 /// The environment variable a runner sets to each session's id in the session's agent CLI.
 pub const SESSION_VAR: &str = "OPENSECOND_SESSION";
 

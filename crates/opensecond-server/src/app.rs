@@ -846,6 +846,7 @@ impl AppState {
         let node_service = NodeService::new(db, Arc::clone(&clock));
         tasks.use_nodes(node_service.clone());
         tasks.use_hooks(plugins.hooks().clone());
+        tasks.use_live(live.clone());
         let live_activities = LiveActivityService::new(
             db,
             tasks.clone(),
@@ -1118,6 +1119,7 @@ impl AppState {
         runner_service.use_threads(crate::services::runners::RunnerThreads {
             rooms: db.rooms(),
             messages: db.messages(),
+            blocks: db.message_blocks(),
             traces: db.message_traces(),
             settings: db.settings(),
             live: live.clone(),

@@ -15,6 +15,7 @@ use opensecond_core::task::wire::KEY_PREFIX;
 use opensecond_core::task::{TaskId, Who};
 use serde::{Deserialize, Serialize};
 
+use super::thread_ops::{ThreadArg, resolve_thread};
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 
 /// The plan tools' names: absent from every tool list while the server keeps no plans.
@@ -190,6 +191,12 @@ async fn scope(ctx: &ToolContext) -> Result<Scope, ToolError> {
     if let Some(task) = ctx.worker {
         return Ok(Scope::Own(vec![task]));
     }
+    if let Some(room_id) = ctx.thread
+        && let Ok(Some(room)) = ctx.app.rooms().store().get(room_id).await
+        && let Some(task) = room.task
+    {
+        return Ok(Scope::Own(vec![task]));
+    }
     if let Some(session) = &ctx.session {
         let tasks = ctx
             .app
@@ -201,11 +208,41 @@ async fn scope(ctx: &ToolContext) -> Result<Scope, ToolError> {
             return Ok(Scope::Own(tasks));
         }
     }
+    if !ctx.runner
+        && let Ok(Some(room)) = ctx.app.rooms().store().get(ctx.room).await
+        && let Some(task) = room.task
+    {
+        return Ok(Scope::Own(vec![task]));
+    }
     Ok(if ctx.runner {
         Scope::Unlinked
     } else {
         Scope::Any
     })
+}
+
+async fn resolve_plan_target(
+    ctx: &ToolContext,
+    thread: Option<&ThreadArg>,
+    task: Option<&TaskArg>,
+    writes: bool,
+) -> Result<TaskId, ToolError> {
+    if let Some(thread_arg) = thread {
+        let (_, task_id) = resolve_thread(ctx, Some(thread_arg), writes).await?;
+        let current = scope(ctx).await?;
+        if let Scope::Own(own) = current
+            && writes
+            && !own.contains(&task_id)
+        {
+            return Err(ToolError::refused(format!(
+                "You work on {}: you may read {}'s plan but not write it.",
+                keys(&own),
+                task_id.key()
+            )));
+        }
+        return Ok(task_id);
+    }
+    task_of(ctx, task, writes).await
 }
 
 /// The task a call is about: the one it names, else the caller's own (when it has exactly
@@ -288,7 +325,10 @@ pub(crate) struct PlanSet;
 /// `plan_set`'s arguments.
 #[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
 pub(crate) struct PlanSetArgs {
-    /// The task: its number or key (T-12). Left out: the task you work on.
+    /// The Thread: its room id or `thread-<id>`. Left out: the Thread you work on.
+    #[garde(skip)]
+    thread: Option<ThreadArg>,
+    /// Legacy alias: the task number or key (T-12). Left out: the Thread you work on.
     #[garde(skip)]
     task: Option<TaskArg>,
     /// Every step of the work, in order; sub-steps one level deep.
@@ -320,7 +360,7 @@ impl Tool for PlanSet {
     }
 
     async fn call(&self, ctx: &ToolContext, args: PlanSetArgs) -> Result<ToolOutput, ToolError> {
-        let task = task_of(ctx, args.task.as_ref(), true).await?;
+        let task = resolve_plan_target(ctx, args.thread.as_ref(), args.task.as_ref(), true).await?;
         let steps = args.steps.into_iter().map(NewStep::from).collect();
         ctx.app
             .tasks()
@@ -351,7 +391,10 @@ pub(crate) struct AddArg {
 /// `plan_step`'s arguments.
 #[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
 pub(crate) struct PlanStepArgs {
-    /// The task: its number or key (T-12). Left out: the task you work on.
+    /// The Thread: its room id or `thread-<id>`. Left out: the Thread you work on.
+    #[garde(skip)]
+    thread: Option<ThreadArg>,
+    /// Legacy alias: the task number or key (T-12). Left out: the Thread you work on.
     #[garde(skip)]
     task: Option<TaskArg>,
     /// The step to change: its id (`plan_read` lists them) or its exact title.
@@ -397,7 +440,7 @@ impl Tool for PlanStepTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: PlanStepArgs) -> Result<ToolOutput, ToolError> {
-        let task = task_of(ctx, args.task.as_ref(), true).await?;
+        let task = resolve_plan_target(ctx, args.thread.as_ref(), args.task.as_ref(), true).await?;
         let edit = Edit {
             step: args.step.map(StepRef::from),
             add: args.add.map(|add| AddStep {
@@ -425,7 +468,10 @@ pub(crate) struct PlanRead;
 /// `plan_read`'s arguments.
 #[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
 pub(crate) struct PlanReadArgs {
-    /// The task: its number or key (T-12). Left out: the task you work on.
+    /// The Thread: its room id or `thread-<id>`. Left out: the Thread you work on.
+    #[garde(skip)]
+    thread: Option<ThreadArg>,
+    /// Legacy alias: the task number or key (T-12). Left out: the Thread you work on.
     #[garde(skip)]
     task: Option<TaskArg>,
 }
@@ -444,7 +490,8 @@ impl Tool for PlanRead {
     }
 
     async fn call(&self, ctx: &ToolContext, args: PlanReadArgs) -> Result<ToolOutput, ToolError> {
-        let task = task_of(ctx, args.task.as_ref(), false).await?;
+        let task =
+            resolve_plan_target(ctx, args.thread.as_ref(), args.task.as_ref(), false).await?;
         answer(ctx, task).await
     }
 }

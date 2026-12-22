@@ -88,8 +88,23 @@ fn parse_task_id(id: &str) -> Option<TaskId> {
         .map(TaskId::new)
 }
 
-fn is_task_frame(id: &str) -> bool {
-    parse_task_id(id).is_some()
+pub(crate) fn parse_thread_id(id: &str) -> Option<opensecond_core::RoomId> {
+    id.strip_prefix("thread-")
+        .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|rest| rest.parse::<i64>().ok())
+        .map(opensecond_core::RoomId::new)
+}
+
+fn is_work_frame(id: &str) -> bool {
+    parse_thread_id(id).is_some() || parse_task_id(id).is_some()
+}
+
+fn resolve_frame_task_id(
+    id: &str,
+    room_to_task: &HashMap<opensecond_core::RoomId, TaskId>,
+) -> Option<TaskId> {
+    parse_task_id(id)
+        .or_else(|| parse_thread_id(id).and_then(|rid| room_to_task.get(&rid).copied()))
 }
 
 fn is_legacy_task_step(id: &str) -> bool {
@@ -145,7 +160,7 @@ pub(crate) fn sweep_engine(
             continue;
         }
         let id = frame.id.as_str();
-        if is_task_frame(id) {
+        if is_work_frame(id) {
             report.placeholder_task_frames += 1;
             doomed.insert(frame.id.clone());
         } else if id.starts_with(LEGACY_PROMOTED_PREFIX) || is_ack_title(&frame.title) {
@@ -167,7 +182,7 @@ pub(crate) fn sweep_engine(
         .collect();
     for parent in &parents {
         if doomed.remove(parent) {
-            if is_task_frame(parent.as_str()) {
+            if is_work_frame(parent.as_str()) {
                 report.placeholder_task_frames -= 1;
             } else {
                 report.legacy_frames -= 1;
@@ -176,7 +191,7 @@ pub(crate) fn sweep_engine(
     }
 
     if !report.changed() {
-        let _ = prune_terminal_focus_stack(engine, &HashMap::new(), now)?;
+        let _ = prune_terminal_focus_stack(engine, &HashMap::new(), &HashMap::new(), now)?;
         return Ok(report);
     }
 
@@ -193,7 +208,7 @@ pub(crate) fn sweep_engine(
     normalize_focus_stack_statuses(&mut snap);
 
     *engine = FocusEngine::from_snapshot(snap)?;
-    let _ = prune_terminal_focus_stack(engine, &HashMap::new(), now)?;
+    let _ = prune_terminal_focus_stack(engine, &HashMap::new(), &HashMap::new(), now)?;
     Ok(report)
 }
 
@@ -217,6 +232,7 @@ fn normalize_focus_stack_statuses(snap: &mut opensecond_focus::FocusSnapshot) {
 pub(crate) fn prune_terminal_focus_stack(
     engine: &mut FocusEngine,
     task_statuses: &HashMap<TaskId, CoreTaskStatus>,
+    room_to_task: &HashMap<opensecond_core::RoomId, TaskId>,
     now: Timestamp,
 ) -> Result<Vec<FrameId>, FocusError> {
     if engine.focus_stack().is_empty() {
@@ -227,8 +243,8 @@ pub(crate) fn prune_terminal_focus_stack(
     let mut by_work = BTreeMap::new();
     for frame_id in engine.focus_stack() {
         let frame = engine.frame(frame_id);
-        let linked_status =
-            parse_task_id(frame_id.as_str()).and_then(|id| task_statuses.get(&id).copied());
+        let linked_status = resolve_frame_task_id(frame_id.as_str(), room_to_task)
+            .and_then(|id| task_statuses.get(&id).copied());
         let frame_completed = frame.is_some_and(|f| f.status == FocusStatus::Completed);
         let frame_archived = frame.is_none_or(|f| f.status == FocusStatus::Archived);
         let created_at = frame.map_or(0, |f| u64::try_from(f.created_at.as_secs()).unwrap_or(0));
@@ -283,7 +299,9 @@ pub(crate) fn prune_terminal_focus_stack(
         if !doomed.contains(&frame.id) {
             continue;
         }
-        match parse_task_id(frame.id.as_str()).and_then(|id| task_statuses.get(&id).copied()) {
+        match resolve_frame_task_id(frame.id.as_str(), room_to_task)
+            .and_then(|id| task_statuses.get(&id).copied())
+        {
             Some(CoreTaskStatus::Canceled) => {
                 frame.status = FocusStatus::Archived;
                 frame.updated_at = now;
@@ -465,7 +483,12 @@ mod tests {
             (TaskId::new(2), CoreTaskStatus::Canceled),
             (TaskId::new(3), CoreTaskStatus::Working),
         ]);
-        let pruned = prune_terminal_focus_stack(&mut engine, &statuses, Timestamp::new(200))?;
+        let pruned = prune_terminal_focus_stack(
+            &mut engine,
+            &statuses,
+            &HashMap::new(),
+            Timestamp::new(200),
+        )?;
         assert_eq!(pruned, vec![FrameId::new("task-1"), FrameId::new("task-2")]);
         assert_eq!(
             engine
@@ -490,7 +513,12 @@ mod tests {
         );
 
         // Fixed point: second reconciliation pass produces zero pruning actions.
-        let again = prune_terminal_focus_stack(&mut engine, &statuses, Timestamp::new(210))?;
+        let again = prune_terminal_focus_stack(
+            &mut engine,
+            &statuses,
+            &HashMap::new(),
+            Timestamp::new(210),
+        )?;
         assert_eq!(again, Vec::<FrameId>::new());
         Ok(())
     }

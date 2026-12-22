@@ -549,7 +549,7 @@ fn task_plans_become_frame_steps_and_follow_the_plan() {
         step(2, "Run backfill", StepState::Doing),
         step(3, "Flip flag", StepState::Todo),
     ];
-    sync_plan_steps(&mut engine, 12, &frame, &plan, t).unwrap();
+    sync_plan_steps(&mut engine, None, 12, &frame, &plan, t).unwrap();
     assert_eq!(engine.steps().count(), 3);
     let rollup = engine.progress_rollup().unwrap();
     assert!((rollup[&frame].progress - 1.0 / 3.0).abs() < 1e-6);
@@ -559,7 +559,7 @@ fn task_plans_become_frame_steps_and_follow_the_plan() {
         step(1, "Write migration", StepState::Done),
         step(2, "Run backfill", StepState::Done),
     ];
-    sync_plan_steps(&mut engine, 12, &frame, &plan, Timestamp::new(20)).unwrap();
+    sync_plan_steps(&mut engine, None, 12, &frame, &plan, Timestamp::new(20)).unwrap();
     assert_eq!(engine.steps().count(), 2);
     let rollup = engine.progress_rollup().unwrap();
     assert!((rollup[&frame].progress - 1.0).abs() < 1e-6);
@@ -608,5 +608,40 @@ fn task_plans_sync_into_the_room_their_work_belongs_to() {
     assert_eq!(
         task_sync_rooms(&rooms, task(8), None),
         [id(9), RoomId::MAIN]
+    );
+}
+
+#[test]
+fn thread_frames_render_thread_focus_and_migrate_legacy_task_frames() {
+    let t = Timestamp::new(100);
+    let mut engine = FocusEngine::new(scope());
+    let legacy_id = task_frame_id(12);
+    let thread_id = thread_frame_id(RoomId::new(84));
+    let frame =
+        FocusFrame::new(legacy_id.clone(), scope(), "Audit", t).with_keywords(["t-12".to_owned()]);
+    engine.create_frame(frame, true).unwrap();
+    engine
+        .add_step(FocusStep::new("task-12-step-1", "task-12", "Scan", t))
+        .unwrap();
+
+    let rendered_legacy = render_turn_context(&engine, 0, t).unwrap();
+    assert!(
+        rendered_legacy.contains("Active Focus: Audit [task-12]"),
+        "{rendered_legacy}"
+    );
+
+    migrate_legacy_frame(&mut engine, &legacy_id, &thread_id).unwrap();
+    assert!(engine.frame(&legacy_id).is_none());
+    assert!(engine.frame(&thread_id).is_some());
+    assert_eq!(
+        engine.active_frame().map(|f| f.id.as_str()),
+        Some("thread-84")
+    );
+    assert!(engine.steps().any(|s| s.frame_id == thread_id));
+
+    let rendered_thread = render_turn_context(&engine, 0, t).unwrap();
+    assert!(
+        rendered_thread.contains("Active Thread Focus: Audit [thread-84]"),
+        "{rendered_thread}"
     );
 }

@@ -875,7 +875,7 @@ impl NodeService {
         let body_text = rollup_body_text(&trigger, summary_hint, card.as_ref(), &task.title);
         let verb = rollup_verb(&trigger);
         let parent_line = mask_secrets(
-            &format!("{key} {} ({}): {}", verb, task.title, body_text),
+            &format!("Thread \"{}\" {}: {}", task.title, verb, body_text),
             &[],
             None,
         );
@@ -925,7 +925,11 @@ impl NodeService {
             }
 
             let concise = preview(&one_line(&body_text), 220);
-            let link_text = format!("From {} ({key}, {}): {concise}", thread_room.name, verb);
+            let link_text = format!(
+                "From thread \"{}\" ({verb}, thread-{}): {concise}",
+                thread_room.name,
+                thread_room.id.get()
+            );
             for recipient in targets.link_recipients {
                 if self.is_isolated(recipient, &tree).await? {
                     continue;
@@ -994,7 +998,7 @@ impl NodeService {
             .await?;
         let chip = MessageRef {
             kind: RefKind::Thread,
-            label: task.key(),
+            label: task.title.clone(),
             task: Some(task_to_api(task.id)),
             title: Some(task.title.clone()),
             url: None,
@@ -1009,10 +1013,10 @@ impl NodeService {
 
 fn rollup_verb(trigger: &RollupTrigger) -> &str {
     match trigger {
-        RollupTrigger::Done => "done",
-        RollupTrigger::Blocked => "blocked",
+        RollupTrigger::Done => "finished",
+        RollupTrigger::Blocked => "is blocked",
         RollupTrigger::Ask => "needs your decision",
-        RollupTrigger::PlanStep => "update",
+        RollupTrigger::PlanStep => "updated",
         RollupTrigger::Other(other) => other.as_str(),
         _ => trigger.as_str(),
     }

@@ -20,7 +20,7 @@ use opensecond_core::task::{
     AreaId, GoalId, Landed, Owner, ProjectId, Size, Status, TaskChange, TaskId, Who, date_only, day,
 };
 use opensecond_db::{AreaChange, LineKind, NewTask};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::{NoArgs, Tool, ToolContext, ToolError, ToolOutput};
@@ -47,7 +47,7 @@ where
 }
 
 /// Whose a task is: the person's (`owner`) or the assistant's (`assistant`).
-#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) enum OwnerArg {
     /// The person's own to do.
     #[serde(rename = "owner")]
@@ -67,7 +67,7 @@ impl From<OwnerArg> for Owner {
 }
 
 /// A task's status.
-#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum StatusArg {
     /// Not started.
@@ -95,7 +95,7 @@ impl From<StatusArg> for Status {
 }
 
 /// A rough size of the person's time: S about an hour, M three, L a day, XL several days.
-#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) enum SizeArg {
     /// About an hour.
     S,
@@ -162,7 +162,7 @@ pub(crate) enum StateArg {
 }
 
 impl StateArg {
-    const fn word(self) -> &'static str {
+    pub(super) const fn word(self) -> &'static str {
         match self {
             Self::NeedsYou => "needs_you",
             Self::Working => "working",
@@ -172,11 +172,11 @@ impl StateArg {
     }
 }
 
-fn whole(id: i64) -> Option<i64> {
+pub(super) fn whole(id: i64) -> Option<i64> {
     (id != 0).then_some(id)
 }
 
-fn days(text: Option<&str>) -> Result<Option<jiff::civil::Date>, ToolError> {
+pub(super) fn days(text: Option<&str>) -> Result<Option<jiff::civil::Date>, ToolError> {
     day(text).map_err(ToolError::refused)
 }
 
@@ -221,7 +221,7 @@ impl Tool for Tasks {
     }
 
     fn description(&self) -> &'static str {
-        "The user's tasks as trees: each project with open work, its areas (project > area > tasks > \
+        "Legacy alias for thread_list. The user's tasks as trees: each project with open work, its areas (project > area > tasks > \
          subtasks, any depth) and its tasks outside them, one line per task with its state rolled up \
          from its leaves (! needs the user, ~ working, ○ not started, ✓ done; done work folded into a \
          count). space_id / channel_id: only that Space's or Channel's tasks, as trees (subtasks \
@@ -284,7 +284,7 @@ impl Tool for TaskTool {
     }
 
     fn description(&self) -> &'static str {
-        "A task and its full history: its brief, status, ask, subtasks, findings, links and runs. \
+        "Legacy alias for thread_read. A task and its full history: its brief, status, ask, subtasks, findings, links and runs. \
          A worker reads its own task with it."
     }
 
@@ -444,6 +444,14 @@ impl Tool for TaskCreate {
             }
             None => None,
         };
+        let caller_space = tasks.space_of_room(ctx.room).await?;
+        let default_room = if place.channel.is_some() {
+            place.channel
+        } else if pid.is_none() && (place.space.is_none() || place.space == caller_space) {
+            Some(ctx.room)
+        } else {
+            None
+        };
         let made = tasks
             .create(
                 NewTask {
@@ -458,7 +466,7 @@ impl Tool for TaskCreate {
                     size: a.size.map(Size::from),
                     parent,
                     space,
-                    room: place.channel,
+                    room: default_room,
                     progress: a.progress,
                     total: a.total,
                     unit: a.unit.clone(),
@@ -709,7 +717,7 @@ impl TaskUpdateArgs {
     }
 }
 
-fn valid_runner(runner: &str) -> bool {
+pub(super) fn valid_runner(runner: &str) -> bool {
     let ok = |rest: &str, extra: &str| {
         !rest.is_empty()
             && rest
@@ -726,7 +734,7 @@ fn valid_runner(runner: &str) -> bool {
 
 /// After `task_update` on a task with a pending Go ahead (`wait`): its card kept in front of
 /// the owner, a line set by hand (`hand`) noted under it; what the agent is told.
-async fn keep_gate(
+pub(super) async fn keep_gate(
     ctx: &ToolContext,
     id: TaskId,
     wait: &GateWait,
@@ -773,7 +781,7 @@ impl Tool for TaskUpdate {
     }
 
     fn description(&self) -> &'static str {
-        "Change a task: status (done when it's done), title, body (a brief lets a worker pick your \
+        "Legacy alias for thread_update. Change a task: status (done when it's done), title, body (a brief lets a worker pick your \
          task up), owner, space_id (moves it and its subtasks), channel_id, project_id \
          (legacy), deadline (null: the project's), hard, size, today, \
          parked_until (a date: the user said not now; always give one). link_threads, \
@@ -999,7 +1007,7 @@ impl Tool for TaskNote {
     }
 
     fn description(&self) -> &'static str {
-        "Add a line to a task's history (what you did, what you found): kept in its activity \
+        "Legacy alias for thread_reply. Add a line to a task's history (what you did, what you found): kept in its activity \
          log. kind checkpoint: a short update the user should read (a result ready to look at, \
          a reply to them), shown in the task's conversation. files: what it produced (files on \
          this machine or https links), in order; new pictures and videos are the task's next \
@@ -1154,7 +1162,7 @@ impl Tool for TaskAsk {
     }
 
     fn description(&self) -> &'static str {
-        "Put the one decision a task needs in front of the user: what they should do (action, the \
+        "Legacy alias for thread_ask. Put the one decision a task needs in front of the user: what they should do (action, the \
          card's headline), context (why now), the question and the answers. Only for a real ask: it \
          goes under Needs you. A real choice between things to compare: each option a card (label, \
          title, summary, 2-4 fields with the same keys, badge, pick + why, then, files), so they \
@@ -1366,7 +1374,7 @@ impl Tool for TaskDone {
     }
 
     fn description(&self) -> &'static str {
-        "A task is finished and needs nothing from the user: a short plain summary of the result \
+        "Legacy alias for thread_update (status done + summary). A task is finished and needs nothing from the user: a short plain summary of the result \
          goes to its history and it is done. A worker finishes its own task with it."
     }
 

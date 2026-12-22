@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 /// The static prefix's epoch: bumped when a security or correctness change to the static text
 /// must reach sessions already running. A session made under an older one is retired at its
 /// next turn.
-pub const PREFIX_EPOCH: i64 = 1;
+pub const PREFIX_EPOCH: i64 = 2;
 
 /// The line a boot envelope starts with.
 pub const SESSION_OPEN: &str = "[Session]";
@@ -63,6 +63,7 @@ const RULES_CHANGED: &str =
 const RULES_CLEARED: &str = "(The owner's rules for you were all removed.)";
 const CARDS_CHANGED: &str = "(These cards changed since you were last shown them:)";
 const CHANNELS_CHANGED: &str = "(The rooms changed since you were last shown them.)";
+const THREADS_CHANGED: &str = "(The active threads changed since you were last shown them.)";
 
 /// The engine a session runs on, as the ledger names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +96,8 @@ pub enum DeltaKind {
     CardChanged,
     /// The rooms it can see (added, renamed or left).
     ChannelsChanged,
+    /// The active Threads it can see (opened, renamed or closed).
+    ThreadsChanged,
 }
 
 impl DeltaKind {
@@ -106,6 +109,7 @@ impl DeltaKind {
             Self::RulesChanged => "RULES_CHANGED",
             Self::CardChanged => "CARD_CHANGED",
             Self::ChannelsChanged => "CHANNELS_CHANGED",
+            Self::ThreadsChanged => "THREADS_CHANGED",
         }
     }
 }
@@ -163,6 +167,8 @@ pub struct Snapshot {
     pub here: Option<(RoomId, String)>,
     /// The rooms it can see, the one it is in included, by id.
     pub channels: BTreeMap<i64, String>,
+    /// Active non-archived Threads it can see (ReBAC-filtered), by room id.
+    pub threads: BTreeMap<i64, String>,
     /// The owner's rules, when there are any.
     pub rules: Option<String>,
     /// What it always knows about the owner, when there is a profile.
@@ -182,6 +188,9 @@ pub struct Seen {
     pub rules: Option<String>,
     /// The rooms, by id, with the names they had.
     pub channels: BTreeMap<i64, String>,
+    /// Active non-archived Threads, by room id, with the names they had.
+    #[serde(default)]
+    pub threads: BTreeMap<i64, String>,
     /// The cards, by scope.
     pub cards: BTreeMap<i64, SeenCard>,
 }
@@ -212,6 +221,7 @@ pub fn seen_of(snapshot: &Snapshot) -> Seen {
         profile: hash_of(snapshot.profile.as_deref()),
         rules: hash_of(snapshot.rules.as_deref()),
         channels: snapshot.channels.clone(),
+        threads: snapshot.threads.clone(),
         cards: snapshot
             .cards
             .iter()
@@ -253,6 +263,17 @@ pub fn boot_body(snapshot: &Snapshot, handover: Option<&str>) -> String {
     if !others.is_empty() {
         body.push_str(" The other rooms: ");
         body.push_str(&others.join(", "));
+        body.push('.');
+    }
+    let active_threads: Vec<String> = snapshot
+        .threads
+        .iter()
+        .filter(|(id, _)| **id != room.get())
+        .map(|(id, name)| format!("{name} (thread-{id})"))
+        .collect();
+    if !active_threads.is_empty() {
+        body.push_str(" Active threads: ");
+        body.push_str(&active_threads.join(", "));
         body.push('.');
     }
     if let Some(rules) = snapshot.rules.as_deref().map(str::trim)
@@ -345,7 +366,53 @@ pub fn deltas(snapshot: &Snapshot, seen: &Seen) -> Vec<(DeltaKind, String)> {
             update_block(DeltaKind::ChannelsChanged, &body),
         ));
     }
+    if let Some(body) = threads_delta(*room, &snapshot.threads, &seen.threads) {
+        out.push((
+            DeltaKind::ThreadsChanged,
+            update_block(DeltaKind::ThreadsChanged, &body),
+        ));
+    }
     out
+}
+
+fn threads_delta(
+    room: RoomId,
+    now: &BTreeMap<i64, String>,
+    seen: &BTreeMap<i64, String>,
+) -> Option<String> {
+    if now == seen {
+        return None;
+    }
+    let mut lines = vec![THREADS_CHANGED.to_owned()];
+    let added: Vec<String> = now
+        .iter()
+        .filter(|(id, _)| **id != room.get() && !seen.contains_key(id))
+        .map(|(id, name)| format!("{name} (thread-{id})"))
+        .collect();
+    if !added.is_empty() {
+        lines.push(format!("Opened threads: {}.", added.join(", ")));
+    }
+    let renamed: Vec<String> = now
+        .iter()
+        .filter(|(id, _)| **id != room.get())
+        .filter_map(|(id, name)| {
+            seen.get(id)
+                .filter(|was| *was != name)
+                .map(|was| format!("{was} is now {name} (thread-{id})"))
+        })
+        .collect();
+    if !renamed.is_empty() {
+        lines.push(format!("Renamed threads: {}.", renamed.join("; ")));
+    }
+    let closed: Vec<String> = seen
+        .iter()
+        .filter(|(id, _)| **id != room.get() && !now.contains_key(id))
+        .map(|(id, name)| format!("{name} (thread-{id})"))
+        .collect();
+    if !closed.is_empty() {
+        lines.push(format!("Closed threads: {}.", closed.join(", ")));
+    }
+    (lines.len() > 1).then(|| lines.join("\n"))
 }
 
 fn cards_delta(snapshot: &Snapshot, seen: &Seen, now: &Seen) -> Option<String> {
@@ -591,6 +658,10 @@ impl SessionEnvelope {
     /// # Errors
     ///
     /// [`DbError`] when the rooms, the rules or the cards could not be read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles channels, active Threads, rules, profile, cards, and ReBAC filtering for one snapshot"
+    )]
     pub async fn snapshot(&self, room: RoomId, handover: bool) -> Result<Snapshot, DbError> {
         let rooms = self.rooms.list().await?;
         let here = rooms.iter().find(|known| known.id == room);
@@ -602,6 +673,11 @@ impl SessionEnvelope {
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
         channels.insert(room.get(), name.clone());
+        let mut threads: BTreeMap<i64, String> = rooms
+            .iter()
+            .filter(|known| known.task.is_some() && !known.is_archived())
+            .map(|known| (known.id.get(), known.name.clone()))
+            .collect();
         let rules = match &self.rules {
             Some(learning) => {
                 let text = learning.rules_text().await?;
@@ -625,6 +701,16 @@ impl SessionEnvelope {
                     if let Ok(subject) = opensecond_core::scope::agent_scope_subject(&AgentId::MAIN)
                     {
                         channels.retain(|id, _| {
+                            let rid = RoomId::new(*id);
+                            *id == room.get()
+                                || (audience.meta(rid).is_some()
+                                    && audience.check(
+                                        &subject,
+                                        opensecond_core::scope::ScopePermission::CanView,
+                                        rid,
+                                    ))
+                        });
+                        threads.retain(|id, _| {
                             let rid = RoomId::new(*id);
                             *id == room.get()
                                 || (audience.meta(rid).is_some()
@@ -684,6 +770,7 @@ impl SessionEnvelope {
         Ok(Snapshot {
             here: Some((room, name)),
             channels,
+            threads,
             rules,
             profile,
             cards,
@@ -839,7 +926,7 @@ impl SessionEnvelope {
             prefix_text: prefix.text.clone(),
             seen_profile: seen.profile.clone(),
             seen_rules: seen.rules.clone(),
-            seen_channels: Some(serde_json::to_string(&seen.channels).unwrap_or_default()),
+            seen_channels: Some(encode_seen_rooms(&seen.channels, &seen.threads)),
             seen_cards: Some(serde_json::to_string(&seen.cards).unwrap_or_default()),
             created_at,
             updated_at: now,
@@ -888,16 +975,54 @@ impl SessionEnvelope {
     }
 }
 
+#[derive(Serialize)]
+struct SplitRooms<'a> {
+    channels: &'a BTreeMap<i64, String>,
+    threads: &'a BTreeMap<i64, String>,
+}
+
+fn encode_seen_rooms(channels: &BTreeMap<i64, String>, threads: &BTreeMap<i64, String>) -> String {
+    if threads.is_empty() {
+        serde_json::to_string(channels).unwrap_or_default()
+    } else {
+        serde_json::to_string(&SplitRooms { channels, threads }).unwrap_or_default()
+    }
+}
+
 /// What `row` says its session has seen (an unreadable part: nothing seen of it).
 fn seen_from_row(row: &PrefixLedgerRow) -> Seen {
+    let (channels, threads) = row
+        .seen_channels
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .map_or_else(Default::default, |value| {
+            if let Some(obj) = value.as_object()
+                && obj
+                    .get("channels")
+                    .is_some_and(serde_json::Value::is_object)
+                && obj.get("threads").is_some_and(serde_json::Value::is_object)
+            {
+                let channels = obj
+                    .get("channels")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let threads = obj
+                    .get("threads")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                (channels, threads)
+            } else {
+                let channels = serde_json::from_value(value).unwrap_or_default();
+                (channels, BTreeMap::new())
+            }
+        });
     Seen {
         profile: row.seen_profile.clone(),
         rules: row.seen_rules.clone(),
-        channels: row
-            .seen_channels
-            .as_deref()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_default(),
+        channels,
+        threads,
         cards: row
             .seen_cards
             .as_deref()
@@ -953,6 +1078,7 @@ mod tests {
                 (2, "Atlas".to_owned()),
                 (3, "Home".to_owned()),
             ]),
+            threads: BTreeMap::new(),
             rules: Some("Rules: be brief.".to_owned()),
             profile: Some("About the user: likes tea.".to_owned()),
             cards: vec![
@@ -1106,7 +1232,7 @@ mod tests {
             prefix_text: String::new(),
             seen_profile: seen.profile.clone(),
             seen_rules: seen.rules.clone(),
-            seen_channels: Some(serde_json::to_string(&seen.channels).unwrap_or_default()),
+            seen_channels: Some(encode_seen_rooms(&seen.channels, &seen.threads)),
             seen_cards: Some(serde_json::to_string(&seen.cards).unwrap_or_default()),
             created_at: at(0),
             updated_at: at(0),
@@ -1120,6 +1246,73 @@ mod tests {
         assert_eq!(a, agent_key("ember", &["plans", "Ada", ""]));
         assert_ne!(a, agent_key("ember", &["plans", "Bo", ""]));
         assert!(a.starts_with("ember:"));
+    }
+
+    #[test]
+    fn prefix_epoch_is_two_and_threads_delta_plus_legacy_rooms_round_trip() {
+        assert_eq!(PREFIX_EPOCH, 2);
+        let mut snap = snapshot();
+        snap.threads.insert(84, "Audit".to_owned());
+        let boot = boot_body(&snap, None);
+        assert!(
+            boot.contains("Active threads: Audit (thread-84)."),
+            "{boot}"
+        );
+        let seen = seen_of(&snap);
+
+        // Opened, renamed, closed.
+        let mut opened = snap.clone();
+        opened.threads.insert(90, "Bench".to_owned());
+        let d_open = deltas(&opened, &seen);
+        assert!(
+            d_open
+                .iter()
+                .any(|(k, b)| *k == DeltaKind::ThreadsChanged && b.contains("Bench (thread-90)")),
+            "{d_open:?}"
+        );
+        let mut renamed = snap.clone();
+        renamed.threads.insert(84, "Audit v2".to_owned());
+        let d_ren = deltas(&renamed, &seen);
+        assert!(
+            d_ren.iter().any(|(k, b)| *k == DeltaKind::ThreadsChanged
+                && b.contains("Audit is now Audit v2 (thread-84)")),
+            "{d_ren:?}"
+        );
+        let mut closed = snap.clone();
+        closed.threads.clear();
+        let d_close = deltas(&closed, &seen);
+        assert!(
+            d_close
+                .iter()
+                .any(|(k, b)| *k == DeltaKind::ThreadsChanged && b.contains("Audit (thread-84)")),
+            "{d_close:?}"
+        );
+
+        // Split JSON round-trip and legacy flat-map decoding.
+        let split_row = PrefixLedgerRow {
+            session_id: "s".to_owned(),
+            engine: "claude".to_owned(),
+            agent: "a".to_owned(),
+            lane: lane(RoomId::new(2)),
+            prefix_epoch: PREFIX_EPOCH,
+            prefix_sha256: String::new(),
+            prefix_text: String::new(),
+            seen_profile: seen.profile.clone(),
+            seen_rules: seen.rules.clone(),
+            seen_channels: Some(encode_seen_rooms(&seen.channels, &seen.threads)),
+            seen_cards: Some(serde_json::to_string(&seen.cards).unwrap_or_default()),
+            created_at: at(0),
+            updated_at: at(0),
+        };
+        assert_eq!(seen_from_row(&split_row).threads, snap.threads);
+
+        let legacy_row = PrefixLedgerRow {
+            seen_channels: Some(serde_json::to_string(&seen.channels).unwrap_or_default()),
+            ..split_row
+        };
+        let legacy_seen = seen_from_row(&legacy_row);
+        assert_eq!(legacy_seen.channels, seen.channels);
+        assert!(legacy_seen.threads.is_empty());
     }
 
     #[tokio::test]

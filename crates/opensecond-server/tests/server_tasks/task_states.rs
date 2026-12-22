@@ -140,11 +140,11 @@ async fn stalled_events(app: &TestApp) -> Vec<Event> {
 
 /// The texts of Main's stalled-task events about `task`.
 async fn woken_for(app: &TestApp, task: TaskId) -> Vec<String> {
-    let opens = format!("{} \"", task.key());
+    let prefix = format!("stalled:{}:", task.get());
     stalled_events(app)
         .await
         .into_iter()
-        .filter(|event| event.text.starts_with(&opens))
+        .filter(|event| event.key.as_deref().is_some_and(|k| k.starts_with(&prefix)))
         .map(|event| event.text)
         .collect()
 }
@@ -221,11 +221,10 @@ pub(crate) async fn a_task_runs_only_while_its_turn_runs_then_waits_between_turn
     assert_eq!(woken.len(), 1, "{woken:?}");
     let news = &woken[0];
     assert!(
-        news.starts_with(&format!(
-            "{} \"the lexer\" is stalled: marked working, and nothing has run on it for 31 \
-             minutes.",
-            id.key()
-        )),
+        news.starts_with(
+            "Thread \"the lexer\" is stalled: marked working, and nothing has run on it for 31 \
+             minutes."
+        ),
         "{news}"
     );
     assert!(
@@ -1339,7 +1338,9 @@ pub(crate) async fn startup_wake_stalled_wakes_project_room_once_and_never_dupli
         .collect();
     assert_eq!(room_stalls.len(), 1, "{room_stalls:?}");
     assert!(
-        room_stalls[0].text.contains(&id.key()),
+        room_stalls[0]
+            .text
+            .contains("Thread \"durable reconciler\" is stalled"),
         "{}",
         room_stalls[0].text
     );

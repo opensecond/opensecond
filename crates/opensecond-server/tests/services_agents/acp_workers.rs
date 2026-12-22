@@ -284,10 +284,21 @@ async fn a_task_on_a_gemini_model_runs_on_the_acp_agent_with_the_worker_tools() 
     let rules = open["_meta"]["antigravity"]["systemPrompt"]["append"]
         .as_str()
         .unwrap();
-    assert!(rules.contains("you own exactly one task"), "{rules}");
+    assert!(rules.contains("you own exactly one Thread"), "{rules}");
     let brief = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+    let thread_room = app
+        .state
+        .rooms()
+        .store()
+        .of_task(task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
-        brief.contains(&format!("Task {}: the parser review", task.key())),
+        brief.contains(&format!(
+            "Thread: the parser review (thread-{})",
+            thread_room.id.get()
+        )),
         "{brief}"
     );
 
