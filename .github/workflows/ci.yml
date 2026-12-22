@@ -105,7 +105,7 @@ jobs:
             changed=$(git diff --name-only FETCH_HEAD HEAD)
             printf 'changed:\n%s\n' "$changed"
             # Paths outside the Mac build: the Mac helper reads apps/extension/manifest.json, so that stays in.
-            mac_free='^(apps/desktop/|apps/mobile/|apps/web/|apps/extension/|site/|docs/|research/|website/|packages/|deploy/|patches/|crates/opensecond-relay/|\.github/dependabot\.yml$|\.gitleaks[^/]*\.toml$|(README|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$|LICENSE-|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
+            mac_free='^(apps/desktop/|apps/mobile/|apps/web/|apps/extension/|site/|docs/|research/|website/|packages/|deploy/|patches/|crates/opensecond-relay/|\.github/dependabot\.yml$|\.gitleaks[^/]*\.toml$|(README|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$|LICENSE(-.*)?$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
             mac_inside='^apps/extension/manifest\.json$'
             if [ -n "$changed" ] && ! grep -vE "$mac_free" <<<"$changed" | grep -q . && ! grep -qE "$mac_inside" <<<"$changed"; then
               echo "Nothing the Mac builds changed: no macOS legs."; out 'os=["linux","windows"]'
@@ -136,7 +136,7 @@ jobs:
           printf 'changed:\n%s\n' "$changed"
           has() { grep -qE "$1" <<<"$changed"; }
           # Paths nothing in the Rust build reads (apps/extension/manifest.json is read by apps/hands).
-          rust_free='^(apps/desktop/|apps/mobile/|apps/web/|apps/extension/|site/|docs/|research/|website/|packages/|deploy/|patches/|\.github/|\.gitleaks[^/]*\.toml$|\.gitignore$|[^/]+\.md$|LICENSE-|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
+          rust_free='^(apps/desktop/|apps/mobile/|apps/web/|apps/extension/|site/|docs/|research/|website/|packages/|deploy/|patches/|\.github/|\.gitleaks[^/]*\.toml$|\.gitignore$|[^/]+\.md$|LICENSE(-.*)?$|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
           js_shared='^(packages/|patches/|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
           js_workspace='^(apps/(desktop|mobile|web|extension)/|packages/|patches/|package\.json$|pnpm-(lock|workspace)\.yaml$|\.nvmrc$)'
           rust=false js=false desktop=false mobile=false website_only=false extension=false deny=false machete=false

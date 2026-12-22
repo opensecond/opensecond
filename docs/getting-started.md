@@ -4,7 +4,7 @@ description: Install OpenSecond, set up your OpenSecond server, choose what your
 
 # Getting started
 
-OpenSecond is an open-source personal assistant you run yourself. Your assistant lives on a
+OpenSecond is a source-available personal assistant you run yourself. Your assistant lives on a
 computer you own (your OpenSecond server), and you talk to it from the desktop app and the phone
 app. This page takes you from download to your first message.
 

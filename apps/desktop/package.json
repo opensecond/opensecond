@@ -4,7 +4,7 @@
   "private": true,
   "description": "OpenSecond Desktop built on Electron, React, TypeScript, and the OpenSecond Design System",
   "author": "OpenSecond contributors",
-  "license": "MIT OR Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "main": "dist/main/index.cjs",
   "engines": {

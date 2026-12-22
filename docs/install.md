@@ -87,7 +87,7 @@ Open **Settings → Apps** (**Installed apps** on Windows 11, **Apps & features*
 
 Run the server on its own on a computer that stays on, such as a Linux box, a home server or a
 spare Mac, and pair the desktop and phone apps with it. There's one archive per system; each
-holds the `opensecond-server` binary, `LICENSE-MIT`, `LICENSE-APACHE` and a `README.md`.
+holds the `opensecond-server` binary, `LICENSE` and a `README.md`.
 
 On Linux (x64 shown; use `linux-arm64` on 64-bit ARM) and macOS:
 

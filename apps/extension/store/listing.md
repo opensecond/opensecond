@@ -52,8 +52,8 @@ or your own computer or Tailscale address). Your server keeps them on the comput
 to the AI model you chose for it, such as Claude under your own account. Before the first pairing the extension shows
 you all of this and waits for your OK.
 
-You need an OpenSecond server: the desktop app runs one for you, or run the open-source server yourself
-(github.com/opensecond/opensecond). Without one the extension stays idle. Open source under MIT or Apache-2.0; the
+You need an OpenSecond server: the desktop app runs one for you, or run the server yourself
+(github.com/opensecond/opensecond). Without one the extension stays idle. Free for personal and non-commercial use under the PolyForm Noncommercial License 1.0.0; the
 extension's code is in apps/extension, unminified, as it runs.
 
 ## Privacy practices

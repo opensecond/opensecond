@@ -94,7 +94,10 @@ const BEARER: &str = "bearer";
     info(
         title = "opensecond",
         description = "The HTTP/SSE API the OpenSecond apps talk to. See docs/api.md.",
-        license(name = "MIT OR Apache-2.0", identifier = "MIT OR Apache-2.0")
+        license(
+            name = "PolyForm Noncommercial License 1.0.0",
+            identifier = "PolyForm-Noncommercial-1.0.0",
+        )
     ),
     modifiers(&BearerScheme),
     components(schemas(

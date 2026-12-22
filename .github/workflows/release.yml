@@ -226,7 +226,7 @@ jobs:
           else
             cp target/dist/opensecond-server "dist/$name/"
           fi
-          cp LICENSE-MIT LICENSE-APACHE README.md "dist/$name/"
+          cp LICENSE README.md "dist/$name/"
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip -bd "$name.zip" "$name" > /dev/null

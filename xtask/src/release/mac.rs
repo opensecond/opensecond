@@ -45,7 +45,7 @@ use crate::workspace::{self, Workspace};
 /// The release workflow, as `gh` names it.
 pub(crate) const WORKFLOW: &str = "release.yml";
 /// The files every server archive holds beside the binary.
-const SERVER_EXTRAS: [&str; 3] = ["LICENSE-MIT", "LICENSE-APACHE", "README.md"];
+const SERVER_EXTRAS: [&str; 2] = ["LICENSE", "README.md"];
 
 /// Options of `cargo xtask release mac`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]

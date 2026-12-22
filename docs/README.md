@@ -1,10 +1,10 @@
 ---
-description: Install, use and extend OpenSecond, the open-source personal assistant you run on your own computer.
+description: Install, use and extend OpenSecond, the source-available personal assistant you run on your own computer.
 ---
 
 # OpenSecond docs
 
-OpenSecond is an open-source personal assistant you run yourself: a desktop app, a phone app, and the server they talk
+OpenSecond is a source-available personal assistant you run yourself: a desktop app, a phone app, and the server they talk
 to, your OpenSecond server. These docs cover installing it, using it, and how it's built. They live in the repository beside
 the code and change with it; every page has an edit link.
 

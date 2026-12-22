@@ -47,10 +47,13 @@ rustPlatform.buildRustPackage {
   meta = {
     inherit description;
     homepage = "https://opensecond.ai";
-    license = with lib.licenses; [
-      mit
-      asl20
-    ];
+    license = {
+      fullName = "PolyForm Noncommercial License 1.0.0";
+      spdxId = "PolyForm-Noncommercial-1.0.0";
+      url = "https://polyformproject.org/licenses/noncommercial/1.0.0";
+      free = false;
+      redistributable = true;
+    };
     mainProgram = bin;
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };

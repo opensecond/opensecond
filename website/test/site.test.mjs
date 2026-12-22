@@ -326,8 +326,10 @@ test("opensecond.ai credits Calico: the About page, the docs header and footer, 
   const header = fs.readFileSync(path.join(ROOT, "website/src/components/Header.astro"), "utf8");
   assert.ok(header.includes(">by Calico<"), "the docs header says by Calico");
   const footer = fs.readFileSync(path.join(ROOT, "website/src/components/SiteFooter.astro"), "utf8");
-  assert.ok(footer.includes("© 2026 Calico. OpenSecond is open source under MIT or Apache-2.0."), "the docs footer credits Calico");
-  assert.ok(fs.readFileSync(path.join(ROOT, "LICENSE-MIT"), "utf8").includes("Copyright (c) 2026 Calico"), "LICENSE-MIT names Calico");
+  assert.ok(footer.includes("© 2026 Calico Technologies Inc. Free for personal &amp; non-commercial use under PolyForm Noncommercial 1.0.0."), "the docs footer credits Calico");
+  const license = fs.readFileSync(path.join(ROOT, "LICENSE"), "utf8");
+  assert.ok(license.includes("PolyForm Noncommercial License 1.0.0"), "LICENSE uses PolyForm Noncommercial License 1.0.0");
+  assert.ok(license.includes("Copyright (c) 2026 Calico Technologies Inc."), "LICENSE names Calico Technologies Inc.");
 
   // After `pnpm --dir website build`, every built docs page carries the same header and footer.
   const dist = path.join(ROOT, "website/dist");
@@ -339,7 +341,7 @@ test("opensecond.ai credits Calico: the About page, the docs header and footer, 
     const rel = path.relative(dist, file);
     if (!html.includes('class="eh-header"')) continue; // redirect stubs
     assert.ok(html.includes(">by Calico<"), `${rel}: header says by Calico`);
-    assert.ok(html.includes("© 2026 Calico."), `${rel}: footer credits Calico`);
+    assert.ok(html.includes("© 2026 Calico Technologies Inc."), `${rel}: footer credits Calico`);
   }
 });
 
