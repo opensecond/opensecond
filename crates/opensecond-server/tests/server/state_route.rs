@@ -282,3 +282,98 @@ async fn legacy_looking_header_marks_the_room_on_screen_too() {
     assert_eq!(looking.status, 200);
     assert!(app.state.presence().is_looked_at(RoomId::MAIN));
 }
+
+#[tokio::test]
+async fn state_exposes_canonical_supervision_fields_across_issues_executions_and_threads() {
+    use opensecond_core::Clock as _;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let now = app.clock.now();
+    let created = app
+        .state
+        .tasks()
+        .create(
+            opensecond_db::NewTask {
+                title: "Review release checklist".to_owned(),
+                body: Some("Confirm checklist items.".to_owned()),
+                owner: Some(opensecond_core::task::Owner::Assistant),
+                ..opensecond_db::NewTask::default()
+            },
+            opensecond_core::task::Who::Assistant,
+        )
+        .await
+        .unwrap();
+    app.state
+        .tasks()
+        .ask(
+            created.id,
+            opensecond_server::services::tasks::AskInput {
+                question: "Ready to ship?".to_owned(),
+                options: vec![
+                    opensecond_core::task::ask::OptionIn::Plain("Ship".to_owned()),
+                    opensecond_core::task::ask::OptionIn::Plain("Hold".to_owned()),
+                ],
+                ..opensecond_server::services::tasks::AskInput::default()
+            },
+            opensecond_core::task::Who::Assistant,
+        )
+        .await
+        .unwrap();
+    let db = opensecond_db::Database::open_existing(&app.url)
+        .await
+        .unwrap();
+    let _room = db
+        .rooms()
+        .create_thread(
+            opensecond_db::NewThreadRoom {
+                parent: RoomId::MAIN,
+                task: created.id,
+                anchor: None,
+                name: "Review release checklist".to_owned(),
+                project: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let answer = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(answer.status, 200);
+    let body = answer.json();
+    let issue = body["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == created.id.get())
+        .expect("created task in state.issues");
+    assert_eq!(issue["live"]["workState"], "escalated");
+    assert_eq!(issue["live"]["threadState"], "waiting");
+    assert_eq!(issue["live"]["threadGroup"], "waiting");
+    assert_eq!(issue["live"]["surface"], "needs_you");
+    assert_eq!(issue["live"]["statusLabel"], "Needs you");
+    assert_eq!(issue["live"]["statusSummary"], "Decide: ready to ship?");
+
+    let exec = body["executions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task"] == created.id.get())
+        .expect("created task in state.executions");
+    assert_eq!(exec["workState"], "escalated");
+    assert_eq!(exec["threadGroup"], "waiting");
+    assert_eq!(exec["threadState"], "waiting");
+    assert_eq!(exec["surface"], "needs_you");
+    assert_eq!(exec["statusLabel"], "Needs you");
+    assert_eq!(exec["statusSummary"], "Decide: ready to ship?");
+
+    let anchor = body["taskThreads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task"] == created.id.get())
+        .expect("created task in state.taskThreads");
+    assert_eq!(anchor["threadGroup"], "waiting");
+    assert_eq!(anchor["surface"], "needs_you");
+    assert_eq!(anchor["statusSummary"], "Decide: ready to ship?");
+}

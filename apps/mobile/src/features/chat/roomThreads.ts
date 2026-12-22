@@ -1,4 +1,12 @@
-import { ASSISTANT, type AnchorThread, type Issue, type OpenSecondState, type TaskStatus } from "@/api";
+import {
+  ASSISTANT,
+  type AnchorThread,
+  type AttentionSurface,
+  type CanonicalThreadGroup,
+  type Issue,
+  type OpenSecondState,
+  type TaskStatus,
+} from "@/api";
 import { parseInstant } from "@/format/time";
 import { agentWork, hostRoom, taskRoom } from "@/features/liveWork/agentWork";
 import { hasActiveRunner, isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
@@ -35,6 +43,10 @@ export interface RoomThread {
   /** The thread room to open, when the task has one. */
   threadRoom: number | null;
   lastAt: Date | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusSummary?: string | null;
 }
 
 /**
@@ -65,6 +77,10 @@ export function roomThreads(state: OpenSecondState | undefined, room: number, no
         place: w.place,
         threadRoom: w.threadRoom === room ? null : w.threadRoom,
         lastAt: w.updated,
+        threadGroup: w.threadGroup ?? issue?.live?.threadGroup ?? null,
+        surface: w.surface ?? issue?.live?.surface ?? null,
+        drawerLead: w.drawerLead ?? issue?.live?.drawerLead ?? null,
+        statusSummary: w.statusSummary ?? issue?.live?.statusSummary ?? null,
       };
     });
 }
@@ -74,8 +90,11 @@ export function roomThreads(state: OpenSecondState | undefined, room: number, no
  * omits zeroed 0/N checklist counts, and keeps real progress quiet at the end.
  */
 export function roomThreadSummary(
-  t: Pick<RoomThread, "planDone" | "planTotal" | "waiting" | "running" | "step" | "status"> & Partial<Pick<RoomThread, "place" | "policy">>,
+  t: Pick<RoomThread, "planDone" | "planTotal" | "waiting" | "running" | "step" | "status"> &
+    Partial<Pick<RoomThread, "place" | "policy" | "statusSummary">>,
 ): string {
+  const canonical = t.statusSummary?.trim();
+  if (canonical) return canonical;
   const done = t.planDone ?? 0;
   const progress = t.planTotal && done > 0 ? `${done}/${t.planTotal}` : null;
   const words = t.waiting
@@ -123,13 +142,18 @@ function lastWord(issue: Issue | undefined): string | null {
   return last && !isSystemMoment({ text: last }) ? oneLine(last) : null;
 }
 
+function canonicalGroup(value: string | null | undefined): ThreadGroup | null {
+  if (value === "working" || value === "waiting" || value === "idle" || value === "resolved") return value;
+  return null;
+}
+
 /**
- * Where a thread stands. Waiting on you comes first, as it blocks the thread; otherwise trust
- * the canonical live projection (`agentWork` / `state.executions`) so active runs and active
- * watch/unit runners stay in Working even after the last plan step is ticked. A finished plan
- * nobody closed stays in Idle, not Resolved, so what is ready for review isn't tucked away.
+ * Where a thread stands: trusts the canonical server-computed `threadGroup` when present,
+ * falling back to local rules only for older servers.
  */
 function groupOf(t: RoomThread, issue: Issue | undefined): ThreadGroup {
+  const canonical = canonicalGroup(t.threadGroup) ?? canonicalGroup(issue?.live?.threadGroup);
+  if (canonical) return canonical;
   if (t.waiting) return "waiting";
   if (issue ? isClosed(issue) : t.status === "done" || t.status === "canceled") return "resolved";
   if (t.running) return "working";
@@ -142,6 +166,8 @@ function isClosed(issue: Issue): boolean {
 }
 
 function lineOf(t: RoomThread, group: ThreadGroup, issue: Issue | undefined, replies: number): string {
+  const canonical = oneLine(t.statusSummary) ?? oneLine(issue?.live?.statusSummary);
+  if (canonical) return canonical;
   if (group === "waiting")
     return oneLine(issue?.action) ?? oneLine(issue?.decision?.question) ?? oneLine(t.step) ?? "Waiting for your reply";
   if (group === "working") return roomThreadSummary({ ...t, step: oneLine(t.step) });
@@ -186,6 +212,10 @@ function restingThread(anchor: AnchorThread | undefined, issue: Issue | undefine
     place: null,
     threadRoom,
     lastAt: null,
+    threadGroup: issue?.live?.threadGroup ?? anchor?.threadGroup ?? null,
+    surface: issue?.live?.surface ?? anchor?.surface ?? null,
+    drawerLead: issue?.live?.drawerLead ?? null,
+    statusSummary: issue?.live?.statusSummary ?? anchor?.statusSummary ?? null,
   };
 }
 

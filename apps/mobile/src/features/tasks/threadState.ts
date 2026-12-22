@@ -31,8 +31,15 @@ export function hasActiveRunner(task: Pick<Issue, "status" | "live">): boolean {
   return /^watch:.+/.test(runner) && (task.live?.state === "running" || task.live?.state === "scheduled");
 }
 
-/** The task thread's one state. */
+function canonicalThreadState(value: string | null | undefined): ThreadState | null {
+  if (value === "running" || value === "waiting" || value === "ready" || value === "done" || value === "failed") return value;
+  return null;
+}
+
+/** The task thread's one state: trusts the server's canonical projection when present. */
 export function threadState(task: ThreadTask): ThreadState {
+  const canonical = canonicalThreadState(task.live?.threadState);
+  if (canonical) return canonical;
   if (task.status === "done") return "done";
   const live = task.live?.state ?? "";
   if (failedLive.has(live)) return "failed";
@@ -48,8 +55,10 @@ export function threadState(task: ThreadTask): ThreadState {
   return "ready";
 }
 
-/** Its badge's words. */
+/** Its badge's words: trusts the server's canonical label when present. */
 export function threadStateLabel(task: ThreadTask): string {
+  const canonical = task.live?.statusLabel?.trim();
+  if (canonical) return canonical;
   switch (threadState(task)) {
     case "running":
       return "Working";
@@ -68,6 +77,7 @@ export type ThreadPrimary = "stop" | "markDone" | "decide" | "reopen" | null;
 
 /** The page's one main action: Stop while it runs, Mark done when it's ready, the answer when it waits, Reopen once done. */
 export function threadPrimary(task: Pick<Issue, "status" | "live" | "plan" | "decision">): ThreadPrimary {
+  if (task.status === "canceled") return null;
   switch (threadState(task)) {
     case "running":
       return "stop";
@@ -77,7 +87,7 @@ export function threadPrimary(task: Pick<Issue, "status" | "live" | "plan" | "de
       return "reopen";
     case "failed":
     case "ready":
-      return task.status === "canceled" ? null : "markDone";
+      return "markDone";
   }
 }
 

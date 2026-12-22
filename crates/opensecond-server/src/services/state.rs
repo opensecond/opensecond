@@ -341,20 +341,69 @@ impl StateService {
         let threads = self.sections.threads.recent().await?;
         let followed = self.sections.threads.followed().await?;
         let running = self.sections.threads.running(room).await?;
-        let plan = self.plan_state().await?;
-        let (thread, task_threads, rows) = self
+        let mut plan = self.plan_state().await?;
+        let mut agents = self.sections.agents.state_rows().await?;
+        let supervision_tree = crate::services::executions::build_agent_tree(&agents);
+        let name_to_id: BTreeMap<String, String> = agents
+            .iter()
+            .filter(|agent| !agent.id.is_main())
+            .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
+            .collect();
+        for issue in &mut plan.issues {
+            crate::services::executions::apply_issue_projection(
+                &supervision_tree,
+                &name_to_id,
+                issue,
+                now,
+            );
+        }
+        let (thread, mut task_threads, rows) = self
             .load_thread_rows(room, &snapshot, &plan, &mut chat, now)
             .await?;
+        let issue_by_id: BTreeMap<i64, &api::tasks::Issue> =
+            plan.issues.iter().map(|i| (i.id.get(), i)).collect();
+        for anchor in &mut task_threads {
+            crate::services::executions::apply_anchor_projection(
+                &supervision_tree,
+                &name_to_id,
+                anchor,
+                issue_by_id.get(&anchor.task.get()).copied(),
+                now,
+            );
+        }
         let working = self.sections.workers.working(&plan.issues, &threads);
         let (approvals, needs, task_views) =
             self.needs_and_views(now, &working, &plan.issues).await?;
+        for row in &mut agents {
+            let has_human_escalation = approvals
+                .iter()
+                .any(|a| a.agent.as_str() == row.id.as_str() && a.waits_on_owner)
+                || plan.issues.iter().any(|issue| {
+                    issue.live.as_ref().and_then(|l| l.surface.as_ref())
+                        == Some(&api::execution::AttentionSurface::NeedsYou)
+                        && issue
+                            .agent
+                            .as_deref()
+                            .is_some_and(|a| a == row.id.as_str() || a == row.name)
+                });
+            if let Ok(proj) = opensecond_core::supervise::project_agent(
+                &supervision_tree,
+                row.id.as_str(),
+                has_human_escalation,
+            ) {
+                row.surface = Some(api::execution::AttentionSurface::from(
+                    proj.surface.as_str(),
+                ));
+                row.drawer_lead = proj.drawer_lead;
+            }
+        }
         let (node_card, node_links, queued, busy_send_mode) = self.load_room_extras(room).await?;
         let room_context = self.sections.room_context.get(room).await?;
         let show_context_indicator = self.sections.room_context.show_indicator().await?;
         let live_busy =
             live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
         let (sessions, my_sessions, executions) =
-            Box::pin(self.load_sessions(&plan.issues, now)).await?;
+            Box::pin(self.load_sessions(&plan.issues, &supervision_tree, &name_to_id, now)).await?;
         let (rows, starred, external_connections) = self.with_scopes(rows).await?;
         Ok(State {
             room: room_to_api(room),
@@ -425,7 +474,7 @@ impl StateService {
             chrome: self.sections.browser.chrome().summary().await?,
             chrome_pairing: self.sections.browser.chrome().pairings(),
             chrome_latest: Some(self.sections.browser.chrome().latest()),
-            agents: self.sections.agents.state_rows().await?,
+            agents,
             approvals,
             needs: Some(needs),
             task_views,
@@ -449,6 +498,8 @@ impl StateService {
     async fn load_sessions(
         &self,
         issues: &[api::tasks::Issue],
+        supervision_tree: &opensecond_core::supervise::SupervisionTree,
+        name_to_id: &BTreeMap<String, String>,
         now: jiff::Timestamp,
     ) -> Result<
         (
@@ -460,10 +511,12 @@ impl StateService {
     > {
         let sessions = self.sections.runners.state_sessions().await?;
         let my_sessions = self.sections.runners.my_sessions().await?;
-        let executions = crate::services::executions::executions(
+        let executions = crate::services::executions::executions_with_tree(
             issues,
             sessions.iter().chain(&my_sessions),
             &self.rooms.list().await?,
+            supervision_tree,
+            name_to_id,
             now,
         );
         Ok((sessions, my_sessions, executions))
@@ -900,6 +953,9 @@ mod tests {
             replies: 0,
             unread,
             last_at: None,
+            thread_group: None,
+            surface: None,
+            status_summary: None,
         };
         let mut threads: Vec<_> = (1..=1_000)
             .rev()

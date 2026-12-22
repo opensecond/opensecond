@@ -662,6 +662,8 @@ export interface SetupItem {
   detail?: string | null;
 }
 
+import type { AttentionSurface } from "./sessions.ts";
+
 export interface SetupPage {
   items: SetupItem[];
 }
@@ -675,6 +677,8 @@ export interface AgentRow {
   principalKind?: AgentPrincipalKind | null;
   enabled: boolean;
   pendingApprovals: number;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
 }
 
 export interface Agent extends AgentRow {

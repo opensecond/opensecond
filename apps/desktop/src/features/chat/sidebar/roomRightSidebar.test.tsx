@@ -699,4 +699,73 @@ describe("Center channel inline thread anchor", () => {
     expect(byId["task:502"]).toMatchObject({ group: "working", subtitle: "Watching: CI checks · running" });
     expect(byId["task:503"]).toMatchObject({ group: "working", subtitle: "Unit: deploy-job" });
   });
+
+  it("trusts canonical server threadGroup, statusSummary, surface, and drawerLead without heuristic drift", () => {
+    const items = collectChannelThreads({
+      roomId: 14,
+      rooms: [{ id: 14, name: "Runtime", unread: 0, needs: 0, busy: false, active: true }],
+      sessions: [],
+      issues: [
+        {
+          id: 601,
+          key: "E-601",
+          title: "Canonical override",
+          owner: "assistant",
+          status: "done",
+          priority: 1,
+          today: false,
+          updated: "2026-12-09T12:00:00Z",
+          channelId: 14,
+          live: {
+            state: "done",
+            alarm: false,
+            threadGroup: "working",
+            surface: "team_drawer",
+            drawerLead: "eng-lead",
+            statusSummary: "Server status summary",
+          },
+        },
+      ],
+      taskThreads: [
+        {
+          room: 91,
+          task: 602,
+          key: "E-602",
+          title: "Canonical anchor",
+          status: "todo",
+          replies: 3,
+          threadGroup: "waiting",
+          surface: "needs_you",
+          statusSummary: "Approve anchor",
+        },
+      ],
+      executions: [
+        {
+          id: "task:601",
+          policy: "coding",
+          state: "finished",
+          task: 601,
+          room: 14,
+          title: "Canonical override",
+          updated: "2026-12-09T12:00:00Z",
+          threadGroup: "working",
+          surface: "team_drawer",
+          drawerLead: "eng-lead",
+          statusSummary: "Server status summary",
+        },
+      ],
+    });
+    const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+    expect(byId["task:601"]).toMatchObject({
+      group: "working",
+      surface: "team_drawer",
+      drawerLead: "eng-lead",
+      subtitle: "Server status summary",
+    });
+    expect(byId["task:602"]).toMatchObject({
+      group: "waiting",
+      surface: "needs_you",
+      subtitle: "Approve anchor",
+    });
+  });
 });

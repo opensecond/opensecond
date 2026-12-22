@@ -29,22 +29,28 @@ export function hasActiveRunner(task: Pick<Issue, "status" | "live">): boolean {
   return r.startsWith("watch:") && r.length > 6 && (task.live?.state === "running" || task.live?.state === "scheduled");
 }
 
+function canonicalThreadState(value: string | null | undefined): ThreadState | null {
+  if (value === "running" || value === "waiting" || value === "ready" || value === "done" || value === "failed") return value;
+  return null;
+}
+
 /**
- * One honest state from everything the task says about itself. A run stays "running" while a live
- * run or active watch/unit runner is attached (even after every plan step is ticked), while a stale
- * "Starting…" overlay with no active run over a complete plan shows as ready for review.
+ * One honest state from everything the task says about itself: trusts the canonical
+ * server-computed projection when present, falling back to local rules only for older servers.
  */
 export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "section">): ThreadStatus {
   const planTotal = task.plan?.total ?? 0;
   const planDone = Math.min(task.plan?.done ?? 0, planTotal || Infinity);
   const complete = planTotal > 0 && planDone >= planTotal;
+  const canonical = canonicalThreadState(task.live?.threadState);
   const liveState = task.live?.state ?? "";
   const open = task.status === "todo" || task.status === "working";
   const activeRun = hasActiveRun(task);
   const activeRunner = hasActiveRunner(task);
 
   let state: ThreadState;
-  if (task.status === "done") state = "done";
+  if (canonical) state = canonical;
+  else if (task.status === "done") state = "done";
   else if (task.status === "canceled" || task.section === "archived") state = "done";
   else if (task.status === "waiting") state = "waiting";
   else if (activeRunner) state = "running";
@@ -52,8 +58,10 @@ export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "sect
   else if (FAILED_LIVE.has(liveState)) state = "failed";
   else state = "ready";
 
+  const canonicalLabel = task.live?.statusLabel?.trim();
   const label =
-    state === "running"
+    canonicalLabel ||
+    (state === "running"
       ? "Working"
       : state === "waiting"
         ? "Needs you"
@@ -65,7 +73,7 @@ export function threadState(task: Pick<Issue, "status" | "live" | "plan" | "sect
             ? "Failed"
             : complete
               ? "Ready for review"
-              : "Not running";
+              : "Not running");
   return { state, label, planDone, planTotal, complete };
 }
 

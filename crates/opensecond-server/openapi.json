@@ -24118,6 +24118,24 @@
             "format": "int32",
             "description": "How many of its requests wait on an answer.",
             "minimum": 0
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface derived from the supervision tree. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch lead whose team drawer hosts this agent when tucked. Left out by older servers."
           }
         }
       },
@@ -24315,6 +24333,35 @@
                 "type": "null"
               }
             ]
+          },
+          "threadGroup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadGroup",
+                "description": "Canonical room-threads group (`working`, `waiting`, `idle`, `resolved`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface (`needs_you`, `home_direct`, `team_drawer`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statusSummary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical single-line status summary. Left out by older servers."
           }
         }
       },
@@ -25014,6 +25061,15 @@
             "description": "After a change: the rooms that move later, and when (`Room 2 moves when its turn\nends`)."
           }
         }
+      },
+      "AttentionSurface": {
+        "type": "string",
+        "description": "One of: needs_you, home_direct, team_drawer. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "needs_you",
+          "home_direct",
+          "team_drawer"
+        ]
       },
       "AuthInfo": {
         "type": "object",
@@ -32692,6 +32748,71 @@
           "updated": {
             "$ref": "#/components/schemas/Timestamp",
             "description": "When it last changed."
+          },
+          "workState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuperviseWorkState",
+                "description": "Canonical `opensecond-supervise` contract state. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadGroup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadGroup",
+                "description": "Canonical room-threads group (`working`, `waiting`, `idle`, `resolved`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadState",
+                "description": "Canonical task-thread badge state (`running`, `waiting`, `ready`, `done`, `failed`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface (`needs_you`, `home_direct`, `team_drawer`). Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch lead whose team drawer hosts this item when tucked. Left out by older servers."
+          },
+          "statusLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical short status badge label. Left out by older servers."
+          },
+          "statusSummary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical single-line status summary. Left out by older servers."
           }
         }
       },
@@ -55538,6 +55659,20 @@
           }
         }
       },
+      "SuperviseWorkState": {
+        "type": "string",
+        "description": "One of: pending, leased, working, waiting_child, escalated, done, failed, canceled. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "pending",
+          "leased",
+          "working",
+          "waiting_child",
+          "escalated",
+          "done",
+          "failed",
+          "canceled"
+        ]
+      },
       "SwarmBudgetDto": {
         "allOf": [
           {
@@ -56446,6 +56581,71 @@
                 "type": "null"
               }
             ]
+          },
+          "workState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuperviseWorkState",
+                "description": "Canonical `opensecond-supervise` contract state. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadState",
+                "description": "Canonical task-thread badge state. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadGroup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadGroup",
+                "description": "Canonical room-threads group. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch lead whose team drawer hosts this task when tucked. Left out by older servers."
+          },
+          "statusLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical short status badge label. Left out by older servers."
+          },
+          "statusSummary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical single-line status summary. Left out by older servers."
           }
         }
       },
@@ -56499,6 +56699,71 @@
           "updatedAt": {
             "$ref": "#/components/schemas/Timestamp",
             "description": "Timestamp when this update was emitted."
+          },
+          "workState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuperviseWorkState",
+                "description": "Canonical `opensecond-supervise` contract state. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadState": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadState",
+                "description": "Canonical task-thread badge state. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadGroup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadGroup",
+                "description": "Canonical room-threads group. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSurface",
+                "description": "Canonical attention surface. Left out by older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drawerLead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch lead whose team drawer hosts this task when tucked. Left out by older servers."
+          },
+          "statusLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical short status badge label. Left out by older servers."
+          },
+          "statusSummary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Canonical single-line status summary. Left out by older servers."
           }
         }
       },
@@ -57264,6 +57529,16 @@
           }
         }
       },
+      "ThreadGroup": {
+        "type": "string",
+        "description": "One of: working, waiting, idle, resolved. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "working",
+          "waiting",
+          "idle",
+          "resolved"
+        ]
+      },
       "ThreadMeta": {
         "type": "object",
         "description": "Metadata carried when viewing a task thread room or task page.",
@@ -57313,6 +57588,17 @@
             "description": "Whether the task's worker or linked runner session is running a turn right now."
           }
         }
+      },
+      "ThreadState": {
+        "type": "string",
+        "description": "One of: running, waiting, ready, done, failed. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "running",
+          "waiting",
+          "ready",
+          "done",
+          "failed"
+        ]
       },
       "ThreadSteerReply": {
         "type": "object",

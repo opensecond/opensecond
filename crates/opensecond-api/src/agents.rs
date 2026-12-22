@@ -789,6 +789,12 @@ pub struct AgentRow {
     /// How many of its requests wait on an answer.
     #[serde(default)]
     pub pending_approvals: u32,
+    /// Canonical attention surface derived from the supervision tree. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::execution::AttentionSurface>,
+    /// Branch lead whose team drawer hosts this agent when tucked. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
 }
 
 #[cfg(test)]

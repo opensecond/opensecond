@@ -481,6 +481,13 @@ fn bare_task_live(state: api::task_live::LiveState) -> api::task_live::TaskLive 
         blocked: false,
         doing: None,
         idle: None,
+        work_state: None,
+        thread_state: None,
+        thread_group: None,
+        surface: None,
+        drawer_lead: None,
+        status_label: None,
+        status_summary: None,
     }
 }
 
@@ -614,6 +621,13 @@ impl TaskService {
             idle,
             plan_step,
             updated_at: timestamp_to_api(self.now()),
+            work_state: None,
+            thread_state: None,
+            thread_group: None,
+            surface: None,
+            drawer_lead: None,
+            status_label: None,
+            status_summary: None,
         }));
     }
 
@@ -632,12 +646,28 @@ impl TaskService {
             },
             |live| live.state.clone(),
         );
-        let doing = issue.live.as_ref().and_then(|live| live.doing.clone());
-        let idle = issue.live.as_ref().and_then(|live| live.idle.clone());
+        let live_ref = issue.live.as_ref();
+        let doing = live_ref.and_then(|live| live.doing.clone());
+        let idle = live_ref.and_then(|live| live.idle.clone());
         let plan_step = issue
             .plan
             .and_then(|plan| plan.current.map(|step| step.title));
-        self.emit_task_live(id, issue.status, state, doing, idle, plan_step);
+        drop(self.live_events.send(api::task_live::TaskLiveEvent {
+            task_id: shape::task_to_api(id),
+            status: issue.status,
+            state,
+            doing,
+            idle,
+            plan_step,
+            updated_at: timestamp_to_api(self.now()),
+            work_state: live_ref.and_then(|live| live.work_state.clone()),
+            thread_state: live_ref.and_then(|live| live.thread_state.clone()),
+            thread_group: live_ref.and_then(|live| live.thread_group.clone()),
+            surface: live_ref.and_then(|live| live.surface.clone()),
+            drawer_lead: live_ref.and_then(|live| live.drawer_lead.clone()),
+            status_label: live_ref.and_then(|live| live.status_label.clone()),
+            status_summary: live_ref.and_then(|live| live.status_summary.clone()),
+        }));
     }
 
     /// Binds [`NodeService`](crate::services::nodes::NodeService) so task completion, asks, and blocks roll up.
@@ -1046,10 +1076,14 @@ impl TaskService {
         let mut plans = self.plan_summaries(&ids, &running).await?;
         let thread_rooms = self.rooms.of_tasks(&ids).await?;
         // Configured agents' tasks, by the room they were made in.
-        let agent_rooms: BTreeMap<RoomId, String> = self
-            .agents
-            .list()
-            .await?
+        let all_agents = self.agents.list().await?;
+        let supervision_tree = crate::services::executions::build_agent_tree_from_core(&all_agents);
+        let name_to_id: BTreeMap<String, String> = all_agents
+            .iter()
+            .filter(|agent| !agent.id.is_main())
+            .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
+            .collect();
+        let agent_rooms: BTreeMap<RoomId, String> = all_agents
             .into_iter()
             .filter(|agent| !agent.id.is_main())
             .map(|agent| (agent.room, agent.name))
@@ -1059,6 +1093,7 @@ impl TaskService {
             .made_in(&agent_rooms.keys().copied().collect::<Vec<_>>())
             .await?;
         let active_watches = self.load_active_watches(tasks).await?;
+        let now = self.now();
         let mut issues = Vec::with_capacity(tasks.len());
         for t in tasks {
             let (requested, requested_by) = asked.get(&t.id).cloned().unwrap_or_default();
@@ -1092,6 +1127,12 @@ impl TaskService {
                 },
             );
             self.enrich_issue_live(t, &mut issue, &active_watches).await;
+            crate::services::executions::apply_issue_projection(
+                &supervision_tree,
+                &name_to_id,
+                &mut issue,
+                now,
+            );
             issues.push(issue);
         }
         Ok(issues)

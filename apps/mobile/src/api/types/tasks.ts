@@ -1,6 +1,6 @@
 import type { ChatFile } from "./chat";
 import type { Day, Instant } from "./common";
-import type { RunnerSession } from "./sessions";
+import type { AttentionSurface, CanonicalThreadGroup, CanonicalThreadState, RunnerSession, SuperviseWorkState } from "./sessions";
 import type { TaskState } from "./taskFilters";
 import type { ThreadMeta } from "./taskThread";
 import type { ASSISTANT, Author, StepState } from "../wire";
@@ -35,6 +35,13 @@ export interface TaskLiveEvent {
   idle?: TaskIdle | null;
   planStep?: string | null;
   updatedAt: Instant;
+  workState?: SuperviseWorkState | null;
+  threadState?: CanonicalThreadState | null;
+  threadGroup?: CanonicalThreadGroup | null;
+  surface?: AttentionSurface | null;
+  drawerLead?: string | null;
+  statusLabel?: string | null;
+  statusSummary?: string | null;
 }
 
 /** What is actually happening on a task, from the server's runs; the label comes from this, not from status. */
@@ -81,6 +88,20 @@ export interface TaskLive {
   waitingOn?: string | null;
   /** Its last turn ended `STATUS: blocked: …`. */
   blocked?: boolean | null;
+  /** Canonical supervision work-contract state. Absent on older servers. */
+  workState?: SuperviseWorkState | null;
+  /** Canonical task-thread badge state. Absent on older servers. */
+  threadState?: CanonicalThreadState | null;
+  /** Canonical room-threads group. Absent on older servers. */
+  threadGroup?: CanonicalThreadGroup | null;
+  /** Canonical attention surface. Absent on older servers. */
+  surface?: AttentionSurface | null;
+  /** Branch lead hosting the team drawer when tucked. Absent on older servers. */
+  drawerLead?: string | null;
+  /** Canonical short status badge label. Absent on older servers. */
+  statusLabel?: string | null;
+  /** Canonical single-line status summary. Absent on older servers. */
+  statusSummary?: string | null;
 }
 
 /** An option shown as a card: `label` is the answer sent; the rest describes it. */

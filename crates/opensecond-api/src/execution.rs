@@ -38,6 +38,70 @@ open_enum! {
     }
 }
 
+open_enum! {
+    /// Canonical supervision work-contract state from `opensecond-supervise`.
+    pub enum SuperviseWorkState {
+        /// Queued and eligible for lease acquisition.
+        Pending = "pending",
+        /// Claimed under a fenced lease, awaiting active start.
+        Leased = "leased",
+        /// Actively executing under a fenced lease.
+        Working = "working",
+        /// Waiting for delegated child contracts to finish.
+        WaitingChild = "waiting_child",
+        /// Paused awaiting intervention by a supervisor or human root.
+        Escalated = "escalated",
+        /// Irreversibly finished.
+        Done = "done",
+        /// Irreversibly terminated due to failure.
+        Failed = "failed",
+        /// Irreversibly canceled before completion.
+        Canceled = "canceled",
+    }
+}
+
+open_enum! {
+    /// Canonical room-threads list section.
+    pub enum ThreadGroup {
+        /// Actively executing or queued work.
+        Working = "working",
+        /// Waiting on a person's reply or decision.
+        Waiting = "waiting",
+        /// Open and at rest.
+        Idle = "idle",
+        /// Completed, canceled, archived, or finished standalone session.
+        Resolved = "resolved",
+    }
+}
+
+open_enum! {
+    /// Canonical task-thread badge state.
+    pub enum ThreadState {
+        /// Actively running, queued, or carried by an active runner.
+        Running = "running",
+        /// Waiting on a reply or decision.
+        Waiting = "waiting",
+        /// Open and not currently running.
+        Ready = "ready",
+        /// Done, canceled, or archived.
+        Done = "done",
+        /// Most recent live attempt failed or crashed.
+        Failed = "failed",
+    }
+}
+
+open_enum! {
+    /// Calm-by-default UI attention surface computed from the supervision tree.
+    pub enum AttentionSurface {
+        /// Interrupts the Needs-You surface (human escalations only).
+        NeedsYou = "needs_you",
+        /// Shown directly on the calm home list.
+        HomeDirect = "home_direct",
+        /// Tucked inside the owning branch lead's team drawer.
+        TeamDrawer = "team_drawer",
+    }
+}
+
 /// One piece of work going on, waiting on the person, or just finished.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +147,27 @@ pub struct Execution {
     pub since: Option<Timestamp>,
     /// When it last changed.
     pub updated: Timestamp,
+    /// Canonical `opensecond-supervise` contract state. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<SuperviseWorkState>,
+    /// Canonical room-threads group (`working`, `waiting`, `idle`, `resolved`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_group: Option<ThreadGroup>,
+    /// Canonical task-thread badge state (`running`, `waiting`, `ready`, `done`, `failed`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_state: Option<ThreadState>,
+    /// Canonical attention surface (`needs_you`, `home_direct`, `team_drawer`). Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<AttentionSurface>,
+    /// Branch lead whose team drawer hosts this item when tucked. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer_lead: Option<String>,
+    /// Canonical short status badge label. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_label: Option<String>,
+    /// Canonical single-line status summary. Left out by older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_summary: Option<String>,
 }
 
 #[cfg(test)]
@@ -99,9 +184,64 @@ mod tests {
         assert_eq!(e.policy, ExecutionPolicy::Coding);
         assert_eq!(e.state, ExecutionState::Running);
         assert_eq!(e.plan_total, Some(7));
+        assert_eq!(e.work_state, None);
+        assert_eq!(e.thread_group, None);
+        assert_eq!(e.thread_state, None);
+        assert_eq!(e.surface, None);
+        assert_eq!(e.drawer_lead, None);
+        assert_eq!(e.status_label, None);
+        assert_eq!(e.status_summary, None);
         let back = serde_json::to_value(&e).unwrap();
         assert_eq!(back["planDone"], 2);
         assert_eq!(back["room"], 4);
+        assert!(back.get("workState").is_none());
+        assert!(back.get("threadGroup").is_none());
+        assert!(back.get("surface").is_none());
+    }
+
+    #[test]
+    fn canonical_supervision_fields_round_trip_and_tolerate_unknown_words() {
+        let json = r#"{"id":"task:9","policy":"guarded","state":"waiting","task":9,"key":"T-9",
+            "room":2,"title":"Review draft","updated":"2026-12-09T10:05:00Z",
+            "workState":"escalated","threadGroup":"waiting","threadState":"waiting",
+            "surface":"needs_you","drawerLead":"eng-lead","statusLabel":"Needs you",
+            "statusSummary":"Approve draft?"}"#;
+        let e: Execution = serde_json::from_str(json).unwrap();
+        assert_eq!(e.work_state, Some(SuperviseWorkState::Escalated));
+        assert_eq!(e.thread_group, Some(ThreadGroup::Waiting));
+        assert_eq!(e.thread_state, Some(ThreadState::Waiting));
+        assert_eq!(e.surface, Some(AttentionSurface::NeedsYou));
+        assert_eq!(e.drawer_lead.as_deref(), Some("eng-lead"));
+        assert_eq!(e.status_label.as_deref(), Some("Needs you"));
+        assert_eq!(e.status_summary.as_deref(), Some("Approve draft?"));
+        let back = serde_json::to_value(&e).unwrap();
+        assert_eq!(back["workState"], "escalated");
+        assert_eq!(back["threadGroup"], "waiting");
+        assert_eq!(back["surface"], "needs_you");
+        assert_eq!(back["drawerLead"], "eng-lead");
+
+        let future: Execution = serde_json::from_str(
+            r#"{"id":"task:10","policy":"guarded","state":"running","room":1,"title":"x",
+                "updated":"2026-12-09T10:05:00Z","workState":"suspended","threadGroup":"pinned",
+                "threadState":"paused","surface":"digest"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            future.work_state,
+            Some(SuperviseWorkState::Other("suspended".to_owned()))
+        );
+        assert_eq!(
+            future.thread_group,
+            Some(ThreadGroup::Other("pinned".to_owned()))
+        );
+        assert_eq!(
+            future.thread_state,
+            Some(ThreadState::Other("paused".to_owned()))
+        );
+        assert_eq!(
+            future.surface,
+            Some(AttentionSurface::Other("digest".to_owned()))
+        );
     }
 
     #[test]

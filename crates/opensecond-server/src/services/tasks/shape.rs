@@ -71,6 +71,13 @@ pub(crate) fn live(l: Live) -> api::task_live::TaskLive {
         blocked: l.blocked,
         doing: None,
         idle: None,
+        work_state: None,
+        thread_state: None,
+        thread_group: None,
+        surface: None,
+        drawer_lead: None,
+        status_label: None,
+        status_summary: None,
     }
 }
 

@@ -91,6 +91,8 @@ pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
         principal_kind: principal_kind_to_api(agent.principal_kind),
         enabled: agent.enabled,
         pending_approvals: pending,
+        surface: None,
+        drawer_lead: None,
     }
 }
 

@@ -3,22 +3,240 @@
 //! [`rule::task_room`], [`rule::unify`]). The apps' live pill and each room's island read it, so
 //! a task worked by a session shows once and in the room its thread sits in.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use opensecond_api as api;
-use opensecond_api::execution::Execution;
+use opensecond_api::execution::{
+    AttentionSurface as ApiAttentionSurface, Execution, SuperviseWorkState as ApiWorkState,
+    ThreadGroup as ApiThreadGroup, ThreadState as ApiThreadState,
+};
 use opensecond_api::task_filter::TaskState;
 use opensecond_api::tasks::Issue;
 use opensecond_api::work::RunnerSession;
 use opensecond_core::RoomId;
+use opensecond_core::agents::Agent;
 use opensecond_core::execution::{self as rule, ExecutionState, SessionWork, TaskFacts, TaskWork};
 use opensecond_core::room::Room;
+use opensecond_core::supervise::{
+    self, ExecutionProjectionContext, LiveWorkProjection, SupervisedAgentInput, SupervisionTree,
+    TaskProjectionInput, VisibilityOverride,
+};
 use opensecond_core::task::TaskId;
 use opensecond_core::task::wire::ASSISTANT;
 use opensecond_core::tree::RoomTree;
 
 use crate::convert::{room_from_api, room_to_api, task_from_api, task_to_api, timestamp_to_api};
+
+/// Builds a tolerant [`SupervisionTree`] from the state's [`api::agents::AgentRow`] entries.
+pub(crate) fn build_agent_tree(agents: &[api::agents::AgentRow]) -> SupervisionTree {
+    let inputs = agents.iter().map(|agent| SupervisedAgentInput {
+        id: agent.id.as_str(),
+        reports_to: None,
+        role_tier: None,
+        visibility_override: VisibilityOverride::Auto,
+    });
+    supervise::build_supervision_tree_for_state(inputs)
+}
+
+/// Builds a tolerant [`SupervisionTree`] from domain [`Agent`] records.
+pub(crate) fn build_agent_tree_from_core(agents: &[Agent]) -> SupervisionTree {
+    let inputs = agents.iter().map(|agent| SupervisedAgentInput {
+        id: agent.id.as_str(),
+        reports_to: None,
+        role_tier: None,
+        visibility_override: VisibilityOverride::Auto,
+    });
+    supervise::build_supervision_tree_for_state(inputs)
+}
+
+/// Resolves an `issue.agent` label (which may hold a configured agent's name or id) to its id.
+pub(crate) fn resolve_agent_id<'a>(
+    raw: Option<&'a str>,
+    name_to_id: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    let label = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    name_to_id.get(label).map(String::as_str).or(Some(label))
+}
+
+fn api_work_state(state: &supervise::WorkState) -> ApiWorkState {
+    ApiWorkState::from(state.name())
+}
+
+fn api_thread_group(group: supervise::ThreadGroup) -> ApiThreadGroup {
+    ApiThreadGroup::from(group.as_str())
+}
+
+fn api_thread_state(state: supervise::ThreadState) -> ApiThreadState {
+    ApiThreadState::from(state.as_str())
+}
+
+fn api_surface(surface: supervise::AttentionSurface) -> ApiAttentionSurface {
+    ApiAttentionSurface::from(surface.as_str())
+}
+
+fn is_issue_active_runner(issue: &Issue) -> bool {
+    let Some(live) = issue.live.as_ref() else {
+        return false;
+    };
+    issue.status == api::tasks::TaskStatus::Working
+        && (live.watch.is_some()
+            || supervise::is_active_runner_marker(
+                live.runner.as_deref(),
+                Some(live.state.as_str()),
+            ))
+}
+
+/// Computes the canonical [`LiveWorkProjection`] for an [`Issue`] against `tree` at `now`.
+pub(crate) fn project_issue(
+    tree: &SupervisionTree,
+    issue: &Issue,
+    agent_id: Option<&str>,
+    now: Timestamp,
+) -> LiveWorkProjection {
+    let live = issue.live.as_ref();
+    let run = live.and_then(|l| l.run.as_ref());
+    let plan = issue.plan.as_ref().map(|p| (p.done, p.total));
+    let has_run = run.is_some();
+    let active_runner = is_issue_active_runner(issue);
+    let waiting_children = issue
+        .sub
+        .as_ref()
+        .map_or_default(|s| s.waiting.iter().copied().map(task_from_api).collect());
+    let policy = if run.is_some_and(|r| r.worker) {
+        Some(rule::ExecutionPolicy::Guarded)
+    } else if run.and_then(|r| r.session.as_ref()).is_some_and(|s| {
+        s.as_ref()
+            .starts_with(opensecond_core::task::wire::RUNNER_SESSION_PREFIX)
+    }) {
+        Some(rule::ExecutionPolicy::Coding)
+    } else if issue.owner == ASSISTANT {
+        Some(rule::ExecutionPolicy::Guarded)
+    } else {
+        Some(rule::ExecutionPolicy::Direct)
+    };
+    let since = live
+        .and_then(|l| {
+            l.since
+                .as_ref()
+                .or_else(|| run.and_then(|r| r.started.as_ref()))
+        })
+        .and_then(instant);
+    let input = TaskProjectionInput {
+        task_id: task_from_api(issue.id),
+        parent_task_id: issue.parent.map(task_from_api),
+        status: issue.status.as_str(),
+        live_state: live.map(|l| l.state.as_str()),
+        archived: issue.section == Some(TaskState::Archived),
+        assistant: issue.owner == ASSISTANT,
+        agent_id,
+        plan,
+        plan_step: issue
+            .plan
+            .as_ref()
+            .and_then(|p| p.current.as_ref())
+            .map(|c| c.title.as_str()),
+        doing: live.and_then(|l| l.doing.as_deref()),
+        runner: live.and_then(|l| l.runner.as_deref()),
+        has_watch: live.is_some_and(|l| l.watch.is_some()),
+        has_run,
+        active_runner,
+        policy,
+        place: run.and_then(|r| r.place.as_deref()),
+        action: issue.action.as_deref(),
+        decision_question: issue.decision.as_ref().map(|d| d.question.as_str()),
+        last: issue.last.as_deref(),
+        replies: None,
+        waiting_children,
+        done_at: issue.done_at.as_ref().and_then(instant),
+        since,
+        updated: instant(&issue.updated).unwrap_or(now),
+    };
+    supervise::project_task(tree, &input, now)
+}
+
+/// Applies canonical supervision fields onto `issue.live` when `issue.live` is present.
+pub(crate) fn apply_issue_projection(
+    tree: &SupervisionTree,
+    name_to_id: &BTreeMap<String, String>,
+    issue: &mut Issue,
+    now: Timestamp,
+) {
+    if issue.live.is_none() {
+        return;
+    }
+    let agent_id = resolve_agent_id(issue.agent.as_deref(), name_to_id);
+    let projection = project_issue(tree, issue, agent_id, now);
+    if let Some(live) = issue.live.as_mut() {
+        live.work_state = Some(api_work_state(&projection.work_state));
+        live.thread_state = Some(api_thread_state(projection.thread_state));
+        live.thread_group = Some(api_thread_group(projection.thread_group));
+        live.surface = Some(api_surface(projection.surface));
+        live.drawer_lead = projection.drawer_lead;
+        live.status_label = Some(projection.status_label);
+        live.status_summary = Some(projection.status_summary);
+    }
+}
+
+/// Copies canonical projection fields onto an [`api::task_thread::AnchorThread`] from its
+/// [`Issue`], or computes them directly from the anchor's own summary fields.
+pub(crate) fn apply_anchor_projection(
+    tree: &SupervisionTree,
+    name_to_id: &BTreeMap<String, String>,
+    anchor: &mut api::task_thread::AnchorThread,
+    issue: Option<&Issue>,
+    now: Timestamp,
+) {
+    if let Some(live) = issue.and_then(|i| i.live.as_ref())
+        && live.thread_group.is_some()
+        && live.surface.is_some()
+        && live.status_summary.is_some()
+    {
+        anchor.thread_group.clone_from(&live.thread_group);
+        anchor.surface.clone_from(&live.surface);
+        anchor.status_summary.clone_from(&live.status_summary);
+        return;
+    }
+    let projection = if let Some(issue) = issue {
+        let agent_id = resolve_agent_id(issue.agent.as_deref(), name_to_id);
+        project_issue(tree, issue, agent_id, now)
+    } else {
+        let plan = match (anchor.plan_done, anchor.plan_total) {
+            (Some(done), Some(total)) if total > 0 => Some((done, total)),
+            _ => None,
+        };
+        let input = TaskProjectionInput {
+            task_id: task_from_api(anchor.task),
+            parent_task_id: None,
+            status: anchor.status.as_str(),
+            live_state: anchor.live.as_ref().map(api::task_live::LiveState::as_str),
+            archived: false,
+            assistant: true,
+            agent_id: None,
+            plan,
+            plan_step: None,
+            doing: None,
+            runner: None,
+            has_watch: false,
+            has_run: false,
+            active_runner: false,
+            policy: Some(rule::ExecutionPolicy::Guarded),
+            place: None,
+            action: None,
+            decision_question: None,
+            last: None,
+            replies: Some(anchor.replies),
+            waiting_children: Vec::new(),
+            done_at: None,
+            since: None,
+            updated: anchor.last_at.as_ref().and_then(instant).unwrap_or(now),
+        };
+        supervise::project_task(tree, &input, now)
+    };
+    anchor.thread_group = Some(api_thread_group(projection.thread_group));
+    anchor.surface = Some(api_surface(projection.surface));
+    anchor.status_summary = Some(projection.status_summary);
+}
 
 /// An instant the contract wrote.
 fn instant(at: &api::time::Timestamp) -> Option<Timestamp> {
@@ -61,10 +279,7 @@ fn task_work(issue: &Issue, tree: &RoomTree, rooms: &[Room], now: Timestamp) -> 
         && !has_run
         && live.is_some_and(|l| {
             l.watch.is_some()
-                || l.runner.as_deref().is_some_and(|r| {
-                    r.strip_prefix("unit:")
-                        .is_some_and(|u| !u.trim().is_empty())
-                })
+                || supervise::is_active_runner_marker(l.runner.as_deref(), Some(l.state.as_str()))
         });
     let facts = TaskFacts {
         status: issue.status.as_str(),
@@ -141,8 +356,8 @@ fn session_work(session: &RunnerSession, tree: &RoomTree, now: Timestamp) -> Ses
     }
 }
 
-/// The contract's shape of one execution.
-fn to_api(e: rule::Execution) -> Execution {
+/// The contract's shape of one execution, enriched with canonical supervision fields.
+fn to_api(e: rule::Execution, projection: LiveWorkProjection) -> Execution {
     Execution {
         id: e.id,
         policy: e.policy.as_str().into(),
@@ -159,36 +374,81 @@ fn to_api(e: rule::Execution) -> Execution {
         plan_total: e.plan.map(|(_, total)| total),
         since: e.since.map(timestamp_to_api),
         updated: timestamp_to_api(e.updated),
+        work_state: Some(api_work_state(&projection.work_state)),
+        thread_group: Some(api_thread_group(projection.thread_group)),
+        thread_state: Some(api_thread_state(projection.thread_state)),
+        surface: Some(api_surface(projection.surface)),
+        drawer_lead: projection.drawer_lead,
+        status_label: Some(projection.status_label),
+        status_summary: Some(projection.status_summary),
     }
 }
 
-/// The work going on at `now`, from the state's `issues`, the runners' `sessions` (the
-/// assistant's and the person's, either list; a session in both counts once) and every room.
-/// Findings are left out; a task is read only when something about it is live, or a live
-/// session works on it.
+/// The work going on at `now`, enriched with canonical `opensecond-supervise` projection fields
+/// evaluated against `supervision_tree`.
+pub(crate) fn executions_with_tree<'a>(
+    issues: &[Issue],
+    sessions: impl IntoIterator<Item = &'a RunnerSession>,
+    rooms: &[Room],
+    supervision_tree: &SupervisionTree,
+    name_to_id: &BTreeMap<String, String>,
+    now: Timestamp,
+) -> Vec<Execution> {
+    let room_tree = RoomTree::from_rooms(rooms);
+    let sessions: Vec<SessionWork> = sessions
+        .into_iter()
+        .map(|s| session_work(s, &room_tree, now))
+        .filter(|s| s.state.is_some())
+        .collect();
+    let named: BTreeSet<TaskId> = sessions.iter().flat_map(|s| s.tasks.clone()).collect();
+    let issue_by_task: BTreeMap<i64, &Issue> = issues.iter().map(|i| (i.id.get(), i)).collect();
+    let tasks: Vec<TaskWork> = issues
+        .iter()
+        .filter(|issue| issue.kind.as_deref() != Some("finding"))
+        .map(|issue| task_work(issue, &room_tree, rooms, now))
+        .filter(|t| t.state.is_some() || named.contains(&t.task))
+        .collect();
+    rule::unify(tasks, sessions)
+        .into_iter()
+        .map(|exec| {
+            let issue = exec
+                .task
+                .filter(|_| exec.id.starts_with("task:"))
+                .and_then(|tid| issue_by_task.get(&tid.get()).copied());
+            let agent_id = issue.and_then(|i| resolve_agent_id(i.agent.as_deref(), name_to_id));
+            let done_at = issue.and_then(|i| i.done_at.as_ref()).and_then(instant);
+            let ctx = ExecutionProjectionContext {
+                parent_task_id: issue.and_then(|i| i.parent.map(task_from_api)),
+                agent_id,
+                active_runner: issue.is_some_and(is_issue_active_runner),
+                has_run: issue
+                    .and_then(|i| i.live.as_ref())
+                    .is_some_and(|l| l.run.is_some()),
+                assistant: issue.map(|i| i.owner == ASSISTANT),
+                action: issue.and_then(|i| i.action.as_deref()),
+                decision_question: issue
+                    .and_then(|i| i.decision.as_ref())
+                    .map(|d| d.question.as_str()),
+                done_at,
+                last: issue.and_then(|i| i.last.as_deref()),
+            };
+            let projection = supervise::project_execution(supervision_tree, &exec, &ctx, now);
+            to_api(exec, projection)
+        })
+        .collect()
+}
+
+/// The work going on at `now`, using a default single-owner supervision tree.
+#[cfg(test)]
 pub(crate) fn executions<'a>(
     issues: &[Issue],
     sessions: impl IntoIterator<Item = &'a RunnerSession>,
     rooms: &[Room],
     now: Timestamp,
 ) -> Vec<Execution> {
-    let tree = RoomTree::from_rooms(rooms);
-    let sessions: Vec<SessionWork> = sessions
-        .into_iter()
-        .map(|s| session_work(s, &tree, now))
-        .filter(|s| s.state.is_some())
-        .collect();
-    let named: BTreeSet<TaskId> = sessions.iter().flat_map(|s| s.tasks.clone()).collect();
-    let tasks: Vec<TaskWork> = issues
-        .iter()
-        .filter(|issue| issue.kind.as_deref() != Some("finding"))
-        .map(|issue| task_work(issue, &tree, rooms, now))
-        .filter(|t| t.state.is_some() || named.contains(&t.task))
-        .collect();
-    rule::unify(tasks, sessions)
-        .into_iter()
-        .map(to_api)
-        .collect()
+    let tree = build_agent_tree(&[]);
+    let empty_names = BTreeMap::new();
+    executions_with_tree(issues, sessions, rooms, &tree, &empty_names, now)
 }
 
 #[cfg(test)]
@@ -378,8 +638,7 @@ mod tests {
             issue(13, &unit),
         ];
         let list = executions(&issues, [], &rooms(), now());
-        let by_id: std::collections::BTreeMap<_, _> =
-            list.iter().map(|e| (e.id.as_str(), e)).collect();
+        let by_id: BTreeMap<_, _> = list.iter().map(|e| (e.id.as_str(), e)).collect();
 
         assert_eq!(by_id["task:10"].state, ExecutionState::Running);
         assert_eq!(
@@ -396,5 +655,112 @@ mod tests {
         assert_eq!(by_id["task:13"].state, ExecutionState::Running);
         assert_eq!(by_id["task:13"].room.get(), 14);
         assert_eq!(by_id["task:13"].step.as_deref(), Some("Unit: deploy-job"));
+    }
+
+    #[test]
+    fn canonical_supervision_fields_are_populated_on_executions_issues_and_anchors() {
+        use opensecond_api::execution::{
+            AttentionSurface, SuperviseWorkState, ThreadGroup, ThreadState,
+        };
+        use opensecond_core::supervise::{
+            SupervisedAgentInput, VisibilityOverride, build_supervision_tree_for_state,
+        };
+
+        let tree = build_supervision_tree_for_state([
+            SupervisedAgentInput {
+                id: "eng-lead",
+                reports_to: None,
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+            SupervisedAgentInput {
+                id: "qa-bot",
+                reports_to: Some("eng-lead"),
+                role_tier: None,
+                visibility_override: VisibilityOverride::Auto,
+            },
+        ]);
+        let mut name_to_id = BTreeMap::new();
+        name_to_id.insert("QA Bot".to_owned(), "qa-bot".to_owned());
+
+        let mut waiting = issue(
+            20,
+            &json!({
+                "status": "waiting",
+                "decision": { "question": "Approve rollout?", "options": ["Yes", "No"] },
+                "live": { "state": "waiting", "alarm": false },
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut waiting, now());
+        let waiting_live = waiting.live.as_ref().unwrap();
+        assert_eq!(waiting_live.work_state, Some(SuperviseWorkState::Escalated));
+        assert_eq!(waiting_live.thread_group, Some(ThreadGroup::Waiting));
+        assert_eq!(waiting_live.thread_state, Some(ThreadState::Waiting));
+        assert_eq!(waiting_live.surface, Some(AttentionSurface::NeedsYou));
+        assert_eq!(waiting_live.status_label.as_deref(), Some("Needs you"));
+        assert_eq!(
+            waiting_live.status_summary.as_deref(),
+            Some("Approve rollout?")
+        );
+
+        let mut child_running = issue(
+            21,
+            &json!({
+                "parent": 20,
+                "agent": "QA Bot",
+                "live": {
+                    "state": "running",
+                    "alarm": false,
+                    "doing": "Checking fixtures",
+                    "run": {
+                        "machine": "pc", "place": "Linux PC", "thread": "r-21",
+                        "title": null, "worker": false, "requested": null,
+                        "started": "2026-12-09T10:15:00Z", "session": "r-21",
+                    },
+                },
+                "plan": { "done": 2, "total": 4, "current": { "id": 3, "title": "Run checks", "state": "doing" } },
+            }),
+        );
+        apply_issue_projection(&tree, &name_to_id, &mut child_running, now());
+        let child_live = child_running.live.as_ref().unwrap();
+        assert_eq!(child_live.surface, Some(AttentionSurface::TeamDrawer));
+        assert_eq!(child_live.drawer_lead.as_deref(), Some("eng-lead"));
+        assert_eq!(child_live.thread_group, Some(ThreadGroup::Working));
+
+        let execs = executions_with_tree(
+            &[waiting.clone(), child_running.clone()],
+            &[session("r-21", &json!({ "tasks": [21] }))],
+            &rooms(),
+            &tree,
+            &name_to_id,
+            now(),
+        );
+        let by_id: BTreeMap<_, _> = execs.iter().map(|e| (e.id.as_str(), e)).collect();
+        assert_eq!(by_id["task:20"].surface, Some(AttentionSurface::NeedsYou));
+        assert_eq!(by_id["task:20"].thread_group, Some(ThreadGroup::Waiting));
+        assert_eq!(by_id["task:21"].surface, Some(AttentionSurface::TeamDrawer));
+        assert_eq!(by_id["task:21"].drawer_lead.as_deref(), Some("eng-lead"));
+        assert_eq!(by_id["task:21"].thread_group, Some(ThreadGroup::Working));
+
+        let mut anchor = api::task_thread::AnchorThread {
+            room: api::ids::RoomId::new(17),
+            task: api::ids::TaskId::new(20),
+            key: "T-20".to_owned(),
+            title: "Task 20".to_owned(),
+            status: api::tasks::TaskStatus::Waiting,
+            live: Some(api::task_live::LiveState::Waiting),
+            plan_done: None,
+            plan_total: None,
+            replies: 1,
+            unread: 0,
+            last_at: None,
+            thread_group: None,
+            surface: None,
+            status_summary: None,
+        };
+        apply_anchor_projection(&tree, &name_to_id, &mut anchor, Some(&waiting), now());
+        assert_eq!(anchor.thread_group, Some(ThreadGroup::Waiting));
+        assert_eq!(anchor.surface, Some(AttentionSurface::NeedsYou));
+        assert_eq!(anchor.status_summary.as_deref(), Some("Approve rollout?"));
     }
 }
