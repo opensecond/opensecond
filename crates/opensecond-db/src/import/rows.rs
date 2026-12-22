@@ -821,6 +821,9 @@ impl ImportStore {
                 event_answers: NotSet,
                 event_round: NotSet,
                 legacy_event_id: NotSet,
+                author_agent_id: NotSet,
+                hop: NotSet,
+                run_id: NotSet,
             });
             message::Entity::insert_many(models).exec(&self.txn).await?;
         }
@@ -967,11 +970,16 @@ impl ImportStore {
                 Some(ev) => event_message_id(&self.txn, ev).await?.or(Some(ev)),
                 None => None,
             };
+            let assignee = if row.owner == "assistant" {
+                opensecond_core::task::ThreadAssignee::Agent(opensecond_core::agents::AgentId::MAIN)
+            } else {
+                opensecond_core::task::ThreadAssignee::Human
+            };
             thread_work::Entity::insert(thread_work::ActiveModel {
                 room_id: Set(room_id),
                 task_id: Set(row.id),
                 body: Set(row.body.clone()),
-                owner: Set(row.owner.clone()),
+                owner: Set(assignee.legacy_owner().as_str().to_owned()),
                 status: Set(row.status.clone()),
                 goal: Set(row.goal),
                 project: Set(row.project.clone()),
@@ -1017,6 +1025,18 @@ impl ImportStore {
                 plan_last_step: Set(None),
                 unplanned_turn: Set(None),
                 made_for_session: Set(None),
+                assignee_kind: Set(assignee.kind_str().to_owned()),
+                assignee_agent_id: Set(assignee.agent_id().map(|a| a.as_str().to_owned())),
+                delegated_by_agent_id: Set(None),
+                root_thread_id: Set(Some(room_id)),
+                delegation_depth: Set(0),
+                delegation_state: Set(None),
+                fanout_group_id: Set(None),
+                rollup_policy: Set("on_all_siblings_terminal".to_owned()),
+                child_rollup_notified_at: Set(None),
+                budget_allocated_cents: Set(None),
+                budget_spent_cents: Set(0),
+                fence_token: Set(1),
             })
             .on_conflict(
                 OnConflict::column(thread_work::Column::RoomId)
@@ -1024,6 +1044,8 @@ impl ImportStore {
                         thread_work::Column::TaskId,
                         thread_work::Column::Body,
                         thread_work::Column::Owner,
+                        thread_work::Column::AssigneeKind,
+                        thread_work::Column::AssigneeAgentId,
                         thread_work::Column::Status,
                         thread_work::Column::Goal,
                         thread_work::Column::Project,
@@ -1486,6 +1508,9 @@ impl ImportStore {
                 status_line: Set(row.status_line.clone()),
                 inferred: Set(row.inferred),
                 applied: Set(row.applied),
+                agent_id: NotSet,
+                runtime_kind: NotSet,
+                fence_token: NotSet,
             })
             .exec(&self.txn)
             .await?;

@@ -13,10 +13,11 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{
-    AccountsRequest, AgentChange, AgentPage, AgentSupervisionActionRequest,
-    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery, Approver,
-    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent,
-    PoliciesRequest, ToolsRequest, TrustedRequestersPage,
+    AccountsRequest, AgentChange, AgentDmRequest, AgentDmResponse, AgentPage,
+    AgentSupervisionActionRequest, AgentSupervisionActionResponse, AgentSupervisionChange,
+    AgentsPage, AgentsQuery, Approver, ApproverChange, ApproversPage, ChannelsRequest,
+    ExemptionsPage, ExemptionsRequest, NewAgent, PoliciesRequest, ToolsRequest,
+    TrustedRequestersPage,
 };
 use opensecond_api::error::ErrorBody;
 
@@ -220,6 +221,116 @@ pub(super) async fn create(
     }
     app.notify_onboarding_changed().await;
     Ok(Json(page))
+}
+
+/// Reads an Agent's private `direct` DM room id without creating one.
+#[utoipa::path(
+    get,
+    path = "/api/agents/{id}/dm",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id (`main`: the default agent)")),
+    responses(
+        (status = 200, description = "The agent's DM room info (`dmRoomId: null` if headless)", body = AgentDmResponse),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent", body = ErrorBody),
+    )
+)]
+pub(super) async fn get_dm(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+) -> Result<Json<AgentDmResponse>, Failure> {
+    SignedIn::acting(device)?;
+    let page = app.agents().page(&id).await?;
+    Ok(Json(AgentDmResponse {
+        agent_id: page.agent.id,
+        dm_room_id: page.agent.dm_room_id,
+        created: false,
+        thread_id: None,
+    }))
+}
+
+/// Lazily creates (if missing) an Agent's top-level private `direct` DM room, optionally posts a
+/// message, and optionally spins out a bounded Thread assigned to that Agent.
+#[utoipa::path(
+    post,
+    path = "/api/agents/{id}/dm",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The agent's id (`main`: the default agent)")),
+    request_body = AgentDmRequest,
+    responses(
+        (status = 200, description = "The DM room (and optional spun-out Thread)", body = AgentDmResponse),
+        (status = 400, description = "Invalid message or spin-out thread request", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such agent", body = ErrorBody),
+    )
+)]
+pub(super) async fn post_dm(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<AgentDmRequest>, Invalid>,
+) -> Result<Json<AgentDmResponse>, Failure> {
+    let body = signed_in_with(device, body)?;
+    let agent_id = opensecond_core::agents::AgentId::parse(&id)
+        .map_err(|_| Failure::Agents(AgentServiceError::NotFound(format!("no agent {id:?}"))))?;
+    let existing =
+        app.agents().store().get(&agent_id).await?.ok_or_else(|| {
+            Failure::Agents(AgentServiceError::NotFound(format!("no agent {id}")))
+        })?;
+    let (dm_room, created) = app
+        .agents()
+        .store()
+        .ensure_dm_room(&agent_id, app.clock().now())
+        .await
+        .map_err(|e| Failure::Agents(e.into()))?;
+
+    let mut thread_id = None;
+    if let Some(spin) = body.spin_out_thread {
+        let req = opensecond_api::canonical_threads::CreateThreadRequest {
+            title: spin.title,
+            channel_id: Some(crate::convert::room_to_api(dm_room)),
+            space_id: Some(existing.home_space.get()),
+            parent_thread_id: None,
+            anchor_message_id: None,
+            brief: spin.brief.or_else(|| body.message.clone()),
+            owner: if spin.assign_to_self {
+                Some("assistant".to_owned())
+            } else {
+                Some("owner".to_owned())
+            },
+            ..opensecond_api::canonical_threads::CreateThreadRequest::default()
+        };
+        let detail = Box::pin(app.canonical_threads().create(req, None))
+            .await
+            .map_err(|e| Failure::Agents(AgentServiceError::Refused(e.to_string())))?;
+        let tid = crate::convert::room_from_api(detail.summary.id);
+        if spin.assign_to_self {
+            let assignee = opensecond_core::task::ThreadAssignee::Agent(agent_id.clone());
+            app.tasks()
+                .store()
+                .assign_thread(tid, &assignee, app.clock().now())
+                .await
+                .map_err(|e| Failure::Agents(AgentServiceError::Refused(e.to_string())))?;
+        }
+        thread_id = Some(detail.summary.id);
+    }
+
+    if let Some(text) = body.message.as_deref().filter(|t| !t.trim().is_empty()) {
+        app.talk()
+            .post(dm_room, text.to_owned())
+            .await
+            .map_err(|e| Failure::Agents(AgentServiceError::Refused(e.to_string())))?;
+    }
+
+    Ok(Json(AgentDmResponse {
+        agent_id: opensecond_api::ids::ConfiguredAgentId::new(agent_id.as_str()),
+        dm_room_id: Some(crate::convert::room_to_api(dm_room)),
+        created,
+        thread_id,
+    }))
 }
 
 /// An agent with its channels, tools, accounts and policies.

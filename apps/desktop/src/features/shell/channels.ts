@@ -28,6 +28,9 @@ export const channelIcon = (room: Pick<RoomRow, "visibility">) => (channelVisibi
 /** A bounded Scope: a Thread or a Task (not a Channel row). */
 export const isBoundedScope = (room: Pick<RoomRow, "kind" | "task">): boolean => room.kind === "bounded" || room.task != null;
 
+/** A direct 1:1 Agent DM room (excluded from `# Channels`). */
+export const isDirectScope = (room: Pick<RoomRow, "kind">): boolean => room.kind === "direct";
+
 /** A Channel's name as typed into `+`: lowercase, words joined with `-`, nothing else. */
 export function toChannelName(typed: string): string {
   return typed
@@ -85,8 +88,8 @@ export function externalConnections(
 export interface SpaceAgent {
   id: string;
   name: string;
-  /** Its direct Channel (Main for the person's assistant). */
-  room: number;
+  /** Its direct Channel (Main for the person's assistant; null for headless agents). */
+  room: number | null;
   enabled: boolean;
   homeSpace?: number;
   principalKind?: AgentPrincipalKind;
@@ -106,7 +109,7 @@ export function spaceAgents(state: Pick<OpenSecondState, "agents" | "emberName">
     .map((a) => ({
       id: a.id,
       name: a.name,
-      room: a.room,
+      room: a.dmRoomId ?? a.room ?? null,
       enabled: a.enabled,
       homeSpace: a.homeSpace ?? 1,
       principalKind: a.principalKind ?? "internal_specialist",
@@ -339,12 +342,12 @@ export function replyingToLine(
 /** Whether a room is a deletable channel (never Main, a configured agent's primary room, or a bounded task thread). */
 export function canDeleteChannel(
   room: Pick<RoomRow, "id" | "kind" | "task"> | null | undefined,
-  options: { mainId?: number; agents?: readonly Pick<AgentRow, "id" | "room">[] | null } = {},
+  options: { mainId?: number; agents?: readonly Pick<AgentRow, "id" | "room" | "dmRoomId">[] | null } = {},
 ): boolean {
   if (!room) return false;
   const mainId = options.mainId ?? 1;
   if (room.id === 1 || room.id === mainId) return false;
-  if (isBoundedScope(room)) return false;
-  if ((options.agents ?? []).some((a) => a.room === room.id)) return false;
+  if (isBoundedScope(room) || isDirectScope(room)) return false;
+  if ((options.agents ?? []).some((a) => (a.dmRoomId ?? a.room) === room.id)) return false;
   return true;
 }

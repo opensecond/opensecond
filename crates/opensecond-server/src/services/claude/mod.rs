@@ -252,9 +252,11 @@ pub(crate) fn kept_key(room: RoomId) -> SettingKey<KeptSession> {
 
 /// Where the session on `lane` is kept: a room's own lane keeps its room's key.
 pub(crate) fn lane_kept_key(lane: &SessionLane) -> SettingKey<KeptSession> {
-    match lane.kept_suffix() {
-        Some(suffix) => SettingKey::named(format!("agentSession:{suffix}")),
-        None => kept_key(lane.room().unwrap_or(RoomId::MAIN)),
+    let suffix = lane.kept_suffix();
+    if suffix.is_empty() {
+        kept_key(lane.room().unwrap_or(RoomId::MAIN))
+    } else {
+        SettingKey::named(format!("agentSession:{suffix}"))
     }
 }
 
@@ -634,26 +636,18 @@ impl ClaudeAssistant {
         self
     }
 
-    /// Who runs on a lane of `agent`'s (another Agent's than the room's own, ADR 0045).
+    /// Resolves the launch setup strictly by `agent` (never by `room`).
     async fn lane_agent(
         &self,
         agent: &opensecond_core::agents::AgentId,
-    ) -> Result<agent_room::RoomAgent, DbError> {
+    ) -> Result<agent_room::AgentLaunchSpec, DbError> {
         match &self.agents {
             Some(agents) => {
                 agents
-                    .of_agent(agent, opensecond_api::mcp::SERVER_NAME)
+                    .for_agent(agent, opensecond_api::mcp::SERVER_NAME)
                     .await
             }
-            None => Ok(agent_room::RoomAgent::Default),
-        }
-    }
-
-    /// Whose `room`'s session is.
-    async fn room_agent(&self, room: RoomId) -> Result<agent_room::RoomAgent, DbError> {
-        match &self.agents {
-            Some(agents) => agents.of(room, opensecond_api::mcp::SERVER_NAME).await,
-            None => Ok(agent_room::RoomAgent::Default),
+            None => Ok(agent_room::AgentLaunchSpec::Main),
         }
     }
 
@@ -927,7 +921,7 @@ impl ClaudeAssistant {
             .open
             .keys()
             .filter_map(|lane| match lane {
-                SessionLane::Own(room) => Some(*room),
+                SessionLane::DirectDm { room_id, .. } => Some(*room_id),
                 _ => None,
             })
             .collect();
@@ -962,7 +956,7 @@ impl ClaudeAssistant {
         &self,
         turn: &Turn,
         live: &LiveSink,
-        agent: &agent_room::RoomAgent,
+        agent: &agent_room::AgentLaunchSpec,
     ) -> Result<Option<String>, ClaudeError> {
         let room = turn.room;
         let lane = turn.lane.clone();
@@ -1002,7 +996,7 @@ impl ClaudeAssistant {
         }
         let chosen = self.chosen(room);
         let (compute_effort, compute_mode, pinned) = self
-            .room_compute(room, turn.lane.agent(), turn.is_event, &chosen)
+            .room_compute(room, Some(turn.lane.agent()), turn.is_event, &chosen)
             .await;
         let target_account = match pinned {
             Some(account) => Some(account),
@@ -1221,7 +1215,9 @@ impl ClaudeAssistant {
                         "moved the session to another account"
                     );
                     let cwd = match agent {
-                        agent_room::RoomAgent::Configured(setup) => Some(setup.folder.as_path()),
+                        agent_room::AgentLaunchSpec::Configured(setup) => {
+                            Some(setup.folder.as_path())
+                        }
                         _ => self.config.workdir.as_deref(),
                     }
                     .and_then(|p| p.to_str());
@@ -1391,12 +1387,12 @@ impl ClaudeAssistant {
         &self,
         envelope: &SessionEnvelope,
         room: RoomId,
-        agent: &agent_room::RoomAgent,
+        agent: &agent_room::AgentLaunchSpec,
         session_id: Option<&str>,
         handover: Option<&str>,
         text: &str,
     ) -> (Prepared, String) {
-        if !matches!(agent, agent_room::RoomAgent::Default) {
+        if !matches!(agent, agent_room::AgentLaunchSpec::Main) {
             let text = match handover {
                 Some(note) => self.with_context(room, note, text.to_owned()).await,
                 None => text.to_owned(),
@@ -1483,17 +1479,19 @@ impl ClaudeAssistant {
     /// configured agent rooms (which always run in `dontAsk`).
     async fn session_permissions(
         &self,
-        agent: &agent_room::RoomAgent,
+        agent: &agent_room::AgentLaunchSpec,
     ) -> Result<Option<crate::services::agent_permissions::EffectivePermissions>, DbError> {
         match agent {
-            agent_room::RoomAgent::Default => Ok(Some(
+            agent_room::AgentLaunchSpec::Main => Ok(Some(
                 crate::services::agent_permissions::effective_for(
                     &self.settings,
                     self.config.permission_mode.as_deref(),
                 )
                 .await?,
             )),
-            agent_room::RoomAgent::Configured(_) | agent_room::RoomAgent::Disabled => Ok(None),
+            agent_room::AgentLaunchSpec::Configured(_) | agent_room::AgentLaunchSpec::Disabled => {
+                Ok(None)
+            }
         }
     }
 
@@ -1507,7 +1505,7 @@ impl ClaudeAssistant {
         &self,
         room: RoomId,
         turn: &Turn,
-        agent: &agent_room::RoomAgent,
+        agent: &agent_room::AgentLaunchSpec,
         account: Option<String>,
         provider: Option<ProviderEnv>,
         permissions: Option<crate::services::agent_permissions::EffectivePermissions>,
@@ -1515,10 +1513,10 @@ impl ClaudeAssistant {
         kept: &mut KeptSession,
     ) -> Result<Session, ClaudeError> {
         let setup = match agent {
-            agent_room::RoomAgent::Configured(setup) => Some(setup.as_ref()),
-            agent_room::RoomAgent::Default => None,
+            agent_room::AgentLaunchSpec::Configured(setup) => Some(setup.as_ref()),
+            agent_room::AgentLaunchSpec::Main => None,
             // Fails closed: a disabled agent's room never gets the owner's launch.
-            agent_room::RoomAgent::Disabled => return Err(ClaudeError::Disabled),
+            agent_room::AgentLaunchSpec::Disabled => return Err(ClaudeError::Disabled),
         };
         self.make_room(&turn.lane);
         let launch = self.launch(
@@ -1729,9 +1727,11 @@ impl ClaudeAssistant {
     /// # Errors
     ///
     /// [`DbError`] when the agents or the ember's name could not be read.
-    pub async fn default_prefix(&self, room: RoomId) -> Result<Option<StaticPrefix>, DbError> {
-        let agent = self.room_agent(room).await?;
-        if !matches!(agent, agent_room::RoomAgent::Default) {
+    pub async fn default_prefix(&self, _room: RoomId) -> Result<Option<StaticPrefix>, DbError> {
+        let agent = self
+            .lane_agent(&opensecond_core::agents::AgentId::MAIN)
+            .await?;
+        if !matches!(agent, agent_room::AgentLaunchSpec::Main) {
             return Ok(None);
         }
         let name = self.ember_name(&agent).await?;
@@ -1768,9 +1768,12 @@ impl ClaudeAssistant {
 
     /// The name the owner gave their ember, for a session of the default agent (a configured
     /// agent has its own); none when they gave none.
-    async fn ember_name(&self, agent: &agent_room::RoomAgent) -> Result<Option<String>, DbError> {
+    async fn ember_name(
+        &self,
+        agent: &agent_room::AgentLaunchSpec,
+    ) -> Result<Option<String>, DbError> {
         match agent {
-            agent_room::RoomAgent::Default => {
+            agent_room::AgentLaunchSpec::Main => {
                 crate::services::ember_name::custom_name(&self.settings).await
             }
             _ => Ok(None),
@@ -2310,7 +2313,10 @@ impl ClaudeAssistant {
     fn close_idle_but(&self, lane: Option<&SessionLane>) {
         let now = self.clock.now();
         let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
-        let main = SessionLane::own(RoomId::MAIN);
+        let main = crate::services::agent_turns::direct_dm_lane(
+            RoomId::MAIN,
+            opensecond_core::agents::AgentId::MAIN,
+        );
         let mut state = self.state();
         state.open.retain(|open, session| {
             let keep =
@@ -2327,7 +2333,10 @@ impl ClaudeAssistant {
     /// [`ClaudeConfig::max_sessions`] with `room`'s. When every other one is Main's or in a
     /// turn, `room`'s starts anyway.
     fn make_room(&self, room: &SessionLane) {
-        let main = SessionLane::own(RoomId::MAIN);
+        let main = crate::services::agent_turns::direct_dm_lane(
+            RoomId::MAIN,
+            opensecond_core::agents::AgentId::MAIN,
+        );
         let mut state = self.state();
         let Rooms { open, busy, .. } = &mut *state;
         loop {
@@ -2395,11 +2404,20 @@ impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
                 return false;
             };
             let mut state = self.state();
-            if let Some(session) = state.open.get_mut(&SessionLane::own(room)) {
+            if let Some(session) = state
+                .open
+                .iter_mut()
+                .find(|(lane, _)| {
+                    matches!(lane, SessionLane::DirectDm { room_id, .. } if *room_id == room)
+                })
+                .map(|(_, s)| s)
+            {
                 let request = session.request_id("stop");
                 return session.pipes.send(stream::stop_task(&request, id));
             }
-            if state.busy.contains(&SessionLane::own(room)) {
+            if state.busy.iter().any(
+                |lane| matches!(lane, SessionLane::DirectDm { room_id, .. } if *room_id == room),
+            ) {
                 state.stops.push((room, id.to_owned()));
                 return true;
             }
@@ -2421,7 +2439,7 @@ impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
 )]
 fn reusable(
     room: RoomId,
-    agent: &agent_room::RoomAgent,
+    agent: &agent_room::AgentLaunchSpec,
     kept: &mut KeptSession,
     taken: Option<Session>,
     pinned: Option<&str>,
@@ -2491,13 +2509,10 @@ impl Assistant for ClaudeAssistant {
         live: LiveSink,
     ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
         Box::pin(async move {
-            let agent = match turn.lane.agent() {
-                Some(agent) => self.lane_agent(agent).await,
-                None => self.room_agent(turn.room).await,
-            };
+            let agent = self.lane_agent(turn.lane.agent()).await;
             match agent {
-                Ok(agent_room::RoomAgent::Disabled) => {
-                    tracing::info!(room = %turn.room, "a disabled agent's room takes no turns");
+                Ok(agent_room::AgentLaunchSpec::Disabled) => {
+                    tracing::info!(room = %turn.room, agent = %turn.lane.agent(), "a disabled agent takes no turns");
                     Ok(None)
                 }
                 Ok(agent) => self
@@ -2547,7 +2562,9 @@ impl Assistant for ClaudeAssistant {
             .open
             .iter()
             .filter_map(|(lane, sess)| match lane {
-                SessionLane::Own(room) => sess.account.clone().map(|account| (*room, account)),
+                SessionLane::DirectDm { room_id, .. } => {
+                    sess.account.clone().map(|account| (*room_id, account))
+                }
                 _ => None,
             })
             .collect();

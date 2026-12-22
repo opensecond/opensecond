@@ -14,7 +14,6 @@ use opensecond_core::approvals::{ApproverError, ApproverId, ExemptionError, Poli
 use opensecond_core::scope::{ScopeLifetime, Visibility};
 use opensecond_core::space::SpaceKind;
 use opensecond_core::task::ProjectId;
-use opensecond_core::tree::MAX_TREE_DEPTH;
 use opensecond_core::{RoomId, SpaceId};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
@@ -181,48 +180,18 @@ impl AgentStore {
             .transpose()
     }
 
-    /// The agent whose room `room` is: its own agent's, or the default agent for a room no
-    /// other agent owns.
+    /// The agent whose 1:1 DM room `room` is, if any.
     ///
     /// # Errors
     ///
-    /// As [`AgentStore::list`]; [`DbError::Query`] when the default agent's row is missing.
-    pub async fn by_room(&self, room: RoomId) -> Result<Agent, DbError> {
-        let owner = configured_agent::Entity::find()
-            .filter(configured_agent::Column::RoomId.eq(room.get()))
+    /// As [`AgentStore::list`].
+    pub async fn by_dm_room(&self, room: RoomId) -> Result<Option<Agent>, DbError> {
+        configured_agent::Entity::find()
+            .filter(configured_agent::Column::DmRoomId.eq(room.get()))
             .one(&self.conn)
-            .await?;
-        let row = match owner {
-            Some(row) => row,
-            None => configured_agent::Entity::find_by_id(AgentId::MAIN.as_str())
-                .one(&self.conn)
-                .await?
-                .ok_or_else(|| DbErr::RecordNotFound("the default agent".to_owned()))?,
-        };
-        rows::agent(row)
-    }
-
-    /// The agent a Scope belongs to: the one whose room is `room`'s nearest Channel (a Task's or
-    /// a Thread's Scope belongs to the Channel it was made under), or the default agent.
-    ///
-    /// # Errors
-    ///
-    /// As [`AgentStore::by_room`].
-    pub async fn by_scope(&self, room: RoomId) -> Result<Agent, DbError> {
-        let mut current = room;
-        for _ in 0..=MAX_TREE_DEPTH {
-            let Some(row) = room::Entity::find_by_id(current.get())
-                .one(&self.conn)
-                .await?
-            else {
-                break;
-            };
-            match (row.task, row.parent) {
-                (Some(_), Some(parent)) if parent != row.id => current = RoomId::new(parent),
-                _ => break,
-            }
-        }
-        self.by_room(current).await
+            .await?
+            .map(rows::agent)
+            .transpose()
     }
 
     /// Stores a new agent.
@@ -239,8 +208,9 @@ impl AgentStore {
         Ok(())
     }
 
-    /// Stores a new agent in a new room of its own, named as the agent, in one transaction:
-    /// `agent.room` is ignored. The agent as stored, with its room.
+    /// Stores a new agent in a new `direct` private top-level DM room named after the agent,
+    /// seeding its `scope_agents` roster row in the same transaction.
+    /// `agent.dm_room_id` is ignored.
     ///
     /// # Errors
     ///
@@ -262,25 +232,99 @@ impl AgentStore {
         let room = room::ActiveModel {
             name: Set(agent.name.clone()),
             created_at: Set(millis(now)),
-            parent: Set(Some(RoomId::MAIN.get())),
+            parent: Set(None),
             space_id: Set(agent.home_space.get()),
             visibility: Set(Visibility::Private.as_str().to_owned()),
-            kind: Set(ScopeLifetime::Ongoing.as_str().to_owned()),
+            kind: Set(ScopeLifetime::Direct.as_str().to_owned()),
             ..Default::default()
         }
         .insert(&txn)
         .await?;
         let agent = Agent {
-            room: RoomId::new(room.id),
+            dm_room_id: Some(RoomId::new(room.id)),
             ..agent.clone()
         };
         agent.validate()?;
         check_room_and_project(&txn, &agent).await?;
-        let mut row = rows::agent_row(&agent, millis(now), now);
-        row.made_room = Set(true);
-        row.insert(&txn).await?;
+        rows::agent_row(&agent, millis(now), now)
+            .insert(&txn)
+            .await?;
+        crate::entity::scope_agent::ActiveModel {
+            scope_id: Set(room.id),
+            agent: Set(agent.id.as_str().to_owned()),
+            mode: Set(opensecond_core::scope::AgentMode::Active
+                .as_str()
+                .to_owned()),
+            lane_policy: Set(opensecond_core::scope::LanePolicy::PerChannel
+                .as_str()
+                .to_owned()),
+            role: Set(opensecond_core::scope::ScopeRole::Member
+                .as_str()
+                .to_owned()),
+            added_by: Set(Some("owner".to_owned())),
+            added_at: Set(millis(now)),
+        }
+        .insert(&txn)
+        .await?;
         txn.commit().await?;
         Ok(agent)
+    }
+
+    /// Lazily ensures `id` has a private top-level `direct` DM room, creating it and seeding
+    /// its `scope_agents` entry inside one write transaction. Returns `(dm_room_id, created)`.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentStoreError::NoAgent`] or [`AgentStoreError::Db`].
+    pub async fn ensure_dm_room(
+        &self,
+        id: &AgentId,
+        now: Timestamp,
+    ) -> Result<(RoomId, bool), AgentStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = configured_agent::Entity::find_by_id(id.as_str())
+            .one(&txn)
+            .await?
+        else {
+            return Err(AgentStoreError::NoAgent(id.clone()));
+        };
+        if let Some(existing) = row.dm_room_id {
+            return Ok((RoomId::new(existing), false));
+        }
+        let inserted = room::ActiveModel {
+            name: Set(row.name.clone()),
+            created_at: Set(millis(now)),
+            parent: Set(None),
+            space_id: Set(row.home_space),
+            visibility: Set(Visibility::Private.as_str().to_owned()),
+            kind: Set(ScopeLifetime::Direct.as_str().to_owned()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        let mut active: configured_agent::ActiveModel = row.into();
+        active.dm_room_id = Set(Some(inserted.id));
+        active.updated_at = Set(millis(now));
+        active.update(&txn).await?;
+        crate::entity::scope_agent::ActiveModel {
+            scope_id: Set(inserted.id),
+            agent: Set(id.as_str().to_owned()),
+            mode: Set(opensecond_core::scope::AgentMode::Active
+                .as_str()
+                .to_owned()),
+            lane_policy: Set(opensecond_core::scope::LanePolicy::PerChannel
+                .as_str()
+                .to_owned()),
+            role: Set(opensecond_core::scope::ScopeRole::Member
+                .as_str()
+                .to_owned()),
+            added_by: Set(Some("owner".to_owned())),
+            added_at: Set(millis(now)),
+        }
+        .insert(&txn)
+        .await?;
+        txn.commit().await?;
+        Ok((RoomId::new(inserted.id), true))
     }
 
     /// Changes the agent `agent.id` to `agent`.
@@ -306,11 +350,7 @@ impl AgentStore {
             }));
         }
         check_room_and_project(&txn, agent).await?;
-        let mut row = rows::agent_row(agent, old.created_at, now);
-        if old.room_id != agent.room.get() {
-            // Given another room: neither room was made with it as it is now.
-            row.made_room = Set(false);
-        }
+        let row = rows::agent_row(agent, old.created_at, now);
         row.update(&txn).await?;
         txn.commit().await?;
         Ok(())
@@ -352,26 +392,39 @@ impl AgentStore {
         if history.is_some() {
             return Err(AgentStoreError::HasHistory(id.clone()));
         }
-        let tasks = thread_work::Entity::find()
-            .filter(thread_work::Column::OriginRoom.eq(agent.room_id))
+        let assigned_tasks = thread_work::Entity::find()
+            .filter(thread_work::Column::AssigneeAgentId.eq(id.as_str()))
             .one(&txn)
             .await?;
-        if tasks.is_some() {
+        if assigned_tasks.is_some() {
             return Err(AgentStoreError::HasTasks(id.clone()));
         }
-        let said = message::Entity::find()
-            .filter(message::Column::RoomId.eq(agent.room_id))
+        let authored = message::Entity::find()
+            .filter(message::Column::AuthorAgentId.eq(id.as_str()))
             .one(&txn)
             .await?;
-        if said.is_some() {
+        if authored.is_some() {
             return Err(AgentStoreError::HasConversation(id.clone()));
+        }
+        if let Some(dm_room_id) = agent.dm_room_id {
+            let tasks = thread_work::Entity::find()
+                .filter(thread_work::Column::OriginRoom.eq(dm_room_id))
+                .one(&txn)
+                .await?;
+            if tasks.is_some() {
+                return Err(AgentStoreError::HasTasks(id.clone()));
+            }
+            let said = message::Entity::find()
+                .filter(message::Column::RoomId.eq(dm_room_id))
+                .one(&txn)
+                .await?;
+            if said.is_some() {
+                return Err(AgentStoreError::HasConversation(id.clone()));
+            }
         }
         let deleted = configured_agent::Entity::delete_by_id(id.as_str())
             .exec(&txn)
             .await?;
-        if agent.made_room && agent.room_id != RoomId::MAIN.get() {
-            room::Entity::delete_by_id(agent.room_id).exec(&txn).await?;
-        }
         txn.commit().await?;
         Ok(deleted.rows_affected == 1)
     }
@@ -396,6 +449,23 @@ pub(crate) async fn create_in(
     rows::agent_row(agent, millis(now), now)
         .insert(conn)
         .await?;
+    if !agent.id.is_main()
+        && let Some(dm_room_id) = agent.dm_room_id
+    {
+        thread_work::Entity::update_many()
+            .col_expr(
+                thread_work::Column::AssigneeKind,
+                sea_orm::sea_query::Expr::value("agent"),
+            )
+            .col_expr(
+                thread_work::Column::AssigneeAgentId,
+                sea_orm::sea_query::Expr::value(agent.id.as_str()),
+            )
+            .filter(thread_work::Column::OriginRoom.eq(dm_room_id.get()))
+            .filter(thread_work::Column::AssigneeAgentId.eq("legacy-orphaned"))
+            .exec(conn)
+            .await?;
+    }
     Ok(())
 }
 
@@ -413,33 +483,35 @@ async fn check_space(conn: &impl ConnectionTrait, agent: &Agent) -> Result<(), A
     Ok(())
 }
 
-/// Refuses a room that isn't there, is in another Space, or is another agent's, and a project
-/// that isn't there.
+/// Refuses a DM room that isn't there, is in another Space, or is another agent's, and a
+/// project that isn't there.
 async fn check_room_and_project(
     conn: &impl ConnectionTrait,
     agent: &Agent,
 ) -> Result<(), AgentStoreError> {
     check_space(conn, agent).await?;
-    let Some(room_row) = room::Entity::find_by_id(agent.room.get()).one(conn).await? else {
-        return Err(AgentStoreError::NoRoom(agent.room));
-    };
-    if room_row.space_id != agent.home_space.get() {
-        return Err(AgentStoreError::RoomSpaceMismatch {
-            room: agent.room,
-            room_space: SpaceId::new(room_row.space_id),
-            agent_space: agent.home_space,
-        });
-    }
-    let owner = configured_agent::Entity::find()
-        .filter(configured_agent::Column::RoomId.eq(agent.room.get()))
-        .filter(configured_agent::Column::Id.ne(agent.id.as_str()))
-        .one(conn)
-        .await?;
-    if let Some(owner) = owner {
-        return Err(AgentStoreError::RoomTaken {
-            room: agent.room,
-            agent: rows::agent_id(&owner.id)?,
-        });
+    if let Some(dm_room_id) = agent.dm_room_id {
+        let Some(room_row) = room::Entity::find_by_id(dm_room_id.get()).one(conn).await? else {
+            return Err(AgentStoreError::NoRoom(dm_room_id));
+        };
+        if room_row.space_id != agent.home_space.get() {
+            return Err(AgentStoreError::RoomSpaceMismatch {
+                room: dm_room_id,
+                room_space: SpaceId::new(room_row.space_id),
+                agent_space: agent.home_space,
+            });
+        }
+        let owner = configured_agent::Entity::find()
+            .filter(configured_agent::Column::DmRoomId.eq(dm_room_id.get()))
+            .filter(configured_agent::Column::Id.ne(agent.id.as_str()))
+            .one(conn)
+            .await?;
+        if let Some(owner) = owner {
+            return Err(AgentStoreError::RoomTaken {
+                room: dm_room_id,
+                agent: rows::agent_id(&owner.id)?,
+            });
+        }
     }
     if let Some(project) = agent.project
         && project::Entity::find_by_id(project.get())

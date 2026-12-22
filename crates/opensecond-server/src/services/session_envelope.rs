@@ -143,7 +143,7 @@ pub fn agent_key(kind: &str, parts: &[&str]) -> String {
 /// The ledger's lane for `room`'s own session (the room's own Agent's lane).
 #[must_use]
 pub fn lane(room: RoomId) -> String {
-    crate::services::agent_turns::SessionLane::own(room).ledger_lane()
+    crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN).ledger_lane()
 }
 
 /// One card a session can be shown.
@@ -1337,7 +1337,7 @@ mod tests {
             name: "Scribe".to_owned(),
             persona: None,
             principal: "team".to_owned(),
-            room: RoomId::MAIN,
+            dm_room_id: Some(RoomId::MAIN),
             project: None,
             spend_cap: None,
             enabled: true,
@@ -1350,6 +1350,7 @@ mod tests {
             visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
         };
         let specialist = db
             .agents()

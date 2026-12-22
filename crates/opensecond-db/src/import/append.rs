@@ -139,11 +139,16 @@ impl ImportStore {
                     .or(Some(ev)),
                 None => None,
             };
+            let assignee = if row.owner == "assistant" {
+                opensecond_core::task::ThreadAssignee::Agent(opensecond_core::agents::AgentId::MAIN)
+            } else {
+                opensecond_core::task::ThreadAssignee::Human
+            };
             thread_work::ActiveModel {
                 room_id: Set(existing.room_id),
                 task_id: Set(row.id),
                 body: Set(row.body.clone()),
-                owner: Set(row.owner.clone()),
+                owner: Set(assignee.legacy_owner().as_str().to_owned()),
                 status: Set(row.status.clone()),
                 goal: Set(row.goal),
                 project: Set(row.project.clone()),
@@ -184,6 +189,8 @@ impl ImportStore {
                 ultra_run: Set(row.ultra_run.clone()),
                 turn_file: Set(row.turn_file.clone()),
                 requested_by: Set(row.requested_by.clone()),
+                assignee_kind: Set(assignee.kind_str().to_owned()),
+                assignee_agent_id: Set(assignee.agent_id().map(|a| a.as_str().to_owned())),
                 ..Default::default()
             }
             .update(&self.txn)

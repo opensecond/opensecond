@@ -764,6 +764,91 @@ impl TaskClaimRegistry {
         self.claim(task, unit, now)
     }
 
+    /// Acquires an exclusive fenced lease on `task` seeded strictly from SQLite's authoritative
+    /// `db_fence` (`thread_work.fence_token`), so the resulting claim carries `fence == db_fence`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DurableError`] if `db_fence == 0`, `task` already holds an unexpired lease, or
+    /// validation fails.
+    pub fn claim_with_fence(
+        &mut self,
+        task: TaskId,
+        unit: &str,
+        db_fence: u64,
+        now: Timestamp,
+    ) -> Result<FencedTaskClaim, DurableError> {
+        if db_fence == 0 {
+            return Err(DurableError::Lease(LeaseError::Fence(
+                FenceError::ZeroToken,
+            )));
+        }
+        let now_secs = timestamp_secs(now);
+        let work_id = self.prepare_claimable(task, now_secs)?;
+        let item = self
+            .items
+            .get_mut(&task)
+            .ok_or(DurableError::WorkNotFound(work_id))?;
+        let effective_now = now_secs.max(item.updated_at);
+        if let WorkState::Pending { ready_at } = &mut item.state
+            && *ready_at > effective_now
+        {
+            *ready_at = effective_now;
+        }
+        let seed_fence = FenceToken::new(db_fence.saturating_sub(1));
+        if seed_fence < item.current_fence {
+            return Err(DurableError::Lease(LeaseError::StaleFence {
+                presented: FenceToken::new(db_fence),
+                current: item.current_fence,
+            }));
+        }
+        item.current_fence = seed_fence;
+        let holder = worker_holder_id(unit)?;
+        let next_fence = item.current_fence.next()?;
+        let lease_id = worker_lease_id(task, unit, next_fence)?;
+        let lease = acquire_lease(
+            item,
+            holder.clone(),
+            lease_id.clone(),
+            &self.lease_config,
+            effective_now,
+        )?;
+        Ok(FencedTaskClaim {
+            task,
+            work_id: item.id.clone(),
+            holder,
+            lease_id,
+            fence: lease.fence,
+            expires_at: lease.expires_at,
+        })
+    }
+
+    /// Releases any active lease on `task` and immediately issues a new claim carrying the
+    /// authoritative SQLite `db_fence` (`thread_work.fence_token`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DurableError`] if releasing or re-claiming fails.
+    pub fn supersede_claim_with_fence(
+        &mut self,
+        task: TaskId,
+        unit: &str,
+        db_fence: u64,
+        now: Timestamp,
+    ) -> Result<FencedTaskClaim, DurableError> {
+        let now_secs = timestamp_secs(now);
+        if let Some(item) = self.items.get_mut(&task)
+            && let WorkState::Leased { lease } = &item.state
+            && !lease.is_expired(now_secs)
+        {
+            let prev_holder = lease.holder.clone();
+            let prev_fence = lease.fence;
+            let effective_now = now_secs.max(item.updated_at);
+            release_lease(item, &prev_holder, prev_fence, effective_now, effective_now)?;
+        }
+        self.claim_with_fence(task, unit, db_fence, now)
+    }
+
     /// Verifies that `claim` is still the authoritative, non-expired lease holder at `now`.
     ///
     /// # Errors
@@ -1133,6 +1218,31 @@ mod tests {
         );
         reg.complete(&c3, b"winner", ts(1_042)).unwrap();
         assert!(reg.work_item(tid).unwrap().is_terminal());
+    }
+
+    #[test]
+    fn claim_with_fence_seeds_registry_from_authoritative_db_fence() {
+        let mut reg = TaskClaimRegistry::new(LeaseConfig::new(30, 300).unwrap()).unwrap();
+        let tid = TaskId::new(77);
+        let c1 = reg.claim_with_fence(tid, "worker-a", 7, ts(1_000)).unwrap();
+        assert_eq!(c1.fence.get(), 7);
+        assert_eq!(reg.current_fence(tid), Some(FenceToken::new(7)));
+
+        // Re-claiming at an older DB fence is rejected as stale.
+        assert!(matches!(
+            reg.supersede_claim_with_fence(tid, "worker-b", 6, ts(1_005)),
+            Err(DurableError::Lease(LeaseError::StaleFence { .. }))
+        ));
+        // Re-claiming at a higher DB fence supersedes and carries the exact DB fence.
+        let c2 = reg
+            .supersede_claim_with_fence(tid, "worker-b", 9, ts(1_006))
+            .unwrap();
+        assert_eq!(c2.fence.get(), 9);
+        assert_eq!(reg.current_fence(tid), Some(FenceToken::new(9)));
+        assert!(matches!(
+            reg.verify(&c1, ts(1_007)),
+            Err(LeaseError::StaleFence { .. })
+        ));
     }
 
     #[test]

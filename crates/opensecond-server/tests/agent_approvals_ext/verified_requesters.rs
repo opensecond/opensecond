@@ -163,10 +163,8 @@ async fn management_routes_refuse_agent_tokens_and_reject_invalid_identities() {
     let assistant = Arc::new(TaskCreatingAssistant::default());
     let (app, session, room) = setup_with_assistant(assistant).await;
     let room_token = app
-        .state
-        .agent_tokens()
-        .for_room(opensecond_core::RoomId::new(room))
-        .unwrap()
+        .issue_room_token(opensecond_core::RoomId::new(room))
+        .await
         .as_str()
         .to_owned();
 
@@ -338,13 +336,7 @@ async fn verified_inbound_sender_bypasses_non_fixed_core_but_fixed_core_stays_ow
     );
 
     // MCP approval_request on that task also reports approved without creating an approval card.
-    let room_token = app
-        .state
-        .agent_tokens()
-        .for_room(room_id)
-        .unwrap()
-        .as_str()
-        .to_owned();
+    let room_token = app.issue_room_token(room_id).await.as_str().to_owned();
     let mcp_ok = call_tool_as(
         &app,
         &room_token,
@@ -498,13 +490,7 @@ async fn unverified_or_mismatched_identities_never_bypass_approvals() {
     let room_id = opensecond_core::RoomId::new(room);
 
     // 1. Agent-forged `requested_by` without an inbound verified turn grants nothing.
-    let room_token = app
-        .state
-        .agent_tokens()
-        .for_room(room_id)
-        .unwrap()
-        .as_str()
-        .to_owned();
+    let room_token = app.issue_room_token(room_id).await.as_str().to_owned();
     let forged = call_tool_as(
         &app,
         &room_token,

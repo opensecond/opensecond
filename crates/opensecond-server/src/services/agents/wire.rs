@@ -155,12 +155,15 @@ pub(crate) fn agent(
     brain: Option<AgentBrainView>,
     supervision: AgentSupervisionMeta,
 ) -> api::Agent {
+    let dm_room = agent.dm_room_id.map(room_to_api);
     api::Agent {
         id: ConfiguredAgentId::new(agent.id.as_str()),
         name: agent.name.clone(),
         persona: agent.persona.clone(),
         principal: agent.principal.clone(),
-        room: room_to_api(agent.room),
+        room: dm_room,
+        dm_room_id: dm_room,
+        max_concurrent_threads: agent.max_concurrent_threads,
         home_space: agent.home_space.get(),
         principal_kind: principal_kind_to_api(agent.principal_kind),
         relation,
@@ -195,11 +198,14 @@ pub(crate) fn agent(
 
 /// `agent` as the state's row of it.
 pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
+    let dm_room = agent.dm_room_id.map(room_to_api);
     api::AgentRow {
         id: ConfiguredAgentId::new(agent.id.as_str()),
         name: agent.name.clone(),
         principal: agent.principal.clone(),
-        room: room_to_api(agent.room),
+        room: dm_room,
+        dm_room_id: dm_room,
+        max_concurrent_threads: agent.max_concurrent_threads,
         home_space: agent.home_space.get(),
         principal_kind: principal_kind_to_api(agent.principal_kind),
         enabled: agent.enabled,
@@ -222,8 +228,8 @@ pub(crate) fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
     }
 }
 
-/// A new agent from the contract; its room is Main's placeholder when none is named (the store
-/// makes one).
+/// A new agent from the contract; its `dm_room_id` is `None` when headless (`createDmRoom: false`)
+/// or before `create_in_new_room` allocates one.
 pub(crate) fn new_agent(
     new: &api::NewAgent,
     default_home_space: SpaceId,
@@ -233,14 +239,13 @@ pub(crate) fn new_agent(
         .as_ref()
         .map(|id| agent_id(id.as_str()))
         .transpose()?;
+    let dm_room_id = new.dm_room_id.or(new.room).map(room_from_api);
     Ok(Agent {
         id: agent_id(new.id.as_str())?,
         name: new.name.clone(),
         persona: new.persona.clone(),
         principal: new.principal.clone(),
-        room: new
-            .room
-            .map_or(opensecond_core::RoomId::MAIN, room_from_api),
+        dm_room_id,
         home_space: new.home_space.map_or(default_home_space, SpaceId::new),
         principal_kind: new.principal_kind.map_or(
             AgentPrincipalKind::InternalSpecialist,
@@ -260,6 +265,9 @@ pub(crate) fn new_agent(
             .escalation_policy
             .map_or(EscalationPolicy::OneHop, escalation_policy_from_api),
         escalation_note: None,
+        max_concurrent_threads: new
+            .max_concurrent_threads
+            .unwrap_or(opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS),
     })
 }
 

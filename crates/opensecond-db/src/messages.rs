@@ -132,6 +132,66 @@ impl MessageStore {
             .await
     }
 
+    /// Stores `new` with explicit Agent attribution (`author_agent_id`, `hop`, `run_id`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn append_attributed(
+        &self,
+        new: NewMessage,
+        author_agent_id: Option<&opensecond_core::agents::AgentId>,
+        hop: u32,
+        run_id: Option<i64>,
+        now: Timestamp,
+    ) -> Result<Message, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let reply_to_id = new.reply_to.map(MessageId::get);
+        let row = message::ActiveModel {
+            room_id: Set(new.room.get()),
+            author: Set(new.author.into()),
+            text: Set(new.text),
+            created_at: Set(millis(now)),
+            reply_to_id: Set(reply_to_id),
+            author_agent_id: Set(author_agent_id.map(|id| id.as_str().to_owned())),
+            hop: Set(i32::try_from(hop).unwrap_or(i32::MAX)),
+            run_id: Set(run_id),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        txn.commit().await?;
+        from_row(row)
+    }
+
+    /// Sets `author_agent_id`, `hop`, and optional `run_id` on an existing message row.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_attribution(
+        &self,
+        id: MessageId,
+        author_agent_id: &opensecond_core::agents::AgentId,
+        hop: u32,
+        run_id: Option<i64>,
+    ) -> Result<(), DbError> {
+        message::Entity::update_many()
+            .col_expr(
+                message::Column::AuthorAgentId,
+                Expr::value(author_agent_id.as_str().to_owned()),
+            )
+            .col_expr(
+                message::Column::Hop,
+                Expr::value(i32::try_from(hop).unwrap_or(i32::MAX)),
+            )
+            .col_expr(message::Column::RunId, Expr::value(run_id))
+            .filter(message::Column::Id.eq(id.get()))
+            .exec(&self.conn)
+            .await?;
+        Ok(())
+    }
+
     /// Stores `new`, said at `now`, with `files` attached in order and ordered `quotes` (falling
     /// back to a 1-item quote from `new.reply_to` when `quotes` is empty), in one transaction.
     ///
@@ -789,6 +849,12 @@ pub(crate) fn from_row(row: message::Model) -> Result<Message, DbError> {
         text: row.text,
         created_at: instant(row.created_at)?,
         reply_to: row.reply_to_id.map(MessageId::new),
+        author_agent_id: row
+            .author_agent_id
+            .as_deref()
+            .and_then(|raw| opensecond_core::agents::AgentId::parse(raw).ok()),
+        hop: u32::try_from(row.hop).unwrap_or(0),
+        run_id: row.run_id,
     })
 }
 

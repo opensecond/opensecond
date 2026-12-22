@@ -50,6 +50,9 @@ pub enum AgentError {
     /// An agent may not report to itself.
     #[error("agent {0} cannot report to itself")]
     SelfReport(super::id::AgentId),
+    /// An agent's `max_concurrent_threads` must be within `1..=32`.
+    #[error("max_concurrent_threads ({0}) must be between 1 and 32")]
+    InvalidMaxConcurrentThreads(u8),
     /// A channel that can't be one.
     #[error("channels[{index}]: {why}")]
     Channel {

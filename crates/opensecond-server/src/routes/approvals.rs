@@ -195,6 +195,7 @@ pub(super) async fn withdraw(
         (status = 200, description = "Used once, or refused with the reason (`used: false`)", body = UseReply),
         (status = 400, description = "Not a step", body = ErrorBody),
         (status = 401, description = "Not an agent's room token", body = ErrorBody),
+        (status = 403, description = "The agent is disabled or refused by the execution gate", body = ErrorBody),
         (status = 404, description = "No such request of this agent's", body = ErrorBody),
     )
 )]
@@ -204,22 +205,42 @@ pub(super) async fn use_approval(
     Path(id): Path<String>,
     body: Result<Valid<UseRequest>, Invalid>,
 ) -> Result<Json<UseReply>, Failure> {
-    let Some(room) =
-        super::mcp::bearer(&headers).and_then(|token| app.agent_tokens().room_of(token))
+    let Some(registered) =
+        super::mcp::bearer(&headers).and_then(|token| app.execution_tokens().resolve_any(token))
     else {
         return Err(Failure::Approvals(ApprovalError::Unproven(
-            "not an agent's room token",
+            "not an agent's execution token",
         )));
     };
+    let agent_id = registered.grant.identity.actor_agent_id.clone();
+    if let Err(error) = app
+        .execution_gate()
+        .check_request(&registered, "", None)
+        .await
+    {
+        return match error {
+            crate::services::execution_gate::ExecutionGateError::AgentDisabled(_) => {
+                Err(Failure::Approvals(ApprovalError::Disabled(agent_id)))
+            }
+            crate::services::execution_gate::ExecutionGateError::StaleFence(_) => {
+                Err(Failure::Approvals(ApprovalError::Closed))
+            }
+            other => {
+                tracing::warn!(%other, "execution gate refused approval use");
+                Err(Failure::Approvals(ApprovalError::NotYours(
+                    "execution gate refused approval use",
+                )))
+            }
+        };
+    }
     let Valid(body) = body?;
     let id = request_id(&id)?;
-    let agent = app.agents().store().by_room(room).await?;
     let step = StepUse {
         text: body.text,
         files: body.files.into_iter().map(Into::into).collect(),
-        by: format!("{} (use route)", agent.id),
+        by: format!("{agent_id} (use route)"),
     };
-    let reply = match app.approvals().use_for_step(&agent.id, id, &step).await? {
+    let reply = match app.approvals().use_for_step(&agent_id, id, &step).await? {
         UseOutcome::Used(used) => UseReply {
             used: true,
             message: app.approvals().receipt(&used),

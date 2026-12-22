@@ -1,9 +1,10 @@
 //! Agents and approvals: the agents, the approval requests, and the owner's answers on them.
 
 use opensecond_api::agents::{
-    AgentChange, AgentList, AgentPage, AgentSupervisionActionRequest,
-    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, Approver, ApproverChange,
-    ApproversPage, NewAgent, PoliciesRequest, TrustedRequestersPage,
+    AgentChange, AgentDmRequest, AgentDmResponse, AgentList, AgentPage,
+    AgentSupervisionActionRequest, AgentSupervisionActionResponse, AgentSupervisionChange,
+    AgentsPage, Approver, ApproverChange, ApproversPage, NewAgent, PoliciesRequest,
+    TrustedRequestersPage,
 };
 use opensecond_api::approvals::{
     ApprovalReply, ApprovalsPage, ApprovalsQuery, DecisionRequest, WithdrawRequest,
@@ -151,6 +152,29 @@ impl Client {
         request: &AgentSupervisionActionRequest,
     ) -> Result<AgentSupervisionActionResponse, Error> {
         exchange::json(self.post(&paths::agent_supervision_action(id), request)?)
+    }
+
+    /// Returns an agent's current 1:1 `direct` DM room if one exists (`GET /api/agents/{id}/dm`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the transport fails or the server refuses the request.
+    pub fn get_agent_dm(&self, id: &ConfiguredAgentId) -> Result<AgentDmResponse, Error> {
+        exchange::json(self.get(&paths::agent_dm(id), "")?)
+    }
+
+    /// Lazily opens (and optionally messages or spins out a Thread from) an agent's 1:1 `direct`
+    /// DM room (`POST /api/agents/{id}/dm`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the transport fails or the server refuses the request.
+    pub fn agent_dm(
+        &self,
+        id: &ConfiguredAgentId,
+        request: &AgentDmRequest,
+    ) -> Result<AgentDmResponse, Error> {
+        exchange::json(self.post(&paths::agent_dm(id), request)?)
     }
 
     /// Lists all configured external approvers (`GET /api/approvers`).

@@ -122,6 +122,7 @@ pub struct AgentService {
     spaces: SpaceStore,
     compute: ComputeStore,
     clock: Arc<dyn Clock>,
+    execution_gate: std::sync::OnceLock<crate::services::execution_gate::ExecutionGateService>,
 }
 
 impl AgentService {
@@ -142,7 +143,14 @@ impl AgentService {
             spaces,
             compute,
             clock,
+            execution_gate: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Binds [`ExecutionGateService`](crate::services::execution_gate::ExecutionGateService) so
+    /// disabling or pausing an Agent immediately revokes all active tokens and triggers revokers.
+    pub fn use_execution_gate(&self, gate: crate::services::execution_gate::ExecutionGateService) {
+        drop(self.execution_gate.set(gate));
     }
 
     /// The agents' store, for the areas that read an agent's lists as they act.
@@ -470,7 +478,7 @@ impl AgentService {
                 });
             }
             SpaceId::new(space_id)
-        } else if let Some(room) = new.room {
+        } else if let Some(room) = new.dm_room_id.or(new.room) {
             self.scopes
                 .meta(RoomId::new(room.get()))
                 .await?
@@ -500,14 +508,16 @@ impl AgentService {
                 "main is the default agent's id".to_owned(),
             ));
         }
-        if new.room.is_some() {
+        let explicit_room = new.dm_room_id.or(new.room);
+        let headless = explicit_room.is_none() && new.create_dm_room == Some(false);
+        if explicit_room.is_some() || headless {
             agent
                 .validate()
                 .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
         }
         self.validate_hierarchy(&agent, true).await?;
         let now = self.clock.now();
-        let agent = if new.room.is_some() {
+        let agent = if explicit_room.is_some() || headless {
             self.agents.create(&agent, now).await?;
             agent
         } else {
@@ -553,6 +563,9 @@ impl AgentService {
         if let Some(enabled) = change.enabled {
             agent.enabled = enabled;
         }
+        if let Some(max) = change.max_concurrent_threads {
+            agent.max_concurrent_threads = max;
+        }
         if let Some(shell) = change.worker_shell {
             agent.worker_shell = shell;
         }
@@ -585,6 +598,11 @@ impl AgentService {
         );
         self.validate_hierarchy(&agent, false).await?;
         self.agents.update(&agent, self.clock.now()).await?;
+        if !agent.enabled
+            && let Some(gate) = self.execution_gate.get()
+        {
+            gate.on_agent_disabled(&agent.id).await;
+        }
         self.page_of(&agent).await
     }
 
@@ -633,6 +651,11 @@ impl AgentService {
             .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
         self.validate_hierarchy(&agent, false).await?;
         self.agents.update(&agent, self.clock.now()).await?;
+        if !agent.enabled
+            && let Some(gate) = self.execution_gate.get()
+        {
+            gate.on_agent_disabled(&agent.id).await;
+        }
         self.page_of(&agent).await
     }
 
@@ -657,6 +680,9 @@ impl AgentService {
                     .validate()
                     .map_err(|err| AgentServiceError::Refused(err.to_string()))?;
                 self.agents.update(&agent, now).await?;
+                if let Some(gate) = self.execution_gate.get() {
+                    gate.on_agent_disabled(&agent.id).await;
+                }
                 Ok(AgentSupervisionActionResponse {
                     agent: self.page_of(&agent).await?,
                     escalation_target: None,
@@ -668,6 +694,9 @@ impl AgentService {
                 agent.enabled = true;
                 agent.escalation_note = None;
                 self.agents.update(&agent, now).await?;
+                if let Some(gate) = self.execution_gate.get() {
+                    gate.on_agent_disabled(&agent.id).await;
+                }
                 Ok(AgentSupervisionActionResponse {
                     agent: self.page_of(&agent).await?,
                     escalation_target: None,
@@ -681,6 +710,9 @@ impl AgentService {
                 agent.escalation_note = None;
                 self.validate_hierarchy(&agent, false).await?;
                 self.agents.update(&agent, now).await?;
+                if let Some(gate) = self.execution_gate.get() {
+                    gate.on_agent_disabled(&agent.id).await;
+                }
                 Ok(AgentSupervisionActionResponse {
                     agent: self.page_of(&agent).await?,
                     escalation_target: Some("human:owner".to_owned()),
@@ -691,6 +723,9 @@ impl AgentService {
             AgentSupervisionAction::Resolve => {
                 agent.escalation_note = None;
                 self.agents.update(&agent, now).await?;
+                if let Some(gate) = self.execution_gate.get() {
+                    gate.on_agent_disabled(&agent.id).await;
+                }
                 Ok(AgentSupervisionActionResponse {
                     agent: self.page_of(&agent).await?,
                     escalation_target: None,

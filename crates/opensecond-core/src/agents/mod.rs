@@ -23,7 +23,8 @@ pub(crate) use id::is_slug;
 pub use crate::compute::{AgentPrincipalKind, PrincipalKind};
 pub use accounts::{ACCOUNT_ENV_PREFIX, AgentAccount, validate_accounts};
 pub use agent::{
-    Agent, Currency, DEFAULT_NAME, DEFAULT_PRINCIPAL, ESCALATION_NOTE_MAX, EscalationPolicy,
+    Agent, Currency, DEFAULT_MAX_CONCURRENT_THREADS, DEFAULT_NAME, DEFAULT_PRINCIPAL,
+    ESCALATION_NOTE_MAX, EscalationPolicy, MAX_CONCURRENT_THREADS_CAP, MIN_CONCURRENT_THREADS,
     NAME_MAX, PERSONA_MAX, PRINCIPAL_EXTERNAL_PRINCIPAL, PRINCIPAL_INTERNAL_SPECIALIST,
     PRINCIPAL_MAX, SpendCap, VisibilityMode, check_delete, parse_principal_kind,
     principal_kind_as_str,

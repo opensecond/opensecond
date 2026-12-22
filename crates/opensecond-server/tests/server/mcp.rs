@@ -214,7 +214,7 @@ pub(crate) async fn other_methods_notifications_and_bodies() {
         (-32601, "Method not found")
     );
 
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     let bearer = format!("Bearer {}", token.as_str());
     let notified = app
         .call(
@@ -256,8 +256,14 @@ pub(crate) async fn only_a_rooms_agent_token_is_let_in() {
     let app = TestApp::new().await;
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
     let session = app.sign_in().await;
-    let main = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
-    app.state.agent_tokens().revoke(RoomId::MAIN);
+    let main = app.issue_room_token(RoomId::MAIN).await;
+    assert_eq!(
+        app.state
+            .execution_tokens()
+            .revoke_scope_in_memory(RoomId::MAIN)
+            .len(),
+        1
+    );
     for call in [
         Call::post(MCP).json(&ping),
         Call::post(MCP)
@@ -309,7 +315,7 @@ pub(crate) async fn legacy_mcp_room_and_schemas_header_are_accepted_inbound() {
     let refused = app.call(Call::post(legacy_path).json(&ping)).await;
     assert_eq!(refused.status, 401);
 
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     let bearer = format!("Bearer {}", token.as_str());
     let hello = app
         .call(
@@ -342,4 +348,105 @@ pub(crate) async fn legacy_mcp_room_and_schemas_header_are_accepted_inbound() {
         !body.to_string().contains("\"$defs\""),
         "x-emberhut-schemas: flat should flatten schemas: {body}"
     );
+}
+
+#[tokio::test]
+pub(crate) async fn mcp_room_enforces_disabled_agent_and_stale_fence() {
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::{
+        EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
+    };
+    use opensecond_core::task::Who;
+    use opensecond_db::{Database, NewTask};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    // 403 when the calling agent is disabled.
+    assert_eq!(
+        app.call(Call::post(paths::AGENTS).token(&session).json(&json!({
+            "id": "gate-bot",
+            "name": "Gate Bot",
+            "principal": "owner",
+            "createDmRoom": false
+        })))
+        .await
+        .status,
+        200
+    );
+    let agent_id = AgentId::parse("gate-bot").unwrap();
+    let disabled_tok = app
+        .state
+        .execution_tokens()
+        .issue_in_memory(
+            ExecutionIdentity {
+                actor_agent_id: agent_id.clone(),
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: None,
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::ChatTurn,
+                policy: ExecutionPolicy::Interactive,
+                lane: ExecutionLaneKey::Channel {
+                    scope_id: RoomId::MAIN,
+                    agent_id,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
+    let db = Database::connect(&app.url).await.unwrap();
+    let mut disabled = db
+        .agents()
+        .get(&AgentId::parse("gate-bot").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    disabled.enabled = false;
+    db.agents()
+        .update(&disabled, app.clock_now())
+        .await
+        .unwrap();
+    let forbidden = app
+        .call(
+            Call::post(MCP)
+                .header(
+                    "authorization",
+                    &format!("Bearer {}", disabled_tok.as_str()),
+                )
+                .json(&ping),
+        )
+        .await;
+    assert_eq!(forbidden.status, 403, "{}", forbidden.text);
+
+    // 409 when a room token's bound fence lags behind thread_work.fence_token.
+    let task = db
+        .tasks()
+        .create(
+            NewTask {
+                title: "Stale fence room mcp".to_owned(),
+                ..NewTask::default()
+            },
+            Who::Person,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+    let stale_tok = app.issue_room_token(thread_room).await;
+    db.tasks().bump_fence_token_for_task(task.id).await.unwrap();
+    let conflict = app
+        .call(
+            Call::post(MCP)
+                .header("authorization", &format!("Bearer {}", stale_tok.as_str()))
+                .json(&ping),
+        )
+        .await;
+    assert_eq!(conflict.status, 409, "{}", conflict.text);
 }

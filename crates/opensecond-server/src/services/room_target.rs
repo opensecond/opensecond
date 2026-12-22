@@ -22,7 +22,7 @@ use opensecond_db::{
 };
 
 use crate::convert::room_to_api;
-use crate::mcp::hut_tokens::HutTokens;
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::ember_model::{EmberModels, Provider};
 use crate::services::machines::MachineService;
 use crate::services::runner_links::RunnerLinks;
@@ -65,8 +65,8 @@ pub struct RoomTargetParts {
     pub machines: MachineService,
     /// Catalog of available models.
     pub models: EmberModels,
-    /// Scoped `/mcp/hut` bearer tokens, revoked on target change.
-    pub hut_tokens: HutTokens,
+    /// Scoped execution token registry revoked on target change.
+    pub execution_tokens: ExecutionTokenRegistry,
     /// Server clock.
     pub clock: Arc<dyn Clock>,
 }
@@ -125,15 +125,12 @@ impl RoomTargetService {
         {
             return Ok(RoomKind::Family);
         }
-        if self
-            .inner
-            .parts
-            .agents
-            .list()
-            .await?
-            .iter()
-            .any(|agent| !agent.id.is_main() && (agent.room == room || agent.room == ancestor))
-        {
+        if self.inner.parts.agents.list().await?.iter().any(|agent| {
+            !agent.id.is_main()
+                && agent
+                    .dm_room_id
+                    .is_some_and(|dm| dm == room || dm == ancestor)
+        }) {
             return Ok(RoomKind::Agent);
         }
         Ok(RoomKind::Normal)
@@ -370,7 +367,7 @@ impl RoomTargetService {
             .settings
             .set(&room_target_key(room), &normalized)
             .await?;
-        self.inner.parts.hut_tokens.revoke_room(room);
+        self.inner.parts.execution_tokens.revoke_scope(room).await;
         self.server_once_set().remove(&room);
         let after = self.resolve_for(room).await?;
         if resolved_differs(&before, &after) {
@@ -723,7 +720,10 @@ mod tests {
         }
     }
 
-    async fn setup(db: &Database, now: Timestamp) -> (RoomTargetService, RoomId, HutTokens) {
+    async fn setup(
+        db: &Database,
+        now: Timestamp,
+    ) -> (RoomTargetService, RoomId, ExecutionTokenRegistry) {
         setup_with(db, now, true).await
     }
 
@@ -731,7 +731,7 @@ mod tests {
         db: &Database,
         now: Timestamp,
         reachable: bool,
-    ) -> (RoomTargetService, RoomId, HutTokens) {
+    ) -> (RoomTargetService, RoomId, ExecutionTokenRegistry) {
         let clock: Arc<dyn Clock> = Arc::new(FixedClock(now));
         let random: Arc<dyn RandomSource> = Arc::new(OsRandom);
         let api: Arc<dyn RunnerApi> = Arc::new(StubRunner { reachable });
@@ -808,7 +808,8 @@ mod tests {
             catalog,
             None,
         );
-        let hut_tokens = HutTokens::new(random);
+        let execution_tokens =
+            ExecutionTokenRegistry::new(random, Arc::clone(&clock), db.token_leases(), db.rooms());
         let service = RoomTargetService::new(RoomTargetParts {
             settings: db.settings(),
             rooms: db.rooms(),
@@ -819,20 +820,24 @@ mod tests {
             links: RunnerLinks::new(),
             machines,
             models,
-            hut_tokens: hut_tokens.clone(),
+            execution_tokens: execution_tokens.clone(),
             clock,
         });
         let room = db.rooms().create("api", now).await.unwrap();
-        (service, room.id, hut_tokens)
+        (service, room.id, execution_tokens)
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies pinning rules, MAIN/agent protection, and token revocation together"
+    )]
     async fn pins_normal_room_rejects_main_and_greys_gemini_without_acp() {
         let dir = tempfile::tempdir().unwrap();
         let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
         let db = Database::connect(&url).await.unwrap();
         let now = Timestamp::from_second(1_770_000_000).unwrap();
-        let (service, room, hut_tokens) = setup(&db, now).await;
+        let (service, room, execution_tokens) = setup(&db, now).await;
 
         // Main cannot be pinned.
         let err = service
@@ -851,7 +856,26 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, RoomTargetError::Refused(_)));
 
-        let tok = hut_tokens.issue(room, "workstation").unwrap();
+        let tok = execution_tokens
+            .issue_or_reuse_chat(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: AgentId::MAIN,
+                    space_id: opensecond_core::SpaceId::PERSONAL,
+                    scope_id: room,
+                    thread_id: Some(room),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                    policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                    lane: crate::services::agent_turns::direct_dm_lane(room, AgentId::MAIN),
+                    fence_token: 1,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Hut,
+                None,
+                Some("workstation".to_owned()),
+            )
+            .unwrap();
         let page = service
             .change(
                 room,
@@ -871,7 +895,10 @@ mod tests {
         assert!(page.current.online);
         assert!(page.current.own);
         assert!(service.take_handover(room));
-        assert_eq!(hut_tokens.verify(tok.as_str()), None);
+        assert_eq!(
+            execution_tokens.resolve(tok.as_str(), opensecond_core::execution::EndpointKind::Hut),
+            None
+        );
         assert_eq!(
             page.unavailable,
             vec![UnavailableModel {
@@ -901,7 +928,7 @@ mod tests {
             name: "Researcher".to_owned(),
             persona: Some("Help".to_owned()),
             principal: "the owner".to_owned(),
-            room: agent_room.id,
+            dm_room_id: Some(agent_room.id),
             home_space: opensecond_core::SpaceId::PERSONAL,
             principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
             project: None,
@@ -914,6 +941,7 @@ mod tests {
             visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
         };
         db.agents().create(&agent, now).await.unwrap();
         let agent_page = service.page(agent_room.id).await.unwrap();

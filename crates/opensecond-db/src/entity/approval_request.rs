@@ -63,6 +63,12 @@ pub(crate) struct Model {
     pub(crate) slack_channel: Option<String>,
     /// The Slack message's timestamp.
     pub(crate) slack_ts: Option<String>,
+    /// Originating execution run id (`runs.id`).
+    pub(crate) run_id: Option<i64>,
+    /// Originating runtime kind.
+    pub(crate) runtime_kind: Option<String>,
+    /// Monotonic Thread fence token bound when the approval was requested.
+    pub(crate) fence_token: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

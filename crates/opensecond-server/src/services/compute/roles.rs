@@ -330,7 +330,28 @@ impl ComputeService {
     ///
     /// [`ComputeError::Database`].
     pub async fn scope_agent(&self, room: RoomId) -> Result<AgentId, ComputeError> {
-        Ok(self.parts.db.agents().by_scope(room).await?.id)
+        let mut current = room;
+        let rooms = self.parts.db.rooms();
+        let agents = self.parts.db.agents();
+        for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+            if let Some(agent) = agents.by_dm_room(current).await? {
+                return Ok(agent.id);
+            }
+            let Some(row) = rooms.get(current).await? else {
+                break;
+            };
+            if let Some(tid) = row.task
+                && let Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) =
+                    self.parts.db.tasks().assignee_of_task(tid).await?
+            {
+                return Ok(id);
+            }
+            let Some(parent) = row.parent else {
+                break;
+            };
+            current = parent;
+        }
+        Ok(AgentId::MAIN)
     }
 
     /// Whether the agent for `room` (or `agent` when explicitly named) has provider lock enabled.

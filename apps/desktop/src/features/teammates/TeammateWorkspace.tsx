@@ -219,7 +219,10 @@ export function TeammateWorkspace({
             c.updateAgent(selected.id, { enabled }).then((r) => r.agent),
           ).catch(() => undefined);
         },
-        msg: () => openChatRoom(selected.room),
+        msg: () => {
+          const dmId = selected.dmRoomId ?? selected.room;
+          if (dmId != null) openChatRoom(dmId);
+        },
         adjust: (prompt) => askChief(prompt, adjustTeammateContext(selected, selectedSpaceName)),
         history: () => {
           onCloseContainer?.();

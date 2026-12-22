@@ -69,6 +69,14 @@ pub enum CanonicalThreadError {
     /// Invalid request parameters or domain rule refusal.
     #[error("{0}")]
     Refused(String),
+    /// State conflict (for example, a delegation cycle on reassignment).
+    #[error("{message}")]
+    Conflict {
+        /// Human-readable reason.
+        message: String,
+        /// Stable wire error code (`ErrorBody.code`).
+        code: &'static str,
+    },
     /// Underlying SQLite failure.
     #[error("database error")]
     Database(#[from] DbError),
@@ -146,6 +154,7 @@ struct ProjectionContext {
     sessions_by_task: BTreeMap<TaskId, RunnerSession>,
     pending_approval_tasks: BTreeSet<TaskId>,
     pending_approval_rooms: BTreeSet<RoomId>,
+    task_assignees: BTreeMap<TaskId, (opensecond_core::task::ThreadAssignee, u64)>,
     live_screen_label: Option<String>,
     now: Timestamp,
 }
@@ -180,8 +189,19 @@ impl CanonicalThreadService {
             .collect();
         let agent_room_by_id: BTreeMap<String, RoomId> = agents
             .iter()
-            .map(|a| (a.id.as_str().to_owned(), a.room))
+            .filter_map(|a| a.dm_room_id.map(|r| (a.id.as_str().to_owned(), r)))
             .collect();
+        let mut task_assignees = BTreeMap::new();
+        for task_row in self
+            .app
+            .tasks()
+            .store()
+            .listed(Timestamp::UNIX_EPOCH, self.now())
+            .await
+            .unwrap_or_default()
+        {
+            task_assignees.insert(task_row.id, (task_row.assignee(), task_row.fence_token));
+        }
         let stars: BTreeSet<RoomId> = scopes
             .store()
             .stars(crate::services::state::STAR_USER)
@@ -247,6 +267,7 @@ impl CanonicalThreadService {
             sessions_by_task,
             pending_approval_tasks,
             pending_approval_rooms,
+            task_assignees,
             live_screen_label,
             now: self.now(),
         })
@@ -558,9 +579,32 @@ impl CanonicalThreadService {
         );
 
         let title = issue.map_or_else(|| room.name.clone(), |i| i.title.clone());
-        let agent_id = issue
-            .and_then(|i| executions::resolve_agent_id(i.agent.as_deref(), &ctx.name_to_id))
-            .map(str::to_owned);
+        let (assignee_kind, assignee_agent_id, fence_token) = room
+            .task
+            .and_then(|tid| ctx.task_assignees.get(&tid))
+            .map_or((None, None, None), |(assignee, fence)| {
+                let kind = match assignee {
+                    opensecond_core::task::ThreadAssignee::Human => {
+                        opensecond_api::canonical_threads::ThreadAssigneeKind::Human
+                    }
+                    opensecond_core::task::ThreadAssignee::Agent(_) => {
+                        opensecond_api::canonical_threads::ThreadAssigneeKind::Agent
+                    }
+                };
+                let aid = assignee
+                    .agent_id()
+                    .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str()));
+                (Some(kind), aid, Some(*fence))
+            });
+
+        let agent_id = assignee_agent_id
+            .as_ref()
+            .map(|id| id.as_str().to_owned())
+            .or_else(|| {
+                issue
+                    .and_then(|i| executions::resolve_agent_id(i.agent.as_deref(), &ctx.name_to_id))
+                    .map(str::to_owned)
+            });
         let work = issue.map(|i| ThreadWorkFacet {
             task_id: i.id,
             key: i.key.clone(),
@@ -622,6 +666,9 @@ impl CanonicalThreadService {
             status_label: projection.status_label,
             status_summary: projection.status_summary,
             agent_id,
+            assignee_kind,
+            assignee_agent_id,
+            fence_token,
             pinned: ctx.stars.contains(&room.id),
             unread: u32::try_from(stats.unread).unwrap_or(u32::MAX),
             replies: u32::try_from(stats.replies).unwrap_or(u32::MAX),
@@ -1594,6 +1641,184 @@ impl CanonicalThreadService {
                 })
             }
         }
+    }
+
+    /// Reassigns a bounded Thread's DRI (`human` or `agent`), enforcing Space/principal containment
+    /// and ancestor acyclicity, atomically bumping `fence_token`, withdrawing open approvals bound
+    /// to the old fence, revoking stale execution tokens, and notifying `LeaseRevoker`s.
+    ///
+    /// # Errors
+    ///
+    /// [`CanonicalThreadError::NotFound`], [`CanonicalThreadError::Forbidden`],
+    /// [`CanonicalThreadError::Refused`], [`CanonicalThreadError::Conflict`], or
+    /// [`CanonicalThreadError::Database`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "orchestrates containment, cycle check, atomic fence bump, revocation, and handoff note"
+    )]
+    pub async fn assign(
+        &self,
+        id_ref: &str,
+        req: opensecond_api::canonical_threads::AssignThreadRequest,
+        caller_scope: Option<RoomId>,
+    ) -> Result<opensecond_api::canonical_threads::AssignThreadResponse, CanonicalThreadError> {
+        use opensecond_api::canonical_threads::{AssignThreadResponse, ThreadAssigneeKind};
+        use opensecond_core::task::ThreadAssignee;
+
+        let ctx = self.load_context().await?;
+        let ResolvedRef::Room(room) = self.resolve_ref(id_ref).await? else {
+            return Err(CanonicalThreadError::Refused(
+                "standalone runner session has no bounded Thread room".to_owned(),
+            ));
+        };
+        Self::check_view_access(&ctx, room.id, caller_scope)?;
+        let Some(meta) = ctx.snapshot.metas.get(&room.id) else {
+            return Err(CanonicalThreadError::NotFound);
+        };
+        if meta.lifetime != opensecond_core::scope::ScopeLifetime::Bounded {
+            return Err(CanonicalThreadError::Refused(
+                "only bounded Threads can be assigned".to_owned(),
+            ));
+        }
+
+        let target_assignee = match (req.assignee_kind, req.assignee_agent_id.as_ref()) {
+            (ThreadAssigneeKind::Human, None) => ThreadAssignee::Human,
+            (ThreadAssigneeKind::Human, Some(_)) => {
+                return Err(CanonicalThreadError::Refused(
+                    "assigneeAgentId must be omitted when assigneeKind is human".to_owned(),
+                ));
+            }
+            (ThreadAssigneeKind::Agent, None) => {
+                return Err(CanonicalThreadError::Refused(
+                    "assigneeAgentId is required when assigneeKind is agent".to_owned(),
+                ));
+            }
+            (ThreadAssigneeKind::Agent, Some(raw_id)) => {
+                let agent_id = AgentId::parse(raw_id.as_str()).map_err(|_| {
+                    CanonicalThreadError::Refused(format!("invalid agent id '{}'", raw_id.as_str()))
+                })?;
+                let agent = if agent_id.is_main() {
+                    opensecond_core::agents::Agent::main()
+                } else {
+                    self.app
+                        .agents()
+                        .store()
+                        .get(&agent_id)
+                        .await?
+                        .ok_or(CanonicalThreadError::NotFound)?
+                };
+                if !agent.enabled {
+                    return Err(CanonicalThreadError::Forbidden(format!(
+                        "agent '{agent_id}' is disabled"
+                    )));
+                }
+                let role = if req.guest {
+                    ScopeRole::ThreadGuest
+                } else {
+                    ScopeRole::Member
+                };
+                let space_kind = self
+                    .app
+                    .agent_turns()
+                    .scopes()
+                    .space_kind(meta.space)
+                    .await?
+                    .unwrap_or(SpaceKind::Personal);
+                let (space_access, _) =
+                    self.app.agent_turns().scopes().agent_space_access().await?;
+                check_agent_roster_membership(&space_access, &agent, meta, space_kind, role)
+                    .map_err(|e| CanonicalThreadError::Forbidden(e.to_string()))?;
+
+                // Ancestor acyclicity check (I-DEL-1): refuse assigning to an agent that already
+                // owns an ancestor bounded Thread in this chain.
+                if let Some(task_id) = room.task {
+                    let mut cursor = self
+                        .app
+                        .tasks()
+                        .store()
+                        .get(task_id)
+                        .await?
+                        .and_then(|t| t.parent);
+                    for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
+                        let Some(parent_tid) = cursor else {
+                            break;
+                        };
+                        let Some(parent_row) = self.app.tasks().store().get(parent_tid).await?
+                        else {
+                            break;
+                        };
+                        if parent_row.assignee_agent_id.as_ref() == Some(&agent_id) {
+                            return Err(CanonicalThreadError::Conflict {
+                                message: format!(
+                                    "assigning to '{agent_id}' would create a delegation cycle"
+                                ),
+                                code: "delegation_cycle",
+                            });
+                        }
+                        cursor = parent_row.parent;
+                    }
+                }
+                ThreadAssignee::Agent(agent_id)
+            }
+        };
+
+        let (previous_agent_id, old_fence, new_fence, withdrawn_approvals) = self
+            .app
+            .tasks()
+            .store()
+            .assign_thread(room.id, &target_assignee, self.now())
+            .await?
+            .ok_or_else(|| {
+                CanonicalThreadError::Refused(
+                    "thread has no attached work facet to assign".to_owned(),
+                )
+            })?;
+
+        self.app
+            .execution_gate()
+            .on_fence_bumped(room.id, old_fence)
+            .await;
+
+        if let Some(note) = req
+            .handoff_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let label = target_assignee.agent_id().map_or("human", AgentId::as_str);
+            if let Err(error) = self
+                .app
+                .messages()
+                .append(
+                    opensecond_core::message::NewMessage {
+                        room: room.id,
+                        author: opensecond_core::message::Author::User,
+                        text: format!("[Handoff -> {label}] {note}"),
+                        reply_to: None,
+                    },
+                    self.now(),
+                )
+                .await
+            {
+                tracing::warn!(room = %room.id, %error, "failed to record assignment handoff note");
+            }
+        }
+
+        let assignee_kind = match &target_assignee {
+            ThreadAssignee::Human => ThreadAssigneeKind::Human,
+            ThreadAssignee::Agent(_) => ThreadAssigneeKind::Agent,
+        };
+        Ok(AssignThreadResponse {
+            thread_id: room_to_api(room.id),
+            assignee_kind,
+            assignee_agent_id: target_assignee
+                .agent_id()
+                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
+            previous_agent_id: previous_agent_id
+                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
+            fence_token: new_fence,
+            withdrawn_approvals,
+        })
     }
 }
 

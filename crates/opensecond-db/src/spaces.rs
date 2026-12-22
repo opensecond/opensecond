@@ -199,7 +199,10 @@ impl SpaceStore {
         }
         let rooms = room::Entity::find()
             .filter(room::Column::SpaceId.eq(id.get()))
-            .filter(room::Column::Kind.eq(opensecond_core::scope::ScopeLifetime::Ongoing.as_str()))
+            .filter(room::Column::Kind.is_in([
+                opensecond_core::scope::ScopeLifetime::Ongoing.as_str(),
+                opensecond_core::scope::ScopeLifetime::Direct.as_str(),
+            ]))
             .filter(room::Column::Task.is_null())
             .count(&self.conn)
             .await?;

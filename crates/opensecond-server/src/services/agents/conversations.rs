@@ -102,7 +102,12 @@ impl AgentConversations {
     ///
     /// The database's.
     pub async fn agent_of(&self, room: RoomId) -> Result<Agent, DbError> {
-        self.inner.agents.by_room(room).await
+        Ok(self
+            .inner
+            .agents
+            .by_dm_room(room)
+            .await?
+            .unwrap_or_else(Agent::main))
     }
 
     /// Everything said in `room` after `since`, the events included, the newest `limit`.

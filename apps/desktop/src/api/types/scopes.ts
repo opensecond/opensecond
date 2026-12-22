@@ -8,8 +8,8 @@ import type { Instant } from "./common.ts";
 /** `#` (every Space member can see it) or `🔒` (only its members know it exists). */
 export type ChannelVisibility = "public" | "private";
 
-/** `ongoing`: a Channel. `bounded`: a Thread or a Task. */
-export type ScopeKind = "ongoing" | "bounded";
+/** `ongoing`: a Channel. `direct`: a 1:1 private Agent DM. `bounded`: a Thread or a Task. */
+export type ScopeKind = "ongoing" | "direct" | "bounded";
 
 /** When an Agent in a roster answers: every message, only reads along, or only when `@mention`ed. */
 export type AgentMode = "active" | "listen" | "mention";

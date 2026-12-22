@@ -255,10 +255,9 @@ impl TaskService {
                         task.key(),
                         task.title
                     );
-                    let key = end.event(agent.room, &[]).key;
-                    return self
-                        .tell_in_as(agent.room, "thread", news, key, false)
-                        .await;
+                    let dm_room = agent.dm_room_id.unwrap_or(RoomId::MAIN);
+                    let key = end.event(dm_room, &[]).key;
+                    return self.tell_in_as(dm_room, "thread", news, key, false).await;
                 }
                 TaskOwner::Orphaned if at == 0 => {
                     tracing::info!(task = %task.key(), "a task no one owns: nobody is told");
@@ -285,7 +284,11 @@ impl TaskService {
         for room in self.rooms.owners().await? {
             if room.project == Some(project)
                 && room.id != RoomId::MAIN
-                && self.agents.by_room(room.id).await?.id.is_main()
+                && self
+                    .agents
+                    .by_dm_room(room.id)
+                    .await?
+                    .is_none_or(|a| a.id.is_main())
             {
                 return Ok(room.id);
             }

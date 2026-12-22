@@ -1156,11 +1156,18 @@ impl Sessions {
         let project = (!missing.is_empty()).then(|| prompts::project_note(origin, &missing));
         let mcp_servers = if room {
             meta.get("mcp").and_then(normalize_room_mcp)
-        } else if self.config.share_mcp {
-            let mcp = self.reporter.shared_mcp();
-            (!mcp.is_empty()).then_some(Value::Object(mcp))
         } else {
-            None
+            let mut merged = if self.config.share_mcp {
+                self.reporter.shared_mcp()
+            } else {
+                Map::new()
+            };
+            if let Some(Value::Object(extra)) = meta.get("mcp").and_then(normalize_room_mcp) {
+                for (name, cfg) in extra {
+                    merged.insert(name, cfg);
+                }
+            }
+            (!merged.is_empty()).then_some(Value::Object(merged))
         };
         let room_sys = room
             .then(|| {

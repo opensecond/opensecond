@@ -696,7 +696,9 @@ export interface AgentRow {
   id: string;
   name: string;
   principal: string;
-  room: number;
+  room: number | null;
+  dmRoomId?: number | null;
+  maxConcurrentThreads?: number;
   homeSpace?: number | null;
   principalKind?: AgentPrincipalKind | null;
   enabled: boolean;

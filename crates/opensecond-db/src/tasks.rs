@@ -280,6 +280,247 @@ impl TaskStore {
         find(&self.conn, id).await
     }
 
+    /// Reads the authoritative monotonic `fence_token` for bounded Thread `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn fence_token_of(&self, room: RoomId) -> Result<Option<u64>, DbError> {
+        let row = thread_work::Entity::find_by_id(room.get())
+            .select_only()
+            .column(thread_work::Column::FenceToken)
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        Ok(row.and_then(|v| u64::try_from(v).ok()))
+    }
+
+    /// Reads the authoritative monotonic `fence_token` for legacy `task`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn fence_token_of_task(&self, task: TaskId) -> Result<Option<u64>, DbError> {
+        let row = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::FenceToken)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        Ok(row.and_then(|v| u64::try_from(v).ok()))
+    }
+
+    /// Atomically increments `thread_work.fence_token` for `room` and returns the new value.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn bump_fence_token(&self, room: RoomId) -> Result<Option<u64>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let row = txn
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "UPDATE thread_work SET fence_token = fence_token + 1 WHERE room_id = ? RETURNING fence_token",
+                vec![room.get().into()],
+            ))
+            .await?;
+        txn.commit().await?;
+        let next = row
+            .map(|r| r.try_get_by_index::<i64>(0))
+            .transpose()?
+            .and_then(|v| u64::try_from(v).ok());
+        Ok(next)
+    }
+
+    /// Atomically increments `thread_work.fence_token` for `task` and returns `(room_id, fence)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn bump_fence_token_for_task(
+        &self,
+        task: TaskId,
+    ) -> Result<Option<(RoomId, u64)>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let row = txn
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "UPDATE thread_work SET fence_token = fence_token + 1 WHERE task_id = ? RETURNING room_id, fence_token",
+                vec![task.get().into()],
+            ))
+            .await?;
+        txn.commit().await?;
+        let pair = match row {
+            Some(r) => {
+                let room_id: i64 = r.try_get_by_index(0)?;
+                let fence: i64 = r.try_get_by_index(1)?;
+                Some((RoomId::new(room_id), u64::try_from(fence).unwrap_or(1)))
+            }
+            None => None,
+        };
+        Ok(pair)
+    }
+
+    /// Reads the explicit [`opensecond_core::task::ThreadAssignee`] for bounded Thread `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn assignee_of_room(
+        &self,
+        room: RoomId,
+    ) -> Result<Option<opensecond_core::task::ThreadAssignee>, DbError> {
+        let Some(row) = thread_work::Entity::find_by_id(room.get())
+            .select_only()
+            .columns([
+                thread_work::Column::AssigneeKind,
+                thread_work::Column::AssigneeAgentId,
+                thread_work::Column::Owner,
+            ])
+            .into_tuple::<(String, Option<String>, String)>()
+            .one(&self.conn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let owner = Owner::parse(&row.2).unwrap_or(Owner::Person);
+        let parsed = opensecond_core::task::ThreadAssignee::parse(&row.0, row.1.as_deref(), owner)
+            .map_err(|_| DbError::CorruptValue {
+                column: "thread_work.assignee_agent_id",
+                value: row.1.unwrap_or_default(),
+            })?;
+        Ok(Some(parsed))
+    }
+
+    /// Reads the explicit [`opensecond_core::task::ThreadAssignee`] for legacy `task`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn assignee_of_task(
+        &self,
+        task: TaskId,
+    ) -> Result<Option<(RoomId, opensecond_core::task::ThreadAssignee)>, DbError> {
+        let Some(row) = thread_work::Entity::find()
+            .select_only()
+            .columns([
+                thread_work::Column::RoomId,
+                thread_work::Column::AssigneeKind,
+                thread_work::Column::AssigneeAgentId,
+                thread_work::Column::Owner,
+            ])
+            .filter(thread_work::Column::TaskId.eq(task.get()))
+            .into_tuple::<(i64, String, Option<String>, String)>()
+            .one(&self.conn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let owner = Owner::parse(&row.3).unwrap_or(Owner::Person);
+        let parsed = opensecond_core::task::ThreadAssignee::parse(&row.1, row.2.as_deref(), owner)
+            .map_err(|_| DbError::CorruptValue {
+                column: "thread_work.assignee_agent_id",
+                value: row.2.unwrap_or_default(),
+            })?;
+        Ok(Some((RoomId::new(row.0), parsed)))
+    }
+
+    /// Atomically reassigns bounded Thread `room` to `assignee`, bumps `fence_token`, withdraws
+    /// open `approval_requests` bound to `(thread_id = room, fence_token = old_fence)`, and
+    /// returns `(previous_agent_id, old_fence, new_fence, withdrawn_approvals)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the transaction fails or the Thread has no `thread_work` row.
+    pub async fn assign_thread(
+        &self,
+        room: RoomId,
+        assignee: &opensecond_core::task::ThreadAssignee,
+        now: Timestamp,
+    ) -> Result<Option<(Option<opensecond_core::agents::AgentId>, u64, u64, u64)>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = thread_work::Entity::find_by_id(room.get())
+            .one(&txn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let previous = row
+            .assignee_agent_id
+            .as_deref()
+            .and_then(|id| opensecond_core::agents::AgentId::parse(id).ok());
+        let old_fence = u64::try_from(row.fence_token).unwrap_or(1);
+        let new_fence_i64 = row.fence_token.saturating_add(1);
+        let new_fence = u64::try_from(new_fence_i64).unwrap_or(old_fence.saturating_add(1));
+
+        let mut active = row.into_active_model();
+        apply_assignee_to_active_model(&mut active, assignee);
+        active.fence_token = Set(new_fence_i64);
+        active.updated = Set(millis(now));
+        active.update(&txn).await?;
+
+        // Atomically withdraw open approvals bound to (thread_id, old_fence).
+        let withdrawn = crate::entity::approval_request::Entity::update_many()
+            .col_expr(
+                crate::entity::approval_request::Column::State,
+                Expr::value("withdrawn"),
+            )
+            .col_expr(
+                crate::entity::approval_request::Column::StateReason,
+                Expr::value("thread_reassigned_or_canceled"),
+            )
+            .col_expr(
+                crate::entity::approval_request::Column::ClosedAt,
+                Expr::value(millis(now)),
+            )
+            .filter(crate::entity::approval_request::Column::ThreadId.eq(room.get()))
+            .filter(
+                crate::entity::approval_request::Column::FenceToken
+                    .eq(i64::try_from(old_fence).unwrap_or(i64::MAX)),
+            )
+            .filter(crate::entity::approval_request::Column::State.is_in(["pending", "approved"]))
+            .exec(&txn)
+            .await?;
+
+        // Ensure an assigned Agent appears in scope_agents (INSERT OR IGNORE).
+        if let opensecond_core::task::ThreadAssignee::Agent(agent_id) = assignee {
+            let existing = crate::entity::scope_agent::Entity::find_by_id((
+                room.get(),
+                agent_id.as_str().to_owned(),
+            ))
+            .one(&txn)
+            .await?;
+            if existing.is_none() {
+                crate::entity::scope_agent::ActiveModel {
+                    scope_id: Set(room.get()),
+                    agent: Set(agent_id.as_str().to_owned()),
+                    mode: Set(opensecond_core::scope::AgentMode::Mention
+                        .as_str()
+                        .to_owned()),
+                    lane_policy: Set(opensecond_core::scope::LanePolicy::PerChannel
+                        .as_str()
+                        .to_owned()),
+                    role: Set(opensecond_core::scope::ScopeRole::Member
+                        .as_str()
+                        .to_owned()),
+                    added_by: Set(Some("owner".to_owned())),
+                    added_at: Set(millis(now)),
+                }
+                .insert(&txn)
+                .await?;
+            }
+        }
+
+        txn.commit().await?;
+        Ok(Some((
+            previous,
+            old_fence,
+            new_fence,
+            withdrawn.rows_affected,
+        )))
+    }
+
     /// The task linked to Thread room `room`, if any.
     ///
     /// # Errors
@@ -1366,6 +1607,11 @@ async fn materialize(
                 verified_requester: row.verified_requester,
                 space: Some(SpaceId::new(space_id)),
                 room: row.origin_room.map(RoomId::new),
+                assignee_agent_id: row
+                    .assignee_agent_id
+                    .as_deref()
+                    .and_then(|raw| opensecond_core::agents::AgentId::parse(raw).ok()),
+                fence_token: u64::try_from(row.fence_token).unwrap_or(1),
             })
         })
         .collect()
@@ -1789,11 +2035,51 @@ async fn create(
             .await?;
     }
 
-    thread_work::ActiveModel {
+    let initial_assignee = if let Some(origin_room) = new.room
+        && let Some(agent_row) = crate::entity::configured_agent::Entity::find()
+            .filter(crate::entity::configured_agent::Column::DmRoomId.eq(origin_room.get()))
+            .filter(crate::entity::configured_agent::Column::Id.ne("main"))
+            .one(txn)
+            .await?
+        && let Ok(agent_id) = opensecond_core::agents::AgentId::parse(&agent_row.id)
+    {
+        opensecond_core::task::ThreadAssignee::Agent(agent_id)
+    } else if let Some(parent_agent_id) = parent
+        .as_ref()
+        .and_then(|p| p.assignee_agent_id.as_ref())
+        .filter(|id| !id.is_main())
+    {
+        opensecond_core::task::ThreadAssignee::Agent(parent_agent_id.clone())
+    } else if new.room.is_some_and(|r| r != RoomId::MAIN)
+        && (new.requested_by.is_some() || new.verified_requester.is_some())
+    {
+        let now_ms = millis(now);
+        txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Sqlite,
+            "INSERT OR IGNORE INTO configured_agents \
+                (id, name, principal, dm_room_id, home_space, principal_kind, enabled, \
+                 worker_shell, max_concurrent_threads, created_at, updated_at) \
+             VALUES ('legacy-orphaned', 'Removed Agent (Legacy)', 'system', NULL, 1, \
+                     'internal_specialist', 0, 0, 1, ?, ?)",
+            [now_ms.into(), now_ms.into()],
+        ))
+        .await?;
+        let orphan_id = opensecond_core::agents::AgentId::parse("legacy-orphaned")
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        opensecond_core::task::ThreadAssignee::Agent(orphan_id)
+    } else {
+        match new.owner.unwrap_or(Owner::Person) {
+            Owner::Person => opensecond_core::task::ThreadAssignee::Human,
+            Owner::Assistant => {
+                opensecond_core::task::ThreadAssignee::Agent(opensecond_core::agents::AgentId::MAIN)
+            }
+        }
+    };
+    let mut work = thread_work::ActiveModel {
         room_id: Set(thread_room.id.get()),
         task_id: Set(id.get()),
         body: Set(new.body),
-        owner: Set(new.owner.unwrap_or(Owner::Person).as_str().to_owned()),
+        owner: Set(initial_assignee.legacy_owner().as_str().to_owned()),
         status: Set(status.as_str().to_owned()),
         goal: Set(new.goal.map(GoalId::get)),
         project: Set(new.project),
@@ -1843,9 +2129,21 @@ async fn create(
         plan_last_step: Set(None),
         unplanned_turn: Set(None),
         made_for_session: Set(None),
-    }
-    .insert(txn)
-    .await?;
+        assignee_kind: Set(initial_assignee.kind_str().to_owned()),
+        assignee_agent_id: Set(initial_assignee.agent_id().map(|a| a.as_str().to_owned())),
+        delegated_by_agent_id: Set(None),
+        root_thread_id: Set(Some(thread_room.id.get())),
+        delegation_depth: Set(0),
+        delegation_state: Set(None),
+        fanout_group_id: Set(None),
+        rollup_policy: Set("on_all_siblings_terminal".to_owned()),
+        child_rollup_notified_at: Set(None),
+        budget_allocated_cents: Set(None),
+        budget_spent_cents: Set(0),
+        fence_token: Set(1),
+    };
+    apply_assignee_to_active_model(&mut work, &initial_assignee);
+    work.insert(txn).await?;
 
     let line = match (&parent, landed) {
         (Some(p), Some(landed)) => {
@@ -1965,8 +2263,20 @@ fn update<'a, C: ConnectionTrait>(
                 .await?;
         }
         put(change.body.clone(), &mut active.body);
+        let existing_agent = active.assignee_agent_id.clone();
         if let Some(owner) = change.owner {
-            active.owner = Set(owner.as_str().to_owned());
+            let assignee = match owner {
+                Owner::Person => opensecond_core::task::ThreadAssignee::Human,
+                Owner::Assistant => {
+                    let keep = existing_agent
+                        .try_as_ref()
+                        .and_then(|v| v.as_deref())
+                        .and_then(|s| opensecond_core::agents::AgentId::parse(s).ok())
+                        .unwrap_or(opensecond_core::agents::AgentId::MAIN);
+                    opensecond_core::task::ThreadAssignee::Agent(keep)
+                }
+            };
+            apply_assignee_to_active_model(&mut active, &assignee);
         }
         if let Some(status) = change.status {
             active.status = Set(status.as_str().to_owned());
@@ -2302,6 +2612,17 @@ fn settle<C: ConnectionTrait>(
         }
         Ok(())
     })
+}
+
+/// Single write helper locking `assignee_kind`, `assignee_agent_id`, and legacy `owner`
+/// bijectively on every `thread_work` mutation.
+pub(crate) fn apply_assignee_to_active_model(
+    active: &mut thread_work::ActiveModel,
+    assignee: &opensecond_core::task::ThreadAssignee,
+) {
+    active.assignee_kind = Set(assignee.kind_str().to_owned());
+    active.assignee_agent_id = Set(assignee.agent_id().map(|a| a.as_str().to_owned()));
+    active.owner = Set(assignee.legacy_owner().as_str().to_owned());
 }
 
 #[cfg(test)]

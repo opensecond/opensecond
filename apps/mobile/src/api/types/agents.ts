@@ -30,8 +30,12 @@ export interface AgentRow {
   name: string;
   /** Who it works for, a display name. */
   principal: string;
-  /** Its own room. */
-  room: number;
+  /** Its own room (`null` for headless agents). */
+  room: number | null;
+  /** Its private top-level `direct` DM room (`null` when headless). */
+  dmRoomId?: number | null;
+  /** Maximum bounded Threads simultaneously `running` for this Agent. */
+  maxConcurrentThreads?: number;
   /** Space this agent belongs to (`1` is Personal Space). Absent on older servers. */
   homeSpace?: number | null;
   /** Principal boundary (`internal_specialist` or `external_principal`). Absent on older servers. */

@@ -98,12 +98,25 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
         }),
         _ => None,
     };
+    let max_concurrent_threads = u8::try_from(row.max_concurrent_threads)
+        .ok()
+        .filter(|v| {
+            (opensecond_core::agents::MIN_CONCURRENT_THREADS
+                ..=opensecond_core::agents::MAX_CONCURRENT_THREADS_CAP)
+                .contains(v)
+        })
+        .ok_or_else(|| {
+            corrupt(
+                "configured_agents.max_concurrent_threads",
+                &row.max_concurrent_threads.to_string(),
+            )
+        })?;
     Ok(Agent {
         id: agent_id(&row.id)?,
         name: row.name,
         persona: row.persona,
         principal: row.principal,
-        room: RoomId::new(row.room_id),
+        dm_room_id: row.dm_room_id.map(RoomId::new),
         home_space: SpaceId::new(row.home_space),
         principal_kind,
         project: row.project_id.map(ProjectId::new),
@@ -116,6 +129,7 @@ pub(crate) fn agent(row: configured_agent::Model) -> Result<Agent, DbError> {
         visibility_mode,
         escalation_policy,
         escalation_note: row.escalation_note,
+        max_concurrent_threads,
     })
 }
 
@@ -130,7 +144,7 @@ pub(crate) fn agent_row(
         name: Set(agent.name.clone()),
         persona: Set(agent.persona.clone()),
         principal: Set(agent.principal.clone()),
-        room_id: Set(agent.room.get()),
+        dm_room_id: Set(agent.dm_room_id.map(RoomId::get)),
         project_id: Set(agent.project.map(ProjectId::get)),
         spend_cap_cents: Set(agent.spend_cap.as_ref().map(|cap| cents_column(cap.cents))),
         spend_currency: Set(agent
@@ -139,8 +153,6 @@ pub(crate) fn agent_row(
             .map(|cap| cap.currency.as_str().to_owned())),
         enabled: Set(agent.enabled),
         worker_shell: Set(agent.worker_shell),
-        // Whether its room was made with it is the store's to say, when it makes the room.
-        made_room: NotSet,
         created_at: Set(created_at),
         updated_at: Set(millis(now)),
         // The session scope is changed on its own (`ScopeStore::set_session_scope`).
@@ -153,6 +165,7 @@ pub(crate) fn agent_row(
         visibility_mode: Set(agent.visibility_mode.as_str().to_owned()),
         escalation_policy: Set(agent.escalation_policy.as_str().to_owned()),
         escalation_note: Set(agent.escalation_note.clone()),
+        max_concurrent_threads: Set(i32::from(agent.max_concurrent_threads)),
     }
 }
 

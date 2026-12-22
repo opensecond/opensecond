@@ -181,13 +181,14 @@ impl TreeNode {
         self.task.is_some()
     }
 
-    /// This node as a Scope of the Personal Space: Main and top-level rooms are ongoing Scopes
-    /// under the Space (Main is its home), task threads are Task Scopes under their parent.
+    /// This node as a Scope of the Personal Space: Main, ongoing Channels, and direct 1:1 DMs
+    /// map to `opensecond_scope::Lifetime::Ongoing` at the external crate boundary, while task
+    /// threads map to `Lifetime::Bounded(BoundedKind::Task)` under their parent.
     fn to_scope(&self) -> ScopeNode<SpaceId, RoomId, MessageId> {
-        let ongoing = self.is_main() || !self.is_thread();
+        let top_level = self.is_main() || !self.is_thread();
         let parent = match self.parent {
             _ if self.is_main() => Parent::Space,
-            None | Some(RoomId::MAIN) if ongoing => Parent::Space,
+            None | Some(RoomId::MAIN) if top_level => Parent::Space,
             None => Parent::Scope(RoomId::MAIN),
             Some(parent) => Parent::Scope(parent),
         };
@@ -195,7 +196,7 @@ impl TreeNode {
             id: self.id,
             space: SpaceId::PERSONAL,
             parent,
-            lifetime: if ongoing {
+            lifetime: if top_level {
                 Lifetime::Ongoing
             } else {
                 Lifetime::Bounded(BoundedKind::Task)
@@ -394,12 +395,18 @@ impl RoomTree {
         self.scopes.is_ancestor(&candidate, &of)
     }
 
-    /// The top-level non-thread room owning `id`'s subtree (its Channel): `id` itself if `id`
-    /// is Main or a top-level room, or the nearest non-thread ancestor for a task thread
-    /// (falling back to [`RoomId::MAIN`] if an ancestor is missing).
+    /// The top-level container owning `id`'s subtree (an ongoing Channel or a `direct` 1:1 DM):
+    /// `id` itself if `id` is Main or a top-level room, or the nearest non-thread ancestor for a
+    /// bounded Thread (falling back to [`RoomId::MAIN`] if an ancestor is missing).
+    #[must_use]
+    pub fn top_container(&self, id: RoomId) -> RoomId {
+        self.scopes.top_channel(&id).unwrap_or(RoomId::MAIN)
+    }
+
+    /// Alias for [`Self::top_container`].
     #[must_use]
     pub fn root_room(&self, id: RoomId) -> RoomId {
-        self.scopes.top_channel(&id).unwrap_or(RoomId::MAIN)
+        self.top_container(id)
     }
 
     /// Direct child rooms/threads of `id`, sorted by id.

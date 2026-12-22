@@ -29,8 +29,8 @@ pub struct ScopeSnapshot {
     pub stored: BTreeMap<RoomId, Vec<RosterEntry>>,
     /// The standing external connections.
     pub external: Vec<ExternalConnection>,
-    /// Each configured Agent's own room.
-    pub agent_rooms: BTreeMap<RoomId, AgentId>,
+    /// Each configured Agent's private `direct` DM room (decoupled from work ownership).
+    pub dm_agents: BTreeMap<RoomId, AgentId>,
     /// Every configured Agent keyed by id.
     pub agents: BTreeMap<AgentId, Agent>,
     /// When it was read (rosters made up for rooms without one are added at this time).
@@ -38,14 +38,14 @@ pub struct ScopeSnapshot {
 }
 
 impl ScopeSnapshot {
-    /// The nearest Channel of `room`: itself when it is ongoing, else its nearest ongoing
-    /// ancestor (Main when the chain is broken).
+    /// The nearest top-level container (`ongoing` Channel or `direct` DM) of `room`: itself when
+    /// top-level, else its nearest top-level ancestor (Main when the chain is broken).
     #[must_use]
-    pub fn top_channel(&self, room: RoomId) -> RoomId {
+    pub fn top_container(&self, room: RoomId) -> RoomId {
         let mut current = room;
         for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
             match self.metas.get(&current) {
-                Some(meta) if meta.is_ongoing() => return current,
+                Some(meta) if meta.is_top_level() => return current,
                 Some(ScopeMeta {
                     parent: Some(parent),
                     ..
@@ -56,18 +56,15 @@ impl ScopeSnapshot {
         RoomId::MAIN
     }
 
-    /// The Agent `room` belongs to: the configured Agent whose room its nearest Channel is, or
-    /// the default Agent.
+    /// The Agent whose `direct` DM room is `room`'s top container, if any.
     #[must_use]
-    pub fn own_agent(&self, room: RoomId) -> AgentId {
-        self.agent_rooms
-            .get(&self.top_channel(room))
-            .cloned()
-            .unwrap_or(AgentId::MAIN)
+    pub fn dm_agent(&self, room: RoomId) -> Option<AgentId> {
+        self.dm_agents.get(&self.top_container(room)).cloned()
     }
 
-    /// `room`'s roster: the one written; for a bounded Scope, inherits its parent Channel's
-    /// stored members (per-channel); else its own Agent, or `main` only within the Personal Space.
+    /// `room`'s roster: the one written; for a bounded Scope, inherits its parent container's
+    /// stored members (per-channel); else the DM's Agent when rooted in a `direct` DM, or `main`
+    /// only within the Personal Space.
     #[must_use]
     pub fn roster(&self, room: RoomId) -> Vec<RosterEntry> {
         if let Some(stored) = self.stored.get(&room)
@@ -77,7 +74,7 @@ impl ScopeSnapshot {
         }
         let meta = self.metas.get(&room);
         if meta.is_some_and(|m| m.lifetime == ScopeLifetime::Bounded) {
-            let parent = self.top_channel(room);
+            let parent = self.top_container(room);
             if parent != room
                 && let Some(parent_entries) = self.stored.get(&parent)
                 && !parent_entries.is_empty()
@@ -93,9 +90,9 @@ impl ScopeSnapshot {
             }
         }
         let at = self.at.unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-        if let Some(own) = self.agent_rooms.get(&self.top_channel(room)) {
+        if let Some(dm) = self.dm_agents.get(&self.top_container(room)) {
             return vec![RosterEntry {
-                agent: own.clone(),
+                agent: dm.clone(),
                 mode: AgentMode::Active,
                 lane_policy: LanePolicy::PerChannel,
                 role: ScopeRole::Member,
@@ -194,10 +191,9 @@ impl ScopeService {
             .map(|meta| (meta.room, meta))
             .collect();
         let all_agents = self.agents.list().await?;
-        let agent_rooms = all_agents
+        let dm_agents = all_agents
             .iter()
-            .filter(|agent| !agent.id.is_main())
-            .map(|agent| (agent.room, agent.id.clone()))
+            .filter_map(|agent| agent.dm_room_id.map(|r| (r, agent.id.clone())))
             .collect();
         let mut agents: BTreeMap<AgentId, Agent> = all_agents
             .into_iter()
@@ -208,7 +204,7 @@ impl ScopeService {
             metas,
             stored: self.scopes.rosters().await?,
             external: self.scopes.external().await?,
-            agent_rooms,
+            dm_agents,
             agents,
             at: Some(self.clock.now()),
         })
@@ -321,8 +317,8 @@ mod tests {
         let scribe = AgentId::parse("scribe").unwrap();
         let snapshot = ScopeSnapshot {
             metas: [
-                meta(1, ScopeLifetime::Ongoing, None),
-                meta(2, ScopeLifetime::Ongoing, Some(1)),
+                meta(1, ScopeLifetime::Direct, None),
+                meta(2, ScopeLifetime::Direct, None),
                 meta(3, ScopeLifetime::Bounded, Some(2)),
                 meta(4, ScopeLifetime::Bounded, Some(3)),
                 meta(5, ScopeLifetime::Bounded, Some(1)),
@@ -330,17 +326,20 @@ mod tests {
             .into_iter()
             .map(|m| (m.room, m))
             .collect(),
-            agent_rooms: BTreeMap::from([(RoomId::new(2), scribe.clone())]),
+            dm_agents: BTreeMap::from([
+                (RoomId::MAIN, AgentId::MAIN),
+                (RoomId::new(2), scribe.clone()),
+            ]),
             ..ScopeSnapshot::default()
         };
-        assert_eq!(snapshot.top_channel(RoomId::new(4)), RoomId::new(2));
-        assert_eq!(snapshot.own_agent(RoomId::new(4)), scribe);
-        assert_eq!(snapshot.own_agent(RoomId::new(5)), AgentId::MAIN);
+        assert_eq!(snapshot.top_container(RoomId::new(4)), RoomId::new(2));
+        assert_eq!(snapshot.dm_agent(RoomId::new(4)), Some(scribe.clone()));
+        assert_eq!(snapshot.dm_agent(RoomId::new(5)), Some(AgentId::MAIN));
         let roster = snapshot.roster(RoomId::new(4));
         assert_eq!(roster.len(), 1);
         assert_eq!(roster[0].mode, AgentMode::Active);
         let audience = snapshot.audience().unwrap();
-        // The scribe's Channel can't read Main's Card: the scribe can't view Main. A Task under
+        // The scribe's direct DM can't read Main's Card: the scribe can't view Main. A Task under
         // Main can.
         assert!(!audience.contains(RoomId::new(2), RoomId::MAIN));
         assert!(audience.contains(RoomId::new(5), RoomId::MAIN));

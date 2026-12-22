@@ -173,6 +173,8 @@ fn owner_manages_agents_and_multi_approver_policies() {
             persona: None,
             principal: "Example Ltd".to_owned(),
             room: None,
+            dm_room_id: None,
+            create_dm_room: None,
             home_space: None,
             principal_kind: None,
             brain: None,
@@ -184,6 +186,7 @@ fn owner_manages_agents_and_multi_approver_policies() {
             budget_limit_cents: None,
             visibility_mode: None,
             escalation_policy: None,
+            max_concurrent_threads: None,
         })
         .unwrap();
     assert_eq!(created.agent.id, created_id);

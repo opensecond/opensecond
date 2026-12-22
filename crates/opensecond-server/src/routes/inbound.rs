@@ -130,6 +130,7 @@ pub(super) async fn mcp_external(
     let ctx = ToolContext {
         app,
         room,
+        identity: None,
         worker: None,
         thread: None,
         session: None,

@@ -18,7 +18,6 @@
 
 use std::path::{Path, PathBuf};
 
-use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentId, AgentTool};
 use opensecond_db::{AgentStore, DbError};
 use serde_json::Value;
@@ -65,23 +64,23 @@ pub struct AgentRooms {
     data_dir: PathBuf,
 }
 
-/// Whose a room's session is.
+/// Whose execution setup a session runs under, resolved strictly by `&AgentId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum RoomAgent {
-    /// The default agent's: the server's own rules and every tool.
-    Default,
-    /// A disabled agent's: no turns.
+pub(super) enum AgentLaunchSpec {
+    /// The default agent (`main`): the server's own rules and every tool.
+    Main,
+    /// A disabled or missing agent: refuses launches.
     Disabled,
-    /// A configured agent's.
+    /// A configured specialist or external-principal agent.
     Configured(Box<AgentSetup>),
 }
 
-impl RoomAgent {
-    /// The fingerprint a session of this room runs under: none for the default agent's.
+impl AgentLaunchSpec {
+    /// The fingerprint a session runs under: none for `main` or disabled agents.
     pub(super) fn fingerprint(&self) -> Option<&str> {
         match self {
             Self::Configured(setup) => Some(&setup.fingerprint),
-            Self::Default | Self::Disabled => None,
+            Self::Main | Self::Disabled => None,
         }
     }
 }
@@ -133,33 +132,28 @@ impl AgentRooms {
         }
     }
 
-    /// Whose `room`'s session is; `own` is the server's own MCP server's name, which no agent's
-    /// server may take.
-    pub(super) async fn of(&self, room: RoomId, own: &str) -> Result<RoomAgent, DbError> {
-        // A Task's or Thread's Scope runs as the Agent of the Channel it was made under.
-        let agent = self.agents.by_scope(room).await?;
-        self.setup(agent, own).await
-    }
-
-    /// Who `agent` runs as in a Scope that is not its own room (ADR 0045): the default Agent,
-    /// or a configured one with its persona, servers and accounts. An Agent the store doesn't
-    /// know is disabled.
-    pub(super) async fn of_agent(&self, agent: &AgentId, own: &str) -> Result<RoomAgent, DbError> {
+    /// Resolves the launch setup strictly by `agent` (never by `room`). An Agent the store
+    /// doesn't know is disabled.
+    pub(super) async fn for_agent(
+        &self,
+        agent: &AgentId,
+        own: &str,
+    ) -> Result<AgentLaunchSpec, DbError> {
         if agent.is_main() {
-            return Ok(RoomAgent::Default);
+            return Ok(AgentLaunchSpec::Main);
         }
         match self.agents.get(agent).await? {
             Some(agent) => self.setup(agent, own).await,
-            None => Ok(RoomAgent::Disabled),
+            None => Ok(AgentLaunchSpec::Disabled),
         }
     }
 
-    async fn setup(&self, agent: Agent, own: &str) -> Result<RoomAgent, DbError> {
+    async fn setup(&self, agent: Agent, own: &str) -> Result<AgentLaunchSpec, DbError> {
         if agent.id.is_main() {
-            return Ok(RoomAgent::Default);
+            return Ok(AgentLaunchSpec::Main);
         }
         if !agent.enabled {
-            return Ok(RoomAgent::Disabled);
+            return Ok(AgentLaunchSpec::Disabled);
         }
         let mut servers = Vec::new();
         for tool in self.agents.tools(&agent.id).await? {
@@ -198,7 +192,7 @@ impl AgentRooms {
         }
         let prompt = prompt(&agent);
         let fingerprint = fingerprint(&agent, &prompt, &servers, &env, &folder);
-        Ok(RoomAgent::Configured(Box::new(AgentSetup {
+        Ok(AgentLaunchSpec::Configured(Box::new(AgentSetup {
             prompt,
             servers,
             env,
@@ -354,7 +348,7 @@ mod tests {
             name: "Example helper".to_owned(),
             principal: "Example Ltd".to_owned(),
             id: AgentId::parse("client-a").unwrap(),
-            room: RoomId::new(5),
+            dm_room_id: Some(opensecond_core::RoomId::new(5)),
             ..Agent::main()
         };
         let prompt = prompt(&agent);

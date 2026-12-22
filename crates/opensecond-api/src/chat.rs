@@ -190,6 +190,9 @@ pub struct ChatMessage {
     /// Sent only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggested_replies: Vec<SuggestedReply>,
+    /// The Agent principal that authored this message, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_agent_id: Option<crate::ids::ConfiguredAgentId>,
     /// Structured interactive cards attached to this message. Sent only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<MessageBlock>,
@@ -685,6 +688,7 @@ mod tests {
             rollup: None,
             pinned: false,
             proposals: Vec::new(),
+            author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
         }

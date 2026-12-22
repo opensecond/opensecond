@@ -87,7 +87,8 @@ export function liveTeammates(
     .filter((a) => a.id !== "main")
     .map<TeammateCardModel>((a) => {
       const role = castRoleFor(a);
-      const room = rooms.find((r) => r.id === a.room);
+      const dmId = a.dmRoomId ?? a.room;
+      const room = dmId != null ? rooms.find((r) => r.id === dmId) : undefined;
       return {
         id: a.id,
         name: a.name,

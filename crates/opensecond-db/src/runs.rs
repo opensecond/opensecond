@@ -68,6 +68,37 @@ impl RunStore {
         Ok((run, opened))
     }
 
+    /// Sets execution attribution (`agent_id`, `runtime_kind`, `fence_token`) on run `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_attribution(
+        &self,
+        id: RunId,
+        agent_id: Option<&opensecond_core::agents::AgentId>,
+        runtime_kind: opensecond_core::execution::RuntimeKind,
+        fence_token: u64,
+    ) -> Result<(), DbError> {
+        run::Entity::update_many()
+            .col_expr(
+                run::Column::AgentId,
+                Expr::value(agent_id.map(|a| a.as_str().to_owned())),
+            )
+            .col_expr(
+                run::Column::RuntimeKind,
+                Expr::value(runtime_kind.as_str().to_owned()),
+            )
+            .col_expr(
+                run::Column::FenceToken,
+                Expr::value(i64::try_from(fence_token).unwrap_or(i64::MAX)),
+            )
+            .filter(run::Column::Id.eq(id.get()))
+            .exec(&self.conn)
+            .await?;
+        Ok(())
+    }
+
     /// Closes a run with how it ended and its last answer; `false` when it was closed already.
     ///
     /// # Errors
@@ -454,6 +485,14 @@ async fn insert(conn: &impl ConnectionTrait, new: NewRun, now: Timestamp) -> Res
         status_line: Set(None),
         inferred: Set(false),
         applied: Set(false),
+        agent_id: Set(None),
+        runtime_kind: Set(match new.kind {
+            RunKind::Worker => opensecond_core::execution::RuntimeKind::GuardedWorker,
+            RunKind::Thread => opensecond_core::execution::RuntimeKind::CodingRunner,
+        }
+        .as_str()
+        .to_owned()),
+        fence_token: Set(1),
         ..Default::default()
     }
     .insert(conn)

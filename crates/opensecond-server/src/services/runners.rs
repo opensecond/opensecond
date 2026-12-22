@@ -319,6 +319,10 @@ pub(crate) fn chat_message_from_stored(
         rollup: None,
         pinned: false,
         proposals: Vec::new(),
+        author_agent_id: msg
+            .author_agent_id
+            .as_ref()
+            .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
         suggested_replies: Vec::new(),
         blocks,
     }
@@ -433,6 +437,8 @@ pub struct RunnerService {
     threads: OnceLock<RunnerThreads>,
     pools: OnceLock<crate::services::pools::PoolService>,
     compute: OnceLock<crate::services::compute::ComputeService>,
+    execution_tokens: OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>,
+    mcp_base_url: OnceLock<String>,
     mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
     mirrored_questions: Arc<Mutex<HashSet<(RoomId, String)>>>,
@@ -470,6 +476,8 @@ impl RunnerService {
             threads: OnceLock::new(),
             pools: OnceLock::new(),
             compute: OnceLock::new(),
+            execution_tokens: OnceLock::new(),
+            mcp_base_url: OnceLock::new(),
             mirrored_turns: Arc::default(),
             mirrored_prompts: Arc::default(),
             mirrored_questions: Arc::default(),
@@ -493,6 +501,20 @@ impl RunnerService {
     /// Binds task-thread stores and live hub for mirroring runner turns into task threads.
     pub(crate) fn use_threads(&self, threads: RunnerThreads) {
         drop(self.threads.set(threads));
+    }
+
+    /// Binds [`ExecutionTokenRegistry`](crate::mcp::execution_tokens::ExecutionTokenRegistry) so
+    /// coding runner sessions receive durable per-session SHA-256 leases.
+    pub fn use_execution_tokens(
+        &self,
+        tokens: crate::mcp::execution_tokens::ExecutionTokenRegistry,
+    ) {
+        drop(self.execution_tokens.set(tokens));
+    }
+
+    /// Binds the server's base URL (as runners reach it) for scoped `/mcp/runner` leases.
+    pub fn use_mcp_base_url(&self, base_url: String) {
+        drop(self.mcp_base_url.set(base_url));
     }
 
     /// Marks `task` as having a session started for it, until the mark is dropped.
@@ -2524,6 +2546,10 @@ impl RunnerService {
     /// # Errors
     ///
     /// [`SessionError::Runner`]; [`SessionError::Database`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "provisions durable CodingRunner lease, injects MCP config, opens session, and binds attribution"
+    )]
     pub async fn start_work(&self, ask: WorkSession, why: &str) -> Result<Opened, SessionError> {
         let mut body = Map::new();
         body.insert("title".to_owned(), Value::String(ask.title.clone()));
@@ -2558,6 +2584,146 @@ impl RunnerService {
                 Value::String(parent.clone()),
             );
         }
+        let mut issued_lease: Option<(
+            opensecond_core::Token,
+            opensecond_core::agents::AgentId,
+            u64,
+        )> = None;
+        if let Some(tokens) = self.execution_tokens.get() {
+            let task_id = meta
+                .get(session_meta::TASK)
+                .and_then(Value::as_str)
+                .and_then(|raw| {
+                    let s = raw.trim();
+                    let digits = s
+                        .strip_prefix(opensecond_core::task::wire::KEY_PREFIX)
+                        .unwrap_or(s);
+                    digits
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .map(TaskId::new)
+                });
+            let (actor_agent_id, space_id, scope_id, thread_id, fence_token) =
+                if let Some(tid) = task_id {
+                    let agent = match self.parts.tasks.store().assignee_of_task(tid).await {
+                        Ok(Some((_, opensecond_core::task::ThreadAssignee::Agent(id)))) => id,
+                        _ => opensecond_core::agents::AgentId::MAIN,
+                    };
+                    let room_row = match self.threads.get().map(|t| t.rooms.clone()) {
+                        Some(rs) => rs.of_task(tid).await.ok().flatten(),
+                        None => None,
+                    };
+                    let scope = room_row.as_ref().map_or(RoomId::MAIN, |r| r.id);
+                    let space = self
+                        .parts
+                        .tasks
+                        .store()
+                        .space_of_room(scope)
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+                    let fence = self
+                        .parts
+                        .tasks
+                        .store()
+                        .fence_token_of_task(tid)
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or(1);
+                    (agent, space, scope, room_row.map(|r| r.id), fence)
+                } else {
+                    (
+                        opensecond_core::agents::AgentId::MAIN,
+                        opensecond_core::SpaceId::PERSONAL,
+                        RoomId::MAIN,
+                        None,
+                        1,
+                    )
+                };
+            let lane = match thread_id {
+                Some(tid) => opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                    thread_id: tid,
+                    agent_id: actor_agent_id.clone(),
+                },
+                None => opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id,
+                    agent_id: actor_agent_id.clone(),
+                },
+            };
+            let identity = opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: actor_agent_id.clone(),
+                space_id,
+                scope_id,
+                thread_id,
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::CodingRunner,
+                policy: opensecond_core::execution::ExecutionPolicy::Coding,
+                lane,
+                fence_token,
+                delegation: None,
+            };
+            match tokens
+                .issue(
+                    identity,
+                    opensecond_core::execution::EndpointKind::Runner,
+                    task_id,
+                    Some(ask.machine.clone()),
+                    None,
+                )
+                .await
+            {
+                Ok(tok) => {
+                    let mut headers = Map::new();
+                    headers.insert(
+                        "Authorization".to_owned(),
+                        Value::String(format!("Bearer {}", tok.as_str())),
+                    );
+                    headers.insert(
+                        opensecond_api::wire::mcp::SESSION_HEADER.to_owned(),
+                        Value::String(opensecond_api::wire::mcp::SESSION_HEADER_VALUE.to_owned()),
+                    );
+                    if let Some(tid) = thread_id {
+                        headers.insert(
+                            opensecond_api::wire::mcp::THREAD_HEADER.to_owned(),
+                            Value::String(format!("thread-{}", tid.get())),
+                        );
+                    }
+                    let mut entry = Map::new();
+                    entry.insert("type".to_owned(), Value::String("http".to_owned()));
+                    let base = self
+                        .mcp_base_url
+                        .get()
+                        .map_or("http://127.0.0.1", String::as_str);
+                    entry.insert(
+                        "url".to_owned(),
+                        Value::String(format!(
+                            "{}{}",
+                            base.trim_end_matches('/'),
+                            opensecond_api::paths::MCP_RUNNER
+                        )),
+                    );
+                    entry.insert("headers".to_owned(), Value::Object(headers));
+                    let mut mcp_map = meta
+                        .get("mcp")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    mcp_map.insert(
+                        opensecond_api::wire::mcp::SERVER_NAME.to_owned(),
+                        Value::Object(entry),
+                    );
+                    meta.insert("mcp".to_owned(), Value::Object(mcp_map));
+                    issued_lease = Some((tok, actor_agent_id, fence_token));
+                }
+                Err(error) => {
+                    tracing::warn!(machine = %ask.machine, %error, "failed to issue durable runner lease");
+                }
+            }
+        }
         body.insert("meta".to_owned(), Value::Object(meta));
         let opened = self.open(&ask.machine, body).await?;
         let id = opened
@@ -2569,6 +2735,21 @@ impl RunnerService {
             return Err(SessionError::Malformed(
                 "the runner opened no session".to_owned(),
             ));
+        }
+        if let (Some(tokens), Some((tok, actor_agent_id, fence_token))) =
+            (self.execution_tokens.get(), issued_lease)
+        {
+            if let Err(error) = tokens.bind_session(tok.as_str(), &id).await {
+                tracing::warn!(session = %id, %error, "failed to bind session to runner lease");
+            }
+            if let Err(error) = self
+                .parts
+                .threads
+                .set_attribution(&ask.machine, &id, &actor_agent_id, fence_token)
+                .await
+            {
+                tracing::warn!(session = %id, %error, "failed to stamp thread attribution");
+            }
         }
         self.parts
             .threads

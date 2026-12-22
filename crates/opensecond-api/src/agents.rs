@@ -294,6 +294,64 @@ pub struct AgentSupervisionActionResponse {
     pub lineage: Vec<String>,
 }
 
+fn default_max_concurrent_threads() -> u8 {
+    4
+}
+
+/// Optional thread spun out atomically when opening or messaging an Agent's 1:1 DM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct SpinOutThreadRequest {
+    /// Bounded Thread title (1 to 500 characters).
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 500)))]
+    pub title: String,
+    /// Optional work brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 20_000)))]
+    pub brief: Option<String>,
+    /// Assign the spun-out Thread to this Agent (`true` by default).
+    #[serde(default = "enabled")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub assign_to_self: bool,
+}
+
+/// `POST /api/agents/{id}/dm`: lazily open (and optionally message / spin out a Thread from) a
+/// 1:1 `direct` DM room with `id`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AgentDmRequest {
+    /// Optional message to post immediately into the DM room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 100_000)))]
+    pub message: Option<String>,
+    /// Optional bounded Thread to spin out under this DM room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub spin_out_thread: Option<SpinOutThreadRequest>,
+}
+
+/// Response body for `GET` / `POST /api/agents/{id}/dm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentDmResponse {
+    /// The Agent's id.
+    pub agent_id: ConfiguredAgentId,
+    /// Its private top-level `direct` DM room id (`null` on `GET` when none exists yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_room_id: Option<RoomId>,
+    /// Whether this call lazily created the DM room.
+    #[serde(default)]
+    pub created: bool,
+    /// Bounded Thread id spun out under the DM room, when requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<RoomId>,
+}
+
 /// An agent, as lists show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -308,8 +366,15 @@ pub struct Agent {
     pub persona: Option<String>,
     /// Who it works for, a display name.
     pub principal: String,
-    /// Its own room.
-    pub room: RoomId,
+    /// Deprecated nullable alias of `dmRoomId` kept for older clients during transition.
+    #[serde(default)]
+    pub room: Option<RoomId>,
+    /// Its optional 1:1 private DM room (`rooms.kind = 'direct'`); decoupled from work ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_room_id: Option<RoomId>,
+    /// Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).
+    #[serde(default = "default_max_concurrent_threads")]
+    pub max_concurrent_threads: u8,
     /// Owning Space id (`1` for the Personal Space).
     #[serde(default = "default_home_space")]
     pub home_space: i64,
@@ -436,10 +501,23 @@ pub struct NewAgent {
         garde(custom(crate::rules::not_blank), length(chars, max = 120))
     )]
     pub principal: String,
-    /// Its room; none: the server makes one named after it.
+    /// Optional existing DM room; deprecated alias of `dmRoomId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(dive))]
     pub room: Option<RoomId>,
+    /// Optional existing `direct` DM room id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub dm_room_id: Option<RoomId>,
+    /// Whether to create a `direct` DM room immediately (`true` by default for compatibility).
+    /// Pass `false` to create a headless Agent with `dmRoomId = null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub create_dm_room: Option<bool>,
+    /// Optional concurrency cap (`1..=32`; default `4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 1, max = 32)))]
+    pub max_concurrent_threads: Option<u8>,
     /// Owning Space id (`1` = Personal Space when omitted; inferred from `room` when `room` is
     /// given without `homeSpace`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -584,6 +662,10 @@ pub struct AgentChange {
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub escalation_note: Patch<String>,
+    /// Optional updated concurrency cap (`1..=32`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(range(min = 1, max = 32)))]
+    pub max_concurrent_threads: Option<u8>,
 }
 
 /// One conversation an agent is in.
@@ -1043,8 +1125,15 @@ pub struct AgentRow {
     pub name: String,
     /// Who it works for.
     pub principal: String,
-    /// Its room.
-    pub room: RoomId,
+    /// Deprecated nullable alias of `dmRoomId` kept for older clients during transition.
+    #[serde(default)]
+    pub room: Option<RoomId>,
+    /// Its optional 1:1 private DM room (`rooms.kind = 'direct'`); decoupled from work ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_room_id: Option<RoomId>,
+    /// Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).
+    #[serde(default = "default_max_concurrent_threads")]
+    pub max_concurrent_threads: u8,
     /// Owning Space id (`1` for the Personal Space).
     #[serde(default = "default_home_space")]
     pub home_space: i64,

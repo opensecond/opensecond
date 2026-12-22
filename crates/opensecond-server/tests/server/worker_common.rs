@@ -108,7 +108,7 @@ pub(crate) async fn until_ended(app: &TestApp, task: TaskId) {
 
 /// A JSON-RPC request to the worker endpoint as `task`'s worker.
 pub(crate) async fn worker_rpc(app: &TestApp, task: TaskId, method: &str, params: Value) -> Answer {
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     let body = json!({ "jsonrpc": "2.0", "id": 9, "method": method, "params": params });
     app.call(
         Call::post(WORKER)

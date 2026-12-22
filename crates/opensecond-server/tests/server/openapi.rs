@@ -454,6 +454,9 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", paths::ONBOARDING_STEP_OPEN),
         ("POST", paths::ONBOARDING_STEP),
         ("POST", paths::ONBOARDING_DISMISS),
+        ("GET", "/api/agents/{id}/dm"),
+        ("POST", "/api/agents/{id}/dm"),
+        ("POST", "/api/threads/{id}/assign"),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_owned(), path.to_owned()))
@@ -1675,6 +1678,20 @@ const COVERED: &[Covered] = &[
         status: 401,
         name: "only_a_rooms_agent_token_is_let_in",
         test: crate::mcp::only_a_rooms_agent_token_is_let_in,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_ROOM,
+        status: 403,
+        name: "mcp_room_enforces_disabled_agent_and_stale_fence",
+        test: crate::mcp::mcp_room_enforces_disabled_agent_and_stale_fence,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_ROOM,
+        status: 409,
+        name: "mcp_room_enforces_disabled_agent_and_stale_fence",
+        test: crate::mcp::mcp_room_enforces_disabled_agent_and_stale_fence,
     },
     Covered {
         method: "POST",

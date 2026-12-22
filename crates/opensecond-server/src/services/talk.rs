@@ -51,14 +51,14 @@ use opensecond_core::{Clock, EventId, FileId, MessageId, QueuedId, RoomId, Token
 use opensecond_db::{
     AgentStore, DbError, EventStore, FileStore, HeldMessage, MessageBlockStore,
     MessageProposalStore, MessageRefStore, MessageStore, MessageTraceStore, QueuedMessageStore,
-    RoomStore, SettingKey, SettingStore, SuggestedReplyStore, TurnMark,
+    RoomStore, SettingKey, SettingStore, SuggestedReplyStore, TaskStore, TurnMark,
 };
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::convert::message_from_api;
-use crate::mcp::tokens::AgentTokens;
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
 use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
@@ -515,7 +515,7 @@ struct Inner {
     /// Cancelled when the server starts to drain (and with `stopping`): no new turn starts.
     draining: CancellationToken,
     push: PushService,
-    tokens: AgentTokens,
+    tokens: ExecutionTokenRegistry,
     routines: RoutineService,
     activity: ActivityLog,
     refs: MessageRefStore,
@@ -530,6 +530,8 @@ struct Inner {
     learning: LearningService,
     /// The Agents: their names, for the slices of other Agents' turns.
     agents: AgentStore,
+    /// Task store used to resolve authoritative persisted `thread_work.fence_token`.
+    tasks: TaskStore,
     files: FileStore,
     /// The person's messages held back behind a running turn.
     held: QueuedMessageStore,
@@ -711,8 +713,8 @@ pub struct TalkParts {
     pub stopping: CancellationToken,
     /// Where replies are pushed to the phones.
     pub push: PushService,
-    /// The rooms' tokens for the MCP endpoint, handed to each turn.
-    pub tokens: AgentTokens,
+    /// Scoped execution token registry issuing per-agent MCP tokens.
+    pub tokens: ExecutionTokenRegistry,
     /// The quiet hours.
     pub routines: RoutineService,
     /// The activity log.
@@ -738,6 +740,8 @@ pub struct TalkParts {
     pub learning: LearningService,
     /// The configured agents: no other room's words are put in an agent's room's turns.
     pub agents: AgentStore,
+    /// Task store used to resolve authoritative persisted `thread_work.fence_token`.
+    pub tasks: TaskStore,
     /// Which files each message came with, for a turn answered again after a restart.
     pub files: FileStore,
     /// The person's messages held back behind a running turn.
@@ -773,6 +777,7 @@ impl TalkService {
             events,
             learning,
             agents,
+            tasks,
             files,
             held,
             uploads,
@@ -801,6 +806,7 @@ impl TalkService {
                 events,
                 learning,
                 agents,
+                tasks,
                 files,
                 held,
                 uploads,
@@ -1468,6 +1474,10 @@ impl TalkService {
     /// One turn of another Agent than the room's own, on its own lane (ADR 0045): it reads its
     /// unread slice, its reply (if it has one) goes in the chat at its hop, and its cursor moves
     /// only when it replied or said `NO_REPLY` (a failed or cut-off turn is read again).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "executes one multi-agent lane turn with scoped identity token and attribution"
+    )]
     async fn lane_turn(
         &self,
         start: crate::services::agent_turns::LaneStart,
@@ -1486,6 +1496,25 @@ impl TalkService {
         } else {
             prompt
         };
+        let (space_id, thread_id, fence_token) = self.execution_scope_for(room).await;
+        let lane_identity = ExecutionTokenRegistry::chat_identity(
+            start.agent.clone(),
+            space_id,
+            room,
+            thread_id,
+            fence_token,
+            start.lane.clone(),
+        );
+        let agent_token = self
+            .inner
+            .tokens
+            .issue_or_reuse_chat(
+                lane_identity,
+                opensecond_core::execution::EndpointKind::Room,
+                None,
+                None,
+            )
+            .ok();
         let turn = Turn {
             room,
             said: start.trigger.clone(),
@@ -1496,7 +1525,7 @@ impl TalkService {
             from_owner: start.trigger.author == Author::User,
             is_event: false,
             interrupt: CancellationToken::new(),
-            agent_token: self.inner.tokens.for_room(room).ok(),
+            agent_token,
             fresh_session: false,
             lane: start.lane.clone(),
         };
@@ -1639,13 +1668,16 @@ impl TalkService {
         let reply = self
             .inner
             .messages
-            .append(
+            .append_attributed(
                 NewMessage {
                     room,
                     author: Author::Assistant,
                     text: masked,
                     reply_to: None,
                 },
+                Some(&start.agent),
+                start.reply_hop,
+                None,
                 self.inner.clock.now(),
             )
             .await?;
@@ -1672,13 +1704,14 @@ impl TalkService {
         let id = match lane {
             Some(agent) => agent.clone(),
             None => match self.inner.agent_turns.get() {
-                Some(turns) => turns
-                    .scopes()
-                    .snapshot()
-                    .await
-                    .map_or(opensecond_core::agents::AgentId::MAIN, |snapshot| {
-                        snapshot.own_agent(room)
-                    }),
+                Some(turns) => turns.scopes().snapshot().await.map_or(
+                    opensecond_core::agents::AgentId::MAIN,
+                    |snapshot| {
+                        snapshot
+                            .dm_agent(room)
+                            .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                    },
+                ),
                 None => opensecond_core::agents::AgentId::MAIN,
             },
         };
@@ -1739,13 +1772,14 @@ impl TalkService {
             };
             let hop = turns.reply_hop(trigger).await.unwrap_or(1);
             if hop > 1 {
-                let own = turns
-                    .scopes()
-                    .snapshot()
-                    .await
-                    .map_or(opensecond_core::agents::AgentId::MAIN, |snapshot| {
-                        snapshot.own_agent(room)
-                    });
+                let own = turns.scopes().snapshot().await.map_or(
+                    opensecond_core::agents::AgentId::MAIN,
+                    |snapshot| {
+                        snapshot
+                            .dm_agent(room)
+                            .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                    },
+                );
                 if let Err(error) = turns.record_hop(reply, &own, hop).await {
                     tracing::warn!(%room, %error, "a reply's hop wasn't kept");
                 }
@@ -2967,6 +3001,10 @@ impl TalkService {
             .is_ok()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "prepares turn context, execution token identity, and streams reply"
+    )]
     async fn answer(
         &self,
         said: Message,
@@ -3011,7 +3049,40 @@ impl TalkService {
             );
             return Ok(Ended::Settled);
         }
-        let agent_token = match self.inner.tokens.for_room(room) {
+        let (space_id, thread_id, fence_token) = self.execution_scope_for(room).await;
+        let actor_agent_id = match self.inner.agent_turns.get() {
+            Some(turns) => turns.scopes().snapshot().await.map_or(
+                opensecond_core::agents::AgentId::MAIN,
+                |snapshot| {
+                    snapshot
+                        .dm_agent(room)
+                        .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                },
+            ),
+            None => opensecond_core::agents::AgentId::MAIN,
+        };
+        let lane = if thread_id.is_some() {
+            opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                thread_id: room,
+                agent_id: actor_agent_id.clone(),
+            }
+        } else {
+            crate::services::agent_turns::direct_dm_lane(room, actor_agent_id.clone())
+        };
+        let identity = ExecutionTokenRegistry::chat_identity(
+            actor_agent_id,
+            space_id,
+            room,
+            thread_id,
+            fence_token,
+            lane.clone(),
+        );
+        let agent_token = match self.inner.tokens.issue_or_reuse_chat(
+            identity,
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        ) {
             Ok(token) => Some(token),
             Err(error) => {
                 tracing::error!(%room, %error, "no agent token for the turn");
@@ -3042,7 +3113,7 @@ impl TalkService {
             interrupt,
             agent_token,
             fresh_session,
-            lane: crate::services::agent_turns::SessionLane::own(room),
+            lane,
         };
         let interrupt_token = turn.interrupt.clone();
         // On a task of its own, so a panicking assistant ends its turn rather than the server's
@@ -3070,6 +3141,25 @@ impl TalkService {
             answered,
         )
         .await
+    }
+
+    /// Resolves `(space_id, thread_id, fence_token)` for a room turn token.
+    async fn execution_scope_for(
+        &self,
+        room: RoomId,
+    ) -> (opensecond_core::SpaceId, Option<RoomId>, u64) {
+        let space_id = self
+            .inner
+            .tasks
+            .space_of_room(room)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(opensecond_core::SpaceId::PERSONAL);
+        let fence_opt = self.inner.tasks.fence_token_of(room).await.ok().flatten();
+        let thread_id = fence_opt.map(|_| room);
+        let fence_token = fence_opt.unwrap_or(1);
+        (space_id, thread_id, fence_token)
     }
 
     async fn turn_context_input(
@@ -3351,6 +3441,10 @@ impl TalkService {
         clippy::too_many_arguments,
         reason = "packages reply context, resolved hut fallback, text, and outbox attachments"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "commits assistant reply with attribution, files, traces, and follow-up hooks"
+    )]
     async fn commit_reply(
         &self,
         room: RoomId,
@@ -3394,6 +3488,18 @@ impl TalkService {
         )
         .await;
         let ids: Vec<FileId> = sent.iter().map(|file| file.file.id).collect();
+        let reply_agent_id = match self.inner.agent_turns.get() {
+            Some(turns) => turns.scopes().snapshot().await.map_or(
+                opensecond_core::agents::AgentId::MAIN,
+                |snapshot| {
+                    snapshot
+                        .dm_agent(room)
+                        .unwrap_or(opensecond_core::agents::AgentId::MAIN)
+                },
+            ),
+            None => opensecond_core::agents::AgentId::MAIN,
+        };
+        let reply_hop = 1_u32;
         let answer = self
             .inner
             .messages
@@ -3408,6 +3514,14 @@ impl TalkService {
                 self.inner.clock.now(),
             )
             .await?;
+        if let Err(error) = self
+            .inner
+            .messages
+            .set_attribution(answer.id, &reply_agent_id, reply_hop, None)
+            .await
+        {
+            tracing::warn!(%room, message = %answer.id, %error, "failed to stamp reply author_agent_id");
+        }
         let refs = crate::services::refs::refs_of(&text);
         crate::services::refs::keep(&self.inner.refs, answer.id, &text).await?;
         crate::services::proposals::keep(&self.inner.proposals, answer.id, &proposed).await?;
@@ -3702,6 +3816,7 @@ impl TalkService {
             rollup: None,
             pinned: false,
             proposals: Vec::new(),
+            author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
         });
@@ -3768,6 +3883,7 @@ impl TalkService {
             rollup: None,
             pinned: false,
             proposals: Vec::new(),
+            author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
         });
@@ -4184,6 +4300,9 @@ mod tests {
             text: text.to_owned(),
             created_at: Timestamp::from_second(1_800_000_000).unwrap(),
             reply_to: None,
+            author_agent_id: None,
+            hop: 0,
+            run_id: None,
         }
     }
 

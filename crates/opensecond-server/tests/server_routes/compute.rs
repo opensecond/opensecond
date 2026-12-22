@@ -758,7 +758,7 @@ pub(crate) async fn compute_policies_spaces_brains_and_preview_routes() {
 pub(crate) async fn mcp_worker_enforces_fencing_tokens() {
     let app = worker_app(&answering_cli("done")).await;
     let task = assistant_task(&app, "fenced task", false).await;
-    let worker_tok = app.state.worker_tokens().for_task(task).unwrap();
+    let worker_tok = app.issue_worker_token(task).await;
 
     let claim1 = app.state.workers().claim_fence(task, "worker-1").unwrap();
     let claim2 = app

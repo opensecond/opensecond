@@ -392,7 +392,7 @@ impl StateService {
         );
         let room_to_agent: BTreeMap<i64, String> = agents
             .iter()
-            .map(|row| (row.room.get(), row.id.as_str().to_owned()))
+            .filter_map(|row| row.room.map(|r| (r.get(), row.id.as_str().to_owned())))
             .collect();
         let mut pending_owner_approvals: BTreeMap<String, u32> = BTreeMap::new();
         for approval in &approvals {

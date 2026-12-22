@@ -376,7 +376,7 @@ mod tests {
                     name: "Example helper".to_owned(),
                     persona: None,
                     principal: "Example Ltd".to_owned(),
-                    room: opensecond_core::RoomId::MAIN,
+                    dm_room_id: Some(opensecond_core::RoomId::MAIN),
                     home_space: opensecond_core::SpaceId::PERSONAL,
                     principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
                     project: None,
@@ -389,6 +389,7 @@ mod tests {
                     visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
                     escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
                     escalation_note: None,
+                    max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
                 },
                 now,
             )

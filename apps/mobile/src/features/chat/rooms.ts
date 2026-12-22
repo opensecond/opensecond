@@ -32,14 +32,14 @@ export function splitAgentRooms(
   agents: readonly AgentRow[] | null | undefined,
 ): { rooms: RoomRow[]; agents: AgentRoom[] } {
   const byRoom = agentsByRoom(agents);
-  const own = [...byRoom.values()].map((agent) => {
-    const row = rooms.find((r) => r.id === agent.room);
+  const own = [...byRoom.entries()].map(([dmId, agent]) => {
+    const row = rooms.find((r) => r.id === dmId);
     const room: RoomRow = row
       ? { ...row, name: visible(agent.name) }
-      : { id: agent.room, name: visible(agent.name), unread: 0, needs: 0, busy: false, active: agent.enabled };
+      : { id: dmId, name: visible(agent.name), unread: 0, needs: 0, busy: false, active: agent.enabled };
     return { room, agent };
   });
-  return { rooms: rooms.filter((r) => !byRoom.has(r.id) && !isTaskThread(r)), agents: own };
+  return { rooms: rooms.filter((r) => !byRoom.has(r.id) && !isTaskThread(r) && r.kind !== "direct"), agents: own };
 }
 
 /** A section of the rooms list: the open rooms, the agents' rooms, the paused fold. */
@@ -80,7 +80,11 @@ export function roomNeeds(
     if (rowWhen(row, now) === "later") continue;
     add((row.pid != null ? home.get(row.pid) : undefined) ?? main);
   }
-  const agentRoom = new Map([...agentRooms.values()].map((a) => [a.id, a.room]));
+  const agentRoom = new Map(
+    [...agentRooms.values()]
+      .map((a) => [a.id, a.dmRoomId ?? a.room] as const)
+      .filter((entry): entry is readonly [string, number] => entry[1] != null),
+  );
   for (const approval of approvals) if (waitsOnYou(approval)) add(agentRoom.get(approval.agent) ?? main);
   return counts;
 }

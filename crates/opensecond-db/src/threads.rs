@@ -205,6 +205,50 @@ impl ThreadStore {
         Ok(removed.rows_affected)
     }
 
+    /// Sets Agent attribution and fence token on an existing runner session row.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_attribution(
+        &self,
+        machine: &str,
+        id: &str,
+        agent_id: Option<&opensecond_core::agents::AgentId>,
+        fence_token: u64,
+    ) -> Result<(), DbError> {
+        thread::Entity::update_many()
+            .col_expr(
+                thread::Column::AgentId,
+                sea_orm::sea_query::Expr::value(agent_id.map(|a| a.as_str().to_owned())),
+            )
+            .col_expr(
+                thread::Column::FenceToken,
+                sea_orm::sea_query::Expr::value(i64::try_from(fence_token).unwrap_or(i64::MAX)),
+            )
+            .filter(thread::Column::Machine.eq(machine))
+            .filter(thread::Column::Id.eq(id))
+            .exec(&self.conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Returns whether runner session `id` is a `direct = 1` human-driven session.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn is_direct_session(&self, id: &str) -> Result<bool, DbError> {
+        let row = thread::Entity::find()
+            .select_only()
+            .column(thread::Column::Direct)
+            .filter(thread::Column::Id.eq(id))
+            .into_tuple::<bool>()
+            .one(&self.conn)
+            .await?;
+        Ok(row.unwrap_or(false))
+    }
+
     /// Follows `follow.thread`: its end will be news for the assistant. Following a thread
     /// again replaces its reason and time.
     ///
@@ -398,6 +442,24 @@ impl ThreadStore {
         txn.commit().await?;
         Ok(all)
     }
+
+    /// Reads the attributed Agent id on any runner session matching `id`, if set.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn agent_id_of(
+        &self,
+        id: &str,
+    ) -> Result<Option<opensecond_core::agents::AgentId>, DbError> {
+        let row = thread::Entity::find()
+            .filter(thread::Column::Id.eq(id))
+            .one(&self.conn)
+            .await?;
+        Ok(row
+            .and_then(|r| r.agent_id)
+            .and_then(|raw| opensecond_core::agents::AgentId::parse(&raw).ok()))
+    }
 }
 
 /// A top-level thread's rows: no parent (or an empty one).
@@ -442,6 +504,8 @@ async fn upsert(conn: &impl ConnectionTrait, t: &CodingThread) -> Result<(), DbE
         effort: Set(t.effort.clone()),
         question: Set(t.question.clone()),
         thread_id: Set(None),
+        agent_id: Set(None),
+        fence_token: Set(1),
     };
     // Preserve existing `thread_id` on upsert (do not list it in `update_columns`).
     thread::Entity::insert(row)

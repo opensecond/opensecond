@@ -18,7 +18,7 @@ fn rpc(method: &str) -> serde_json::Value {
 #[tokio::test]
 async fn the_mcp_endpoint_answers_at_its_wire_path() {
     let app = TestApp::new().await;
-    let token = app.state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let token = app.issue_room_token(RoomId::MAIN).await;
     let bearer = format!("Bearer {}", token.as_str());
 
     let hello = app

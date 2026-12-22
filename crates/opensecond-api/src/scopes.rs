@@ -65,7 +65,7 @@ pub struct ScopeView {
     pub space: i64,
     /// `public` (`#`) or `private` (`🔒`).
     pub visibility: String,
-    /// `ongoing` (a Channel) or `bounded` (a Thread or a Task).
+    /// `ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task).
     pub kind: String,
     /// The task whose Scope it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]

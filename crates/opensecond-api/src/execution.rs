@@ -13,6 +13,8 @@ use crate::time::Timestamp;
 open_enum! {
     /// The rules a session runs under.
     pub enum ExecutionPolicy {
+        /// Conversational turn in a DM, Channel, or Thread.
+        Interactive = "interactive",
         /// An unattended worker for one of the assistant's tasks: its shell commands through the
         /// gate, outward steps held until the person's words cover them.
         Guarded = "guarded",

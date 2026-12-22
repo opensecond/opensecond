@@ -1806,6 +1806,20 @@ const COVERED: &[Covered] = &[
     },
     Covered {
         method: "POST",
+        path: paths::MCP_RUNNER,
+        status: 403,
+        name: "mcp_runner_worker_and_hut_enforce_gate_statuses",
+        test: crate::workers::mcp_runner_worker_and_hut_enforce_gate_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_RUNNER,
+        status: 409,
+        name: "mcp_runner_worker_and_hut_enforce_gate_statuses",
+        test: crate::workers::mcp_runner_worker_and_hut_enforce_gate_statuses,
+    },
+    Covered {
+        method: "POST",
         path: paths::MCP_WORKER,
         status: 200,
         name: "the_worker_endpoint_serves_a_worker_s_own_task_tools",
@@ -1838,6 +1852,13 @@ const COVERED: &[Covered] = &[
         status: 401,
         name: "the_worker_endpoint_serves_a_worker_s_own_task_tools",
         test: crate::workers::the_worker_endpoint_serves_a_worker_s_own_task_tools,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_WORKER,
+        status: 403,
+        name: "mcp_runner_worker_and_hut_enforce_gate_statuses",
+        test: crate::workers::mcp_runner_worker_and_hut_enforce_gate_statuses,
     },
     Covered {
         method: "POST",
@@ -2258,6 +2279,20 @@ const COVERED: &[Covered] = &[
         status: 401,
         name: "mcp_hut_authenticates_pulls_files_refuses_secrets_and_revokes_on_forget",
         test: crate::room_target_and_trace::mcp_hut_authenticates_pulls_files_refuses_secrets_and_revokes_on_forget,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_HUT,
+        status: 403,
+        name: "mcp_runner_worker_and_hut_enforce_gate_statuses",
+        test: crate::workers::mcp_runner_worker_and_hut_enforce_gate_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::MCP_HUT,
+        status: 409,
+        name: "mcp_runner_worker_and_hut_enforce_gate_statuses",
+        test: crate::workers::mcp_runner_worker_and_hut_enforce_gate_statuses,
     },
     Covered {
         method: "POST",

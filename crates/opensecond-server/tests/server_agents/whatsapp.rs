@@ -787,7 +787,7 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
                 name: "Example helper".to_owned(),
                 persona: None,
                 principal: "Example Ltd".to_owned(),
-                room: room.id,
+                dm_room_id: Some(room.id),
                 home_space: opensecond_core::SpaceId::PERSONAL,
                 principal_kind: opensecond_core::compute::PrincipalKind::InternalSpecialist,
                 project: None,
@@ -800,6 +800,7 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
                 visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
                 escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
                 escalation_note: None,
+                max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
             },
             now,
         )

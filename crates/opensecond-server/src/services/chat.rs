@@ -74,6 +74,10 @@ pub(crate) fn chat_lines(
                 rollup: None,
                 pinned: pinned.contains(&message.id),
                 proposals: Vec::new(),
+                author_agent_id: message
+                    .author_agent_id
+                    .as_ref()
+                    .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
                 suggested_replies: Vec::new(),
                 blocks: Vec::new(),
             }
@@ -161,6 +165,9 @@ mod tests {
             text: text.to_owned(),
             created_at: Timestamp::from_second(1_800_000_000).unwrap(),
             reply_to: reply_to.map(MessageId::new),
+            author_agent_id: None,
+            hop: 0,
+            run_id: None,
         }
     }
 

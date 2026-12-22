@@ -318,7 +318,8 @@ export function ChannelsSections({
           <div id="section-agents" className="flex flex-col">
             {agents.map((agent) => {
               const isMainAgent = agent.id === "main";
-              const room = roomsById.get(agent.room);
+              const agentRoomId = agent.room ?? mainRoom?.id ?? 1;
+              const room = agent.room != null ? roomsById.get(agent.room) : undefined;
               // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
               const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
               const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
@@ -353,10 +354,10 @@ export function ChannelsSections({
                       <span className="text-caption text-[var(--eh-text-faint)]">off</span>
                     )
                   }
-                  selected={direct && isOpen(agent.room)}
+                  selected={direct && agent.room != null && isOpen(agent.room)}
                   waiting={waiting}
                   onReviewWaiting={reviewWaiting}
-                  onClick={() => open(agent.room)}
+                  onClick={() => open(agentRoomId)}
                 />
               );
             })}

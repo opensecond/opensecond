@@ -31,7 +31,7 @@ async fn existing_rooms_are_personal_public_channels_and_main_is_private() {
     let main = scopes.meta(RoomId::MAIN).await.unwrap().unwrap();
     assert_eq!(main.space, SpaceId::PERSONAL);
     assert_eq!(main.visibility, Visibility::Private);
-    assert_eq!(main.lifetime, ScopeLifetime::Ongoing);
+    assert_eq!(main.lifetime, ScopeLifetime::Direct);
     let room = db.rooms().create("api", at(1)).await.unwrap();
     let meta = scopes.meta(room.id).await.unwrap().unwrap();
     assert_eq!(meta.visibility, Visibility::Public);
@@ -119,7 +119,9 @@ async fn the_roster_changes_and_refuses_a_guest_in_a_channel() {
     };
     scopes.put_agent(room.id, &changed).await.unwrap();
     assert_eq!(scopes.roster(room.id).await.unwrap(), [changed]);
-    assert_eq!(scopes.rosters().await.unwrap().len(), 1);
+    // Main DM also has its backfilled 'main' roster entry.
+    assert!(scopes.rosters().await.unwrap().contains_key(&room.id));
+    assert!(scopes.rosters().await.unwrap().contains_key(&RoomId::MAIN));
     assert!(
         scopes
             .remove_agent(room.id, &agent("scribe"))

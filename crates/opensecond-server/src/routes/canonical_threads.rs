@@ -9,8 +9,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::canonical_threads::{
-    CreateThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
-    ThreadListQuery, ThreadListResponse, UpdateThreadRequest, UpdateThreadWorkRequest,
+    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendThreadMessageReply,
+    SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
+    UpdateThreadRequest, UpdateThreadWorkRequest,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_core::RoomId;
@@ -50,6 +51,11 @@ fn respond_error(error: CanonicalThreadError) -> Response {
         CanonicalThreadError::Refused(msg) => {
             (StatusCode::BAD_REQUEST, Json(ErrorBody::new(msg))).into_response()
         }
+        CanonicalThreadError::Conflict { message, code } => (
+            StatusCode::CONFLICT,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
         CanonicalThreadError::Database(db) => {
             tracing::error!(error = %db, "canonical thread route failed");
             ApiError::Internal.into_response()
@@ -299,6 +305,53 @@ pub(super) async fn update_work(
     };
     match Box::pin(app.canonical_threads().update_work(&id_ref, req, caller)).await {
         Ok(detail) => Json(detail).into_response(),
+        Err(error) => respond_error(error),
+    }
+}
+
+/// Reassigns a bounded Thread's DRI (`human` or `agent`), atomically bumping `fence_token`,
+/// withdrawing stale open approvals, revoking superseded tokens, and checking delegation cycles.
+#[utoipa::path(
+    post,
+    path = "/api/threads/{id}/assign",
+    tag = "threads",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    request_body = AssignThreadRequest,
+    responses(
+        (status = 200, description = "Reassigned thread with incremented fence token", body = AssignThreadResponse),
+        (status = 400, description = "Invalid assignee or non-bounded room", body = ErrorBody),
+        (status = 401, description = "No signed-in device", body = ErrorBody),
+        (status = 403, description = "Target agent disabled or Space/principal containment denied", body = ErrorBody),
+        (status = 404, description = "Thread or target agent not found", body = ErrorBody),
+        (status = 409, description = "Assignment would create a delegation cycle (`delegation_cycle`)", body = ErrorBody),
+    )
+)]
+pub(super) async fn assign(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let caller = match parse_caller_scope(&headers) {
+        Ok(scope) => scope,
+        Err(error) => return respond_error(error),
+    };
+    let Ok(Path(id_ref)) = path else {
+        return respond_error(CanonicalThreadError::Refused(
+            "invalid thread id".to_owned(),
+        ));
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<AssignThreadRequest>::check(value)) {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    match Box::pin(app.canonical_threads().assign(&id_ref, req, caller)).await {
+        Ok(reply) => Json(reply).into_response(),
         Err(error) => respond_error(error),
     }
 }

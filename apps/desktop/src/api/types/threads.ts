@@ -67,6 +67,9 @@ export interface ThreadSummary {
   statusLabel: string;
   statusSummary: string;
   agentId?: string | null;
+  assigneeKind?: "human" | "agent" | null;
+  assigneeAgentId?: string | null;
+  fenceToken?: number | null;
   pinned?: boolean;
   unread: number;
   replies: number;

@@ -598,7 +598,30 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
     assert_eq!(mock.signal_event_calls.load(Ordering::SeqCst), 1);
 
     // 7. MCP tools bridge through /mcp/room.
-    let agent_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let agent_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: opensecond_core::SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: Some(RoomId::MAIN),
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                    RoomId::MAIN,
+                    opensecond_core::agents::AgentId::MAIN,
+                ),
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let agent_bearer = format!("Bearer {}", agent_token.as_str());
     let (st, init_body) = send_req(
         &router,

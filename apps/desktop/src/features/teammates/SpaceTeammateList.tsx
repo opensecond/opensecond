@@ -141,7 +141,8 @@ export function SpaceTeammateList({
               group.teammates.map((agent: Agent) => {
                 const isMain = agent.id === "main";
                 const active = agent.id === selectedAgentId;
-                const room = rooms.find((r) => r.id === agent.room);
+                const dmId = agent.dmRoomId ?? agent.room;
+                const room = dmId != null ? rooms.find((r) => r.id === dmId) : undefined;
                 const status = calmStatusOf(agent, room);
                 const roleLine = humanRoleSummary(agent, group.spaceName);
                 const badge = isMain ? "Main assistant" : !agent.enabled ? "Paused" : null;
@@ -192,7 +193,7 @@ export function SpaceTeammateList({
                       data-testid={`teammate-chat-${agent.id}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onOpenChat(agent.room);
+                        if (dmId != null) onOpenChat(dmId);
                       }}
                     >
                       Chat

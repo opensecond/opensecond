@@ -120,6 +120,30 @@ pub(crate) struct Model {
     pub(crate) unplanned_turn: Option<i64>,
     /// The runner session it was made for automatically.
     pub(crate) made_for_session: Option<String>,
+    /// Explicit assignee kind (`human` or `agent`), bijectively locked to `owner`.
+    pub(crate) assignee_kind: String,
+    /// Assigned Agent id (`Some` iff `assignee_kind == "agent"`).
+    pub(crate) assignee_agent_id: Option<String>,
+    /// Agent that delegated this Thread, when delegated.
+    pub(crate) delegated_by_agent_id: Option<String>,
+    /// Root bounded Thread room id for subtree accounting.
+    pub(crate) root_thread_id: Option<i64>,
+    /// Delegation nesting depth (`0..=4`).
+    pub(crate) delegation_depth: i32,
+    /// Optional 8-state delegation lifecycle state.
+    pub(crate) delegation_state: Option<String>,
+    /// Optional parallel fan-out group id.
+    pub(crate) fanout_group_id: Option<String>,
+    /// Rollup delivery policy (`on_all_siblings_terminal`, `on_each_terminal`, `manual`).
+    pub(crate) rollup_policy: String,
+    /// Per-child rollup notification timestamp for `on_each_terminal` idempotency.
+    pub(crate) child_rollup_notified_at: Option<i64>,
+    /// Optional allocated execution budget in USD cents.
+    pub(crate) budget_allocated_cents: Option<i64>,
+    /// Accumulated execution spend in USD cents.
+    pub(crate) budget_spent_cents: i64,
+    /// Monotonic lease fence token (`>= 1`).
+    pub(crate) fence_token: i64,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

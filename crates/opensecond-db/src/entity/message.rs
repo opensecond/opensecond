@@ -68,6 +68,12 @@ pub(crate) struct Model {
     pub(crate) event_round: Option<i64>,
     /// Legacy `issue_events.id` for migrated rows (unique when set).
     pub(crate) legacy_event_id: Option<i64>,
+    /// Agent principal that authored this message (`Some` for attributed assistant replies).
+    pub(crate) author_agent_id: Option<String>,
+    /// Multi-agent routing hop depth (`0` for user/event lines).
+    pub(crate) hop: i32,
+    /// Execution run that produced this message, when known.
+    pub(crate) run_id: Option<i64>,
     /// The room.
     #[sea_orm(belongs_to, from = "room_id", to = "id")]
     pub(crate) room: HasOne<super::room::Entity>,

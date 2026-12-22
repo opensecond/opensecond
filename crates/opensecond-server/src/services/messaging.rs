@@ -142,10 +142,10 @@ impl MessagingCoreStorage for KernelMessagingCoreStorage {
         Box::pin(async move {
             let agent = self
                 .agents
-                .by_room(room)
+                .by_dm_room(room)
                 .await
                 .map_err(|err| MessagingStorageError(err.to_string()))?;
-            Ok(!agent.id.is_main())
+            Ok(agent.is_some_and(|a| !a.id.is_main()))
         })
     }
 
@@ -873,7 +873,9 @@ impl IntakeRoutingStorage for KernelIntakeRoutingStorage {
             let mut agent_rooms = BTreeSet::new();
             let mut space_cues: BTreeMap<SpaceId, Vec<String>> = BTreeMap::new();
             for agent in agents.into_iter().filter(|agent| !agent.id.is_main()) {
-                agent_rooms.insert(agent.room);
+                if let Some(dm) = agent.dm_room_id {
+                    agent_rooms.insert(dm);
+                }
                 if agent.enabled && agent.home_space != SpaceId::PERSONAL {
                     space_cues
                         .entry(agent.home_space)

@@ -105,14 +105,14 @@ pub(crate) async fn room_target_routes_validate_pinning_and_report_badges() {
             &Agent {
                 id: AgentId::parse("helper").unwrap(),
                 name: "Helper".to_owned(),
-                room: RoomId::MAIN,
+                dm_room_id: Some(RoomId::MAIN),
                 ..Agent::main()
             },
             app.clock_now(),
         )
         .await
         .unwrap();
-    let agent_room = helper.room;
+    let agent_room = helper.dm_room_id.unwrap();
 
     // Unauthenticated requests are 401 when auth is enforced.
     assert_eq!(
@@ -270,7 +270,7 @@ pub(crate) async fn room_target_routes_validate_pinning_and_report_badges() {
     );
 
     // Issue a hut token, switch target back to auto, and confirm revocation.
-    let hut_token = app.state.hut_tokens().issue(api_room.id, "box").unwrap();
+    let hut_token = app.issue_hut_token(api_room.id, "box").await;
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
     assert_eq!(
         app.call(
@@ -726,7 +726,7 @@ pub(crate) async fn mcp_hut_authenticates_pulls_files_refuses_secrets_and_revoke
 
     let db = Database::connect(&app.url).await.unwrap();
     let room = db.rooms().create("Work", app.clock_now()).await.unwrap();
-    let token = app.state.hut_tokens().issue(room.id, "lap").unwrap();
+    let token = app.issue_hut_token(room.id, "lap").await;
     let bearer = format!("Bearer {}", token.as_str());
 
     // 200 ping & initialize; 202 notification; 400 invalid JSON; 413 oversized body.
@@ -773,7 +773,7 @@ pub(crate) async fn mcp_hut_authenticates_pulls_files_refuses_secrets_and_revoke
     );
 
     // Use a `box` hut token for `send_file` pulling a non-secret file via FakeRunner.
-    let box_token = app.state.hut_tokens().issue(room.id, "box").unwrap();
+    let box_token = app.issue_hut_token(room.id, "box").await;
     let box_bearer = format!("Bearer {}", box_token.as_str());
     app.runners.answer(
         "box",
@@ -1112,7 +1112,7 @@ pub(crate) async fn reply_files_on_hut_pulls_safe_files_dedupes_and_respects_ser
     );
 
     // 2. `/mcp/hut` `send_file` followed by `Files:` for the same remote file deduplicates.
-    let box_token = app.state.hut_tokens().issue(api_room.id, "box").unwrap();
+    let box_token = app.issue_hut_token(api_room.id, "box").await;
     let box_bearer = format!("Bearer {}", box_token.as_str());
     let mcp_res: RpcResponse = app
         .call(

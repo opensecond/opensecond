@@ -7597,7 +7597,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a room's agent session: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is the room's agent token, not a device's.",
+        "summary": "One MCP message (JSON-RPC 2.0) from a room's agent session: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is the scoped agent execution token.",
         "operationId": "mcp_room",
         "requestBody": {
           "content": {
@@ -7635,6 +7635,26 @@
           },
           "401": {
             "description": "No agent token, or not one the server issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent is disabled (`agent_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Token fence token is stale (`stale_fence`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7722,7 +7742,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a room's agent session running on a hut (`POST /mcp/hut`):\nauthenticated by the scoped `(room, hut)` bearer token issued by [`HutTokens`].",
+        "summary": "One MCP message (JSON-RPC 2.0) from a room's agent session running on a hut (`POST /mcp/hut`):\nauthenticated by a scoped token from [`ExecutionTokenRegistry`].",
         "operationId": "mcp_hut",
         "requestBody": {
           "content": {
@@ -7759,7 +7779,27 @@
             }
           },
           "401": {
-            "description": "No hut token, or one that was revoked (target changed, runner forgotten, or server restarted)",
+            "description": "No hut token, or one that was revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent is disabled (`agent_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or superseded execution fence token (`stale_fence`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7791,7 +7831,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`\nor `tools/call`, with the task in full, its plan, its notes, its ask and its end as its only\ntools. The bearer is the runner sessions' token, which the runners' shared MCP list hands\nout (`GET /api/runner/mcp`); the session header names the calling session: one linked to\ntasks writes only those, and a call naming none writes the task it names.",
+        "summary": "One MCP message (JSON-RPC 2.0) from a runner's session: `initialize`, `ping`, `tools/list`\nor `tools/call`. Scoped `CodingRunner` tokens enforce strict header binding\n(`x-opensecond-session` / `x-opensecond-thread`) and mandatory fencing. The legacy shared\n`RunnerToken` stays accepted only as a `DirectHumanSession` compatibility shim for unleased\nsessions.",
         "operationId": "mcp_runner",
         "requestBody": {
           "content": {
@@ -7828,7 +7868,27 @@
             }
           },
           "401": {
-            "description": "Not the runner sessions' token this server process handed out (a token from before a restart is a stranger's)",
+            "description": "No valid runner token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session/thread header mismatch or disabled agent (`identity_mismatch` / `agent_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or superseded execution fence token (`stale_fence`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11620,6 +11680,103 @@
           },
           "404": {
             "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/assign": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Reassigns a bounded Thread's DRI (`human` or `agent`), atomically bumping `fence_token`,\nwithdrawing stale open approvals, revoking superseded tokens, and checking delegation cycles.",
+        "operationId": "assign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reassigned thread with incremented fence token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assignee or non-bounded room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Target agent disabled or Space/principal containment denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread or target agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Assignment would create a delegation cycle (`delegation_cycle`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15592,7 +15749,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "One MCP message (JSON-RPC 2.0) from a worker's session: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is its task's worker token.",
+        "summary": "One MCP message (JSON-RPC 2.0) from a worker's session: `initialize`, `ping`,\n`tools/list` or `tools/call`. The bearer is its task's scoped worker token.",
         "operationId": "mcp_worker",
         "requestBody": {
           "content": {
@@ -15638,8 +15795,18 @@
               }
             }
           },
+          "403": {
+            "description": "Agent is disabled (`agent_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Stale or superseded worker fence token",
+            "description": "Stale or superseded worker fence token (`stale_fence`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15671,7 +15838,7 @@
         "tags": [
           "mcp"
         ],
-        "summary": "The gate: a worker's hook input (`tool_name`, `tool_input`, `tool_use_id`, `cwd`) before a\nshell command, or an ultra run's lead's before a new sub-agent (`Agent`, `Task`,\n`Workflow`). An empty object lets it run; a `PreToolUse` refusal holds it, with why (an\noutward step the owner's words don't cover, a plan not cleared, a cap). The bearer is its\ntask's worker token.",
+        "summary": "The gate: a worker's hook input (`tool_name`, `tool_input`, `tool_use_id`, `cwd`) before a\nshell command, or an ultra run's lead's before a new sub-agent (`Agent`, `Task`,\n`Workflow`).",
         "operationId": "ultra_gate",
         "requestBody": {
           "description": "The CLI's PreToolUse hook input",
@@ -15715,8 +15882,18 @@
               }
             }
           },
+          "403": {
+            "description": "Agent is disabled (`agent_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Stale or superseded worker fence token",
+            "description": "Stale or superseded worker fence token (`stale_fence`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16267,6 +16444,138 @@
           },
           "422": {
             "description": "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/{id}/dm": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Reads an Agent's private `direct` DM room id without creating one.",
+        "operationId": "get_dm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id (`main`: the default agent)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent's DM room info (`dmRoomId: null` if headless)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDmResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Lazily creates (if missing) an Agent's top-level private `direct` DM room, optionally posts a\nmessage, and optionally spins out a bounded Thread assigned to that Agent.",
+        "operationId": "post_dm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The agent's id (`main`: the default agent)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The DM room (and optional spun-out Thread)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDmResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message or spin-out thread request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -17881,6 +18190,16 @@
           },
           "401": {
             "description": "Not an agent's room token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The agent is disabled or refused by the execution gate",
             "content": {
               "application/json": {
                 "schema": {
@@ -25006,7 +25325,6 @@
           "id",
           "name",
           "principal",
-          "room",
           "enabled"
         ],
         "properties": {
@@ -25030,8 +25348,32 @@
             "description": "Who it works for, a display name."
           },
           "room": {
-            "$ref": "#/components/schemas/RoomId",
-            "description": "Its own room."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Deprecated nullable alias of `dmRoomId` kept for older clients during transition."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Its optional 1:1 private DM room (`rooms.kind = 'direct'`); decoupled from work ownership."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxConcurrentThreads": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).",
+            "minimum": 0
           },
           "homeSpace": {
             "type": "integer",
@@ -25570,6 +25912,78 @@
               "null"
             ],
             "description": "Optional concise escalation note, or `null` to clear it."
+          },
+          "maxConcurrentThreads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional updated concurrency cap (`1..=32`).",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentDmRequest": {
+        "type": "object",
+        "description": "`POST /api/agents/{id}/dm`: lazily open (and optionally message / spin out a Thread from) a\n1:1 `direct` DM room with `id`.",
+        "properties": {
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional message to post immediately into the DM room."
+          },
+          "spinOutThread": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpinOutThreadRequest",
+                "description": "Optional bounded Thread to spin out under this DM room."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentDmResponse": {
+        "type": "object",
+        "description": "Response body for `GET` / `POST /api/agents/{id}/dm`.",
+        "required": [
+          "agentId"
+        ],
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ConfiguredAgentId",
+            "description": "The Agent's id."
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Its private top-level `direct` DM room id (`null` on `GET` when none exists yet)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created": {
+            "type": "boolean",
+            "description": "Whether this call lazily created the DM room."
+          },
+          "threadId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Bounded Thread id spun out under the DM room, when requested."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -25945,7 +26359,6 @@
           "id",
           "name",
           "principal",
-          "room",
           "enabled"
         ],
         "properties": {
@@ -25962,8 +26375,32 @@
             "description": "Who it works for."
           },
           "room": {
-            "$ref": "#/components/schemas/RoomId",
-            "description": "Its room."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Deprecated nullable alias of `dmRoomId` kept for older clients during transition."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Its optional 1:1 private DM room (`rooms.kind = 'direct'`); decoupled from work ownership."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxConcurrentThreads": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).",
+            "minimum": 0
           },
           "homeSpace": {
             "type": "integer",
@@ -27188,6 +27625,99 @@
           "choose",
           "do"
         ]
+      },
+      "AssignThreadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/assign`.",
+        "required": [
+          "assigneeKind"
+        ],
+        "properties": {
+          "assigneeKind": {
+            "$ref": "#/components/schemas/ThreadAssigneeKind",
+            "description": "Target assignee kind (`human` or `agent`)."
+          },
+          "assigneeAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Target Agent id (required when `assigneeKind == \"agent\"`, must be absent for `\"human\"`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "guest": {
+            "type": "boolean",
+            "description": "Invite a cross-Space Agent as an isolated `thread_guest` when `true`."
+          },
+          "handoffNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional concise handoff note recorded on the Thread."
+          },
+          "transferWorktree": {
+            "type": "boolean",
+            "description": "Optional worktree transfer hint for coding sessions."
+          }
+        }
+      },
+      "AssignThreadResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/assign`.",
+        "required": [
+          "threadId",
+          "assigneeKind",
+          "fenceToken",
+          "withdrawnApprovals"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Bounded Thread room id."
+          },
+          "assigneeKind": {
+            "$ref": "#/components/schemas/ThreadAssigneeKind",
+            "description": "Resulting assignee kind (`human` or `agent`)."
+          },
+          "assigneeAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Resulting assigned Agent id, when `assigneeKind == \"agent\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Previous assigned Agent id, when one existed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fenceToken": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Newly minted monotonic fence token after reassignment.",
+            "minimum": 0
+          },
+          "withdrawnApprovals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of open approvals bound to the superseded fence token that were withdrawn.",
+            "minimum": 0
+          }
+        }
       },
       "AssistantAccount": {
         "type": "object",
@@ -29679,6 +30209,17 @@
               "$ref": "#/components/schemas/SuggestedReply"
             },
             "description": "One-tap answers the assistant offered with this answer. The apps show them only while\nit is the room's latest message, and the server drops them once the person writes again.\nSent only when there are some."
+          },
+          "authorAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "The Agent principal that authored this message, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "blocks": {
             "type": "array",
@@ -36324,8 +36865,9 @@
       },
       "ExecutionPolicy": {
         "type": "string",
-        "description": "One of: guarded, coding, direct. A newer server may send another word; clients keep it as it is.",
+        "description": "One of: interactive, guarded, coding, direct. A newer server may send another word; clients keep it as it is.",
         "examples": [
+          "interactive",
           "guarded",
           "coding",
           "direct"
@@ -48209,12 +48751,39 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RoomId",
-                "description": "Its room; none: the server makes one named after it."
+                "description": "Optional existing DM room; deprecated alias of `dmRoomId`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional existing `direct` DM room id."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createDmRoom": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to create a `direct` DM room immediately (`true` by default for compatibility).\nPass `false` to create a headless Agent with `dmRoomId = null`."
+          },
+          "maxConcurrentThreads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional concurrency cap (`1..=32`; default `4`).",
+            "minimum": 0
           },
           "homeSpace": {
             "type": [
@@ -57076,7 +57645,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`ongoing` (a Channel) or `bounded` (a Thread or a Task)."
+            "description": "`ongoing` (a Channel), `direct` (a private 1:1 Agent DM), or `bounded` (a Thread or a Task)."
           },
           "task": {
             "oneOf": [
@@ -59343,6 +59912,30 @@
           "currency": {
             "type": "string",
             "description": "Its currency: three capital letters (`EUR`)."
+          }
+        }
+      },
+      "SpinOutThreadRequest": {
+        "type": "object",
+        "description": "Optional thread spun out atomically when opening or messaging an Agent's 1:1 DM.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Bounded Thread title (1 to 500 characters)."
+          },
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional work brief."
+          },
+          "assignToSelf": {
+            "type": "boolean",
+            "description": "Assign the spun-out Thread to this Agent (`true` by default)."
           }
         }
       },
@@ -62104,6 +62697,14 @@
           }
         }
       },
+      "ThreadAssigneeKind": {
+        "type": "string",
+        "description": "Accountable assignee kind of a bounded Work Thread (`human` or `agent`).",
+        "enum": [
+          "human",
+          "agent"
+        ]
+      },
       "ThreadDetail": {
         "allOf": [
           {
@@ -62594,6 +63195,37 @@
               "null"
             ],
             "description": "Owning configured agent id, when not the default coordinator."
+          },
+          "assigneeKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadAssigneeKind",
+                "description": "Explicit assignee kind (`human` or `agent`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assigneeAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Explicit assigned Agent id, when `assigneeKind == \"agent\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fenceToken": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Current monotonic lease fence token on this Thread's work facet.",
+            "minimum": 0
           },
           "pinned": {
             "type": "boolean",

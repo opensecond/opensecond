@@ -218,13 +218,32 @@ async fn an_agents_workers_file_tools_reach_only_its_folders() {
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("disabled"), "{refused}");
+    let tok = desk.token_of(desk.room).await;
     for (tool, args) in [
         ("task_send", json!({ "id": task.get(), "text": "go on" })),
         ("task_stop", json!({ "id": task.get() })),
         ("task_cancel", json!({ "id": task.get(), "why": "stop" })),
     ] {
-        let tried = desk.call(tool, args).await;
-        assert_eq!(tried.is_error, Some(true), "{tool}: {tried:?}");
+        let tried = desk
+            .app
+            .call(
+                Call::post(opensecond_api::paths::MCP_ROOM)
+                    .header("authorization", &format!("Bearer {tok}"))
+                    .json(&json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": { "name": tool, "arguments": args }
+                    })),
+            )
+            .await;
+        assert_eq!(tried.status, 403, "{tool}: {}", tried.text);
+        assert_eq!(
+            tried.json()["code"],
+            "agent_disabled",
+            "{tool}: {}",
+            tried.text
+        );
     }
 }
 
@@ -308,14 +327,24 @@ async fn an_agent_that_did_anything_is_kept_and_a_task_no_one_owns_runs_nothing(
         .await
         .unwrap();
     let listed = worker_rpc(&desk.app, orphan.id, "tools/list", json!({})).await;
-    assert_eq!(
-        listed.json()["result"]["tools"],
-        json!([]),
-        "{}",
-        listed.text
-    );
-    let held = gate(&desk, orphan.id, "Bash", json!({ "command": "ls" }), "/tmp").await;
-    assert!(held.unwrap().contains("no one's"));
+    assert_eq!(listed.status, 403, "{}", listed.text);
+    assert_eq!(listed.json()["code"], "agent_disabled", "{}", listed.text);
+    let orphan_tok = desk.app.issue_worker_token(orphan.id).await;
+    let held = desk
+        .app
+        .call(
+            Call::post(opensecond_api::paths::ULTRA_GATE)
+                .header("authorization", &format!("Bearer {}", orphan_tok.as_str()))
+                .json(&json!({
+                    "tool_name": "Bash",
+                    "tool_input": { "command": "ls" },
+                    "tool_use_id": "tu-1",
+                    "cwd": "/tmp"
+                })),
+        )
+        .await;
+    assert_eq!(held.status, 403, "{}", held.text);
+    assert_eq!(held.json()["code"], "agent_disabled", "{}", held.text);
     let refused = desk
         .app
         .state

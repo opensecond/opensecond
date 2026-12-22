@@ -247,6 +247,37 @@ impl ThreadService {
         Ok(self.store.thread_room_of(id, machine).await?)
     }
 
+    /// Records the executing Agent principal and monotonic fence token on runner session
+    /// `(machine, id)`.
+    ///
+    /// # Errors
+    ///
+    /// [`ThreadError::Database`].
+    pub async fn set_attribution(
+        &self,
+        machine: &str,
+        id: &str,
+        agent_id: &opensecond_core::agents::AgentId,
+        fence_token: u64,
+    ) -> Result<(), ThreadError> {
+        Ok(self
+            .store
+            .set_attribution(machine, id, Some(agent_id), fence_token)
+            .await?)
+    }
+
+    /// Reads the attributed Agent id on runner session `id`, if one was recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`ThreadError::Database`].
+    pub async fn agent_id_of(
+        &self,
+        id: &str,
+    ) -> Result<Option<opensecond_core::agents::AgentId>, ThreadError> {
+        Ok(self.store.agent_id_of(id).await?)
+    }
+
     /// Attaches `room` to the runner session `(machine, id)`.
     ///
     /// # Errors

@@ -152,10 +152,23 @@ impl NodeService {
         if tree_root != room && self.inner.family.person_of(tree_root).await?.is_some() {
             return Ok(true);
         }
-        if !self.inner.agents.by_room(room).await?.id.is_main() {
+        if self
+            .inner
+            .agents
+            .by_dm_room(room)
+            .await?
+            .is_some_and(|a| !a.id.is_main())
+        {
             return Ok(true);
         }
-        if tree_root != room && !self.inner.agents.by_room(tree_root).await?.id.is_main() {
+        if tree_root != room
+            && self
+                .inner
+                .agents
+                .by_dm_room(tree_root)
+                .await?
+                .is_some_and(|a| !a.id.is_main())
+        {
             return Ok(true);
         }
         Ok(false)

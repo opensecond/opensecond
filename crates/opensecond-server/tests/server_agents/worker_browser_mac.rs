@@ -375,7 +375,7 @@ async fn worker_lists_browser_and_mac_tools_in_standard_and_flat_modes_without_a
 async fn assert_flat_mode_works(app: &TestApp, task: TaskId) {
     // Flat schema mode (`x-opensecond-schemas: flat`) serves valid flat schemas and executes
     // overflow tools cleanly via `use_tool` / `more_tools`.
-    let token = app.state.worker_tokens().for_task(task).unwrap();
+    let token = app.issue_worker_token(task).await;
     let flat_reply = app
         .call(
             Call::post(WORKER)

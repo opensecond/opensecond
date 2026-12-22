@@ -229,7 +229,10 @@ impl Tool for Agents {
             {
                 continue;
             }
-            let room = opensecond_core::RoomId::new(agent.room.get());
+            let Some(api_room) = agent.dm_room_id.or(agent.room) else {
+                continue;
+            };
+            let room = opensecond_core::RoomId::new(api_room.get());
             let open_tasks = ctx
                 .app
                 .tasks()
@@ -244,7 +247,7 @@ impl Tool for Agents {
                 name: agent.name.clone(),
                 principal: agent.principal.clone(),
                 enabled: agent.enabled,
-                room: agent.room,
+                room: api_room,
                 working: ctx.app.talk().busy(room),
                 pending_approvals: agent.pending_approvals,
                 open_tasks,
@@ -294,5 +297,47 @@ impl Tool for Agents {
             lines.join("\n")
         };
         Ok(ToolOutput::text(format!("{state}\n\n{said}")))
+    }
+}
+
+/// Arguments for `agent_dm` (always refused for Agent callers).
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
+pub(crate) struct AgentDmArgs {
+    /// Target Agent id.
+    #[garde(length(min = 1, max = 64))]
+    agent: String,
+    /// Optional message text.
+    #[serde(default)]
+    #[garde(skip)]
+    #[expect(
+        dead_code,
+        reason = "parsed for JSON schema validation before fail-closed refusal"
+    )]
+    message: Option<String>,
+}
+
+/// Fails closed for Agent callers: direct 1:1 Agent DMs are human-initiated only.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AgentDm;
+
+impl Tool for AgentDm {
+    type Args = AgentDmArgs;
+
+    fn name(&self) -> &'static str {
+        "agent_dm"
+    }
+
+    fn description(&self) -> &'static str {
+        "Reserved for human owners. Agents must delegate bounded work via thread_delegate instead."
+    }
+
+    fn call(
+        &self,
+        _ctx: &ToolContext,
+        _args: AgentDmArgs,
+    ) -> impl Future<Output = Result<ToolOutput, ToolError>> + Send {
+        std::future::ready(Err(ToolError::refused(
+            "use_thread_delegate: Agents may not call agent_dm; use thread_delegate instead.",
+        )))
     }
 }

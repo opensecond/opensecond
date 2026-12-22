@@ -30,8 +30,7 @@ use tracing::Level;
 use crate::config::AuthMode;
 use crate::error::ApiError;
 use crate::identity::Machine;
-use crate::mcp::hut_tokens::HutTokens;
-use crate::mcp::tokens::AgentTokens;
+use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::plugins::PluginRegistry;
 use crate::routes;
 use crate::services::accounts::AccountService;
@@ -65,6 +64,7 @@ use crate::services::dark::{DarkModels, DarkService};
 use crate::services::display::DisplayService;
 use crate::services::ember_name::EmberNameService;
 use crate::services::environments::EnvironmentService;
+use crate::services::execution_gate::ExecutionGateService;
 use crate::services::facts::FactService;
 use crate::services::family::{
     FamilyDirectory, FamilyService, NoFamily, NoReminders, RoomReminders,
@@ -166,8 +166,8 @@ pub(crate) struct Inner {
     agent_account_ids: Vec<String>,
     room_notifications: crate::services::room_notifications::RoomNotificationService,
     room_context: crate::services::room_context::RoomContextService,
-    agent_tokens: AgentTokens,
-    hut_tokens: HutTokens,
+    execution_tokens: ExecutionTokenRegistry,
+    execution_gate: ExecutionGateService,
     history: HistoryService,
     messages: MessageStore,
     message_traces: MessageTraceStore,
@@ -226,7 +226,6 @@ pub(crate) struct Inner {
     messaging: Messaging,
     guard: Guard,
     workers: WorkerService,
-    worker_tokens: crate::mcp::worker_tokens::WorkerTokens,
     browser: BrowserService,
     hands: HandsService,
     dark: DarkService,
@@ -603,7 +602,14 @@ impl AppState {
         } else {
             workers
         };
-        let worker_tokens = crate::mcp::worker_tokens::WorkerTokens::new(Arc::clone(&random));
+        let execution_tokens = ExecutionTokenRegistry::new(
+            Arc::clone(&random),
+            Arc::clone(&clock),
+            db.token_leases(),
+            db.rooms(),
+        );
+        let execution_gate =
+            ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone());
         let runner_token =
             crate::mcp::runner_token::RunnerToken::kept_in(Arc::clone(&random), &secrets_dir);
         let (secrets_dir_for_messaging, public_url_for_messaging) =
@@ -693,6 +699,7 @@ impl AppState {
             db.compute(),
             Arc::clone(&clock),
         );
+        agents.use_execution_gate(execution_gate.clone());
         let uploads = UploadService::new(
             db.files(),
             UploadService::folder_beside(db.path()),
@@ -840,8 +847,6 @@ impl AppState {
             Some(plugin) => learning.with_memory(plugin),
             None => learning,
         };
-        let agent_tokens = AgentTokens::new(Arc::clone(&random));
-        let hut_tokens = HutTokens::new(Arc::clone(&random));
         let assistant_weak = Arc::downgrade(&assistant);
         let node_service = NodeService::new(db, Arc::clone(&clock));
         tasks.use_nodes(node_service.clone());
@@ -867,7 +872,7 @@ impl AppState {
             assistant,
             stopping: stopping.clone(),
             push: push.clone(),
-            tokens: agent_tokens.clone(),
+            tokens: execution_tokens.clone(),
             routines: routines.clone(),
             activity: activity.clone(),
             refs: db.message_refs(),
@@ -880,6 +885,7 @@ impl AppState {
             events: db.events(),
             learning: learning.clone(),
             agents: db.agents(),
+            tasks: db.tasks(),
             files: db.files(),
             held: db.queued_messages(),
             uploads: uploads.clone(),
@@ -1031,19 +1037,19 @@ impl AppState {
                 links: runner_links.clone(),
                 machines: machines.clone(),
                 models: ember_models.clone(),
-                hut_tokens: hut_tokens.clone(),
+                execution_tokens: execution_tokens.clone(),
                 clock: Arc::clone(&clock),
             },
         );
         room_targets.use_talk(talk.clone());
         accounts.use_assistant(talk.assistant_weak());
-        runner_pairing.use_hut_tokens(hut_tokens.clone());
+        runner_pairing.use_execution_tokens(execution_tokens.clone());
         let huts = Arc::new(crate::services::hut_turns::HutAssistant::new(
             crate::services::hut_turns::HutParts {
                 api: Arc::clone(runner_service.shared_api()),
                 targets: room_targets.clone(),
                 models: ember_models.clone(),
-                hut_tokens: hut_tokens.clone(),
+                execution_tokens: execution_tokens.clone(),
                 transfer: transfer.clone(),
                 settings: db.settings(),
                 messages: db.messages(),
@@ -1094,7 +1100,7 @@ impl AppState {
             machines: machines.clone(),
             activity: activity.clone(),
             clock: Arc::clone(&clock),
-            tokens: worker_tokens.clone(),
+            tokens: execution_tokens.clone(),
             work_dir: work_dir.clone(),
             runtime: worker_runtime.clone(),
             acp: worker_acp,
@@ -1116,6 +1122,8 @@ impl AppState {
             talk: talk.clone(),
             private: private.clone(),
         });
+        runner_service.use_execution_tokens(execution_tokens.clone());
+        runner_service.use_mcp_base_url(runner_own);
         runner_service.use_threads(crate::services::runners::RunnerThreads {
             rooms: db.rooms(),
             messages: db.messages(),
@@ -1149,6 +1157,7 @@ impl AppState {
         };
         let cloud_vm =
             crate::services::cloud_vm::CloudVmService::new(db.settings(), Arc::clone(&clock));
+        execution_gate.add_revoker(Arc::new(cloud_vm.clone()));
         let live_screen = crate::services::live_screen::LiveScreenService::new(
             cloud_vm.clone(),
             Arc::clone(&clock),
@@ -1523,8 +1532,8 @@ impl AppState {
             agent_account_ids,
             room_notifications,
             room_context,
-            agent_tokens,
-            hut_tokens,
+            execution_tokens,
+            execution_gate,
             history,
             messages: db.messages(),
             message_traces: db.message_traces(),
@@ -1583,7 +1592,6 @@ impl AppState {
             messaging,
             guard,
             workers,
-            worker_tokens,
             browser,
             hands,
             dark,
@@ -1822,10 +1830,16 @@ impl AppState {
         &self.inner.workers
     }
 
-    /// The workers' tokens: the bearer a worker calls the worker endpoint and the gate with.
+    /// The unified SHA-256 execution token registry.
     #[must_use]
-    pub fn worker_tokens(&self) -> &crate::mcp::worker_tokens::WorkerTokens {
-        &self.inner.worker_tokens
+    pub fn execution_tokens(&self) -> &ExecutionTokenRegistry {
+        &self.inner.execution_tokens
+    }
+
+    /// The thin execution gate adapter enforcing kill-switch, mandatory fence, and revocation.
+    #[must_use]
+    pub fn execution_gate(&self) -> &ExecutionGateService {
+        &self.inner.execution_gate
     }
 
     /// The guard rails: the owner's OKs, outward steps, Go ahead cards, the ask guard and the
@@ -1971,18 +1985,6 @@ impl AppState {
     #[must_use]
     pub fn ember_models(&self) -> &crate::services::ember_model::EmberModels {
         &self.inner.ember_models
-    }
-
-    /// The rooms' agent tokens, which let a room's agent session call the MCP endpoint.
-    #[must_use]
-    pub fn agent_tokens(&self) -> &AgentTokens {
-        &self.inner.agent_tokens
-    }
-
-    /// Per-(room, hut) tokens authenticating `/mcp/hut` calls.
-    #[must_use]
-    pub fn hut_tokens(&self) -> &HutTokens {
-        &self.inner.hut_tokens
     }
 
     /// Execution targets for rooms (`Server` vs runner huts).

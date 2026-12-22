@@ -1524,6 +1524,77 @@ impl Tool for ThreadPropose {
     }
 }
 
+/// Arguments for `thread_assign`.
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ThreadAssignArgs {
+    /// Target Thread (`<id>`, `thread-<id>`, or `T-<n>`).
+    #[garde(skip)]
+    thread: ThreadArg,
+    /// Target assignee kind (`human` or `agent`).
+    #[garde(skip)]
+    assignee_kind: String,
+    /// Target Agent id (required when `assignee_kind` is `agent`).
+    #[serde(default)]
+    #[garde(skip)]
+    assignee_agent_id: Option<String>,
+    /// Invite as an isolated `thread_guest` when crossing Space boundaries.
+    #[serde(default)]
+    #[garde(skip)]
+    guest: bool,
+    /// Optional concise handoff note.
+    #[serde(default)]
+    #[garde(length(max = 4_000))]
+    handoff_note: Option<String>,
+}
+
+/// Reassigns a bounded Thread's DRI (`human` or `agent`), bumping `fence_token` atomically.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ThreadAssign;
+
+impl Tool for ThreadAssign {
+    type Args = ThreadAssignArgs;
+
+    fn name(&self) -> &'static str {
+        "thread_assign"
+    }
+
+    fn description(&self) -> &'static str {
+        "Reassign a bounded Thread to `human` or an `agent` id, bumping its lease fence token, \
+         withdrawing open approvals on the old fence, and revoking superseded execution tokens."
+    }
+
+    async fn call(&self, ctx: &ToolContext, a: ThreadAssignArgs) -> Result<ToolOutput, ToolError> {
+        use opensecond_api::canonical_threads::{AssignThreadRequest, ThreadAssigneeKind};
+        let (room_id, _) = resolve_thread(ctx, Some(&a.thread), false).await?;
+        let assignee_kind = match a.assignee_kind.trim().to_ascii_lowercase().as_str() {
+            "human" => ThreadAssigneeKind::Human,
+            "agent" => ThreadAssigneeKind::Agent,
+            other => {
+                return Err(ToolError::refused(format!(
+                    "assignee_kind must be `human` or `agent`, got `{other}`"
+                )));
+            }
+        };
+        let req = AssignThreadRequest {
+            assignee_kind,
+            assignee_agent_id: a
+                .assignee_agent_id
+                .map(opensecond_api::ids::ConfiguredAgentId::new),
+            guest: a.guest,
+            handoff_note: a.handoff_note,
+            transfer_worktree: false,
+        };
+        let reply = ctx
+            .app
+            .canonical_threads()
+            .assign(&format!("thread-{}", room_id.get()), req, Some(ctx.room))
+            .await
+            .map_err(|e| ToolError::refused(e.to_string()))?;
+        ToolOutput::json(&reply)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

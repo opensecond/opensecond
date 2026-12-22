@@ -12,7 +12,7 @@
 //! keys the engines' sessions are kept under.
 //!
 //! The room's own Agent keeps answering through the room's turn pipeline (`TalkService`): its
-//! lane is [`SessionLane::Own`], whose session is the room's own (same kept-session key and
+//! lane is [`opensecond_core::execution::ExecutionLaneKey::DirectDm`], whose session is the room's own (same kept-session key and
 //! same prefix ledger lane as before Scopes had rosters). Every other Agent runs on its own lane.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,89 +40,18 @@ const LISTEN_WAIT: Duration = Duration::from_secs(90);
 /// The calibrated confidence Perceive's reading needs for a `listen` Agent to answer on it.
 pub const LISTEN_THRESHOLD: f64 = 0.6;
 
-/// The key one Agent's session runs under (ADR 0045 Section 4), as the engines keep it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SessionLane {
-    /// The room's own Agent in the room: the room's session, as it always was.
-    Own(RoomId),
-    /// Another Agent in one Channel (or a Thread with guests).
-    Channel {
-        /// The Scope.
-        room: RoomId,
-        /// The Agent.
-        agent: AgentId,
-    },
-    /// An Agent's one session across the public Channels of a Space.
-    Agent {
-        /// The Space.
-        space: SpaceId,
-        /// The Agent.
-        agent: AgentId,
-    },
-    /// An Agent's isolated session in one Task.
-    Task {
-        /// The Task's Scope.
-        room: RoomId,
-        /// The Agent.
-        agent: AgentId,
-    },
-}
+use opensecond_core::execution::ExecutionLaneKey;
 
-impl SessionLane {
-    /// The room's own lane.
-    #[must_use]
-    pub const fn own(room: RoomId) -> Self {
-        Self::Own(room)
-    }
+/// Compatibility alias preserving the module export while retiring the asymmetric `SessionLane::Own`
+/// variant in favor of symmetric [`ExecutionLaneKey`].
+pub type SessionLane = ExecutionLaneKey;
 
-    /// Whether this is a room's own lane.
-    #[must_use]
-    pub const fn is_own(&self) -> bool {
-        matches!(self, Self::Own(_))
-    }
-
-    /// The Agent of a lane that is not a room's own.
-    #[must_use]
-    pub const fn agent(&self) -> Option<&AgentId> {
-        match self {
-            Self::Own(_) => None,
-            Self::Channel { agent, .. } | Self::Agent { agent, .. } | Self::Task { agent, .. } => {
-                Some(agent)
-            }
-        }
-    }
-
-    /// The room of a lane kept in one room (all but [`SessionLane::Agent`]).
-    #[must_use]
-    pub const fn room(&self) -> Option<RoomId> {
-        match self {
-            Self::Own(room) | Self::Channel { room, .. } | Self::Task { room, .. } => Some(*room),
-            Self::Agent { .. } => None,
-        }
-    }
-
-    /// The lane as the prefix ledger writes it. A room's own lane keeps `room:<id>`.
-    #[must_use]
-    pub fn ledger_lane(&self) -> String {
-        match self {
-            Self::Own(room) => format!("room:{}", room.get()),
-            Self::Channel { room, agent } => format!("scope:{}/agent:{agent}", room.get()),
-            Self::Agent { space, agent } => format!("space:{}/agent:{agent}", space.get()),
-            Self::Task { room, agent } => format!("task:{}/agent:{agent}", room.get()),
-        }
-    }
-
-    /// What is added to a kept session's setting key for this lane; none for a room's own lane,
-    /// which keeps its key.
-    #[must_use]
-    pub fn kept_suffix(&self) -> Option<String> {
-        (!self.is_own()).then(|| self.ledger_lane())
-    }
-}
-
-impl std::fmt::Display for SessionLane {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.ledger_lane())
+/// Helper constructing the DM lane key for `room` (preserving legacy `room:<id>` ledger key).
+#[must_use]
+pub const fn direct_dm_lane(room: RoomId, agent: AgentId) -> ExecutionLaneKey {
+    ExecutionLaneKey::DirectDm {
+        room_id: room,
+        agent_id: agent,
     }
 }
 
@@ -429,7 +358,7 @@ impl AgentTurns {
         outcome: turns::TurnOutcome,
     ) -> Result<(), AgentTurnError> {
         let snapshot = self.inner.scopes.snapshot().await?;
-        let own = agent_id(&snapshot.own_agent(room))?;
+        let own = agent_id(&snapshot.dm_agent(room).unwrap_or(AgentId::MAIN))?;
         let scope = scope_id(room)?;
         let lane = {
             let state = self.restored().await?;
@@ -616,7 +545,7 @@ impl AgentTurns {
             .iter()
             .map(|a| (a.id.clone(), a.name.clone()))
             .collect();
-        let own = snapshot.own_agent(room);
+        let own = snapshot.dm_agent(room).unwrap_or(AgentId::MAIN);
         let entries = snapshot.roster(room);
         let mut roster = turns::Roster::new();
         for entry in &entries {
@@ -878,6 +807,9 @@ fn context_of(
         (ScopeLifetime::Ongoing, ..) => {
             turns::ScopeContext::channel(space, scope, visibility_of(meta.visibility))
         }
+        (ScopeLifetime::Direct, ..) => {
+            turns::ScopeContext::channel(space, scope, turns::Visibility::Private)
+        }
         (ScopeLifetime::Bounded, Some(_), _) => {
             turns::ScopeContext::task(space, scope, Some(agent_id(own)?))
         }
@@ -936,19 +868,19 @@ fn meta_of_message(
 }
 
 /// The engines' key for the router's `lane` of `agent`.
-fn session_lane(lane: &turns::LaneKey, agent: &AgentId) -> SessionLane {
+fn session_lane(lane: &turns::LaneKey, agent: &AgentId) -> ExecutionLaneKey {
     match lane {
-        turns::LaneKey::PerChannel { scope, .. } => SessionLane::Channel {
-            room: room_of(scope),
-            agent: agent.clone(),
+        turns::LaneKey::PerChannel { scope, .. } => ExecutionLaneKey::Channel {
+            scope_id: room_of(scope),
+            agent_id: agent.clone(),
         },
-        turns::LaneKey::PerAgent { space, .. } => SessionLane::Agent {
-            space: SpaceId::new(space.as_str().parse().unwrap_or_default()),
-            agent: agent.clone(),
+        turns::LaneKey::PerAgent { space, .. } => ExecutionLaneKey::SharedSpaceAgent {
+            space_id: SpaceId::new(space.as_str().parse().unwrap_or_default()),
+            agent_id: agent.clone(),
         },
-        turns::LaneKey::Task { task, .. } => SessionLane::Task {
-            room: room_of(task),
-            agent: agent.clone(),
+        turns::LaneKey::Task { task, .. } => ExecutionLaneKey::ThreadWork {
+            thread_id: room_of(task),
+            agent_id: agent.clone(),
         },
     }
 }
@@ -998,7 +930,7 @@ mod tests {
             name: name.to_owned(),
             persona: persona.map(str::to_owned),
             principal: "owner".to_owned(),
-            room: RoomId::new(9),
+            dm_room_id: Some(RoomId::new(9)),
             home_space: SpaceId::PERSONAL,
             principal_kind: AgentPrincipalKind::InternalSpecialist,
             project: None,
@@ -1011,6 +943,7 @@ mod tests {
             visibility_mode: opensecond_core::agents::VisibilityMode::Auto,
             escalation_policy: opensecond_core::agents::EscalationPolicy::OneHop,
             escalation_note: None,
+            max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
         }
     }
 
@@ -1040,16 +973,16 @@ mod tests {
 
     #[test]
     fn lanes_keep_the_rooms_own_keys() {
-        let own = SessionLane::own(RoomId::new(4));
+        let own = direct_dm_lane(RoomId::new(4), AgentId::MAIN);
         assert_eq!(own.ledger_lane(), "room:4");
-        assert_eq!(own.kept_suffix(), None);
+        assert_eq!(own.kept_suffix(), "");
         let scribe = AgentId::parse("scribe").unwrap();
-        let task = SessionLane::Task {
-            room: RoomId::new(7),
-            agent: scribe.clone(),
+        let task = ExecutionLaneKey::ThreadWork {
+            thread_id: RoomId::new(7),
+            agent_id: scribe.clone(),
         };
         assert_eq!(task.ledger_lane(), "task:7/agent:scribe");
-        assert_eq!(task.agent(), Some(&scribe));
+        assert_eq!(task.agent(), &scribe);
         let shared = session_lane(
             &turns::LaneKey::PerAgent {
                 space: turns::SpaceId::new("1").unwrap(),
@@ -1116,6 +1049,9 @@ mod tests {
             text: text.to_owned(),
             created_at: jiff::Timestamp::UNIX_EPOCH,
             reply_to: None,
+            author_agent_id: None,
+            hop: 0,
+            run_id: None,
         }
     }
 
@@ -1263,9 +1199,9 @@ mod tests {
         let scribe = AgentId::parse("scribe").unwrap();
         let start = LaneStart {
             room: RoomId::new(2),
-            lane: SessionLane::Channel {
-                room: RoomId::new(2),
-                agent: scribe.clone(),
+            lane: ExecutionLaneKey::Channel {
+                scope_id: RoomId::new(2),
+                agent_id: scribe.clone(),
             },
             key: turns::LaneKey::PerChannel {
                 scope: scope_id(RoomId::new(2)).unwrap(),

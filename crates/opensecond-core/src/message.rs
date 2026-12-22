@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 
+use crate::agents::AgentId;
 use crate::ids::{MessageId, RoomId};
 
 /// Messages in one page of a room's history.
@@ -33,6 +34,12 @@ pub struct Message {
     pub created_at: Timestamp,
     /// The message it replies to, if any.
     pub reply_to: Option<MessageId>,
+    /// The Agent principal that authored this message (`Some` for attributed assistant replies).
+    pub author_agent_id: Option<AgentId>,
+    /// Multi-agent routing hop depth (`0` for user/event lines).
+    pub hop: u32,
+    /// Execution run that produced this message, when known.
+    pub run_id: Option<i64>,
 }
 
 /// A pinned message in a room, with when it was pinned.

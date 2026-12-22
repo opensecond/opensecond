@@ -969,7 +969,13 @@ impl ComputeService {
         mode: Option<RuntimeMode>,
     ) -> Result<(), ComputeError> {
         let space_id = self.room_space_id(room_id).await?;
-        let agent = self.parts.db.agents().by_room(room_id).await?;
+        let agent = self
+            .parts
+            .db
+            .agents()
+            .by_dm_room(room_id)
+            .await?
+            .unwrap_or_else(opensecond_core::agents::Agent::main);
         let now = self.parts.clock.now();
         let inventory = self.collect_inventory().await?;
 

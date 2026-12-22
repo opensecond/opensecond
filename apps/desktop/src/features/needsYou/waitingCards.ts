@@ -100,7 +100,7 @@ function askerFor(
   if (!agentId || agentId === "main") return lead;
   const agent = agents.find((a) => a.id === agentId);
   if (!agent) return { name: fallbackName?.trim() || agentId, role: castRoleFor({ id: agentId, name: fallbackName }), roomId: null };
-  return { name: agent.name, role: castRoleFor(agent), roomId: agent.room };
+  return { name: agent.name, role: castRoleFor(agent), roomId: agent.dmRoomId ?? agent.room ?? null };
 }
 
 function compareOptions(choices: readonly DecisionChoice[] | null | undefined): CompareOption[] {

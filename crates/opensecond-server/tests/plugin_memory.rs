@@ -861,7 +861,7 @@ async fn legacy_kernel_shims_and_export_remain_intact() {
 
 #[tokio::test]
 async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
-    let (_dir, _clock, _assistant, state) = setup_app().await;
+    let (dir, _clock, _assistant, state) = setup_app().await;
     let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
 
     state
@@ -886,7 +886,30 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         .unwrap();
     state.recall().index().await.unwrap();
 
-    let room_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let room_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: Some(RoomId::MAIN),
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                    RoomId::MAIN,
+                    opensecond_core::agents::AgentId::MAIN,
+                ),
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let room_bearer = format!("Bearer {}", room_token.as_str());
 
     let init_val = mcp_call_at(
@@ -1037,7 +1060,47 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         )
         .await
         .unwrap();
-    let worker_token = state.worker_tokens().for_task(task.id).unwrap();
+    let worker_token = {
+        let db =
+            Database::connect(&DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap())
+                .await
+                .unwrap();
+        let (room_id, assignee) = db.tasks().assignee_of_task(task.id).await.unwrap().unwrap();
+        let actor_agent_id = match assignee {
+            opensecond_core::task::ThreadAssignee::Agent(id) => id,
+            opensecond_core::task::ThreadAssignee::Human => opensecond_core::agents::AgentId::MAIN,
+        };
+        let fence_token = db
+            .tasks()
+            .fence_token_of_task(task.id)
+            .await
+            .unwrap()
+            .unwrap_or(1);
+        state
+            .execution_tokens()
+            .issue_in_memory(
+                opensecond_core::execution::ExecutionIdentity {
+                    actor_agent_id: actor_agent_id.clone(),
+                    space_id: SpaceId::PERSONAL,
+                    scope_id: room_id,
+                    thread_id: Some(room_id),
+                    run_id: None,
+                    session_id: None,
+                    runtime_kind: opensecond_core::execution::RuntimeKind::GuardedWorker,
+                    policy: opensecond_core::execution::ExecutionPolicy::Guarded,
+                    lane: opensecond_core::execution::ExecutionLaneKey::ThreadWork {
+                        thread_id: room_id,
+                        agent_id: actor_agent_id,
+                    },
+                    fence_token,
+                    delegation: None,
+                },
+                opensecond_core::execution::EndpointKind::Worker,
+                Some(task.id),
+                None,
+            )
+            .unwrap()
+    };
     let worker_bearer = format!("Bearer {}", worker_token.as_str());
     let worker_search: CallToolResult = serde_json::from_value(
         mcp_call_at(
@@ -2273,7 +2336,30 @@ async fn memory_and_beliefs_both_receive_perceived_grounding_packet_and_mcp_tool
     );
 
     // Verify new MCP tools return the grounding and revision receipts cleanly in Room scope.
-    let room_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let room_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: Some(RoomId::MAIN),
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                    RoomId::MAIN,
+                    opensecond_core::agents::AgentId::MAIN,
+                ),
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let room_bearer = format!("Bearer {}", room_token.as_str());
     let _init: InitializeResult = serde_json::from_value(
         mcp_call_at(
@@ -2709,7 +2795,30 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
 
     // Verify MCP tools enforce caller room's Space across `facts`, `recall`, `fact_drop`, and
     // `memory_retention_review`.
-    let main_token = state.agent_tokens().for_room(RoomId::MAIN).unwrap();
+    let main_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: Some(RoomId::MAIN),
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_server::services::agent_turns::direct_dm_lane(
+                    RoomId::MAIN,
+                    opensecond_core::agents::AgentId::MAIN,
+                ),
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let main_bearer = format!("Bearer {}", main_token.as_str());
     init_mcp(&router, &main_bearer, 1).await;
 
@@ -2760,7 +2869,30 @@ async fn memory_space_partitions_enforce_strict_isolation_across_api_mcp_and_tur
     .unwrap();
     assert_eq!(cross_review.is_error, Some(true), "{cross_review:?}");
 
-    let work_token = state.agent_tokens().for_room(work_room_a).unwrap();
+    let work_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: work_space,
+                scope_id: work_room_a,
+                thread_id: None,
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id: work_room_a,
+                    agent_id: opensecond_core::agents::AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let work_bearer = format!("Bearer {}", work_token.as_str());
     init_mcp(&router, &work_bearer, 1).await;
 
@@ -2944,7 +3076,30 @@ async fn memory_concept_graph_links_boost_recall_and_turn_context_within_space()
     assert!(frame_text.contains("Quarantine Sink"), "{frame_text}");
 
     // Verify MCP `memory_concept_graph` inside `work_room`.
-    let work_token = state.agent_tokens().for_room(work_room).unwrap();
+    let work_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: work_space,
+                scope_id: work_room,
+                thread_id: None,
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id: work_room,
+                    agent_id: opensecond_core::agents::AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let work_bearer = format!("Bearer {}", work_token.as_str());
     init_mcp(&router, &work_bearer, 1).await;
     let g_tool: CallToolResult = serde_json::from_value(
@@ -3033,7 +3188,30 @@ async fn memory_fsrs_forgetting_curve_boost_ignore_and_restart_durability() {
     );
 
     // Verify MCP `memory_decaying` surfaces the below-threshold items in `work_room`.
-    let work_token = state.agent_tokens().for_room(work_room).unwrap();
+    let work_token = state
+        .execution_tokens()
+        .issue_or_reuse_chat(
+            opensecond_core::execution::ExecutionIdentity {
+                actor_agent_id: opensecond_core::agents::AgentId::MAIN,
+                space_id: work_space,
+                scope_id: work_room,
+                thread_id: None,
+                run_id: None,
+                session_id: None,
+                runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
+                policy: opensecond_core::execution::ExecutionPolicy::Interactive,
+                lane: opensecond_core::execution::ExecutionLaneKey::Channel {
+                    scope_id: work_room,
+                    agent_id: opensecond_core::agents::AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+            },
+            opensecond_core::execution::EndpointKind::Room,
+            None,
+            None,
+        )
+        .unwrap();
     let work_bearer = format!("Bearer {}", work_token.as_str());
     init_mcp(&router, &work_bearer, 1).await;
     let dec_tool: CallToolResult = serde_json::from_value(
