@@ -1,5 +1,5 @@
 import { Icon } from "./Icon.tsx";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
 
 export type ToastTone = "info" | "success" | "warn" | "danger";
@@ -36,6 +36,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const nextId = useRef(1);
+
+  useEffect(() => {
+    const activeTimers = timers.current;
+    return () => {
+      for (const timer of activeTimers.values()) {
+        clearTimeout(timer);
+      }
+      activeTimers.clear();
+    };
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     const existing = timers.current.get(id);

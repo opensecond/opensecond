@@ -273,6 +273,13 @@ pub struct State {
     /// defaults to `true`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_context_indicator: Option<bool>,
+    /// Summary of managed zero-open-ports cloud VMs; omitted when none are tracked or on older
+    /// servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_vms: Option<crate::cloud_vm::CloudVmStateSummary>,
+    /// Summary of open live-screen sessions; omitted when none are open or on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_screen: Option<crate::live_screen::LiveScreenStateSummary>,
     /// The contract version the server speaks ([`crate::compat`]); 1 from an older server.
     #[serde(default = "crate::compat::unstated")]
     pub api_version: u32,

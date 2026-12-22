@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import type { MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
+import type { CloudVmSnapshot, MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Icon, cn } from "@/design-system/index.ts";
+import { CloudVmCard } from "@/features/cloudVm/CloudVmCard.tsx";
 import { PREVIEW_MACHINES, PREVIEW_RUNNERS } from "@/features/phase4PreviewData.ts";
 import { isSingleLocalDevice, resolveHomeDeviceId, resolveMachineRole } from "@/features/settings/hutRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -9,6 +10,7 @@ import { HutCard } from "./HutCard.tsx";
 
 const LazyMoveServerDialog = lazy(() => import("./MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
 const LazyCloudProvisionerDialog = lazy(() => import("./CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })));
+const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModal.tsx").then((m) => ({ default: m.LiveScreenModal })));
 
 /** Compute plane (Machines): this computer's role, paired hosts, hardware telemetry, and runner pairing. */
 /** `embedded`: inside Settings › Devices & servers, which draws its own page and title. */
@@ -27,6 +29,9 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
     connectionMode === "preview" ? { online: true, locked: false, idle: 12 } : null,
   );
   const [provisionRuns, setProvisionRuns] = useState<readonly ProvisionRunSnapshot[]>([]);
+  const [cloudVms, setCloudVms] = useState<readonly CloudVmSnapshot[]>([]);
+  const [cloudVmBusyId, setCloudVmBusyId] = useState<string | null>(null);
+  const [liveScreenVm, setLiveScreenVm] = useState<CloudVmSnapshot | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -40,14 +45,16 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
       setRunners(connectionMode === "preview" ? PREVIEW_RUNNERS : []);
       setMacStatus(connectionMode === "preview" ? { online: true, locked: false, idle: 12 } : null);
       setProvisionRuns([]);
+      setCloudVms([]);
       setProblem(null);
       return;
     }
-    const [machinesRes, runnersRes, macRes, runsRes] = await Promise.allSettled([
+    const [machinesRes, runnersRes, macRes, runsRes, cloudVmsRes] = await Promise.allSettled([
       client.listMachines(undefined, { history: true }),
       client.listRunners(),
       client.getMacStatus(),
       client.listProvisionRuns(),
+      client.listCloudVms(),
     ]);
     if (machinesRes.status === "fulfilled") {
       setPage(machinesRes.value);
@@ -65,7 +72,40 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
     if (runsRes.status === "fulfilled" && Array.isArray(runsRes.value?.runs)) {
       setProvisionRuns(runsRes.value.runs);
     }
+    if (cloudVmsRes.status === "fulfilled" && Array.isArray(cloudVmsRes.value?.vms)) {
+      setCloudVms(cloudVmsRes.value.vms);
+    }
   }, [connectionMode, store]);
+
+  const handleWakeCloudVm = useCallback(
+    async (id: string) => {
+      const client = store.getState().getClient();
+      if (!client) return;
+      setCloudVmBusyId(id);
+      try {
+        const res = await client.wakeCloudVm(id, { reason: "knock_to_wake", completeImmediately: true });
+        setCloudVms((prev) => prev.map((vm) => (vm.id === id ? res.vm : vm)));
+      } finally {
+        setCloudVmBusyId(null);
+      }
+    },
+    [store],
+  );
+
+  const handleSleepCloudVm = useCallback(
+    async (id: string, mode: "display" | "hibernate") => {
+      const client = store.getState().getClient();
+      if (!client) return;
+      setCloudVmBusyId(id);
+      try {
+        const res = await client.sleepCloudVm(id, { mode, completeImmediately: true });
+        setCloudVms((prev) => prev.map((vm) => (vm.id === id ? res.vm : vm)));
+      } finally {
+        setCloudVmBusyId(null);
+      }
+    },
+    [store],
+  );
 
   useEffect(() => {
     loadMachines().catch(() => undefined);
@@ -310,6 +350,31 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </Card>
         )}
 
+        {cloudVms.length > 0 && (
+          <section data-testid="huts-cloud-vms" className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Cloud VMs</span>
+              <span className="text-caption text-[var(--eh-text-muted)]">{cloudVms.length} managed</span>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              {cloudVms.map((vm) => (
+                <CloudVmCard
+                  key={vm.id}
+                  vm={vm}
+                  busy={cloudVmBusyId === vm.id}
+                  onWake={(id) => {
+                    handleWakeCloudVm(id).catch(() => undefined);
+                  }}
+                  onSleep={(id, mode) => {
+                    handleSleepCloudVm(id, mode).catch(() => undefined);
+                  }}
+                  onOpenScreen={(selected) => setLiveScreenVm(selected)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
         {provisionRuns.length > 0 && (
           <Card data-testid="huts-provision-runs" className="border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
             <CardBody className="flex flex-col gap-2.5 py-3.5">
@@ -395,6 +460,20 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
             }}
             onProvisioned={() => {
               loadMachines().catch(() => undefined);
+            }}
+          />
+        </Suspense>
+      )}
+      {liveScreenVm && (
+        <Suspense fallback={null}>
+          <LazyLiveScreenModal
+            open={liveScreenVm !== null}
+            vm={liveScreenVm}
+            onOpenChange={(next) => {
+              if (!next) {
+                setLiveScreenVm(null);
+                loadMachines().catch(() => undefined);
+              }
             }}
           />
         </Suspense>

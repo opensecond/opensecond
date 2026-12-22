@@ -49,6 +49,7 @@ export const queryKeys = {
   notes: ["notes"] as const,
   switches: ["switches"] as const,
   environments: ["environments"] as const,
+  cloudVms: ["cloudVms"] as const,
   machines: ["machines"] as const,
   /** The machines without their history: names, and whether they take new work. */
   machineSummary: ["machines", "summary"] as const,

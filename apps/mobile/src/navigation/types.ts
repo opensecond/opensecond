@@ -97,6 +97,8 @@ export type RootStackParamList = {
   RoomNotifications: { room: number; roomName?: string };
   /** Huts: each computer the assistant works on, online or asleep, its accounts' room and live capacity. */
   Machines: undefined;
+  /** Managed cloud VM live screen (Selkies WebRTC signaling, single-use viewer token, instant takeover). */
+  LiveScreen: { vmId: string; hostname?: string };
   /** Pending approvals: what waits on you, then what waits on an approver; with `agent`, only that agent's. */
   Approvals: { agent?: string } | undefined;
   /** One approval request, its whole payload, and Approve or Reject when it waits on you. */

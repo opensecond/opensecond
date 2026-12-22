@@ -254,6 +254,23 @@ import type {
   DeleteProvisionRunResponse,
   DestroyProvisionRunRequest,
   DestroyProvisionRunResponse,
+  CloudVmActionResponse,
+  CloudVmActivityRequest,
+  CloudVmSleepRequest,
+  CloudVmSnapshot,
+  CloudVmWakeRequest,
+  CloudVmsPage,
+  CreateCloudVmRequest,
+  DeleteCloudVmResponse,
+  CloseScreenSessionResponse,
+  CreateScreenSessionRequest,
+  CreateScreenSessionResponse,
+  ScreenControlActionRequest,
+  ScreenControlActionResponse,
+  ScreenSessionSnapshot,
+  ScreenSessionsPage,
+  ScreenSignalRequest,
+  ScreenSignalResponse,
   ProvisionProgressEvent,
   ProvisionProvidersResponse,
   ProvisionRunSnapshot,
@@ -2267,6 +2284,66 @@ export class OpenSecondApiClient {
       throw await this.readError(res);
     }
     return (await res.json()) as DeleteProvisionRunResponse;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cloud VMs (`/api/cloud/vms/*`) & Live Screen (`/api/screen/sessions/*`)
+  // ---------------------------------------------------------------------------
+
+  listCloudVms(signal?: AbortSignal): Promise<CloudVmsPage> {
+    return this.get<CloudVmsPage>("/api/cloud/vms", undefined, signal ? { signal } : undefined);
+  }
+
+  createCloudVm(request: CreateCloudVmRequest): Promise<CloudVmSnapshot> {
+    return this.post<CloudVmSnapshot>("/api/cloud/vms", request);
+  }
+
+  getCloudVm(id: string, signal?: AbortSignal): Promise<CloudVmSnapshot> {
+    return this.get<CloudVmSnapshot>(`/api/cloud/vms/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+  }
+
+  wakeCloudVm(id: string, request: CloudVmWakeRequest = {}): Promise<CloudVmActionResponse> {
+    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/wake`, request);
+  }
+
+  sleepCloudVm(id: string, request: CloudVmSleepRequest = {}): Promise<CloudVmActionResponse> {
+    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/sleep`, request);
+  }
+
+  cloudVmActivity(id: string, request: CloudVmActivityRequest): Promise<CloudVmActionResponse> {
+    return this.post<CloudVmActionResponse>(`/api/cloud/vms/${encodeURIComponent(id)}/activity`, request);
+  }
+
+  deleteCloudVm(id: string): Promise<DeleteCloudVmResponse> {
+    return this.del<DeleteCloudVmResponse>(`/api/cloud/vms/${encodeURIComponent(id)}`);
+  }
+
+  listScreenSessions(signal?: AbortSignal): Promise<ScreenSessionsPage> {
+    return this.get<ScreenSessionsPage>("/api/screen/sessions", undefined, signal ? { signal } : undefined);
+  }
+
+  createScreenSession(request: CreateScreenSessionRequest): Promise<CreateScreenSessionResponse> {
+    return this.post<CreateScreenSessionResponse>("/api/screen/sessions", request);
+  }
+
+  getScreenSession(id: string, signal?: AbortSignal): Promise<ScreenSessionSnapshot> {
+    return this.get<ScreenSessionSnapshot>(`/api/screen/sessions/${encodeURIComponent(id)}`, undefined, signal ? { signal } : undefined);
+  }
+
+  sendScreenSignal(id: string, request: ScreenSignalRequest): Promise<ScreenSignalResponse> {
+    return this.post<ScreenSignalResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/signal`, request);
+  }
+
+  takeoverScreenSession(id: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
+    return this.post<ScreenControlActionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/takeover`, request);
+  }
+
+  handbackScreenSession(id: string, request: ScreenControlActionRequest): Promise<ScreenControlActionResponse> {
+    return this.post<ScreenControlActionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}/handback`, request);
+  }
+
+  closeScreenSession(id: string): Promise<CloseScreenSessionResponse> {
+    return this.del<CloseScreenSessionResponse>(`/api/screen/sessions/${encodeURIComponent(id)}`);
   }
 
   private async followTerminalSse<T>(

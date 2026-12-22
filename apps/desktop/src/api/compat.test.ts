@@ -52,7 +52,13 @@ describe("checkCompatibility", () => {
 
 describe("hasFeature", () => {
   it("knows each feature by the name the server gives it", () => {
-    const asked: Record<Feature, true> = { scope_rosters: true, intake_privacy: true, browser_handback_unclaimed: true };
+    const asked: Record<Feature, true> = {
+      scope_rosters: true,
+      intake_privacy: true,
+      browser_handback_unclaimed: true,
+      cloud_vm: true,
+      live_screen: true,
+    };
     for (const feature of Object.keys(asked) as Feature[]) expect(hasFeature(today, feature), feature).toBe(true);
   });
 

@@ -156,6 +156,10 @@ pub struct Sections {
     pub nodes: crate::services::nodes::NodeService,
     /// `queued` and `busySendMode`: the open room's queued messages and busy send setting.
     pub talk: crate::services::talk::TalkService,
+    /// `cloudVms`: additive summary of managed zero-open-ports cloud VMs.
+    pub cloud_vm: crate::services::cloud_vm::CloudVmService,
+    /// `liveScreen`: additive summary of open live-screen sessions.
+    pub live_screen: crate::services::live_screen::LiveScreenService,
 }
 
 /// Builds the state.
@@ -638,6 +642,13 @@ impl StateService {
             busy_send_mode: Some(busy_send_mode),
             room_context,
             show_context_indicator: Some(show_context_indicator),
+            cloud_vms: self
+                .sections
+                .cloud_vm
+                .state_summary()
+                .await
+                .map_err(StateError::section)?,
+            live_screen: self.sections.live_screen.state_summary().await,
             api_version: api::compat::API_VERSION,
             min_api_version: api::compat::MIN_CLIENT_API_VERSION,
             features: api::compat::features(),

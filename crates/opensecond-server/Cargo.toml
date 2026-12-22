@@ -35,6 +35,7 @@ opensecond-fleet = { workspace = true }
 opensecond-rebac = { workspace = true }
 opensecond-route = { workspace = true }
 opensecond-provisioner = { workspace = true }
+opensecond-screen = { workspace = true }
 opensecond-vault = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 form_urlencoded = { workspace = true }

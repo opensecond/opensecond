@@ -31,6 +31,7 @@ mod backup;
 mod browser;
 mod builtin_ai;
 mod calls;
+mod cloud_vm;
 mod compute;
 mod connect;
 mod connections;
@@ -51,6 +52,7 @@ mod jobs;
 mod lab;
 mod link;
 pub(crate) mod live;
+mod live_screen;
 mod mac;
 mod mcp;
 mod memory;
@@ -136,6 +138,8 @@ const BEARER: &str = "bearer";
         (name = "backup", description = "The server's backup"),
         (name = "workspace", description = "Sealed workspace export, atomic restore, primary handover, and migration progress"),
         (name = "provisioning", description = "Self-hosted server provisioning for DigitalOcean, Hetzner, and generic Linux"),
+        (name = "cloud-vm", description = "Zero-open-ports managed cloud VM lifecycle and sleep/wake controls"),
+        (name = "live-screen", description = "Live-screen sessions, single-use viewer tokens, Selkies signaling, and owner takeover"),
         (name = "threads", description = "The coding-thread app's threads"),
         (name = "tasks", description = "Tasks, what they produced, and what is scheduled"),
         (name = "goals", description = "The Goals Compass: ranked goals, what serves them, their momentum and drift nudges"),
@@ -252,11 +256,31 @@ fn provisioning_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppStat
         .routes(routes!(provisioning::destroy_run))
 }
 
+#[inline(never)]
+fn cloud_vm_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(cloud_vm::list, cloud_vm::create))
+        .routes(routes!(cloud_vm::get, cloud_vm::delete))
+        .routes(routes!(cloud_vm::wake))
+        .routes(routes!(cloud_vm::sleep))
+        .routes(routes!(cloud_vm::activity))
+}
+
+#[inline(never)]
+fn live_screen_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
+        .routes(routes!(live_screen::list, live_screen::create))
+        .routes(routes!(live_screen::get, live_screen::close))
+        .routes(routes!(live_screen::signal))
+        .routes(routes!(live_screen::takeover))
+        .routes(routes!(live_screen::handback))
+}
+
 /// Every route, with its document.
 fn api() -> OpenApiRouter<AppState> {
-    let router = provisioning_routes(workspace_routes(connection_routes(
-        OpenApiRouter::with_openapi(ApiDoc::openapi()),
-    )));
+    let router = live_screen_routes(cloud_vm_routes(provisioning_routes(workspace_routes(
+        connection_routes(OpenApiRouter::with_openapi(ApiDoc::openapi())),
+    ))));
     let router = core_chat_routes(router);
     let router = provider_and_compute_routes(router);
     let router = task_and_goal_routes(router);

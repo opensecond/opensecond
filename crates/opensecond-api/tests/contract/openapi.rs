@@ -8,6 +8,11 @@ use opensecond_api::agents::{
 };
 use opensecond_api::chat::{ChatMessage, HistoryQuery, MessageBlock};
 use opensecond_api::chrome::{ChromeAction, ChromeReply};
+use opensecond_api::cloud_vm::{
+    CloudVmActionResponse, CloudVmActivityRequest, CloudVmSleepRequest, CloudVmSnapshot,
+    CloudVmStateSummary, CloudVmWakeRequest, CloudVmsPage, CreateCloudVmRequest,
+    DeleteCloudVmResponse,
+};
 use opensecond_api::compute::{
     ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePoliciesPage,
     ComputePolicyView, ComputePolicyWrite, ComputePreviewRequest, ComputePreviewResponse,
@@ -24,6 +29,13 @@ use opensecond_api::error::ErrorBody;
 use opensecond_api::facts::FactsPage;
 use opensecond_api::health::{Health, LoopReport};
 use opensecond_api::live::{LiveEvent, LivePlanEvent, LiveSubagentEvent};
+use opensecond_api::live_screen::{
+    CloseScreenSessionResponse, CreateScreenSessionRequest, CreateScreenSessionResponse,
+    LiveScreenStateSummary, ScreenAccessMode, ScreenControlActionRequest,
+    ScreenControlActionResponse, ScreenPrincipalDto, ScreenPrincipalKind, ScreenSessionSnapshot,
+    ScreenSessionsPage, ScreenSignalRequest, ScreenSignalResponse, ScreenViewerTokenClaimsDto,
+    SignedViewerTokenDto,
+};
 use opensecond_api::machines::MachinesPage;
 use opensecond_api::node::{
     DropNodeLinkReply, NodeCard, NodeCardResponse, NodeLink, NodeLinksResponse, RollupMeta,
@@ -241,6 +253,25 @@ fn add_provisioning_schemas(mut components: ComponentsBuilder) -> ComponentsBuil
     components = with::<CreateProvisionRunRequest>(components);
     components = with::<ProvisionProgressEvent>(components);
     components = with::<ProvisionRunSnapshot>(components);
+    components = with::<CloudVmStateSummary>(components);
+    components = with::<CloudVmSnapshot>(components);
+    components = with::<CloudVmsPage>(components);
+    components = with::<CreateCloudVmRequest>(components);
+    components = with::<CloudVmWakeRequest>(components);
+    components = with::<CloudVmSleepRequest>(components);
+    components = with::<CloudVmActivityRequest>(components);
+    components = with::<CloudVmActionResponse>(components);
+    components = with::<DeleteCloudVmResponse>(components);
+    components = with::<LiveScreenStateSummary>(components);
+    components = with::<ScreenSessionSnapshot>(components);
+    components = with::<ScreenSessionsPage>(components);
+    components = with::<CreateScreenSessionRequest>(components);
+    components = with::<CreateScreenSessionResponse>(components);
+    components = with::<ScreenSignalRequest>(components);
+    components = with::<ScreenSignalResponse>(components);
+    components = with::<ScreenControlActionRequest>(components);
+    components = with::<ScreenControlActionResponse>(components);
+    components = with::<CloseScreenSessionResponse>(components);
     components = with::<ProvisionRunsPage>(components);
     components = with::<DestroyProvisionRunRequest>(components);
     components = with::<DestroyProvisionRunResponse>(components);
@@ -899,4 +930,69 @@ fn multi_account_routing_and_account_picker_schemas_use_the_wire_names() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn cloud_vm_and_live_screen_schemas_use_camel_case_and_redact_token_mac() {
+    let document = document();
+    for key in [
+        "id",
+        "hostname",
+        "state",
+        "openInboundPorts",
+        "zeroOpenPorts",
+        "sshDisabled",
+        "relayEndpoint",
+        "encryptionMode",
+        "hasDisplay",
+        "activeTasks",
+        "activeViewers",
+        "isBilledCompute",
+        "canHibernate",
+        "cloudInitBytes",
+    ] {
+        assert!(
+            properties(&document, "CloudVmSnapshot").contains_key(key),
+            "CloudVmSnapshot missing {key}"
+        );
+    }
+    for key in [
+        "id",
+        "vmId",
+        "owner",
+        "sidecarState",
+        "displayBind",
+        "width",
+        "height",
+        "maxFps",
+        "enableWebrtc",
+        "controlState",
+        "activeViewerCount",
+        "maxConcurrentViewers",
+        "viewers",
+    ] {
+        assert!(
+            properties(&document, "ScreenSessionSnapshot").contains_key(key),
+            "ScreenSessionSnapshot missing {key}"
+        );
+    }
+    let token = SignedViewerTokenDto {
+        claims: ScreenViewerTokenClaimsDto {
+            token_id: "tok-1".to_owned(),
+            vm_id: "vm-1".to_owned(),
+            session_id: "sess-1".to_owned(),
+            viewer_id: "viewer-1".to_owned(),
+            principal: ScreenPrincipalDto {
+                kind: ScreenPrincipalKind::Human,
+                id: "owner".to_owned(),
+            },
+            mode: ScreenAccessMode::Interactive,
+            issued_at: 1_000,
+            expires_at: 1_120,
+        },
+        mac: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
+    };
+    let debug = format!("{token:?}");
+    assert!(debug.contains("[REDACTED]"));
+    assert!(!debug.contains("0123456789abcdef"));
 }

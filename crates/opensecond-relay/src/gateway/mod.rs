@@ -24,6 +24,7 @@ mod device;
 pub(crate) mod io;
 mod limit;
 pub mod metrics;
+pub mod screen_signal;
 pub(crate) mod upgrade;
 mod uplink;
 pub mod wire;

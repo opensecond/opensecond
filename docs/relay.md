@@ -413,3 +413,20 @@ machine and back (p50, p99). Raise `nofile` on both ends past twice the machine 
 about 28,000 machines one source address runs out of ports, so a larger run spreads over
 several load generators.
 
+### Cloud VM live-screen signaling
+
+Managed cloud VMs keep zero public inbound ports open and connect outbound to `/v1/uplink`.
+Live-screen sessions opened through the server (`/api/screen/sessions`) mint single-use,
+short-lived `HMAC-SHA256` viewer tokens and exchange bounded `Selkies` `WebRTC` signaling
+envelopes (`offer`, `answer`, `ice_candidate`, `viewport_resize`, `quality_profile`, `heartbeat`)
+over the sealed device channel (`/v1/sealed/<id>`).
+
+`gateway::screen_signal::ScreenSignalGuard` enforces the relay's zero-knowledge contract:
+
+- Video frames and screen media are never stored, cached, or decoded by the relay
+  (`STORES_MEDIA_FRAMES = false`).
+- Signaling payloads are bounded by `opensecond-screen`'s `MAX_SIGNAL_ENVELOPE_BYTES` (`72 KiB`),
+  rejecting oversized frames before forwarding.
+- Legacy HTTP `Basic` authentication and embedded URI credentials are rejected unconditionally.
+
+

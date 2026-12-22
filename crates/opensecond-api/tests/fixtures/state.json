@@ -356,7 +356,41 @@
   ],
   "apiVersion": 1,
   "minApiVersion": 1,
-  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities"],
+  "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities", "cloud_vm", "live_screen"],
+  "cloudVms": {
+    "total": 1,
+    "running": 1,
+    "displayAsleep": 0,
+    "hibernated": 0,
+    "waking": 0,
+    "zeroOpenPorts": true,
+    "vms": [
+      {
+        "id": "vm-cloud-01",
+        "hostname": "cloud-vm-01",
+        "state": "running",
+        "hasDisplay": true,
+        "activeViewers": 1,
+        "zeroOpenPorts": true,
+        "updatedAt": "2026-11-24T21:55:00.000Z"
+      }
+    ]
+  },
+  "liveScreen": {
+    "activeSessions": 1,
+    "totalViewers": 1,
+    "ownerInControlCount": 0,
+    "sessions": [
+      {
+        "id": "sess-01",
+        "vmId": "vm-cloud-01",
+        "sidecarState": "running",
+        "controlState": "observing",
+        "activeViewerCount": 1,
+        "updatedAt": "2026-11-24T21:55:00.000Z"
+      }
+    ]
+  },
   "agents": [
     {
       "id": "eng-lead",

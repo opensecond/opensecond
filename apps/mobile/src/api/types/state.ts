@@ -5,6 +5,8 @@ import type { AreaTree } from "./areas";
 import type { AuthInfo } from "./auth";
 import type { BrowserInfo, ChromePairing, ChromeProfile } from "./browser";
 import type { BusySendMode, ChatMsg, Live, PinnedMessage, QueuedMessage, RoomContextUsage } from "./chat";
+import type { CloudVmStateSummary } from "./cloudVm";
+import type { LiveScreenStateSummary } from "./liveScreen";
 import type { NodeCard, NodeLink } from "./node";
 import type { RoomNotificationPrefs } from "./roomNotifications";
 import type { ExternalConnection, ScopeAgent, ScopeKind, ScopeVisibility } from "./scopes";
@@ -399,6 +401,10 @@ export interface OpenSecondState extends ServerHandshake {
   roomContext?: RoomContextUsage | null;
   /** Whether to show the conversation context window indicator in rooms (`true` by default on older servers). */
   showContextIndicator?: boolean | null;
+  /** Additive summary of managed zero-open-ports cloud VMs. */
+  cloudVms?: CloudVmStateSummary | null;
+  /** Additive summary of open live-screen sessions. */
+  liveScreen?: LiveScreenStateSummary | null;
   /** The Scopes you starred, in the order you starred them. Left out by older servers. */
   starred?: number[] | null;
   /** Every standing external connection: people from outside a Space let into one of its Scopes. */

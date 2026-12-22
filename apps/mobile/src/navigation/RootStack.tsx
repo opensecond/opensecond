@@ -29,6 +29,7 @@ import { ProviderDetailScreen } from "@/features/providers/ProviderDetailScreen"
 import { ProvidersScreen } from "@/features/providers/ProvidersScreen";
 import { FocusScreen } from "@/features/focus/FocusScreen";
 import { FileScreen } from "@/features/files/FileScreen";
+import { LiveScreenScreen } from "@/features/cloudVm/LiveScreenScreen";
 import { MachinesScreen } from "@/features/machines/MachinesScreen";
 import { NotificationsSettingsScreen } from "@/features/notifications/NotificationsSettingsScreen";
 import { RoomNotificationsScreen } from "@/features/notifications/RoomNotificationsScreen";
@@ -239,6 +240,7 @@ export function RootStack() {
             })}
           />
           <Stack.Screen name="Machines" component={MachinesScreen} options={{ title: "Devices" }} />
+          <Stack.Screen name="LiveScreen" component={LiveScreenScreen} options={{ title: "Live screen", presentation: "modal" }} />
           {account}
           <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: "Approvals" }} />
           <Stack.Screen name="Approval" component={ApprovalScreen} options={{ title: "Approval" }} />

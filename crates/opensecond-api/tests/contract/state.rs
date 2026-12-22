@@ -432,3 +432,41 @@ fn reads_and_round_trips_agent_supervision_rows_in_state() {
     let orig = fixture("state.json")["agents"].clone();
     assert_eq!(back, orig);
 }
+
+#[test]
+fn cloud_vm_and_live_screen_summaries_are_optional_and_round_trip() {
+    use opensecond_api::cloud_vm::CloudVmState;
+    use opensecond_api::live_screen::{ScreenControlState, ScreenSidecarState};
+
+    let older: State = read("state_older.json");
+    assert_eq!(older.cloud_vms, None);
+    assert_eq!(older.live_screen, None);
+    let older_json = serde_json::to_value(&older).unwrap();
+    assert!(older_json.get("cloudVms").is_none());
+    assert!(older_json.get("liveScreen").is_none());
+
+    let state: State = read("state.json");
+    let vms = state.cloud_vms.as_ref().expect("cloudVms in fixture");
+    assert_eq!(vms.total, 1);
+    assert_eq!(vms.running, 1);
+    assert!(vms.zero_open_ports);
+    assert_eq!(vms.vms[0].id, "vm-cloud-01");
+    assert_eq!(vms.vms[0].state, CloudVmState::Running);
+
+    let screen = state.live_screen.as_ref().expect("liveScreen in fixture");
+    assert_eq!(screen.active_sessions, 1);
+    assert_eq!(screen.total_viewers, 1);
+    assert_eq!(screen.owner_in_control_count, 0);
+    assert_eq!(
+        screen.sessions[0].sidecar_state,
+        ScreenSidecarState::Running
+    );
+    assert_eq!(
+        screen.sessions[0].control_state,
+        ScreenControlState::Observing
+    );
+
+    let orig = fixture("state.json");
+    assert_eq!(serde_json::to_value(vms).unwrap(), orig["cloudVms"]);
+    assert_eq!(serde_json::to_value(screen).unwrap(), orig["liveScreen"]);
+}
