@@ -107,6 +107,12 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
 
     await screen.findByTestId("agent-brain-editor");
     expect(listAgents).toHaveBeenCalledWith(undefined);
+    const advToggle = screen.getByTestId("agent-advanced-ai-toggle");
+    expect(advToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("agent-brain-low-effort-events")).not.toBeInTheDocument();
+
+    fireEvent.click(advToggle);
+    expect(advToggle).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => {
       expect(screen.getByTestId("agent-brain-low-effort-events")).toBeChecked();
       expect(screen.getByTestId("agent-brain-strict-provider")).toBeChecked();
@@ -135,22 +141,23 @@ describe("Wave 3 Space-scoped Team Lead Agents & Brain editor", () => {
       }),
     );
 
-    // Create Agent blocks external_principal in Personal Space
-    fireEvent.click(screen.getByRole("button", { name: "New teammate" }));
-    fireEvent.change(screen.getByPlaceholderText("e.g. Triage Bot"), { target: { value: "Client Bot" } });
+    // Add teammate blocks external_principal in Personal Space
+    fireEvent.click(screen.getByTestId("settings-agents-add"));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Support Helper"), { target: { value: "Client Bot" } });
     fireEvent.click(within(screen.getByTestId("new-agent-space")).getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Personal Space" }));
     fireEvent.click(within(screen.getByTestId("new-agent-principal-kind")).getByRole("combobox"));
-    fireEvent.click(await screen.findByRole("option", { name: "External principal" }));
+    fireEvent.click(await screen.findByRole("option", { name: "External contact" }));
 
     expect(screen.getByTestId("external-personal-space-block")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Add teammate" })).toBeDisabled();
 
-    // Switching Home Space to Northwind unblocks Create and sends homeSpace + principalKind
+    // Switching Home Space to Northwind unblocks Add teammate and sends homeSpace + principalKind
     fireEvent.click(within(screen.getByTestId("new-agent-space")).getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Northwind" }));
     expect(screen.queryByTestId("external-personal-space-block")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add teammate" }));
     await waitFor(() =>
       expect(createAgent).toHaveBeenCalledWith(
         expect.objectContaining({ id: "client-bot", homeSpace: 2, principalKind: "external_principal" }),

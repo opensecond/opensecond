@@ -1,7 +1,20 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { apiErrorCode } from "@/api/client.ts";
 import type { Agent, AgentPrincipalKind, AgentProvider, Approver, Policy, ProviderKind, TrustedRequester } from "@/api/types.ts";
-import { Badge, Button, Card, CardBody, Checkbox, Dialog, Input, Select, Switch, Textarea, useToast, Icon } from "@/design-system/index.ts";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  Checkbox,
+  Dialog,
+  Input,
+  Select,
+  TeammateAvatar,
+  Textarea,
+  useToast,
+  Icon,
+} from "@/design-system/index.ts";
 import { loadComputePolicies, useCompute } from "@/features/providers/computeStore.ts";
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import { PROVIDER_CATALOG, buildProviderRequest, getProviderMeta } from "@/features/onboarding/providerCatalog.ts";
@@ -12,29 +25,44 @@ import {
   PREVIEW_PROVIDER,
   PREVIEW_TRUSTED_REQUESTERS,
 } from "@/features/phase4PreviewData.ts";
+import { buildOrgTree } from "@/features/shell/agentSupervision.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { TeammateRoster } from "./TeammateRoster.tsx";
+import { findOrgNode, friendlyProfileSubtitle, friendlyStatus } from "./agentFriendly.ts";
+import { TeammateRoster, rosterRoleFor } from "./TeammateRoster.tsx";
+import {
+  AdvancedRoutingFields,
+  COL2,
+  COL3,
+  DIV_TOP,
+  TeamLimitsSection,
+  TeammateProfileHeader,
+  WhatTheyDoSection,
+} from "./TeammateSections.tsx";
 
 const PREVIEW_VERIFIED_MODELS = ["claude-opus-4-5", "claude-sonnet-4-5", "gemini-4-neon"];
 
 const CORE_LOCKED_POLICIES = [
-  { kind: "shell_destructive", label: "Destructive shell commands", status: "Always ask owner" },
-  { kind: "credential_read", label: "Read secrets & keychain tokens", status: "Always ask owner" },
-  { kind: "auth_change", label: "Change paired devices or keys", status: "Always ask owner" },
-  { kind: "spend_exceed", label: "Exceed agent spend cap", status: "Always ask owner" },
-  { kind: "external_transfer", label: "Fund transfers & billing actions", status: "Always ask owner" },
+  { kind: "shell_destructive", label: "Destructive commands", status: "Always you" },
+  { kind: "credential_read", label: "Read passwords & saved keys", status: "Always you" },
+  { kind: "auth_change", label: "Change paired devices or keys", status: "Always you" },
+  { kind: "spend_exceed", label: "Exceed monthly limit", status: "Always you" },
+  { kind: "external_transfer", label: "Payments & billing actions", status: "Always you" },
 ] as const;
 
 const CONFIGURABLE_POLICY_KINDS = [
-  { kind: "deploy", label: "Production deploy / push" },
-  { kind: "send", label: "Send message / email as owner" },
-  { kind: "create", label: "Create public PR / issue" },
+  { kind: "deploy", label: "Publish or deploy updates" },
+  { kind: "send", label: "Send message or email as you" },
+  { kind: "create", label: "Open public PR or issue" },
   { kind: "schedule", label: "Schedule recurring jobs" },
-  { kind: "browse_submit", label: "Submit external web forms" },
-  { kind: "file_export", label: "Export archive outside workspace" },
+  { kind: "browse_submit", label: "Submit web forms" },
+  { kind: "file_export", label: "Export files outside workspace" },
 ] as const;
 
+const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const EMPTY_PROVIDER: AgentProvider = { keySet: false, usable: false, inUse: false };
+const ROW_BOX =
+  "flex items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-1.5";
+const SUBHEAD = "mb-2 text-caption font-semibold text-[var(--eh-text)]";
 const LazyAgentBrainEditor = lazy(() => import("./AgentBrainEditor.tsx"));
 
 function spaceLabelOf(spaceId: number, spaces: readonly { id: number; name: string }[]): string {
@@ -322,7 +350,7 @@ export function SettingsCredentialsPane() {
   );
 }
 
-/** Settings pane: Multi-agent configuration, 5 core locked + 6 configurable approval policies, Trusted Requesters, and External Approvers. */
+/** Settings pane: Your team roster, unified profile & limits editor, permissions, and approvers. */
 export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string }) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
@@ -343,6 +371,9 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
 
   const [spaceFilter, setSpaceFilter] = useState("");
   const [includeGuests, setIncludeGuests] = useState(false);
+
+  const [savingPersona, setSavingPersona] = useState(false);
+  const [savingSupervision, setSavingSupervision] = useState(false);
 
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -405,6 +436,77 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
 
   const selected = agents.find((a) => a.id === selectedId) ?? agents[0] ?? null;
   const currentPolicies = selected ? (policiesByAgent[selected.id] ?? []) : [];
+  const orgTree = useMemo(() => buildOrgTree(agents), [agents]);
+  const selectedNode = selected ? findOrgNode(orgTree, selected.id) : null;
+  const managerCandidates = selectedNode?.managerCandidates ?? agents.filter((a) => a.id !== selected?.id);
+
+  const mutateAgent = async (
+    agent: Agent,
+    failTitle: string,
+    optimistic: Partial<Agent> | null,
+    call: (c: NonNullable<ReturnType<ReturnType<typeof store.getState>["getClient"]>>) => Promise<Agent>,
+    okTitle?: string,
+    setBusy?: (busy: boolean) => void,
+  ) => {
+    const prevAgents = agents;
+    setBusy?.(true);
+    if (optimistic) setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, ...optimistic } : a)));
+    const activeClient = store.getState().getClient();
+    if (!activeClient || isPreview) {
+      setBusy?.(false);
+      if (okTitle) pushToast({ title: okTitle, tone: "success" });
+      return;
+    }
+    try {
+      const updated = await call(activeClient);
+      setAgents((prev) => prev.map((a) => (a.id === agent.id ? updated : a)));
+      if (okTitle) pushToast({ title: okTitle, tone: "success" });
+    } catch (err) {
+      if (optimistic) setAgents(prevAgents);
+      pushToast({ title: failTitle, description: err instanceof Error ? err.message : "Error", tone: "danger" });
+    } finally {
+      setBusy?.(false);
+    }
+  };
+
+  const handleSavePersona = (agent: Agent, clean: string | null) =>
+    mutateAgent(
+      agent,
+      "Could not save changes",
+      { persona: clean },
+      async (c) => (await c.updateAgent(agent.id, { persona: clean })).agent,
+      `Saved changes for ${agent.name}`,
+      setSavingPersona,
+    );
+
+  const handleUpdateSupervision = (
+    agent: Agent,
+    change: Parameters<NonNullable<ReturnType<ReturnType<typeof store.getState>["getClient"]>>["updateAgentSupervision"]>[1],
+  ) => {
+    const activeClient = store.getState().getClient();
+    if (activeClient && !isPreview && typeof activeClient.updateAgentSupervision !== "function") return Promise.resolve();
+    return mutateAgent(
+      agent,
+      "Could not update teammate",
+      change,
+      async (c) => (await c.updateAgentSupervision(agent.id, change)).agent,
+      `Updated ${agent.name}`,
+      setSavingSupervision,
+    );
+  };
+
+  const handleSupervisionAction = (agent: Agent, action: "takeover" | "resolve") => {
+    const activeClient = store.getState().getClient();
+    if (activeClient && !isPreview && typeof activeClient.agentSupervisionAction !== "function") return Promise.resolve();
+    return mutateAgent(
+      agent,
+      "Could not update teammate",
+      null,
+      async (c) => (await c.agentSupervisionAction(agent.id, { action })).agent.agent,
+      `Updated ${agent.name}`,
+      setSavingSupervision,
+    );
+  };
 
   const openNewAgent = () => {
     setCreateError(null);
@@ -414,41 +516,29 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
     setNewAgentOpen(true);
   };
 
-  const toggleEnabled = async (agent: Agent, enabled: boolean) => {
-    const client = store.getState().getClient();
-    const prevAgents = agents;
-    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, enabled } : a)));
-    if (!client || isPreview) return;
-    try {
-      const res = await client.updateAgent(agent.id, { enabled });
-      setAgents((prev) => prev.map((a) => (a.id === agent.id ? res.agent : a)));
-    } catch (err) {
-      setAgents(prevAgents);
-      pushToast({ title: "Could not update agent", description: err instanceof Error ? err.message : "Error", tone: "danger" });
-    }
-  };
+  const toggleEnabled = (agent: Agent, enabled: boolean) =>
+    mutateAgent(agent, "Could not update agent", { enabled }, async (c) => (await c.updateAgent(agent.id, { enabled })).agent);
 
   const handleDeleteAgent = async (agent: Agent) => {
     const prevAgents = agents;
     const remaining = agents.filter((a) => a.id !== agent.id);
     setAgents(remaining);
     if (selectedId === agent.id) setSelectedId(remaining[0]?.id ?? "");
-    const client = store.getState().getClient();
-    if (!client || isPreview) {
-      pushToast({ title: `Deleted ${agent.name}`, tone: "info" });
+    const active = store.getState().getClient();
+    const msg = `Deleted ${agent.name}`;
+    if (!active || isPreview) {
+      pushToast({ title: msg, tone: "info" });
       return;
     }
     try {
-      const next = await client.deleteAgent(agent.id);
+      const next = await active.deleteAgent(agent.id);
       setAgents(next.agents);
-      if (!next.agents.some((a) => a.id === selectedId)) {
-        setSelectedId(next.agents[0]?.id ?? "");
-      }
-      pushToast({ title: `Deleted ${agent.name}`, tone: "info" });
+      if (!next.agents.some((a) => a.id === selectedId)) setSelectedId(next.agents[0]?.id ?? "");
+      pushToast({ title: msg, tone: "info" });
     } catch (err) {
       setAgents(prevAgents);
       setSelectedId(agent.id);
-      pushToast({ title: "Could not delete agent", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+      pushToast({ title: "Could not delete teammate", description: err instanceof Error ? err.message : "Error", tone: "danger" });
     }
   };
 
@@ -457,10 +547,10 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
     const prevMap = policiesByAgent;
     const nextPolicies: Policy[] = [...currentPolicies.filter((p) => p.kind !== kind), { kind, approver, approvers: [approver] }];
     setPoliciesByAgent((prev) => ({ ...prev, [selected.id]: nextPolicies }));
-    const client = store.getState().getClient();
-    if (!client || isPreview) return;
+    const active = !isPreview ? store.getState().getClient() : null;
+    if (!active) return;
     try {
-      const res = await client.replaceAgentPolicies(selected.id, { policies: nextPolicies });
+      const res = await active.replaceAgentPolicies(selected.id, { policies: nextPolicies });
       setPoliciesByAgent((prev) => ({ ...prev, [selected.id]: res.policies }));
     } catch (err) {
       setPoliciesByAgent(prevMap);
@@ -468,50 +558,44 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
     }
   };
 
-  const handlePrincipalKindChange = async (agent: Agent, principalKind: AgentPrincipalKind) => {
-    const homeSpace = agent.homeSpace ?? 1;
-    if (homeSpace === 1 && principalKind === "external_principal") {
+  const handlePrincipalKindChange = (agent: Agent, principalKind: AgentPrincipalKind) => {
+    if ((agent.homeSpace ?? 1) === 1 && principalKind === "external_principal") {
       pushToast({
         title: "Blocked in Personal Space",
-        description: "External-principal agents cannot belong to the Personal Space.",
+        description: "External contacts cannot belong to your Personal Space.",
         tone: "danger",
       });
-      return;
+      return Promise.resolve();
     }
-    const activeClient = store.getState().getClient();
-    const prevAgents = agents;
-    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, principalKind } : a)));
-    if (!activeClient || isPreview) return;
-    try {
-      const res = await activeClient.updateAgent(agent.id, { principalKind });
-      setAgents((prev) => prev.map((a) => (a.id === agent.id ? res.agent : a)));
-    } catch (err) {
-      setAgents(prevAgents);
-      const code = apiErrorCode(err);
-      pushToast({
-        title: "Could not change principal kind",
-        description:
-          code === "external_principal_personal_space_forbidden"
-            ? "External-principal agents cannot belong to the Personal Space."
-            : err instanceof Error
-              ? err.message
-              : "Error",
-        tone: "danger",
-      });
-    }
+    return mutateAgent(
+      agent,
+      "Could not update teammate type",
+      { principalKind },
+      async (c) => (await c.updateAgent(agent.id, { principalKind })).agent,
+    );
   };
 
   const blockedExternalPersonal = Number(newHomeSpace) === 1 && newPrincipalKind === "external_principal";
+
+  const doneCreate = (agent: Agent) => {
+    setAgents((prev) => [...prev, agent]);
+    setSelectedId(agent.id);
+    setNewAgentOpen(false);
+    setNewName("");
+    setNewPersona("");
+    setNewPolicyId("");
+  };
 
   const handleCreateAgent = async () => {
     const name = newName.trim();
     if (!name || blockedExternalPersonal) return;
     setCreateError(null);
-    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const id = slugify(name);
     const homeSpace = Number(newHomeSpace) || 1;
-    const activeClient = store.getState().getClient();
-    if (!activeClient || connectionMode === "preview") {
-      const created: Agent = {
+    const persona = newPersona.trim() || null;
+    const activeClient = !isPreview ? store.getState().getClient() : null;
+    if (!activeClient) {
+      doneCreate({
         id,
         name,
         principal: `agent:${id}`,
@@ -520,14 +604,8 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
         principalKind: newPrincipalKind,
         enabled: true,
         pendingApprovals: 0,
-        persona: newPersona.trim() || null,
-      };
-      setAgents((prev) => [...prev, created]);
-      setSelectedId(id);
-      setNewAgentOpen(false);
-      setNewName("");
-      setNewPersona("");
-      setNewPolicyId("");
+        persona,
+      });
       return;
     }
     try {
@@ -538,91 +616,65 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
         homeSpace,
         principalKind: newPrincipalKind,
         ...(newPolicyId ? { brain: { policyId: newPolicyId } } : {}),
-        persona: newPersona.trim() || null,
+        persona,
         enabled: true,
       });
-      setAgents((prev) => [...prev, res.agent]);
-      setSelectedId(res.agent.id);
-      setNewAgentOpen(false);
-      setNewName("");
-      setNewPersona("");
-      setNewPolicyId("");
+      doneCreate(res.agent);
     } catch (err) {
       const code = apiErrorCode(err);
-      const message =
+      setCreateError(
         code === "external_principal_personal_space_forbidden"
-          ? "External-principal agents cannot belong to the Personal Space. Select a Shared or External Space."
+          ? "External contacts cannot belong to your Personal Space. Pick a Shared or External Space."
           : code === "space_compute_denied"
             ? "The selected compute policy is not granted to that Space."
             : err instanceof Error
               ? err.message
-              : "Could not create agent";
-      setCreateError(message);
+              : "Could not add teammate",
+      );
     }
   };
+
+  const liveClient = () => (isPreview ? null : store.getState().getClient());
 
   const handleAddApprover = async () => {
     const name = newApproverName.trim();
     if (!name) return;
-    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const payload: Approver = {
-      id,
-      name,
-      webhookUrl: newApproverWebhook.trim() || null,
-      link: true,
-    };
-    const client = store.getState().getClient();
-    if (!client || connectionMode === "preview") {
-      setApprovers((prev) => [...prev, payload]);
-      setNewApproverName("");
-      setNewApproverWebhook("");
-      return;
-    }
-    const created = await client.createApprover(payload);
+    const payload: Approver = { id: slugify(name), name, webhookUrl: newApproverWebhook.trim() || null, link: true };
+    const c = liveClient();
+    const created = c ? await c.createApprover(payload) : payload;
     setApprovers((prev) => [...prev, created]);
     setNewApproverName("");
     setNewApproverWebhook("");
   };
 
   const handleRemoveApprover = async (id: string) => {
-    const client = store.getState().getClient();
-    if (!client || connectionMode === "preview") {
-      setApprovers((prev) => prev.filter((a) => a.id !== id));
-      return;
-    }
-    const next = await client.deleteApprover(id);
-    setApprovers(next);
+    const c = liveClient();
+    setApprovers(c ? await c.deleteApprover(id) : (prev) => prev.filter((a) => a.id !== id));
   };
 
   const handleAddRequester = async () => {
     const label = newReqLabel.trim();
     if (!label) return;
     const next: TrustedRequester[] = [...requesters, { requester: label, agent: selected?.id ?? null, channel_kind: "app" }];
-    const client = store.getState().getClient();
-    if (!client || connectionMode === "preview") {
-      setRequesters(next);
-      setNewReqLabel("");
-      return;
-    }
-    const res = await client.replaceTrustedRequesters({ requesters: next });
-    setRequesters(res.requesters);
+    const c = liveClient();
+    setRequesters(c ? (await c.replaceTrustedRequesters({ requesters: next })).requesters : next);
     setNewReqLabel("");
   };
 
   const approverOptions = [
-    { value: "owner", label: "Owner approval" },
-    { value: "none", label: "Auto-allow" },
-    ...approvers.map((a) => ({ value: a.id, label: `External: ${a.name}` })),
+    { value: "owner", label: "Ask me" },
+    { value: "none", label: "Allow automatically" },
+    ...approvers.map((a) => ({ value: a.id, label: `Ask ${a.name}` })),
   ];
+
+  const selectedStatus = selected ? friendlyStatus(selected) : null;
 
   return (
     <div className="flex flex-col gap-5" data-testid="settings-pane-agents">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-page-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Teammates</h2>
-          <p className="text-caption text-[var(--eh-text-muted)]">
-            Who works with you, what each one may do, and who says yes. The core safety gates always ask you.
-          </p>
+          <h2 className="text-page-title font-bold tracking-[-0.02em] text-[var(--eh-text)]">Your team</h2>
+          <p className="text-caption text-[var(--eh-text-muted)]">Teammates who work for you. Direct teammates appear on Home.</p>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -643,8 +695,14 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
           >
             Import
           </Button>
-          <Button size="sm" variant="secondary" iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />} onClick={openNewAgent}>
-            New teammate
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="settings-agents-add"
+            iconLeft={<Icon name="plus" className="h-3.5 w-3.5" />}
+            onClick={openNewAgent}
+          >
+            Add teammate
           </Button>
         </div>
       </div>
@@ -673,95 +731,100 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
         )}
       </div>
 
-      {/* The roster: one card per teammate; the picked one's setup opens below. */}
+      {/* The roster: one card per teammate; clicking one opens its unified settings below. */}
       <TeammateRoster
         agents={agents}
         selectedId={selected?.id ?? null}
         onSelect={setSelectedId}
         onNew={openNewAgent}
         spaceLabel={(ag) => spaceLabelOf(ag.homeSpace ?? 1, spaces)}
+        onOpenChat={(roomId) => store.getState().selectRoom(roomId)}
       />
       {agents.length === 0 && <p className="text-caption text-[var(--eh-text-muted)]">No teammates in this Space yet.</p>}
 
-      {selected && (
-        <Card>
-          <CardBody className="flex flex-col gap-3.5 py-3.5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-body font-semibold text-[var(--eh-text)]">
-                  <span>{selected.name}</span>
-                  <Badge tone="neutral">{selected.principal}</Badge>
-                  <Badge tone="neutral">{spaceLabelOf(selected.homeSpace ?? 1, spaces)}</Badge>
-                  <Badge tone={selected.principalKind === "external_principal" ? "warn" : "neutral"}>
-                    {selected.principalKind === "external_principal" ? "External principal" : "Internal specialist"}
-                  </Badge>
-                  {selected.relation === "guest" && <Badge tone="neutral">Guest</Badge>}
-                </div>
-                {selected.persona && <div className="text-caption text-[var(--eh-text-muted)]">{selected.persona}</div>}
-              </div>
-              <div className="flex items-center gap-2">
-                {selected.id !== "main" && (
-                  <div className="w-[175px]">
-                    <Select
-                      value={selected.principalKind ?? "internal_specialist"}
-                      onChange={(val) => {
-                        handlePrincipalKindChange(selected, val).catch(() => undefined);
-                      }}
-                      options={[
-                        { value: "internal_specialist", label: "Internal specialist" },
-                        {
-                          value: "external_principal",
-                          label: "External principal",
-                          disabled: (selected.homeSpace ?? 1) === 1,
-                        },
-                      ]}
-                    />
-                  </div>
-                )}
-                {agents.length > 1 && selected.id !== "main" && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    iconLeft={<Icon name="trash" className="h-3.5 w-3.5" />}
-                    onClick={() => {
-                      handleDeleteAgent(selected).catch(() => undefined);
-                    }}
-                  >
-                    Delete
+      {selected && selectedStatus && (
+        <Card data-testid="settings-agent-profile-card">
+          <CardBody className="flex flex-col gap-4 py-4">
+            <TeammateProfileHeader
+              agent={selected}
+              avatar={
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[var(--eh-radius-md)] bg-[var(--eh-inset-bg)]">
+                  <TeammateAvatar
+                    role={rosterRoleFor(selected)}
+                    state={
+                      !selected.enabled
+                        ? "resting"
+                        : selectedStatus.tone === "warn" || selectedStatus.tone === "danger"
+                          ? "waiting"
+                          : "idle"
+                    }
+                    size={40}
+                    decorative
+                  />
+                </span>
+              }
+              subtitle={friendlyProfileSubtitle(selected, agents, spaceLabelOf(selected.homeSpace ?? 1, spaces))}
+              actions={
+                <>
+                  <Button size="sm" variant="secondary" onClick={() => store.getState().selectRoom(selected.room)}>
+                    Chat
                   </Button>
-                )}
-                <Switch
-                  checked={selected.enabled}
-                  onCheckedChange={(checked) => {
-                    toggleEnabled(selected, checked).catch(() => undefined);
-                  }}
-                  aria-label={`Enable ${selected.name}`}
-                />
-              </div>
+                  {agents.length > 1 && selected.id !== "main" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      iconLeft={<Icon name="trash" className="h-3.5 w-3.5" />}
+                      onClick={() => {
+                        handleDeleteAgent(selected).catch(() => undefined);
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </>
+              }
+              onToggleEnabled={(checked) => {
+                toggleEnabled(selected, checked).catch(() => undefined);
+              }}
+            />
+
+            <div className={`${COL2} ${DIV_TOP}`} data-testid="settings-agent-what-they-do">
+              <WhatTheyDoSection
+                key={selected.id}
+                isMain={selected.id === "main"}
+                savedValue={selected.persona ?? ""}
+                saving={savingPersona}
+                inputTestId="settings-agent-persona"
+                saveTestId="settings-agent-persona-save"
+                onSave={(clean) => handleSavePersona(selected, clean)}
+              />
             </div>
 
-            <Suspense fallback={null}>
-              <LazyAgentBrainEditor
+            <div className={`${COL3} ${DIV_TOP}`} data-testid="settings-agent-team-limits">
+              <TeamLimitsSection
+                key={selected.id}
                 agent={selected}
-                spaceName={spaceLabelOf(selected.homeSpace ?? 1, spaces)}
-                onSaved={(brain) => {
-                  setAgents((prev) => prev.map((a) => (a.id === selected.id ? { ...a, brain } : a)));
+                managerCandidates={managerCandidates}
+                busy={savingSupervision}
+                mode="settings"
+                onPatch={(change) => {
+                  handleUpdateSupervision(selected, change).catch(() => undefined);
+                }}
+                onAction={(action) => {
+                  handleSupervisionAction(selected, action).catch(() => undefined);
                 }}
               />
-            </Suspense>
+            </div>
 
-            {/* 5 Core locked gates */}
-            <div className="border-t border-[var(--eh-border-subtle)] pt-3">
-              <div className="mb-2 flex items-center gap-1.5 text-caption font-semibold text-[var(--eh-text)]">
+            {/* 4. Needs your OK (permissions) */}
+            <div className={DIV_TOP}>
+              <div className={`flex items-center gap-1.5 ${SUBHEAD}`}>
                 <Icon name="shield-check" className="h-3.5 w-3.5 text-[var(--eh-success)]" />
-                <span>Core Safety Gates (locked)</span>
+                <span>Always asks you</span>
               </div>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {CORE_LOCKED_POLICIES.map((core) => (
-                  <div
-                    key={core.kind}
-                    className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5 text-caption"
-                  >
+                  <div key={core.kind} className={`${ROW_BOX} bg-[var(--eh-surface-raised)] text-caption`}>
                     <span className="truncate text-[var(--eh-text)]">{core.label}</span>
                     <Badge tone="success">{core.status}</Badge>
                   </div>
@@ -769,10 +832,9 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
               </div>
             </div>
 
-            {/* 6 Configurable policies */}
-            <div className="border-t border-[var(--eh-border-subtle)] pt-3">
-              <div className="mb-2 text-caption font-semibold text-[var(--eh-text)]">Configurable Action Policies</div>
-              <div className="flex flex-col gap-2">
+            <div className={DIV_TOP}>
+              <div className={SUBHEAD}>Other actions</div>
+              <div className={COL2}>
                 {CONFIGURABLE_POLICY_KINDS.map((pKind) => {
                   const found = currentPolicies.find((p) => p.kind === pKind.kind);
                   return (
@@ -792,23 +854,60 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
                 })}
               </div>
             </div>
+
+            {/* 5. Progressive Disclosure: AI & Speed (Advanced) */}
+            <Suspense fallback={null}>
+              <LazyAgentBrainEditor
+                agent={selected}
+                spaceName={spaceLabelOf(selected.homeSpace ?? 1, spaces)}
+                onSaved={(brain) => {
+                  setAgents((prev) => prev.map((a) => (a.id === selected.id ? { ...a, brain } : a)));
+                }}
+                advancedExtras={
+                  <AdvancedRoutingFields
+                    agent={selected}
+                    busy={savingSupervision}
+                    idTestId="agent-brain-agent-id"
+                    onPatch={(change) => {
+                      handleUpdateSupervision(selected, change).catch(() => undefined);
+                    }}
+                    extra={
+                      selected.id !== "main" ? (
+                        <Select
+                          label="Teammate type"
+                          value={selected.principalKind ?? "internal_specialist"}
+                          onChange={(val) => {
+                            handlePrincipalKindChange(selected, val).catch(() => undefined);
+                          }}
+                          options={[
+                            { value: "internal_specialist", label: "Team member" },
+                            {
+                              value: "external_principal",
+                              label: "External contact",
+                              disabled: (selected.homeSpace ?? 1) === 1,
+                            },
+                          ]}
+                        />
+                      ) : undefined
+                    }
+                  />
+                }
+              />
+            </Suspense>
           </CardBody>
         </Card>
       )}
 
-      {/* External Approvers & Trusted Requesters */}
+      {/* Other approvers & Trusted senders */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardBody className="flex flex-col gap-3 py-3.5">
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
               <Icon name="users" className="h-4 w-4 text-[var(--eh-info)]" />
-              <span>External Approvers</span>
+              <span>Other approvers</span>
             </div>
             {approvers.map((app) => (
-              <div
-                key={app.id}
-                className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-1.5"
-              >
+              <div key={app.id} className={ROW_BOX}>
                 <div className="min-w-0">
                   <div className="truncate text-caption font-medium text-[var(--eh-text)]">{app.name}</div>
                   <div className="truncate text-micro text-[var(--eh-text-muted)]">
@@ -827,7 +926,7 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
                 </Button>
               </div>
             ))}
-            <div className="flex flex-col gap-2 pt-1">
+            <div className={`${COL2} pt-1`}>
               <Input placeholder="Approver name" value={newApproverName} onChange={(e) => setNewApproverName(e.target.value)} />
               <div className="flex items-center gap-2">
                 <Input
@@ -852,15 +951,12 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
 
         <Card>
           <CardBody className="flex flex-col gap-3 py-3.5">
-            <div className="text-list font-semibold text-[var(--eh-text)]">Verified Trusted Requesters</div>
+            <div className="text-list font-semibold text-[var(--eh-text)]">Trusted senders</div>
             {requesters.map((req, idx) => (
-              <div
-                key={`${req.requester}-${idx}`}
-                className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-1.5"
-              >
+              <div key={`${req.requester}-${idx}`} className={ROW_BOX}>
                 <div className="min-w-0">
                   <div className="truncate text-caption font-medium text-[var(--eh-text)]">{req.requester}</div>
-                  <div className="text-micro text-[var(--eh-text-muted)]">Agent: {req.agent ?? "Any"}</div>
+                  <div className="text-micro text-[var(--eh-text-muted)]">Teammate: {req.agent ?? "Any"}</div>
                 </div>
                 <Button
                   size="sm"
@@ -872,7 +968,7 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
                     if (client && connectionMode !== "preview") {
                       client.replaceTrustedRequesters({ requesters: next }).catch(() => undefined);
                     }
-                    pushToast({ title: "Updated trusted requesters", tone: "info" });
+                    pushToast({ title: "Updated trusted senders", tone: "info" });
                   }}
                 >
                   Remove
@@ -899,8 +995,8 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
       <Dialog
         open={newAgentOpen}
         onOpenChange={setNewAgentOpen}
-        title="Create Agent"
-        description="Add a dedicated agent identity with scoped approval policies."
+        title="Add a teammate"
+        description="Create a teammate with their own conversation and rules."
         footer={
           <>
             <Button variant="ghost" onClick={() => setNewAgentOpen(false)}>
@@ -913,13 +1009,13 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
                 handleCreateAgent().catch(() => undefined);
               }}
             >
-              Create
+              Add teammate
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-3">
-          <Input label="Name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Triage Bot" />
+          <Input label="Name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Support Helper" />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div data-testid="new-agent-space">
               <Select
@@ -934,15 +1030,15 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
             </div>
             <div data-testid="new-agent-principal-kind">
               <Select
-                label="Principal kind"
+                label="Teammate type"
                 value={newPrincipalKind}
                 onChange={(val) => {
                   setNewPrincipalKind(val);
                   setCreateError(null);
                 }}
                 options={[
-                  { value: "internal_specialist", label: "Internal specialist" },
-                  { value: "external_principal", label: "External principal" },
+                  { value: "internal_specialist", label: "Team member" },
+                  { value: "external_principal", label: "External contact" },
                 ]}
               />
             </div>
@@ -952,24 +1048,24 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
               data-testid="external-personal-space-block"
               className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-warn-soft)] px-2.5 py-1.5 text-caption text-[var(--eh-warn)]"
             >
-              External-principal agents cannot belong to the Personal Space. Select a Shared or External Space.
+              External contacts cannot belong to your Personal Space. Pick a Shared or External Space.
             </p>
           )}
           {compute.policies.length > 0 && (
             <div data-testid="new-agent-policy">
               <Select
-                label="Initial compute policy (optional)"
+                label="Default AI policy (optional)"
                 value={newPolicyId}
                 onChange={setNewPolicyId}
-                options={[{ value: "", label: "Space default" }, ...compute.policies.map((p) => ({ value: p.id, label: p.label }))]}
+                options={[{ value: "", label: "Automatic" }, ...compute.policies.map((p) => ({ value: p.id, label: p.label }))]}
               />
             </div>
           )}
           <Textarea
-            label="Persona (optional)"
+            label="What they do (optional)"
             value={newPersona}
             onChange={(e) => setNewPersona(e.target.value)}
-            placeholder="Role & constraints"
+            placeholder="Describe their role, tone, and what they should handle for you."
           />
           {createError && (
             <p data-testid="create-agent-error" className="text-caption text-[var(--eh-danger)]">

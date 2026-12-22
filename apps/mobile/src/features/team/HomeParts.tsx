@@ -56,7 +56,7 @@ export function TeamDrawerPill({
 }) {
   const { colors, warm } = useTheme();
   if (tucked <= 0 && total <= 1) return null;
-  const label = tucked > 0 ? `Team · ${tucked} in drawer` : `Team · ${total} agents`;
+  const label = tucked > 0 ? `Your team · ${tucked} in Team` : `Your team · ${total} ${total === 1 ? "teammate" : "teammates"}`;
   const dotColor = brakes > 0 ? colors.danger : warnings > 0 ? warm.sun : null;
   return (
     <Pressable

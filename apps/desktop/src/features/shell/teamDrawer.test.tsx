@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRow, RoomRow } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -68,7 +68,7 @@ describe("Calm Home filtering and TeamDrawer", () => {
     expect(leadRow.subtitle).toContain("2 reports · 1 active");
   });
 
-  it("renders org hierarchy, budget gauges, and dispatches supervision updates and actions", async () => {
+  it("renders calm Your team list, opens unified teammate view, and dispatches friendly updates and actions", async () => {
     const updateAgentSupervision = vi.fn(() => Promise.resolve({ agent: { id: "qa-bot" }, policies: [] }));
     const agentSupervisionAction = vi.fn(() =>
       Promise.resolve({ agent: { agent: { id: "qa-bot" }, policies: [] }, wakesHuman: true, lineage: [] }),
@@ -111,21 +111,51 @@ describe("Calm Home filtering and TeamDrawer", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByTestId("org-budget-eng-lead")).toHaveTextContent("$8.00 / $10.00 (80%)");
-    expect(screen.getByTestId("org-budget-qa-bot")).toHaveTextContent("$6.00 / $6.00 (100%)");
+    const dialog = screen.getByTestId("team-drawer-dialog");
+    expect(dialog).toHaveTextContent("Your team");
+    expect(dialog).toHaveTextContent("Teammates who work for you. Direct teammates appear on Home.");
+    expect(dialog).toHaveTextContent("Works directly with you");
+    expect(dialog).toHaveTextContent("Works under Eng Lead");
+    expect(dialog).not.toHaveTextContent("Chief");
+    expect(dialog).not.toHaveTextContent("Reports to Owner");
+    expect(dialog).not.toHaveTextContent("Manage");
+    expect(dialog).not.toHaveTextContent("Details");
 
-    fireEvent.click(screen.getByTestId("org-manage-qa-bot"));
+    expect(screen.getByTestId("org-budget-eng-lead")).toHaveTextContent("$8.00 of $10.00 (80%)");
+    expect(screen.getByTestId("org-budget-qa-bot")).toHaveTextContent("$6.00 of $6.00 (100%)");
+
+    // Tap the card to open the unified Teammate view.
+    fireEvent.click(screen.getByTestId("team-card-qa-bot"));
+    expect(screen.getByTestId("team-detail-qa-bot")).toBeInTheDocument();
+    expect(screen.queryByTestId("team-advanced-body-qa-bot")).not.toBeInTheDocument();
+
+    // Quick-pick monthly limit preset & custom amount.
+    fireEvent.click(screen.getByTestId("org-budget-preset-qa-bot-2500"));
+    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { budgetLimitCents: 2500 }));
+
     fireEvent.change(screen.getByTestId("org-budget-input-qa-bot"), { target: { value: "12.50" } });
     fireEvent.click(screen.getByTestId("org-budget-save-qa-bot"));
     await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { budgetLimitCents: 1250 }));
 
-    fireEvent.click(screen.getByTestId("org-vis-qa-bot-home_direct"));
-    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { visibilityMode: "home_direct" }));
+    // Pause & ask me toggle.
+    fireEvent.click(within(screen.getByTestId("org-pause-on-limit-qa-bot")).getByRole("switch"));
+    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { escalationPolicy: "manager_only" }));
 
-    fireEvent.click(screen.getByTestId("org-toggle-qa-bot"));
+    // Instant Active/Paused toggle & Move to Home action.
+    fireEvent.click(within(screen.getByTestId("org-toggle-qa-bot")).getByRole("switch"));
     await waitFor(() => expect(agentSupervisionAction).toHaveBeenCalledWith("qa-bot", { action: "pause" }));
 
     fireEvent.click(screen.getByTestId("org-takeover-qa-bot"));
     await waitFor(() => expect(agentSupervisionAction).toHaveBeenCalledWith("qa-bot", { action: "takeover" }));
+
+    // Expand AI & Speed (Advanced) to reveal visibility controls and internal Agent ID.
+    const advToggle = screen.getByTestId("team-advanced-toggle-qa-bot");
+    expect(advToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(advToggle);
+    expect(advToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("team-agent-id-qa-bot")).toHaveTextContent("qa-bot");
+
+    fireEvent.click(screen.getByTestId("org-vis-qa-bot-home_direct"));
+    await waitFor(() => expect(updateAgentSupervision).toHaveBeenCalledWith("qa-bot", { visibilityMode: "home_direct" }));
   });
 });

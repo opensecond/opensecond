@@ -40,7 +40,7 @@ export function AgentConfigSheetContent({
 }: AgentConfigSheetViewProps) {
   const { colors, warm } = useTheme();
   const isMain = agentId === "main";
-  const subtitle = roleLine ?? (isMain ? "Lead agent · Personal Space" : "Configured agent");
+  const subtitle = roleLine ?? (isMain ? "Your main assistant" : "Teammate");
 
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
@@ -73,19 +73,13 @@ export function AgentConfigSheetContent({
       {onOpenDetails ? (
         <View style={styles.moreSection}>
           <Text accessibilityRole="header" style={[styles.heading, { color: colors.textSecondary }]}>
-            AGENT
+            TEAMMATE
           </Text>
           <SettingsCard inset={57}>
             <SettingsRow
-              icon="document-text-outline"
-              title="Persona & instructions"
-              subtitle="Identity, enabled state and notes"
-              onPress={onOpenDetails}
-            />
-            <SettingsRow
               icon="shield-checkmark-outline"
-              title="Approval policies"
-              subtitle="Review rules and trusted requesters"
+              title="Profile, limits & approvals"
+              subtitle="What they do, monthly limit, and who says OK"
               onPress={onOpenDetails}
             />
           </SettingsCard>
@@ -127,7 +121,7 @@ export function AgentConfigSheet({
               {agentName}
             </Text>
             <Text numberOfLines={1} style={[styles.identitySub, { color: colors.textSecondary }]}>
-              {isMain ? "Lead agent · Personal Space" : "Configured agent"}
+              {isMain ? "Your main assistant" : "Teammate"}
             </Text>
           </View>
           <View style={[styles.statusBadge, { backgroundColor: colors.controlFill, borderColor: warm.glassEdge }]}>
@@ -141,22 +135,13 @@ export function AgentConfigSheet({
         {onOpenDetails ? (
           <View style={styles.moreSection}>
             <Text accessibilityRole="header" style={[styles.heading, { color: colors.textSecondary }]}>
-              AGENT
+              TEAMMATE
             </Text>
             <SettingsCard inset={57}>
               <SettingsRow
-                icon="document-text-outline"
-                title="Persona & instructions"
-                subtitle="Identity, enabled state and notes"
-                onPress={() => {
-                  onClose();
-                  onOpenDetails({ id: agentId, name: agentName });
-                }}
-              />
-              <SettingsRow
                 icon="shield-checkmark-outline"
-                title="Approval policies"
-                subtitle="Review rules and trusted requesters"
+                title="Profile, limits & approvals"
+                subtitle="What they do, monthly limit, and who says OK"
                 onPress={() => {
                   onClose();
                   onOpenDetails({ id: agentId, name: agentName });

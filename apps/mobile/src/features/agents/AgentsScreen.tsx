@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Alert, View } from "react-native";
 import type { Agent, Approver, ApproverChange } from "@/api";
-import { agentCaption } from "@/features/approvals/model";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import { useAgents, useApprovers, useCreateApprover, useDeleteApprover, useUpdateApprover } from "@/state/queries";
@@ -21,11 +20,11 @@ import {
   castRoleFor,
   usePullRefresh,
 } from "@/ui";
+import { friendlyStatus, friendlyWorksWithLine } from "./friendly";
 
 /**
- * Owner Settings -> Agents screen: lists every agent (tapping opens AgentDetail for persona, multi-approver policies,
- * and verified per-agent trusted requesters) and manages external approvers (name, Slack workspace, Slack user id,
- * signed approval links).
+ * Owner Settings -> Teammates screen: lists every teammate (tapping opens the unified teammate profile & settings
+ * screen) and manages additional approvers reusable across configurable permissions.
  */
 export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
   const { spacing } = useTheme();
@@ -106,7 +105,7 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
   };
 
   const confirmDelete = (approver: Approver) => {
-    Alert.alert("Remove external approver?", `${approver.name} cannot be removed while referenced by an agent policy.`, [
+    Alert.alert("Remove approver?", `${approver.name} cannot be removed while used by a teammate permission.`, [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => deleteApprover.mutate(approver.id) },
     ]);
@@ -120,47 +119,45 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
     <Screen scroll {...pull}>
       <View style={{ gap: spacing.lg }}>
         <ListRow
-          icon="git-network-outline"
-          title="Org chart & budgets"
-          subtitle="Manage reporting lines, budget caps, visibility, and escalations"
+          icon="people-outline"
+          title="Your team"
+          subtitle="See who works with you and set monthly limits"
           opens
           onPress={() => navigation.navigate("TeamDrawer")}
         />
         <Section
-          title="Agents"
+          title="Teammates"
           count={agents.data.length}
-          subtitle="Tap an agent to edit its persona, approval policies, and verified trusted requesters."
+          subtitle="Tap a teammate to update what they do, limits, and permissions."
+          action={
+            <Button label="Add teammate" icon="add-outline" variant="secondary" onPress={() => navigation.navigate("ImportTeammate")} />
+          }
         >
-          {agents.data.map((agent) => (
-            <ListRow
-              key={agent.id}
-              leading={
-                <TeammateAvatar
-                  role={castRoleFor({ id: agent.id, name: agent.name, lead: agent.id === "main" })}
-                  name={agent.name}
-                  lead={agent.id === "main"}
-                  size={36}
-                />
-              }
-              title={agent.name}
-              subtitle={agentCaption(agent, agent.id === "main" ? "Default" : "Configured")}
-              trailing={agent.pendingApprovals > 0 ? <Chip label={`${agent.pendingApprovals} pending`} /> : undefined}
-              onPress={() => openAgent(agent)}
-            />
-          ))}
+          {agents.data.map((agent) => {
+            const status = friendlyStatus(agent);
+            return (
+              <ListRow
+                key={agent.id}
+                leading={
+                  <TeammateAvatar
+                    role={castRoleFor({ id: agent.id, name: agent.name, lead: agent.id === "main" })}
+                    name={agent.name}
+                    lead={agent.id === "main"}
+                    size={36}
+                  />
+                }
+                title={agent.name}
+                subtitle={friendlyWorksWithLine(agent, agents.data)}
+                trailing={<Chip label={status.label} tone={status.tone} />}
+                onPress={() => openAgent(agent)}
+              />
+            );
+          })}
         </Section>
 
-        <Section
-          title="External approvers"
-          count={approvers.data.length}
-          subtitle="Named approvers reusable across non-fixed-core single and multi-approver policies."
-        >
+        <Section title="Other approvers" count={approvers.data.length} subtitle="People who can approve requests for your teammates.">
           {approvers.data.length === 0 ? (
-            <ListRow
-              key="empty"
-              title="None configured yet"
-              subtitle="Add an external approver with a Slack workspace/user id or signed link."
-            />
+            <ListRow key="empty" title="None added yet" subtitle="Add someone who can approve requests via Slack or a signed link." />
           ) : (
             approvers.data.map((approver) => (
               <ListRow
@@ -174,7 +171,7 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
                     label="Remove"
                     variant="destructive"
                     disabled={busy}
-                    accessibilityLabel={`Remove external approver ${approver.name}`}
+                    accessibilityLabel={`Remove approver ${approver.name}`}
                     onPress={() => confirmDelete(approver)}
                   />
                 }
@@ -190,9 +187,9 @@ export function AgentsScreen({ navigation }: RootScreenProps<"Agents">) {
         ) : null}
 
         {formMode === "closed" ? (
-          <Button label="Add external approver" icon="add-outline" variant="secondary" onPress={openCreate} />
+          <Button label="Add approver" icon="add-outline" variant="secondary" onPress={openCreate} />
         ) : (
-          <Section title={formMode === "create" ? "New external approver" : `Edit ${formMode}`}>
+          <Section title={formMode === "create" ? "New approver" : `Edit ${name || formMode}`}>
             <View style={{ padding: spacing.md, gap: spacing.sm }}>
               {formMode === "create" ? (
                 <TextField

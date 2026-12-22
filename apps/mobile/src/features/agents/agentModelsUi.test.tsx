@@ -115,7 +115,7 @@ vi.mock("@/ui", () => ({
   Text: box("span"),
 }));
 
-const { AgentModelsSectionView } = await import("./AgentModelsSection");
+const { AgentAdvancedAiDisclosure, AgentModelsSectionView } = await import("./AgentModelsSection");
 const { AgentConfigSheetContent } = await import("./AgentConfigSheet");
 const { RoleModelPickerContent } = await import("./RoleModelPickerSheet");
 
@@ -249,5 +249,60 @@ describe("Mobile Agent Models UI", () => {
     expect(html).toContain("Gemini Carbon");
     expect(html).toContain("Gemini Hydrogen");
     expect(html).toContain("Orchestrator (Neon)");
+  });
+
+  it("uses friendly teammate copy in AgentConfigSheetContent", () => {
+    const html = renderToStaticMarkup(
+      <AgentConfigSheetContent
+        agentId="helper"
+        agentName="Helper"
+        brain={BRAIN}
+        instances={INSTANCES}
+        onOpenRole={vi.fn()}
+        onToggleLowEffort={vi.fn()}
+        onToggleStrictProvider={vi.fn()}
+        onOpenDetails={vi.fn()}
+      />,
+    );
+    expect(html).toContain("Teammate");
+    expect(html).toContain("Profile, limits &amp; approvals");
+    expect(html).not.toContain("Configured agent");
+    expect(html).not.toContain("Persona &amp; instructions");
+  });
+
+  it("collapses AI & Speed (Advanced) by default with summary pill and reveals model controls when expanded", () => {
+    const collapsed = renderToStaticMarkup(
+      <AgentAdvancedAiDisclosure
+        brain={null}
+        instances={[]}
+        onOpenRole={vi.fn()}
+        onToggleLowEffort={vi.fn()}
+        onToggleStrictProvider={vi.fn()}
+        advancedExtras={<div>Agent ID: helper</div>}
+      />,
+    );
+    expect(collapsed).toContain("AI &amp; Speed (Advanced)");
+    expect(collapsed).toContain("Automatic");
+    expect(collapsed).not.toContain("Chat &amp; Orchestration");
+    expect(collapsed).not.toContain("Agent ID: helper");
+
+    const expanded = renderToStaticMarkup(
+      <AgentAdvancedAiDisclosure
+        brain={BRAIN}
+        instances={INSTANCES}
+        expanded
+        onOpenRole={vi.fn()}
+        onToggleLowEffort={vi.fn()}
+        onToggleStrictProvider={vi.fn()}
+        advancedExtras={<div>Agent ID: helper</div>}
+      />,
+    );
+    expect(expanded).toContain("Gemini Helium");
+    expect(expanded).toContain('data-testid="agent-advanced-ai-body"');
+    expect(expanded).toContain("Chat &amp; Orchestration");
+    expect(expanded).toContain("Fast background checks");
+    expect(expanded).toContain("Threads &amp; Deep Work");
+    expect(expanded).toContain("Stay on selected provider");
+    expect(expanded).toContain("Agent ID: helper");
   });
 });

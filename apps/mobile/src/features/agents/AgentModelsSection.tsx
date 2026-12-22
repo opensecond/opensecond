@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { AgentBrainView, PickerInstance } from "@/api";
 import { BrandLogo } from "@/features/apps/logos/AppLogoTile";
@@ -7,6 +7,7 @@ import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { IconTile, SettingsCard, SettingsSwitch, sandFill } from "@/ui/SettingsCard";
 import { ROLE_COPY, buildRoleBrainWrite, parseRoleSelection, type AgentModelRole } from "./agentModels";
+import { friendlyAiSummary } from "./friendly";
 import { RoleModelPickerSheet } from "./RoleModelPickerSheet";
 
 export interface AgentModelsSectionViewProps {
@@ -14,6 +15,7 @@ export interface AgentModelsSectionViewProps {
   instances: readonly PickerInstance[];
   busy?: boolean;
   error?: string | null;
+  showHeading?: boolean;
   onOpenRole: (role: AgentModelRole) => void;
   onToggleLowEffort: (value: boolean) => void;
   onToggleStrictProvider: (value: boolean) => void;
@@ -28,6 +30,7 @@ export function AgentModelsSectionView({
   instances,
   busy = false,
   error,
+  showHeading = true,
   onOpenRole,
   onToggleLowEffort,
   onToggleStrictProvider,
@@ -41,9 +44,11 @@ export function AgentModelsSectionView({
 
   return (
     <View testID="agent-models-section" style={styles.section}>
-      <Text accessibilityRole="header" style={[styles.heading, { color: colors.textSecondary }]}>
-        MODELS
-      </Text>
+      {showHeading ? (
+        <Text accessibilityRole="header" style={[styles.heading, { color: colors.textSecondary }]}>
+          MODELS
+        </Text>
+      ) : null}
 
       {brain === null ? (
         <SettingsCard>
@@ -182,15 +187,116 @@ function RoleRow({
   );
 }
 
-/** Wired `MODELS` section backed by `GET / PUT /api/agents/{id}/brain` and the room's picker catalog. */
-export function AgentModelsSection({ agentId, room, enabled = true }: { agentId: string; room: number; enabled?: boolean }) {
+export interface AgentAdvancedAiDisclosureProps {
+  brain: AgentBrainView | null;
+  instances: readonly PickerInstance[];
+  defaultExpanded?: boolean;
+  expanded?: boolean;
+  onToggle?: () => void;
+  busy?: boolean;
+  error?: string | null;
+  onOpenRole: (role: AgentModelRole) => void;
+  onToggleLowEffort: (value: boolean) => void;
+  onToggleStrictProvider: (value: boolean) => void;
+  advancedExtras?: ReactNode;
+}
+
+/** Collapsible "AI & Speed (Advanced)" row that tucks per-slot model and technical settings out of the main view. */
+export function AgentAdvancedAiDisclosure({
+  brain,
+  instances,
+  defaultExpanded = false,
+  expanded: controlledExpanded,
+  onToggle,
+  busy = false,
+  error,
+  onOpenRole,
+  onToggleLowEffort,
+  onToggleStrictProvider,
+  advancedExtras,
+}: AgentAdvancedAiDisclosureProps) {
+  const { colors, warm } = useTheme();
+  const [innerExpanded, setInnerExpanded] = useState(defaultExpanded);
+  const expanded = controlledExpanded ?? innerExpanded;
+  const summary = friendlyAiSummary(brain, instances);
+
+  const handleToggle = () => {
+    if (onToggle) onToggle();
+    else setInnerExpanded((prev) => !prev);
+  };
+
+  return (
+    <View testID="agent-advanced-ai-section" style={styles.section}>
+      <SettingsCard>
+        <Pressable
+          testID="agent-advanced-ai-toggle"
+          onPress={handleToggle}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={`AI & Speed (Advanced), ${summary}`}
+          style={({ pressed }) => [styles.toggleRow, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
+        >
+          <IconTile icon="hardware-chip-outline" size={36} />
+          <View style={styles.copy}>
+            <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+              AI & Speed (Advanced)
+            </Text>
+            <Text numberOfLines={2} style={[styles.subtitle, { color: colors.textSecondary }]}>
+              Models, thinking speed & technical details
+            </Text>
+          </View>
+          <View
+            testID="agent-advanced-ai-summary"
+            style={[styles.summaryPill, { backgroundColor: colors.surfaceL3, borderColor: warm.glassEdge }]}
+          >
+            <Text numberOfLines={1} style={[styles.valueText, { color: colors.text }]}>
+              {summary}
+            </Text>
+          </View>
+          <Icon name={expanded ? "chevron-up" : "chevron-down"} size={17} color={colors.textTertiary} />
+        </Pressable>
+      </SettingsCard>
+
+      {expanded ? (
+        <View testID="agent-advanced-ai-body" style={styles.expandedBody}>
+          <AgentModelsSectionView
+            brain={brain}
+            instances={instances}
+            busy={busy}
+            error={error}
+            showHeading={false}
+            onOpenRole={onOpenRole}
+            onToggleLowEffort={onToggleLowEffort}
+            onToggleStrictProvider={onToggleStrictProvider}
+          />
+          {advancedExtras}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Wired model settings backed by `GET / PUT /api/agents/{id}/brain` and the room's picker catalog. */
+export function AgentModelsSection({
+  agentId,
+  room,
+  enabled = true,
+  collapsible = false,
+  advancedExtras,
+}: {
+  agentId: string;
+  room: number;
+  enabled?: boolean;
+  collapsible?: boolean;
+  advancedExtras?: ReactNode;
+}) {
   const brainQuery = useAgentBrain(agentId, enabled);
   const pickerQuery = usePicker(room, enabled);
   const updateBrain = useUpdateAgentBrain(agentId);
   const [pickingRole, setPickingRole] = useState<AgentModelRole | null>(null);
 
-  if (brainQuery.isPending) return null;
-  const brain = brainQuery.isError ? null : (brainQuery.data ?? null);
+  if (brainQuery.isPending && !collapsible) return null;
+  const brain = brainQuery.isPending || brainQuery.isError ? null : (brainQuery.data ?? null);
   const instances = pickerQuery.data?.instances ?? [];
   const primary = parseRoleSelection(brain?.primary, brain?.options, instances);
   const work = parseRoleSelection(brain?.work, brain?.workOptions, instances);
@@ -198,35 +304,51 @@ export function AgentModelsSection({ agentId, room, enabled = true }: { agentId:
   const activeSummary = activeRole === "primary" ? primary : work;
   const activeDriver = activeRole === "primary" ? brain?.primary?.driver : brain?.work?.driver;
 
+  const onToggleLowEffort = (value: boolean) => {
+    if (!brain) return;
+    updateBrain.mutate({
+      primary: brain.primary ?? null,
+      policyId: brain.policyId ?? null,
+      options: brain.options ?? {},
+      lowEffortEvents: value,
+      mode: brain.mode ?? null,
+    });
+  };
+  const onToggleStrictProvider = (value: boolean) => {
+    if (!brain) return;
+    updateBrain.mutate({
+      primary: brain.primary ?? null,
+      policyId: brain.policyId ?? null,
+      options: brain.options ?? {},
+      strictProvider: value,
+      mode: brain.mode ?? null,
+    });
+  };
+
   return (
     <>
-      <AgentModelsSectionView
-        brain={brain}
-        instances={instances}
-        busy={updateBrain.isPending}
-        error={updateBrain.error?.message ?? null}
-        onOpenRole={(role) => setPickingRole(role)}
-        onToggleLowEffort={(value) => {
-          if (!brain) return;
-          updateBrain.mutate({
-            primary: brain.primary ?? null,
-            policyId: brain.policyId ?? null,
-            options: brain.options ?? {},
-            lowEffortEvents: value,
-            mode: brain.mode ?? null,
-          });
-        }}
-        onToggleStrictProvider={(value) => {
-          if (!brain) return;
-          updateBrain.mutate({
-            primary: brain.primary ?? null,
-            policyId: brain.policyId ?? null,
-            options: brain.options ?? {},
-            strictProvider: value,
-            mode: brain.mode ?? null,
-          });
-        }}
-      />
+      {collapsible ? (
+        <AgentAdvancedAiDisclosure
+          brain={brain}
+          instances={instances}
+          busy={updateBrain.isPending}
+          error={updateBrain.error?.message ?? null}
+          onOpenRole={(role) => setPickingRole(role)}
+          onToggleLowEffort={onToggleLowEffort}
+          onToggleStrictProvider={onToggleStrictProvider}
+          advancedExtras={advancedExtras}
+        />
+      ) : (
+        <AgentModelsSectionView
+          brain={brain}
+          instances={instances}
+          busy={updateBrain.isPending}
+          error={updateBrain.error?.message ?? null}
+          onOpenRole={(role) => setPickingRole(role)}
+          onToggleLowEffort={onToggleLowEffort}
+          onToggleStrictProvider={onToggleStrictProvider}
+        />
+      )}
 
       {brain ? (
         <RoleModelPickerSheet
@@ -306,6 +428,14 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   valueText: { fontSize: 12.5, lineHeight: 16, fontWeight: "600", letterSpacing: -0.15 },
+  summaryPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: 124,
+  },
+  expandedBody: { gap: 12 },
   unavailableRow: { paddingHorizontal: 14, paddingVertical: 14, gap: 3 },
   error: { paddingHorizontal: 6 },
 });

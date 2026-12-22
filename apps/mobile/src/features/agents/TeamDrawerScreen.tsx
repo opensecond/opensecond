@@ -1,280 +1,178 @@
-import { useState } from "react";
-import { View } from "react-native";
-import type { AgentEscalationPolicy, AgentRow, AgentVisibilityMode } from "@/api";
-import { budgetGauge, buildOrgTree, type OrgTreeNode } from "@/features/team/model";
-import { inBackground } from "@/log";
+import { Pressable, StyleSheet, View } from "react-native";
+import type { AgentRow } from "@/api";
+import { buildOrgTree, type OrgTreeNode } from "@/features/team/model";
 import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
-import { useAgentSupervisionAction, useOpenSecondState, useUpdateAgentSupervision } from "@/state/queries";
+import { useOpenSecondState } from "@/state/queries";
 import { useTheme } from "@/theme";
-import {
-  ActionSheet,
-  Button,
-  Chip,
-  EmptyState,
-  PickChip,
-  Screen,
-  Section,
-  TeammateAvatar,
-  Text,
-  TextField,
-  castRoleFor,
-  usePullRefresh,
-} from "@/ui";
+import { Button, Chip, EmptyState, Icon, Screen, TeammateAvatar, Text, castRoleFor, usePullRefresh } from "@/ui";
+import { friendlyBudgetLine, friendlyStatus, friendlyWorksWithLine } from "./friendly";
 
-const VISIBILITY_OPTIONS: readonly { mode: AgentVisibilityMode; label: string }[] = [
-  { mode: "auto", label: "Auto" },
-  { mode: "home_direct", label: "Home" },
-  { mode: "team_drawer", label: "Drawer" },
-];
-
-const ESCALATION_OPTIONS: readonly { policy: AgentEscalationPolicy; label: string }[] = [
-  { policy: "one_hop", label: "1-hop" },
-  { policy: "direct_owner", label: "Owner" },
-  { policy: "manager_only", label: "Manager" },
-];
-
-function roleLabel(agent: AgentRow): string {
-  if (agent.roleTier === "chief" || agent.id === "main") return "Chief";
-  if (agent.roleTier === "lead" || !agent.reportsTo) return "Lead";
-  return "Specialist";
-}
-
-function statusChip(agent: AgentRow): { label: string; tone?: "danger" | "warning" | "success" } {
-  if (!agent.enabled) return { label: "Paused" };
-  if (agent.budget?.brake === "hard_brake") return { label: "Budget brake", tone: "danger" };
-  if (agent.escalationNote || agent.surface === "needs_you" || agent.pendingApprovals > 0) {
-    return { label: "Needs you", tone: "warning" };
-  }
-  if ((agent.workSummary?.active ?? 0) > 0) return { label: "Active", tone: "success" };
-  if (agent.budget?.brake === "soft_warn") return { label: "Budget ≥80%", tone: "warning" };
-  return { label: "Quiet" };
-}
-
-function OrgTreeCard({
-  node,
-  expandedId,
-  onToggleExpand,
-  onOpenChat,
-  onOpenDetail,
-  onPickManager,
-}: {
-  node: OrgTreeNode;
-  expandedId: string | null;
-  onToggleExpand: (id: string) => void;
+export interface TeamListContentProps {
+  agents: readonly AgentRow[];
   onOpenChat: (room: number) => void;
   onOpenDetail: (agent: AgentRow) => void;
-  onPickManager: (node: OrgTreeNode) => void;
+  onAddTeammate: () => void;
+}
+
+function TeammateCard({
+  node,
+  allAgents,
+  onOpenChat,
+  onOpenDetail,
+}: {
+  node: OrgTreeNode;
+  allAgents: readonly AgentRow[];
+  onOpenChat: (room: number) => void;
+  onOpenDetail: (agent: AgentRow) => void;
 }) {
   const { agent, depth, children } = node;
-  const { colors, spacing, radius } = useTheme();
-  const update = useUpdateAgentSupervision(agent.id);
-  const act = useAgentSupervisionAction(agent.id);
-  const [budgetDraft, setBudgetDraft] = useState(agent.budgetLimitCents != null ? (agent.budgetLimitCents / 100).toFixed(2) : "");
+  const { colors, spacing, radius, warm } = useTheme();
   const isMain = agent.id === "main";
-  const expanded = expandedId === agent.id;
-  const busy = update.isPending || act.isPending;
-  const error = update.error ?? act.error;
-  const gauge = budgetGauge(agent);
-  const chip = statusChip(agent);
-  const vis: AgentVisibilityMode = agent.visibilityMode ?? "auto";
-  const policy: AgentEscalationPolicy = agent.escalationPolicy ?? "one_hop";
-
-  const saveBudget = () => {
-    const clean = budgetDraft.trim();
-    if (!clean) {
-      update.mutate({ budgetLimitCents: null });
-      return;
-    }
-    const parsed = Number(clean);
-    if (!Number.isFinite(parsed) || parsed < 0) return;
-    update.mutate({ budgetLimitCents: Math.round(parsed * 100) });
-  };
+  const status = friendlyStatus(agent);
+  const worksWith = friendlyWorksWithLine(agent, allAgents);
+  const budget = friendlyBudgetLine(agent);
+  const borderColor =
+    agent.budget?.brake === "hard_brake" ? colors.danger : agent.budget?.brake === "soft_warn" ? colors.warning : warm.glassEdge;
 
   return (
     <View style={{ gap: spacing.sm }}>
       <View
-        testID={`mobile-org-node-${agent.id}`}
-        style={{
-          marginLeft: depth > 0 ? Math.min(depth, 3) * 14 : 0,
-          padding: spacing.md,
-          borderRadius: radius.md,
-          backgroundColor: colors.surface,
-          borderWidth: 1,
-          borderColor:
-            agent.budget?.brake === "hard_brake"
-              ? colors.danger
-              : agent.budget?.brake === "soft_warn"
-                ? colors.warning
-                : colors.borderDefault,
-          gap: spacing.sm,
-        }}
+        testID={`team-card-${agent.id}`}
+        style={[
+          styles.card,
+          {
+            marginLeft: depth > 0 ? Math.min(depth, 3) * 16 : 0,
+            padding: spacing.md,
+            borderRadius: radius.lg,
+            backgroundColor: colors.surface,
+            borderColor,
+            gap: spacing.sm,
+          },
+        ]}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-          <TeammateAvatar role={castRoleFor({ id: agent.id, name: agent.name, lead: isMain })} name={agent.name} lead={isMain} size={36} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs }}>
-              <Text weight="600" numberOfLines={1}>
-                {agent.name}
+        <View style={[styles.topRow, { gap: spacing.sm }]}>
+          <Pressable
+            testID={`team-card-open-${agent.id}`}
+            onPress={() => onOpenDetail(agent)}
+            accessibilityRole="button"
+            accessibilityLabel={`${agent.name}, ${status.label}. ${worksWith}. Open teammate settings.`}
+            style={({ pressed }) => [
+              styles.openArea,
+              {
+                gap: spacing.sm + 2,
+                borderRadius: radius.md,
+                backgroundColor: pressed ? colors.surfaceL3 : "transparent",
+              },
+            ]}
+          >
+            <TeammateAvatar
+              role={castRoleFor({ id: agent.id, name: agent.name, lead: isMain })}
+              name={agent.name}
+              lead={isMain}
+              size={42}
+            />
+            <View style={styles.copy}>
+              <View style={[styles.nameRow, { gap: spacing.xs + 2 }]}>
+                <Text weight="600" numberOfLines={1} style={styles.name}>
+                  {agent.name}
+                </Text>
+                <Chip label={status.label} tone={status.tone} />
+              </View>
+              <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                {worksWith}
               </Text>
-              <Chip label={roleLabel(agent)} />
-              <Chip label={chip.label} />
             </View>
-            <Text variant="footnote" tone="secondary" numberOfLines={1}>
-              {agent.reportsTo ? `Reports to ${agent.reportsTo}` : "Reports to Owner (Home)"}
-              {agent.surface === "team_drawer" ? " · In drawer" : ""}
-            </Text>
-          </View>
+            <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
+          </Pressable>
+
+          <Button label="Chat" variant="secondary" accessibilityLabel={`Chat with ${agent.name}`} onPress={() => onOpenChat(agent.room)} />
         </View>
 
-        {agent.escalationNote ? (
-          <Text variant="footnote" tone="warning">
-            {agent.escalationNote}
+        {status.note ? (
+          <Text variant="footnote" tone={status.tone === "danger" ? "danger" : "warning"}>
+            {status.note}
           </Text>
         ) : null}
 
-        {gauge ? (
-          <View testID={`mobile-org-budget-${agent.id}`} style={{ gap: 4 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        {budget ? (
+          <View testID={`mobile-org-budget-${agent.id}`} style={styles.budgetWrap}>
+            <View style={styles.budgetHeader}>
               <Text variant="footnote" tone="secondary">
-                Budget
+                Monthly limit
               </Text>
-              <Text variant="footnote" tone={gauge.tone === "brake" ? "danger" : gauge.tone === "warn" ? "warning" : "secondary"}>
-                {gauge.label}
+              <Text variant="footnote" tone={budget.tone === "brake" ? "danger" : budget.tone === "warn" ? "warning" : "secondary"}>
+                {budget.label}
               </Text>
             </View>
-            <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.surfaceL3, overflow: "hidden" }}>
+            <View style={[styles.budgetTrack, { backgroundColor: colors.surfaceL3 }]}>
               <View
-                style={{
-                  height: "100%",
-                  width: `${gauge.pct}%`,
-                  backgroundColor: gauge.tone === "brake" ? colors.danger : gauge.tone === "warn" ? colors.warning : colors.done,
-                }}
+                style={[
+                  styles.budgetFill,
+                  {
+                    width: `${budget.pct}%`,
+                    backgroundColor: budget.tone === "brake" ? colors.danger : budget.tone === "warn" ? colors.warning : colors.done,
+                  },
+                ]}
               />
             </View>
-          </View>
-        ) : null}
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-          <Button label="Chat" variant="secondary" onPress={() => onOpenChat(agent.room)} />
-          <Button label={expanded ? "Close" : "Manage"} variant="secondary" onPress={() => onToggleExpand(agent.id)} />
-          <Button label="Details" variant="plain" onPress={() => onOpenDetail(agent)} />
-        </View>
-
-        {expanded ? (
-          <View style={{ gap: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.borderDefault }}>
-            {!isMain ? (
-              <Button
-                label={agent.reportsTo ? `Manager: ${agent.reportsTo} (change)` : "Manager: Owner (change)"}
-                variant="secondary"
-                disabled={busy}
-                onPress={() => onPickManager(node)}
-              />
-            ) : null}
-
-            <View style={{ gap: 4 }}>
-              <Text variant="footnote" tone="secondary">
-                Budget cap (USD)
-              </Text>
-              <View style={{ flexDirection: "row", gap: spacing.xs, alignItems: "center" }}>
-                <View style={{ flex: 1 }}>
-                  <TextField
-                    value={budgetDraft}
-                    onChangeText={setBudgetDraft}
-                    placeholder="Uncapped"
-                    keyboardType="decimal-pad"
-                    accessibilityLabel={`Budget cap for ${agent.name}`}
-                  />
-                </View>
-                <Button label="Save" loading={update.isPending} onPress={saveBudget} />
-              </View>
-            </View>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-              {VISIBILITY_OPTIONS.map((opt) => {
-                const blocked = busy || (isMain && opt.mode === "team_drawer");
-                return (
-                  <PickChip
-                    key={opt.mode}
-                    label={opt.label}
-                    selected={vis === opt.mode}
-                    check
-                    dim={blocked}
-                    accessibilityLabel={`Show ${agent.name} as ${opt.label}`}
-                    onPress={() => {
-                      if (!blocked) update.mutate({ visibilityMode: opt.mode });
-                    }}
-                  />
-                );
-              })}
-            </View>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-              {ESCALATION_OPTIONS.map((opt) => (
-                <PickChip
-                  key={opt.policy}
-                  label={opt.label}
-                  selected={policy === opt.policy}
-                  check
-                  dim={busy}
-                  accessibilityLabel={`Escalation ${opt.label} for ${agent.name}`}
-                  onPress={() => {
-                    if (!busy) update.mutate({ escalationPolicy: opt.policy });
-                  }}
-                />
-              ))}
-            </View>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-              {!isMain ? (
-                <Button
-                  label={agent.enabled ? "Pause" : "Resume"}
-                  variant="secondary"
-                  loading={act.isPending}
-                  onPress={() => act.mutate({ action: agent.enabled ? "pause" : "resume" })}
-                />
-              ) : null}
-              {agent.reportsTo ? (
-                <Button label="Take over" variant="secondary" loading={act.isPending} onPress={() => act.mutate({ action: "takeover" })} />
-              ) : null}
-              {agent.escalationNote ? (
-                <Button label="Resolve" variant="secondary" loading={act.isPending} onPress={() => act.mutate({ action: "resolve" })} />
-              ) : null}
-            </View>
-
-            {error ? (
-              <Text variant="footnote" tone="danger">
-                {error.message}
-              </Text>
-            ) : null}
           </View>
         ) : null}
       </View>
 
       {children.map((child) => (
-        <OrgTreeCard
-          key={child.agent.id}
-          node={child}
-          expandedId={expandedId}
-          onToggleExpand={onToggleExpand}
-          onOpenChat={onOpenChat}
-          onOpenDetail={onOpenDetail}
-          onPickManager={onPickManager}
-        />
+        <TeammateCard key={child.agent.id} node={child} allAgents={allAgents} onOpenChat={onOpenChat} onOpenDetail={onOpenDetail} />
       ))}
     </View>
   );
 }
 
-/** Calm Team Drawer screen displaying the persisted org tree, rolled-up budgets, and quick supervision controls. */
-export function TeamDrawerScreen({ navigation }: RootScreenProps<"TeamDrawer">) {
+/** Pure calm Team list view: each card opens one unified teammate screen and has a single Chat button. */
+export function TeamListContent({ agents, onOpenChat, onOpenDetail, onAddTeammate }: TeamListContentProps) {
   const { spacing } = useTheme();
+  const tree = buildOrgTree(agents);
+
+  return (
+    <View style={{ gap: spacing.md }}>
+      <View style={[styles.header, { gap: spacing.sm }]}>
+        <View style={styles.headerText}>
+          <View style={[styles.titleRow, { gap: spacing.xs + 2 }]}>
+            <Text variant="headline" accessibilityRole="header">
+              Your team
+            </Text>
+            <Chip label={String(agents.length)} accessibilityLabel={`${agents.length} teammates`} />
+          </View>
+          <Text variant="footnote" tone="secondary">
+            Teammates who work for you. Direct teammates appear on Home.
+          </Text>
+        </View>
+      </View>
+
+      {tree.length === 0 ? (
+        <EmptyState
+          icon="people-outline"
+          title="No teammates yet"
+          message="Add a teammate to start delegating work and setting calm limits."
+          action={<Button label="Add teammate" icon="add-outline" onPress={onAddTeammate} />}
+        />
+      ) : (
+        <View style={{ gap: spacing.sm }}>
+          {tree.map((node) => (
+            <TeammateCard key={node.agent.id} node={node} allAgents={agents} onOpenChat={onOpenChat} onOpenDetail={onOpenDetail} />
+          ))}
+          <View testID="team-add-teammate" style={{ paddingTop: spacing.xs }}>
+            <Button label="Add teammate" icon="add-outline" variant="secondary" block onPress={onAddTeammate} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Calm "Your team" screen listing teammates, direct/nested relationships, monthly limits, and unified navigation. */
+export function TeamDrawerScreen({ navigation }: RootScreenProps<"TeamDrawer">) {
   const state = useOpenSecondState();
   const agents = state.data?.agents ?? [];
-  const tree = buildOrgTree(agents);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [pickingFor, setPickingFor] = useState<OrgTreeNode | null>(null);
-  const reparent = useUpdateAgentSupervision(pickingFor?.agent.id ?? "main");
 
   const pull = usePullRefresh(async () => {
     await state.refetch();
@@ -282,63 +180,28 @@ export function TeamDrawerScreen({ navigation }: RootScreenProps<"TeamDrawer">) 
 
   return (
     <Screen scroll {...pull}>
-      <View style={{ gap: spacing.lg }}>
-        <Section
-          title="Team hierarchy"
-          count={agents.length}
-          subtitle="Direct reports appear on Home. Nested agents stay calmly here unless escalated or over budget."
-        >
-          {tree.length === 0 ? (
-            <EmptyState
-              icon="people-outline"
-              title="No teammates yet"
-              message="Add teammates in Settings to organize reporting lines and budgets."
-            />
-          ) : (
-            <View style={{ padding: spacing.sm, gap: spacing.sm }}>
-              {tree.map((node) => (
-                <OrgTreeCard
-                  key={node.agent.id}
-                  node={node}
-                  expandedId={expandedId}
-                  onToggleExpand={(id) => setExpandedId((cur) => (cur === id ? null : id))}
-                  onOpenChat={(room) => openChat(navigation, { room })}
-                  onOpenDetail={(agent) => navigation.navigate("AgentDetail", { id: agent.id, name: agent.name })}
-                  onPickManager={(nodeToEdit) => setPickingFor(nodeToEdit)}
-                />
-              ))}
-            </View>
-          )}
-        </Section>
-      </View>
-
-      <ActionSheet
-        visible={pickingFor !== null}
-        title={pickingFor ? `Reports to (${pickingFor.agent.name})` : "Reports to"}
-        onClose={() => setPickingFor(null)}
-        actions={
-          pickingFor
-            ? [
-                {
-                  label: "Owner (Home)",
-                  icon: pickingFor.agent.reportsTo == null ? "checkmark-circle" : undefined,
-                  onPress: () => {
-                    inBackground(reparent.mutateAsync({ reportsTo: null }), "TeamDrawerScreen: reparent owner");
-                    setPickingFor(null);
-                  },
-                },
-                ...pickingFor.managerCandidates.map((cand) => ({
-                  label: cand.name,
-                  icon: pickingFor.agent.reportsTo === cand.id ? ("checkmark-circle" as const) : undefined,
-                  onPress: () => {
-                    inBackground(reparent.mutateAsync({ reportsTo: cand.id }), "TeamDrawerScreen: reparent agent");
-                    setPickingFor(null);
-                  },
-                })),
-              ]
-            : []
-        }
+      <TeamListContent
+        agents={agents}
+        onOpenChat={(room) => openChat(navigation, { room })}
+        onOpenDetail={(agent) => navigation.navigate("AgentDetail", { id: agent.id, name: agent.name })}
+        onAddTeammate={() => navigation.navigate("ImportTeammate")}
       />
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", paddingHorizontal: 4 },
+  headerText: { flex: 1, gap: 4 },
+  titleRow: { flexDirection: "row", alignItems: "center" },
+  card: { borderWidth: 1 },
+  topRow: { flexDirection: "row", alignItems: "center" },
+  openArea: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", paddingVertical: 4, paddingRight: 4 },
+  copy: { flex: 1, minWidth: 0, gap: 3 },
+  nameRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
+  name: { flexShrink: 1 },
+  budgetWrap: { gap: 4, paddingTop: 2 },
+  budgetHeader: { flexDirection: "row", justifyContent: "space-between" },
+  budgetTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
+  budgetFill: { height: "100%", borderRadius: 3 },
+});
