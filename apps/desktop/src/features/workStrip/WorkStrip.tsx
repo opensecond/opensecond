@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { TOP_STRIP_PX } from "@/features/shell/spaces.ts";
+import { useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { NEW_TAB_ID, openNewTab } from "./newTab.ts";
 import { useWorkStripItems } from "./workStripItems.ts";
@@ -22,6 +23,9 @@ export function WorkStrip({ isMac }: { isMac: boolean }) {
   const roomId = useWorkspace((s) => s.activeRoom);
   const { items, routeInRoom } = useWorkStripItems(roomId);
   const newTabFlag = useRoomStrip(roomId).newTab;
+  const sidebarOpen = useRoomSidebar((s) => s.open);
+  const activeThreadId = useRoomSidebar((s) => s.rooms[roomId]?.activeThreadId ?? null);
+  const sidebarTaskId = sidebarOpen && activeThreadId?.startsWith("task:") ? Number(activeThreadId.slice(5)) : null;
   const onRoom = route.kind === "room" && route.roomId === roomId;
   const onNewTab = route.kind === "newTab" && route.roomId === roomId;
   const hasNewTab = newTabFlag || onNewTab;
@@ -58,7 +62,16 @@ export function WorkStrip({ isMac }: { isMac: boolean }) {
       />
     );
   }
-  const activeId = onRoom ? "chat" : onNewTab ? NEW_TAB_ID : route.kind === "task" ? `task-${route.taskId}` : null;
+  const activeId =
+    onRoom && sidebarTaskId != null && Number.isFinite(sidebarTaskId) && items.some((i) => i.taskId === sidebarTaskId)
+      ? `task-${sidebarTaskId}`
+      : onRoom
+        ? "chat"
+        : onNewTab
+          ? NEW_TAB_ID
+          : route.kind === "task"
+            ? `task-${route.taskId}`
+            : null;
   return (
     <Suspense fallback={null}>
       <StripTabs isMac={isMac} roomId={roomId} items={items} onRoom={onRoom} activeId={activeId} newTab={hasNewTab} />

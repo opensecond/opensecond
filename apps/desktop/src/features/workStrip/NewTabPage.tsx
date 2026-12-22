@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { Issue } from "@/api/types.ts";
 import { Icon, cn, useToast } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { NEW_TAB_FOCUS_EVENT } from "./newTab.ts";
@@ -143,8 +144,9 @@ export function NewTabPage({ roomId, isMac }: NewTabPageProps) {
       openSplit(roomId, issue.id, { open: s.sidebarOpen, setOpen: (open) => s.setSidebarOpen(open) });
       s.selectRoom(roomId);
     } else {
-      // The task takes New tab's place: no history entry back to an empty New tab.
-      s.replaceRoute({ kind: "task", taskId: issue.id });
+      // Open directly in this channel's unified ThreadPane without leaving a stale New tab history entry.
+      if (s.route.kind === "newTab") store.setState({ route: { kind: "room", roomId }, activeRoom: roomId });
+      openThreadInPane(store, { kind: "thread", roomId, threadId: `task:${issue.id}` });
     }
   };
 

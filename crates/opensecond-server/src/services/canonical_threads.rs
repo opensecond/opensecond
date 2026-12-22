@@ -1,9 +1,9 @@
 //! Canonical unified Thread service backing `/api/threads/*`.
 //!
-//! Converges bounded Thread `rooms`, optional attached Work facets (`issues`), and active
+//! Converges bounded Thread `rooms`, optional attached Work facets (`thread_work`), and active
 //! execution leases (`threads` / workers / live turns) behind one API surface with full
-//! `opensecond-rebac` containment and zero SQLite schema changes. Legacy `/api/tasks/*` and
-//! `/api/runner/sessions/*` routes continue to operate as thin adapters alongside this service.
+//! `opensecond-rebac` containment. Legacy `/api/tasks/*` and `/api/runner/sessions/*` routes
+//! continue to operate as thin adapters alongside this service.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -430,6 +430,23 @@ impl CanonicalThreadService {
     async fn resolve_session_ref(&self, raw: &str) -> Result<ResolvedRef, CanonicalThreadError> {
         let session_id = SessionId::parse(raw)
             .map_err(|_| CanonicalThreadError::Refused("invalid session id".to_owned()))?;
+        // Check persisted `threads.thread_id` first so historical/migrated sessions remain
+        // resolvable even if their original runner machine is no longer configured.
+        if let Some(room_id) = self
+            .app
+            .threads()
+            .thread_room_of(session_id.as_str(), None)
+            .await
+            .map_err(|e| match e {
+                crate::services::threads::ThreadError::Database(db) => {
+                    CanonicalThreadError::Database(db)
+                }
+                other => CanonicalThreadError::Refused(other.to_string()),
+            })?
+            && let Some(room) = self.app.rooms().store().get(room_id).await?
+        {
+            return Ok(ResolvedRef::Room(room));
+        }
         if self
             .app
             .runners()

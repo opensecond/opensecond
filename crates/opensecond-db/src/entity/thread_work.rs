@@ -1,4 +1,5 @@
-//! `issues`: every task, the person's and the assistant's, and the findings filed under them.
+//! `thread_work`: the optional 1:1 work facet attached to a bounded Thread (`rooms.id`).
+//! Title, creation time, and `space_id` live solely on `rooms`.
 #![expect(
     clippy::unused_async_trait_impl,
     reason = "SeaORM's model macro writes loaders that await nothing for a table without relations"
@@ -14,16 +15,17 @@
 
 use sea_orm::entity::prelude::*;
 
-/// A task.
+/// Work facet for one Thread room.
 #[sea_orm::model]
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
-#[sea_orm(table_name = "issues")]
+#[sea_orm(table_name = "thread_work")]
 pub(crate) struct Model {
-    /// Its id.
-    #[sea_orm(primary_key)]
-    pub(crate) id: i64,
-    /// Its title.
-    pub(crate) title: String,
+    /// Its Thread room (`rooms.id`).
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub(crate) room_id: i64,
+    /// Its monotonic legacy numeric task id.
+    #[sea_orm(unique)]
+    pub(crate) task_id: i64,
     /// Its brief.
     pub(crate) body: Option<String>,
     /// Whose it is.
@@ -52,20 +54,18 @@ pub(crate) struct Model {
     pub(crate) decide_by: Option<String>,
     /// What it asks (JSON).
     pub(crate) decision: Option<String>,
-    /// The history line of its latest ask (kept when the ask is answered or cleared).
+    /// The `messages.id` of its latest ask (kept when the ask is answered or cleared).
     pub(crate) last_ask: Option<i64>,
     /// What the person should do.
     pub(crate) action: Option<String>,
-    /// When it was made.
-    pub(crate) created: i64,
     /// When it last changed.
     pub(crate) updated: i64,
     /// When it was done.
     pub(crate) done_at: Option<i64>,
     /// Its newest history line.
     pub(crate) last_note: Option<String>,
-    /// Its parent.
-    pub(crate) parent: Option<i64>,
+    /// Its parent Thread room (`rooms.id`).
+    pub(crate) parent_thread_id: Option<i64>,
     /// Its count so far.
     pub(crate) progress: Option<i64>,
     /// What its count goes to.
@@ -86,12 +86,12 @@ pub(crate) struct Model {
     pub(crate) model: Option<String>,
     /// Its area.
     pub(crate) area: Option<i64>,
-    /// `finding`, or none for a task.
+    /// `finding`, or none for a regular work thread.
     pub(crate) kind: Option<String>,
     /// A finding's state.
     pub(crate) landed: Option<String>,
-    /// A finding's fixing task.
-    pub(crate) fixed_by: Option<i64>,
+    /// A finding's fixing Thread room (`rooms.id`).
+    pub(crate) fixed_by_thread_id: Option<i64>,
     /// What does the work when it isn't a turn.
     pub(crate) runner: Option<String>,
     /// What its worker carries on with.
@@ -102,12 +102,13 @@ pub(crate) struct Model {
     pub(crate) session: Option<String>,
     /// The person's own request for it (JSON).
     pub(crate) requested: Option<String>,
-    /// The room that made it, when that isn't its project's.
-    pub(crate) room: Option<i64>,
+    /// The Channel that made it, when that isn't its project's.
+    pub(crate) origin_room: Option<i64>,
     /// An ultra task's run (JSON).
     pub(crate) ultra_run: Option<String>,
     /// Its worker's current stream file.
     pub(crate) turn_file: Option<String>,
+    /// Who asked for it when not the owner (JSON).
     pub(crate) requested_by: Option<String>,
     /// Server-verified external inbound sender identity (JSON); never settable by an agent.
     pub(crate) verified_requester: Option<String>,
@@ -119,8 +120,6 @@ pub(crate) struct Model {
     pub(crate) unplanned_turn: Option<i64>,
     /// The runner session it was made for automatically.
     pub(crate) made_for_session: Option<String>,
-    /// Its Space.
-    pub(crate) space_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

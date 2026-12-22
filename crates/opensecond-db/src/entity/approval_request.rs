@@ -30,7 +30,9 @@ pub(crate) struct Model {
     pub(crate) approver: String,
     /// A payment's amount, in cents.
     pub(crate) amount_cents: Option<i64>,
-    /// The task whose step asked.
+    /// Its Thread room (`rooms.id`), when linked to a work thread.
+    pub(crate) thread_id: Option<i64>,
+    /// The legacy task whose step asked.
     pub(crate) task_id: Option<i64>,
     /// `pending`, `approved`, `rejected`, `used`, `expired` or `withdrawn`.
     pub(crate) state: String,

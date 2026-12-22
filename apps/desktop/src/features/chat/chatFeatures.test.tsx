@@ -863,7 +863,8 @@ describe("QueuedMessagesTray standalone", () => {
     );
     fireEvent.click(screen.getByTestId("branch-task-submit"));
     await waitFor(() => {
-      expect(liveStore.getState().route).toEqual({ kind: "task", taskId: 901 });
+      expect(roomSidebarStore.getState().open).toBe(true);
+      expect(roomSidebarStore.getState().rooms[liveStore.getState().activeRoom]?.activeThreadId).toBe("task:901");
     });
   });
 });

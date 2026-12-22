@@ -630,9 +630,9 @@ function ThreadDetailsPanel({
 }
 
 /**
- * Unified Desktop Thread Second-Screen: consolidates ThreadDetailView, TaskDetailPage
- * (Plan checklist, Outputs/Artifacts, Details, Decision/Approval actions, Live Screen trigger),
- * and SessionDetailPage live SSE streaming into a single split-pane view with 1-click full-width expand.
+ * Unified Desktop Thread Second-Screen: combines plan checklist, outputs/artifacts, details,
+ * decision/approval actions, live screen triggers, and live SSE streaming into one split-pane view
+ * with 1-click full-width expand.
  */
 export function ThreadPane({
   roomId,

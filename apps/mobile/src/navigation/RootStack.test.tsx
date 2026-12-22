@@ -56,6 +56,10 @@ vi.doMock("@/push/native", () => ({ notificationLinking: {}, createNotificationL
 vi.doMock("@/services", () => ({ forceRefreshRoom: vi.fn() }));
 vi.doMock("@/state/hooks", () => ({ useLite: () => true, useSession: () => undefined }));
 vi.doMock("@/theme", () => ({ useTheme: () => ({ colors: {} }) }));
+vi.doMock("./LegacyThreadRedirect", () => ({
+  TaskRedirectScreen: { screen: "TaskRedirectScreen" },
+  SessionRedirectScreen: { screen: "SessionRedirectScreen" },
+}));
 vi.doMock("./Tabs", () => ({ Tabs: { screen: "Tabs" } }));
 vi.doMock("./TopBar", () => ({ TopBar: () => null }));
 

@@ -3,6 +3,7 @@ import type { Note } from "@/api/types.ts";
 import { Badge, CastTile, EmptyState, cn, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { WarmButton, WarmCheck, WarmLabel, WarmPage, WarmProgress, WarmSeg, WarmTag } from "@/design-system/warm/Warm.tsx";
 import { loadDiaryBook, localIsoDayNow, mergeBookNotes } from "@/features/diary/diaryStore.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { ProgressRing } from "@/features/goals/ProgressRing.tsx";
 import { W3_DEMO_REVIEW } from "@/features/goals/w3Demo.ts";
 import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
@@ -336,7 +337,7 @@ export function WeeklyReportPage() {
               key={item.id}
               type="button"
               className="w3-done"
-              onClick={() => store.getState().navigate({ kind: "task", taskId: item.id })}
+              onClick={() => openThreadInPane(store, { kind: "task", taskId: item.id })}
             >
               <WarmCheck checked square label={item.title} />
               <span>{item.title}</span>

@@ -1,12 +1,10 @@
 import { createRequire } from "node:module";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ASSISTANT, taskKey, type Issue } from "@/api";
+import { taskKey } from "@/api";
 import { CircularProgressRing } from "./CircularProgressRing";
-import { TaskActionsBar } from "./TaskActionsBar";
 import { DecisionPanel } from "./Decision";
 import { LiveActivityCard, ResultCard } from "./ThreadHero";
-import { threadState, type ThreadState } from "./threadState";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactNode) => string;
@@ -108,20 +106,6 @@ vi.mock("@/ui", () => ({
 }));
 
 const html = (node: ReactNode) => renderToStaticMarkup(node).replace(/<!-- -->/g, "");
-
-function task(fields: Partial<Issue> = {}): Issue {
-  return {
-    id: 7,
-    key: taskKey(7),
-    title: "Ship the redesign",
-    owner: ASSISTANT,
-    status: "working",
-    priority: 2,
-    today: false,
-    updated: "",
-    ...fields,
-  };
-}
 
 describe("the circular progress ring", () => {
   it("draws done of total as an arc, breathing while it runs", () => {
@@ -243,42 +227,5 @@ describe("the ask, flat on the page", () => {
     expect(out).not.toContain("thread-hero-waiting");
     expect(out).not.toContain("Ship the redesign");
     expect(out).not.toContain(taskKey(7));
-  });
-});
-
-describe("the state-gated actions", () => {
-  const bar = (t: Issue, state: ThreadState) =>
-    html(
-      <TaskActionsBar
-        task={t}
-        issues={[t]}
-        decision={null}
-        answersInPage={false}
-        state={state}
-        onStop={() => undefined}
-        onMore={() => undefined}
-      />,
-    );
-
-  it("offers Stop only while it really runs, never over a finished plan", () => {
-    const live = task({ live: { state: "running", alarm: false }, plan: { done: 3, total: 5 } });
-    expect(threadState(live)).toBe("running");
-    const running = bar(live, threadState(live));
-    expect(running).toContain(">Stop<");
-    expect(running).not.toContain("Mark done");
-
-    const finished = task({ live: { state: "running", alarm: false }, plan: { done: 5, total: 5 } });
-    const ready = bar(finished, threadState(finished));
-    expect(ready).not.toContain(">Stop<");
-    expect(ready).toContain("Mark done");
-  });
-
-  it("keeps one main action and the rest behind …, with no Not now on the assistant's work", () => {
-    const out = bar(task({ status: "todo" }), "ready");
-    expect(out).toContain("Mark done");
-    expect(out).toContain('aria-label="More actions"');
-    expect(out).not.toContain("Not now");
-    expect(out).not.toContain("Archive");
-    expect(bar(task({ status: "done" }), "done")).toContain("Reopen");
   });
 });

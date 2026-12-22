@@ -244,6 +244,138 @@ impl ThreadStore {
         Ok(removed.rows_affected > 0)
     }
 
+    /// Returns the bounded Thread room linked to runner session `id` (optionally scoped to
+    /// `machine`), if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn thread_room_of(
+        &self,
+        id: &str,
+        machine: Option<&str>,
+    ) -> Result<Option<opensecond_core::RoomId>, DbError> {
+        let mut q = thread::Entity::find()
+            .select_only()
+            .column(thread::Column::ThreadId)
+            .filter(thread::Column::Id.eq(id))
+            .filter(thread::Column::ThreadId.is_not_null());
+        if let Some(m) = machine {
+            q = q.filter(thread::Column::Machine.eq(m));
+        }
+        let room_id: Option<Option<i64>> = q
+            .order_by_desc(thread::Column::UpdatedAt)
+            .into_tuple()
+            .one(&self.conn)
+            .await?;
+        Ok(room_id.flatten().map(opensecond_core::RoomId::new))
+    }
+
+    /// Attaches `room` to the runner session `(machine, id)` without overwriting an existing link.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_thread_room(
+        &self,
+        machine: &str,
+        id: &str,
+        room: opensecond_core::RoomId,
+    ) -> Result<bool, DbError> {
+        use sea_orm::sea_query::Expr;
+        Ok(thread::Entity::update_many()
+            .col_expr(thread::Column::ThreadId, Expr::value(room.get()))
+            .filter(thread::Column::Machine.eq(machine))
+            .filter(thread::Column::Id.eq(id))
+            .exec(&self.conn)
+            .await?
+            .rows_affected
+            > 0)
+    }
+
+    /// Ensures runner session `(machine, id)` has a bounded Thread room (creating one under Main
+    /// if missing) and links `thread_id` in one write transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn ensure_thread_room(
+        &self,
+        machine: &str,
+        id: &str,
+        title: &str,
+        now: jiff::Timestamp,
+    ) -> Result<opensecond_core::RoomId, DbError> {
+        use sea_orm::ActiveModelTrait as _;
+        use sea_orm::sea_query::Expr;
+        let txn = begin_write(&self.conn).await?;
+        if let Some(existing) = thread::Entity::find_by_id((machine.to_owned(), id.to_owned()))
+            .one(&txn)
+            .await?
+            && let Some(rid) = existing.thread_id
+        {
+            txn.commit().await?;
+            return Ok(opensecond_core::RoomId::new(rid));
+        }
+        // Check if linked via `links` table.
+        if let Some(rid) = crate::entity::link::Entity::find()
+            .select_only()
+            .column(crate::entity::link::Column::ThreadId)
+            .filter(crate::entity::link::Column::Kind.eq("thread"))
+            .filter(crate::entity::link::Column::Reference.eq(id))
+            .into_tuple::<i64>()
+            .one(&txn)
+            .await?
+        {
+            thread::Entity::update_many()
+                .col_expr(thread::Column::ThreadId, Expr::value(rid))
+                .filter(thread::Column::Machine.eq(machine))
+                .filter(thread::Column::Id.eq(id))
+                .exec(&txn)
+                .await?;
+            txn.commit().await?;
+            return Ok(opensecond_core::RoomId::new(rid));
+        }
+        let main_space =
+            crate::entity::room::Entity::find_by_id(opensecond_core::RoomId::MAIN.get())
+                .one(&txn)
+                .await?
+                .map_or(opensecond_core::SpaceId::PERSONAL.get(), |r| r.space_id);
+        let name = {
+            let t = title.trim();
+            if t.is_empty() {
+                id.to_owned()
+            } else {
+                t.to_owned()
+            }
+        };
+        let room_row = crate::entity::room::ActiveModel {
+            name: Set(name),
+            created_at: Set(millis(now)),
+            project_id: Set(None),
+            parent: Set(Some(opensecond_core::RoomId::MAIN.get())),
+            task: Set(None),
+            anchor: Set(None),
+            archived_at: Set(None),
+            space_id: Set(main_space),
+            visibility: Set("public".to_owned()),
+            kind: Set(opensecond_core::scope::ScopeLifetime::Bounded
+                .as_str()
+                .to_owned()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        thread::Entity::update_many()
+            .col_expr(thread::Column::ThreadId, Expr::value(room_row.id))
+            .filter(thread::Column::Machine.eq(machine))
+            .filter(thread::Column::Id.eq(id))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(opensecond_core::RoomId::new(room_row.id))
+    }
+
     /// Every followed thread, the longest followed first, each with its latest look when one
     /// is known, read in one transaction.
     ///
@@ -309,7 +441,9 @@ async fn upsert(conn: &impl ConnectionTrait, t: &CodingThread) -> Result<(), DbE
         model: Set(t.model.clone()),
         effort: Set(t.effort.clone()),
         question: Set(t.question.clone()),
+        thread_id: Set(None),
     };
+    // Preserve existing `thread_id` on upsert (do not list it in `update_columns`).
     thread::Entity::insert(row)
         .on_conflict(
             OnConflict::columns([thread::Column::Machine, thread::Column::Id])

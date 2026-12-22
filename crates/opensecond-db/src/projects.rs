@@ -13,7 +13,7 @@ use sea_orm::{
     EntityTrait, IntoActiveModel, QueryFilter,
 };
 
-use crate::entity::{issue, project};
+use crate::entity::{project, thread_work};
 use crate::tasks::date;
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -173,13 +173,13 @@ impl ProjectStore {
         if change.status.is_some_and(|s| s != ProjectStatus::Archived)
             && was == Some(ProjectStatus::Archived)
         {
-            issue::Entity::update_many()
+            thread_work::Entity::update_many()
                 .col_expr(
-                    issue::Column::ParkedUntil,
+                    thread_work::Column::ParkedUntil,
                     Expr::value(Option::<String>::None),
                 )
-                .filter(issue::Column::Pid.eq(pid.get()))
-                .filter(issue::Column::ParkedUntil.eq(PARKED_BY_ARCHIVE))
+                .filter(thread_work::Column::Pid.eq(pid.get()))
+                .filter(thread_work::Column::ParkedUntil.eq(PARKED_BY_ARCHIVE))
                 .exec(&txn)
                 .await?;
         }
@@ -218,18 +218,23 @@ async fn park(
     pid: ProjectId,
     project_hard: bool,
 ) -> Result<(), DbError> {
-    let mut query = issue::Entity::update_many()
-        .col_expr(issue::Column::ParkedUntil, Expr::value(PARKED_BY_ARCHIVE))
-        .filter(issue::Column::Pid.eq(pid.get()))
-        .filter(issue::Column::Status.is_in([Status::Todo.as_str(), Status::Working.as_str()]))
-        .filter(issue::Column::ParkedUntil.is_null())
+    let mut query = thread_work::Entity::update_many()
+        .col_expr(
+            thread_work::Column::ParkedUntil,
+            Expr::value(PARKED_BY_ARCHIVE),
+        )
+        .filter(thread_work::Column::Pid.eq(pid.get()))
         .filter(
-            issue::Column::Hard
+            thread_work::Column::Status.is_in([Status::Todo.as_str(), Status::Working.as_str()]),
+        )
+        .filter(thread_work::Column::ParkedUntil.is_null())
+        .filter(
+            thread_work::Column::Hard
                 .eq(false)
-                .or(issue::Column::Due.is_null()),
+                .or(thread_work::Column::Due.is_null()),
         );
     if project_hard {
-        query = query.filter(issue::Column::Due.is_not_null());
+        query = query.filter(thread_work::Column::Due.is_not_null());
     }
     query.exec(conn).await?;
     Ok(())

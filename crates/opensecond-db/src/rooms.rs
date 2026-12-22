@@ -14,8 +14,8 @@ use sea_orm::{
 };
 
 use crate::entity::{
-    call, configured_agent, failover_event, family_room, issue, live_activity, message,
-    prefix_ledger, room, setting, wa_chat, wa_sent,
+    call, configured_agent, failover_event, family_room, live_activity, message, prefix_ledger,
+    room, setting, thread_work, wa_chat, wa_sent,
 };
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -275,6 +275,11 @@ impl RoomStore {
                 message::Column::CreatedAt,
             ])
             .filter(message::Column::RoomId.is_in(ids))
+            .filter(
+                Condition::any()
+                    .add(message::Column::EventKind.is_null())
+                    .add(message::Column::EventKind.ne("trace")),
+            )
             .order_by_asc(message::Column::Id)
             .into_tuple::<(i64, i64, message::Author, i64)>()
             .all(&self.conn)
@@ -513,6 +518,10 @@ impl RoomStore {
     /// [`RoomStoreError::NotFound`], [`RoomStoreError::MainProtected`],
     /// [`RoomStoreError::AgentRoomProtected`], [`RoomStoreError::FamilyRoomProtected`],
     /// [`RoomStoreError::TaskThreadNotChannel`], or [`RoomStoreError::Db`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "transactionally cascades bounded children and clears surviving origin_room refs"
+    )]
     pub async fn delete_channel(&self, id: RoomId) -> Result<DeletedRoom, RoomStoreError> {
         let txn = begin_write(&self.conn).await?;
         let row = check_delete_guards(&txn, id).await?;
@@ -531,10 +540,14 @@ impl RoomStore {
             .exec(&txn)
             .await?;
 
-        // Preserve tasks while clearing their room pointer.
-        issue::Entity::update_many()
-            .col_expr(issue::Column::Room, Expr::value(Option::<i64>::None))
-            .filter(issue::Column::Room.is_in(removed_ids.clone()))
+        // Preserve unrelated work threads while clearing their origin_room pointer.
+        thread_work::Entity::update_many()
+            .col_expr(
+                thread_work::Column::OriginRoom,
+                Expr::value(Option::<i64>::None),
+            )
+            .filter(thread_work::Column::OriginRoom.is_in(removed_ids.clone()))
+            .filter(thread_work::Column::RoomId.is_not_in(removed_ids.clone()))
             .exec(&txn)
             .await?;
 
@@ -805,6 +818,11 @@ pub(crate) async fn is_empty_thread<C: ConnectionTrait>(
 
     let messages = message::Entity::find()
         .filter(message::Column::RoomId.eq(id.get()))
+        .filter(
+            Condition::any()
+                .add(message::Column::EventKind.is_null())
+                .add(message::Column::EventKind.ne("trace")),
+        )
         .count(conn)
         .await?;
     let children = room::Entity::find()

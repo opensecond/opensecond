@@ -14,8 +14,8 @@ use super::{
 };
 use crate::DbError;
 use crate::entity::{
-    call_hint, call_line, file, import_file, import_row, import_run, issue, issue_event, message,
-    note,
+    call_hint, call_line, file, import_file, import_row, import_run, message, note, room,
+    thread_work, thread_work_seq,
 };
 use crate::time::instant;
 
@@ -46,10 +46,9 @@ pub enum Numbered {
 impl Numbered {
     fn table(self) -> &'static str {
         match self {
-            Self::Messages => message::Entity.table_name(),
+            Self::Messages | Self::TaskEvents => message::Entity.table_name(),
             Self::Files => file::Entity.table_name(),
-            Self::Tasks => issue::Entity.table_name(),
-            Self::TaskEvents => issue_event::Entity.table_name(),
+            Self::Tasks => thread_work::Entity.table_name(),
             Self::Notes => note::Entity.table_name(),
             Self::CallLines => call_line::Entity.table_name(),
             Self::CallHints => call_hint::Entity.table_name(),
@@ -65,6 +64,23 @@ impl ImportStore {
     ///
     /// [`DbError::Query`].
     pub async fn next_id(&self, table: Numbered) -> Result<i64, DbError> {
+        if table == Numbered::Tasks {
+            use sea_orm::QuerySelect as _;
+            let seq = thread_work_seq::Entity::find_by_id(1)
+                .one(&self.txn)
+                .await?
+                .map_or(1, |row| row.next_task_id);
+            let max_task = thread_work::Entity::find()
+                .select_only()
+                .column_as(thread_work::Column::TaskId.max(), "max_id")
+                .into_tuple::<Option<i64>>()
+                .one(&self.txn)
+                .await?
+                .flatten()
+                .unwrap_or(0)
+                .saturating_add(1);
+            return Ok(seq.max(max_task).max(1));
+        }
         let name = table.table();
         let backend = self.txn.get_database_backend();
         let row = self
@@ -91,10 +107,87 @@ impl ImportStore {
     ///
     /// [`DbError::Query`], for one when a task is not there.
     pub async fn update_tasks(&self, rows: &[ImportedTask]) -> Result<(), DbError> {
+        use sea_orm::{ActiveModelTrait as _, ActiveValue::Set, sea_query::Expr};
         for row in rows {
-            issue::Entity::update(issue::ActiveModel::from(row))
+            let existing = thread_work::Entity::find()
+                .filter(thread_work::Column::TaskId.eq(row.id))
+                .one(&self.txn)
+                .await?
+                .ok_or_else(|| {
+                    DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+                        "task {} not found",
+                        row.id
+                    )))
+                })?;
+            room::Entity::update_many()
+                .col_expr(room::Column::Name, Expr::value(row.title.clone()))
+                .col_expr(room::Column::CreatedAt, Expr::value(row.created))
+                .filter(room::Column::Id.eq(existing.room_id))
                 .exec(&self.txn)
                 .await?;
+            let parent_thread_id = match row.parent {
+                Some(p) => super::rows::task_room_id(&self.txn, p).await?,
+                None => None,
+            };
+            let fixed_by_thread_id = match row.fixed_by {
+                Some(f) => super::rows::task_room_id(&self.txn, f).await?,
+                None => None,
+            };
+            let last_ask = match row.last_ask {
+                Some(ev) => super::rows::event_message_id(&self.txn, ev)
+                    .await?
+                    .or(Some(ev)),
+                None => None,
+            };
+            thread_work::ActiveModel {
+                room_id: Set(existing.room_id),
+                task_id: Set(row.id),
+                body: Set(row.body.clone()),
+                owner: Set(row.owner.clone()),
+                status: Set(row.status.clone()),
+                goal: Set(row.goal),
+                project: Set(row.project.clone()),
+                pid: Set(row.pid),
+                hard: Set(row.hard),
+                size: Set(row.size.clone()),
+                priority: Set(row.priority),
+                due: Set(row.due.clone()),
+                today: Set(row.today),
+                parked_until: Set(row.parked_until.clone()),
+                decide_by: Set(row.decide_by.clone()),
+                decision: Set(row.decision.clone()),
+                last_ask: Set(last_ask),
+                action: Set(row.action.clone()),
+                updated: Set(row.updated),
+                done_at: Set(row.done_at),
+                last_note: Set(row.last_note.clone()),
+                parent_thread_id: Set(parent_thread_id),
+                progress: Set(row.progress),
+                total: Set(row.total),
+                count_unit: Set(row.count_unit.clone()),
+                tracked: Set(row.tracked),
+                eta: Set(row.eta.clone()),
+                ultra: Set(row.ultra),
+                ultra_parallel: Set(row.ultra_parallel),
+                ultra_budget: Set(row.ultra_budget),
+                model: Set(row.model.clone()),
+                area: Set(row.area),
+                kind: Set(row.kind.clone()),
+                landed: Set(row.landed.clone()),
+                fixed_by_thread_id: Set(fixed_by_thread_id),
+                runner: Set(row.runner.clone()),
+                next: Set(row.next.clone()),
+                unit: Set(row.unit.clone()),
+                session: Set(row.session.clone()),
+                requested: Set(row.requested.clone()),
+                origin_room: Set(row.room),
+                ultra_run: Set(row.ultra_run.clone()),
+                turn_file: Set(row.turn_file.clone()),
+                requested_by: Set(row.requested_by.clone()),
+                ..Default::default()
+            }
+            .update(&self.txn)
+            .await?;
         }
         Ok(())
     }

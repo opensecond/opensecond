@@ -8,7 +8,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{chrome_device, chrome_task};
+use crate::entity::{chrome_device, chrome_task, thread_work};
 use crate::time::{instant, millis};
 
 /// A paired profile, as the server reads it.
@@ -271,14 +271,27 @@ impl ChromeStore {
         device: i64,
         at: Timestamp,
     ) -> Result<(), DbError> {
+        use sea_orm::QuerySelect as _;
+        let thread_id = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::TaskId.eq(task))
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
         chrome_task::Entity::insert(chrome_task::ActiveModel {
             task: Set(task),
             device: Set(device),
             at: Set(millis(at)),
+            thread_id: Set(thread_id),
         })
         .on_conflict(
             OnConflict::column(chrome_task::Column::Task)
-                .update_columns([chrome_task::Column::Device, chrome_task::Column::At])
+                .update_columns([
+                    chrome_task::Column::Device,
+                    chrome_task::Column::At,
+                    chrome_task::Column::ThreadId,
+                ])
                 .to_owned(),
         )
         .exec(&self.conn)

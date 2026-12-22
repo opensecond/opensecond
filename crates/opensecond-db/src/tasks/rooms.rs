@@ -1,26 +1,29 @@
-//! The room a task was made in (`NewTask::room`, written with the task in one insert), when
-//! that isn't its project's: an agent's tasks are the tasks made in its room, and only those
-//! are its own.
+//! The Channel a work thread was made in (`NewTask::room` -> `thread_work.origin_room`), when
+//! that isn't its project's: an agent's work threads are those made in its room.
 
 use opensecond_core::RoomId;
 use opensecond_core::task::{Task, TaskId};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-use super::{TaskStore, rows};
+use super::{TaskStore, find_many_ordered};
 use crate::DbError;
-use crate::entity::issue;
+use crate::entity::thread_work;
 
 impl TaskStore {
-    /// The room the task `id` was made in, when one was recorded.
+    /// The Channel the task `id` was made in, when one was recorded.
     ///
     /// # Errors
     ///
     /// [`DbError`].
     pub async fn room_of(&self, id: TaskId) -> Result<Option<RoomId>, DbError> {
-        Ok(issue::Entity::find_by_id(id.get())
+        Ok(thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::OriginRoom)
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .into_tuple::<Option<i64>>()
             .one(&self.conn)
             .await?
-            .and_then(|row| row.room)
+            .flatten()
             .map(RoomId::new))
     }
 
@@ -36,11 +39,11 @@ impl TaskStore {
         if rooms.is_empty() {
             return Ok(std::collections::BTreeMap::new());
         }
-        let found: Vec<(i64, Option<i64>)> = issue::Entity::find()
+        let found: Vec<(i64, Option<i64>)> = thread_work::Entity::find()
             .select_only()
-            .column(issue::Column::Id)
-            .column(issue::Column::Room)
-            .filter(issue::Column::Room.is_in(rooms.iter().map(|room| room.get())))
+            .column(thread_work::Column::TaskId)
+            .column(thread_work::Column::OriginRoom)
+            .filter(thread_work::Column::OriginRoom.is_in(rooms.iter().map(|room| room.get())))
             .into_tuple()
             .all(&self.conn)
             .await?;
@@ -56,14 +59,16 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn in_room(&self, room: RoomId, limit: u64) -> Result<Vec<Task>, DbError> {
-        rows(
-            issue::Entity::find()
-                .filter(issue::Column::Room.eq(room.get()))
-                .order_by_desc(issue::Column::Updated)
-                .order_by_desc(issue::Column::Id)
-                .limit(limit)
-                .all(&self.conn)
-                .await?,
-        )
+        let ids: Vec<i64> = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::TaskId)
+            .filter(thread_work::Column::OriginRoom.eq(room.get()))
+            .order_by_desc(thread_work::Column::Updated)
+            .order_by_desc(thread_work::Column::TaskId)
+            .limit(limit)
+            .into_tuple()
+            .all(&self.conn)
+            .await?;
+        find_many_ordered(&self.conn, &ids).await
     }
 }

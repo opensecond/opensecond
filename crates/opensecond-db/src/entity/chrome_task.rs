@@ -19,6 +19,8 @@ pub(crate) struct Model {
     pub(crate) device: i64,
     /// When it was set, in ms.
     pub(crate) at: i64,
+    /// Its Thread room (`rooms.id`), when backed by a work thread.
+    pub(crate) thread_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -16,6 +16,7 @@ import {
 } from "@/design-system/index.ts";
 import { WarmButton, WarmLabel, WarmPage, WarmSwitch, WarmTabs, WarmTag } from "@/design-system/warm/Warm.tsx";
 import { PREVIEW_CALENDAR, PREVIEW_SCHEDULED } from "@/features/phase4PreviewData.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -381,7 +382,7 @@ export function CalendarPage() {
   };
 
   const openItemTarget = (item: CalendarItem) => {
-    if (item.task) store.getState().navigate({ kind: "task", taskId: item.task });
+    if (item.task) openThreadInPane(store, { kind: "task", taskId: item.task });
     else if (item.project) store.getState().navigate({ kind: "project", projectId: item.project });
   };
 

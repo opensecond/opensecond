@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Job } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, CardHeader, CardTitle, Dialog, EmptyState, useToast, Icon } from "@/design-system/index.ts";
 import { PREVIEW_JOBS } from "@/features/phase4PreviewData.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface JobDetailPageProps {
@@ -152,7 +153,7 @@ export function JobDetailPage({ jobId }: JobDetailPageProps) {
                 Linked Task E-{taskId}
                 {taskTitle ? ` · ${taskTitle}` : ""}
               </span>
-              <Button size="sm" variant="secondary" onClick={() => store.getState().navigate({ kind: "task", taskId })}>
+              <Button size="sm" variant="secondary" onClick={() => openThreadInPane(store, { kind: "task", taskId })}>
                 Open Task
               </Button>
             </CardBody>

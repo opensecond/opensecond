@@ -22,6 +22,8 @@ pub(crate) struct Model {
     pub(crate) since_ms: i64,
     /// Its Needs-you task, for a sign-in that expired.
     pub(crate) alert_task: Option<i64>,
+    /// Its alert Thread room (`rooms.id`), when linked.
+    pub(crate) alert_thread_id: Option<i64>,
     /// That task is out of sight while the owner's snooze lasts (0 or 1).
     pub(crate) alert_snoozed: i32,
 }

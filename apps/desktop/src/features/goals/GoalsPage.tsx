@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CompassGoal, Goal, GoalCompass, GoalLinkRef } from "@/api/types.ts";
 import { Button, Dialog, EmptyState, Input, Textarea, useToast, Icon, type TeammateRole } from "@/design-system/index.ts";
 import { WarmButton, WarmPage } from "@/design-system/warm/Warm.tsx";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { formatShortDay } from "@/features/projects/DeadlinePopover.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
@@ -215,7 +216,7 @@ export function GoalsPage() {
       if (Number.isFinite(roomId)) store.getState().navigate({ kind: "room", roomId });
     } else if (link.targetKind === "task") {
       const taskId = Number.parseInt(link.targetId, 10);
-      if (Number.isFinite(taskId)) store.getState().navigate({ kind: "task", taskId });
+      if (Number.isFinite(taskId)) openThreadInPane(store, { kind: "task", taskId });
     } else {
       const spaceId = Number.parseInt(link.targetId, 10);
       if (Number.isFinite(spaceId)) {

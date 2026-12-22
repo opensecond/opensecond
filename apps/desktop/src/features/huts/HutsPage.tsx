@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { CloudVmSnapshot, MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Icon, cn } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { CloudVmCard } from "@/features/cloudVm/CloudVmCard.tsx";
 import { PREVIEW_MACHINES, PREVIEW_RUNNERS } from "@/features/phase4PreviewData.ts";
 import { isSingleLocalDevice, resolveHomeDeviceId, resolveMachineRole } from "@/features/settings/hutRole.ts";
@@ -262,7 +263,7 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   accounts={onMachine}
                   isHome={machine.id === homeDeviceId}
                   defaultDetailsOpen={idx === 0}
-                  onOpenSession={(sessionId) => store.getState().navigate({ kind: "session", sessionId })}
+                  onOpenSession={(sessionId) => openThreadInPane(store, { kind: "session", sessionId })}
                 />
               );
             })}

@@ -8,7 +8,7 @@ import { placeableMachines } from "@/features/machines/machineNames";
 import { isOlderServer } from "@/features/machines/machines";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
-import { api } from "@/services";
+import { api, prefsStore } from "@/services";
 import { usePrefs } from "@/state/hooks";
 import { useMachineSummary, useOpenSecondState, usePicker, useProviderPreferences } from "@/state/queries";
 import { queryKeys } from "@/state/query";
@@ -120,7 +120,14 @@ export function RunOnDeviceScreen({ navigation, route }: RootScreenProps<"RunOnD
       });
       const id = task ?? (await api.sessions.trackSession(opened.id, { room, title })).task;
       if (task != null) await api.sessions.moveToTask(opened.id, task);
-      navigation.replace("Task", { id });
+      try {
+        const detail = await api.threads.get(`task:${id}`);
+        const threadRoom = detail.id;
+        prefsStore.getState().setRoom(threadRoom);
+        navigation.replace("Chat", { room: threadRoom });
+      } catch {
+        navigation.replace("Task", { id });
+      }
       return true;
     } catch (cause) {
       setProblem(`Not opened: ${cause instanceof Error ? cause.message : "unknown"}`);

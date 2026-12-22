@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { CircularProgressRing, ContextMenu, DropdownMenu, Icon, cn, type MenuEntry } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
+import { closeRoomSidebarThread, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { TOP_STRIP_PX } from "@/features/shell/spaces.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { NEW_TAB_ID, closeNewTab, openNewTab } from "./newTab.ts";
@@ -106,9 +108,9 @@ function useStripActions(roomId: number) {
     const s = store.getState();
     if (item.taskId != null && item.kind === "task") {
       if (e?.altKey) split(item.taskId);
-      else s.navigate({ kind: "task", taskId: item.taskId });
+      else openThreadInPane(store, { kind: "task", taskId: item.taskId });
     } else if (item.kind === "session" && item.sessionId) {
-      s.navigate({ kind: "session", sessionId: item.sessionId });
+      openThreadInPane(store, { kind: "session", sessionId: item.sessionId });
     } else if (item.kind === "report" && item.url) {
       toRoom();
       s.openReport(item.title, item.url).catch(() => undefined);
@@ -122,11 +124,15 @@ function useStripActions(roomId: number) {
     dismissFromStrip(roomId, item.id, item.waiting);
     const s = store.getState();
     if (s.route.kind === "task" && s.route.taskId === item.taskId) s.selectRoom(roomId);
+    const sb = roomSidebarStore.getState();
+    if (item.taskId != null && sb.open && sb.rooms[roomId]?.activeThreadId === `task:${item.taskId}`) {
+      closeRoomSidebarThread(roomId);
+    }
   };
   const unsplit = () => closeSplit(roomId, (o) => store.getState().setSidebarOpen(o));
   const openFull = (taskId: number) => {
     unsplit();
-    store.getState().navigate({ kind: "task", taskId });
+    openThreadInPane(store, { kind: "task", taskId, expanded: true });
   };
   return { open, split, dismiss, unsplit, openFull, toRoom };
 }

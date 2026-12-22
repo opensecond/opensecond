@@ -385,8 +385,14 @@ impl MessageStore {
     ///
     /// [`DbError::Query`].
     pub async fn count_in_room(&self, room: RoomId) -> Result<u64, DbError> {
+        use sea_orm::Condition;
         Ok(message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
+            .filter(
+                Condition::any()
+                    .add(message::Column::EventKind.is_null())
+                    .add(message::Column::EventKind.ne("trace")),
+            )
             .count(&self.conn)
             .await?)
     }
@@ -442,6 +448,11 @@ impl MessageStore {
     ) -> Result<Vec<Message>, DbError> {
         let mut said = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(message::Column::EventKind.is_null())
+                    .add(message::Column::EventKind.ne("trace")),
+            )
             .filter(message::Column::Text.ne(""))
             .filter(message::Column::CreatedAt.gt(millis(since)))
             .order_by_desc(message::Column::Id)
@@ -467,9 +478,16 @@ impl MessageStore {
         anchor: MessageId,
         limit: u64,
     ) -> Result<AroundPage, DbError> {
+        use sea_orm::Condition;
+        let visible = || {
+            Condition::any()
+                .add(message::Column::EventKind.is_null())
+                .add(message::Column::EventKind.ne("trace"))
+        };
         let cap = usize::try_from(limit).unwrap_or(usize::MAX);
         let mut before_rows = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
+            .filter(visible())
             .filter(message::Column::Id.lte(anchor.get()))
             .order_by_desc(message::Column::Id)
             .limit(limit.saturating_add(1))
@@ -477,6 +495,7 @@ impl MessageStore {
             .await?;
         let mut after_rows = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
+            .filter(visible())
             .filter(message::Column::Id.gt(anchor.get()))
             .order_by_asc(message::Column::Id)
             .limit(limit.saturating_add(1))
@@ -519,8 +538,14 @@ impl MessageStore {
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn latest_page(&self, room: RoomId, limit: u64) -> Result<AroundPage, DbError> {
+        use sea_orm::Condition;
         let mut rows = message::Entity::find()
             .filter(message::Column::RoomId.eq(room.get()))
+            .filter(
+                Condition::any()
+                    .add(message::Column::EventKind.is_null())
+                    .add(message::Column::EventKind.ne("trace")),
+            )
             .order_by_desc(message::Column::Id)
             .limit(limit.saturating_add(1))
             .all(&self.conn)
@@ -547,7 +572,14 @@ pub(crate) async fn page(
     room: RoomId,
     query: HistoryQuery,
 ) -> Result<Vec<Message>, DbError> {
-    let mut select = message::Entity::find().filter(message::Column::RoomId.eq(room.get()));
+    use sea_orm::Condition;
+    let mut select = message::Entity::find()
+        .filter(message::Column::RoomId.eq(room.get()))
+        .filter(
+            Condition::any()
+                .add(message::Column::EventKind.is_null())
+                .add(message::Column::EventKind.ne("trace")),
+        );
     if let Some(before) = query.before {
         select = select.filter(message::Column::Id.lt(before.get()));
     }
@@ -607,7 +639,12 @@ pub(crate) async fn count_unread(
 ) -> Result<u64, DbError> {
     let mut unread = message::Entity::find()
         .filter(message::Column::RoomId.eq(room.get()))
-        .filter(message::Column::Author.eq(message::Author::Assistant));
+        .filter(message::Column::Author.eq(message::Author::Assistant))
+        .filter(
+            sea_orm::Condition::any()
+                .add(message::Column::EventKind.is_null())
+                .add(message::Column::EventKind.ne("trace")),
+        );
     if let Some(seen) = seen_through {
         unread = unread.filter(message::Column::Id.gt(seen.get()));
     }
@@ -624,6 +661,11 @@ pub(crate) async fn has_before(
         .select_only()
         .column(message::Column::Id)
         .filter(message::Column::RoomId.eq(room.get()))
+        .filter(
+            sea_orm::Condition::any()
+                .add(message::Column::EventKind.is_null())
+                .add(message::Column::EventKind.ne("trace")),
+        )
         .filter(message::Column::Id.lt(message.get()))
         .into_tuple::<i64>()
         .one(conn)

@@ -28,7 +28,9 @@ pub(crate) use lists::{
 };
 pub use threads::{AgentThread, ThreadPlace};
 
-use crate::entity::{approval_request, configured_agent, issue, message, project, room, space};
+use crate::entity::{
+    approval_request, configured_agent, message, project, room, space, thread_work,
+};
 use crate::time::millis;
 use crate::{DbError, begin_write};
 
@@ -350,8 +352,8 @@ impl AgentStore {
         if history.is_some() {
             return Err(AgentStoreError::HasHistory(id.clone()));
         }
-        let tasks = issue::Entity::find()
-            .filter(issue::Column::Room.eq(agent.room_id))
+        let tasks = thread_work::Entity::find()
+            .filter(thread_work::Column::OriginRoom.eq(agent.room_id))
             .one(&txn)
             .await?;
         if tasks.is_some() {

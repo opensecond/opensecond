@@ -53,13 +53,6 @@ export type RootStackParamList = {
    * the run is attached to it; without, a new task is made for it in the room open now.
    */
   RunOnDevice: { task?: number; title?: string } | undefined;
-  /**
-   * Move to task…: the open task a session's next turns work on (a server that keeps plans). `tasks`: the ones it works
-   * on now, left out of the list; `title` shows while the state hasn't the session.
-   */
-  MoveToTask: { session: string; title?: string; tasks?: number[] };
-  /** One run of a task's that this server keeps no transcript of (an imported one): what it was asked and answered. */
-  TaskRun: { task: number; run: number };
   /** Rename, from a task page's menu: `title` shows while the state hasn't the task. */
   RenameTask: { id: number; title: string };
   /** OpenSecond's browser, live, and taking it over. */

@@ -11,7 +11,7 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{configured_agent, issue, room, space, space_binding};
+use crate::entity::{configured_agent, room, space, space_binding};
 use crate::time::{instant, millis};
 
 /// A Space to make.
@@ -199,19 +199,22 @@ impl SpaceStore {
         }
         let rooms = room::Entity::find()
             .filter(room::Column::SpaceId.eq(id.get()))
+            .filter(room::Column::Kind.eq(opensecond_core::scope::ScopeLifetime::Ongoing.as_str()))
+            .filter(room::Column::Task.is_null())
             .count(&self.conn)
             .await?;
         if rooms > 0 {
             return Err(SpaceRemoval::HasRooms(rooms));
         }
         let txn = self.conn.begin().await?;
-        // Its tasks go to the Personal Space; the goals linked to it lose that link.
-        issue::Entity::update_many()
+        // Its task/bounded thread rooms go to the Personal Space; the goals linked to it lose
+        // that link.
+        room::Entity::update_many()
             .col_expr(
-                issue::Column::SpaceId,
+                room::Column::SpaceId,
                 sea_orm::sea_query::Expr::value(SpaceId::PERSONAL.get()),
             )
-            .filter(issue::Column::SpaceId.eq(id.get()))
+            .filter(room::Column::SpaceId.eq(id.get()))
             .exec(&txn)
             .await?;
         crate::goal_links::drop_target(

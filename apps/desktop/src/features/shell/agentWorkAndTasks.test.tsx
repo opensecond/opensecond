@@ -5,7 +5,6 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RoomIsland } from "@/features/chat/RoomIsland.tsx";
 import { islandVisible, resetIslands } from "@/features/chat/roomIslandStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { TaskDetailPage } from "@/features/tasks/TaskDetailPage.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { LiveAgentPill, formatRunningFor } from "./LiveAgentPill.tsx";
@@ -291,23 +290,5 @@ describe("Room-scoped agent work", () => {
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Run on device/ }));
     expect(store.getState().taskLauncher).toEqual({ mode: "run" });
-  });
-});
-
-describe("Task Thread back link", () => {
-  it("goes back to Tasks from a personal task, its project as the crumb, and it can be handed off", () => {
-    const store = renderWith(<TaskDetailPage taskId={311} isMac={false} onOpenExternal={() => undefined} />);
-    expect(screen.getByTestId("task-back-home")).toHaveTextContent("Design System");
-    expect(screen.getByTestId("task-handoff")).toHaveTextContent("Hand off to Your assistant");
-    expect(screen.queryByTestId("task-run-on-device")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("task-back-home"));
-    expect(store.getState().route).toEqual({ kind: "tasks" });
-  });
-
-  it("goes back to its Room for an agent thread", () => {
-    const store = renderWith(<TaskDetailPage taskId={301} isMac={false} onOpenExternal={() => undefined} />);
-    expect(screen.getByTestId("task-back-home")).toHaveTextContent("Design System");
-    fireEvent.click(screen.getByTestId("task-back-home"));
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
   });
 });

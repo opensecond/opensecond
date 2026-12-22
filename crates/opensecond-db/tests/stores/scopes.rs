@@ -318,7 +318,20 @@ async fn a_legacy_task_gets_its_scope_on_demand() {
     let tasks = db.tasks();
     let made = tasks.create(task("Old"), Who::Person, at(1)).await.unwrap();
     let room = db.rooms().of_task(made.id).await.unwrap().unwrap();
-    // As a task made before every task had a Scope.
+    // Phase 4: every task is 1:1 keyed on its thread room (`ON DELETE CASCADE`), so no orphan
+    // task can exist without a Scope, and deleting the room cascades the task.
+    assert_eq!(tasks.ensure_all_threads(at(2)).await.unwrap(), 0);
+    assert_eq!(
+        tasks.ensure_thread(made.id, at(3)).await.unwrap(),
+        Some(room.id)
+    );
+    assert!(
+        tasks
+            .ensure_thread(opensecond_core::task::TaskId::new(999), at(4))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
     let conn = sea_orm::Database::connect(url.as_str()).await.unwrap();
     sea_orm::ConnectionTrait::execute_unprepared(
@@ -329,20 +342,7 @@ async fn a_legacy_task_gets_its_scope_on_demand() {
     .unwrap();
     conn.close().await.unwrap();
     assert!(db.rooms().of_task(made.id).await.unwrap().is_none());
-    assert_eq!(tasks.ensure_all_threads(at(2)).await.unwrap(), 1);
-    let again = tasks.ensure_thread(made.id, at(3)).await.unwrap().unwrap();
-    assert_eq!(
-        db.rooms().of_task(made.id).await.unwrap().unwrap().id,
-        again
-    );
-    assert_eq!(tasks.ensure_all_threads(at(4)).await.unwrap(), 0);
-    assert!(
-        tasks
-            .ensure_thread(opensecond_core::task::TaskId::new(999), at(5))
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(tasks.get(made.id).await.unwrap().is_none());
 }
 
 #[tokio::test]

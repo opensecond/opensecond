@@ -14,7 +14,9 @@ pub(crate) struct Model {
     /// Its id.
     #[sea_orm(primary_key)]
     pub(crate) id: i64,
-    /// Its task.
+    /// Its Thread room (`rooms.id`).
+    pub(crate) thread_id: i64,
+    /// Its legacy task id.
     pub(crate) issue: i64,
     /// The file's path or the link.
     #[sea_orm(column_name = "ref")]

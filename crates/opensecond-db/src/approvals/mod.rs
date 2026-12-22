@@ -29,7 +29,7 @@ pub use use_approval::{OverCap, StepToUse};
 use crate::agents::rows::{approver_id, cents_column};
 use crate::entity::{
     approval_file, approval_link_nonce, approval_request, approval_slack_post, approver,
-    configured_agent,
+    configured_agent, thread_work,
 };
 use crate::time::millis;
 use crate::{DbError, begin_write};
@@ -144,6 +144,18 @@ impl ApprovalStore {
         let (id, made) = if let Some(row) = same {
             (row.id, false)
         } else {
+            let thread_id = match new.task {
+                Some(task) => {
+                    thread_work::Entity::find()
+                        .select_only()
+                        .column(thread_work::Column::RoomId)
+                        .filter(thread_work::Column::TaskId.eq(task.get()))
+                        .into_tuple::<i64>()
+                        .one(&txn)
+                        .await?
+                }
+                None => None,
+            };
             let row = approval_request::ActiveModel {
                 agent_id: Set(new.agent.as_str().to_owned()),
                 kind: Set(new.kind.as_str().to_owned()),
@@ -153,6 +165,7 @@ impl ApprovalStore {
                 payload_hash: Set(hash.as_bytes().to_vec()),
                 approver: Set(new.approver.as_str().into_owned()),
                 amount_cents: Set(new.amount_cents.map(cents_column)),
+                thread_id: Set(thread_id),
                 task_id: Set(new.task.map(TaskId::get)),
                 state: Set(RequestState::Pending.as_str().to_owned()),
                 created_at: Set(millis(now)),
@@ -716,6 +729,18 @@ pub(crate) async fn import_in(
     imported.validate()?;
     check_agent(conn, &imported.agent).await?;
     let decided = imported.decided.as_ref();
+    let thread_id = match imported.task {
+        Some(task) => {
+            thread_work::Entity::find()
+                .select_only()
+                .column(thread_work::Column::RoomId)
+                .filter(thread_work::Column::TaskId.eq(task.get()))
+                .into_tuple::<i64>()
+                .one(conn)
+                .await?
+        }
+        None => None,
+    };
     let row = approval_request::ActiveModel {
         agent_id: Set(imported.agent.as_str().to_owned()),
         kind: Set(imported.kind.as_str().to_owned()),
@@ -725,6 +750,7 @@ pub(crate) async fn import_in(
         payload_hash: Set(imported.payload_hash().as_bytes().to_vec()),
         approver: Set(imported.approver.as_str().into_owned()),
         amount_cents: Set(imported.amount_cents.map(cents_column)),
+        thread_id: Set(thread_id),
         task_id: Set(imported.task.map(TaskId::get)),
         state: Set(imported.state.as_str().to_owned()),
         state_reason: Set(imported.state_reason.clone()),

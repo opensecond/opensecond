@@ -3,6 +3,7 @@ import type { BranchTaskReply, ChatMsg } from "@/api/types.ts";
 import { Button, Dialog, Input, Switch, Textarea, useToast, Icon } from "@/design-system/index.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "./sidebar/openThread.ts";
 import { deriveBranchTaskTitle } from "./messageExtraActions.ts";
 
 export interface BranchTaskDialogProps {
@@ -86,7 +87,7 @@ export function BranchTaskDialog({ message, onClose, onBranched }: BranchTaskDia
         start: startImmediately,
       });
       await store.getState().refreshRoomState();
-      store.getState().navigate({ kind: "task", taskId: reply.task });
+      openThreadInPane(store, { kind: "task", taskId: reply.task });
       pushToast({ title: `Branched ${reply.key}: ${cleanTitle}`, tone: "success" });
       onBranched?.(reply);
       onClose();

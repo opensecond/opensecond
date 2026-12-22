@@ -17,6 +17,7 @@ import {
   cn,
   useToast,
 } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { PREVIEW_SESSIONS } from "@/features/phase3Data.ts";
 import { PREVIEW_JOBS } from "@/features/phase4PreviewData.ts";
 import { ScheduledPage } from "@/features/scheduled/ScheduledPage.tsx";
@@ -269,7 +270,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                 <button
                   type="button"
                   data-testid={`job-task-link-${job.id}`}
-                  onClick={() => store.getState().navigate({ kind: "task", taskId: taskRef.id })}
+                  onClick={() => openThreadInPane(store, { kind: "task", taskId: taskRef.id })}
                   className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                 >
                   E-{taskRef.id} · {taskRef.title}
@@ -415,7 +416,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                         </div>
                       </div>
                       {w.task && (
-                        <Button size="sm" variant="ghost" onClick={() => store.getState().navigate({ kind: "task", taskId: w.task! })}>
+                        <Button size="sm" variant="ghost" onClick={() => openThreadInPane(store, { kind: "task", taskId: w.task! })}>
                           Open Task
                         </Button>
                       )}
@@ -507,7 +508,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => store.getState().navigate({ kind: "session", sessionId: sess.id })}
+                          onClick={() => openThreadInPane(store, { kind: "session", sessionId: sess.id })}
                           className="truncate text-left text-list font-semibold text-[var(--eh-text)] hover:text-[var(--eh-text)] hover:underline"
                         >
                           {sess.title}
@@ -521,7 +522,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                             key={taskId}
                             type="button"
                             data-testid={`activity-session-task-${sess.id}-${taskId}`}
-                            onClick={() => store.getState().navigate({ kind: "task", taskId })}
+                            onClick={() => openThreadInPane(store, { kind: "task", taskId })}
                             className="inline-flex items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-text)]/40 hover:text-[var(--eh-text)]"
                           >
                             Task #{taskId}

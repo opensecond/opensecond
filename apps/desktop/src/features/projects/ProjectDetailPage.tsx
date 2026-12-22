@@ -16,6 +16,7 @@ import {
   useToast,
   Icon,
 } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ProgressRing } from "@/features/goals/ProgressRing.tsx";
 import { AreaStageIcon, AreaTreeView, unwrapAreaNodes, type AreaFilterOwner, type AreaFilterStage } from "./AreaTreeView.tsx";
@@ -427,7 +428,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                   key={row.id}
                   type="button"
                   onClick={() => {
-                    if (row.task) store.getState().navigate({ kind: "task", taskId: row.task });
+                    if (row.task) openThreadInPane(store, { kind: "task", taskId: row.task });
                   }}
                   className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-left hover:bg-[var(--eh-hover)]"
                 >
@@ -452,7 +453,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                 stageFilter={stageFilter}
                 ownerFilter={ownerFilter}
                 scheduledIds={scheduledIds}
-                onOpenTask={(taskId) => store.getState().navigate({ kind: "task", taskId })}
+                onOpenTask={(taskId) => openThreadInPane(store, { kind: "task", taskId })}
               />
             ))}
 
@@ -464,7 +465,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                     <button
                       key={task.id}
                       type="button"
-                      onClick={() => store.getState().navigate({ kind: "task", taskId: task.id })}
+                      onClick={() => openThreadInPane(store, { kind: "task", taskId: task.id })}
                       className="flex items-center justify-between gap-2 rounded-[var(--eh-radius-row)] px-2 py-1.5 text-left hover:bg-[var(--eh-hover)]"
                     >
                       <span className={cn("truncate text-list", task.status === "done" && "text-[var(--eh-text-faint)] line-through")}>
@@ -534,7 +535,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                   >
                                     <button
                                       type="button"
-                                      onClick={() => store.getState().navigate({ kind: "task", taskId: card.id })}
+                                      onClick={() => openThreadInPane(store, { kind: "task", taskId: card.id })}
                                       className="flex flex-col gap-1 text-left"
                                     >
                                       <div className="flex items-center justify-between text-micro font-mono text-[var(--eh-text-faint)]">
@@ -566,7 +567,7 @@ export function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
                                               <button
                                                 key={step.id}
                                                 type="button"
-                                                onClick={() => store.getState().navigate({ kind: "task", taskId: step.id })}
+                                                onClick={() => openThreadInPane(store, { kind: "task", taskId: step.id })}
                                                 className="flex items-center gap-1.5 text-left text-caption text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
                                               >
                                                 <AreaStageIcon state={step.state} />

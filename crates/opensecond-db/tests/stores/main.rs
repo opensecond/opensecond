@@ -23,6 +23,7 @@ mod message_traces;
 mod messaging;
 mod paired_runners;
 mod pairing;
+mod phase4_migration;
 mod pinned_messages;
 mod plugins;
 mod pools;

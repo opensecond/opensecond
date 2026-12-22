@@ -1,3 +1,4 @@
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
@@ -216,7 +217,10 @@ describe("Briefings Desktop plugin UI slots", () => {
     expect(section).toBeInTheDocument();
     const prepRow = await screen.findByTestId("briefings-sidebar-prep-Design Review@2026-12-06T11:00:00Z");
     fireEvent.click(prepRow);
-    expect(navSpy).toHaveBeenCalledWith({ kind: "task", taskId: 77 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe("task:77");
+    expect(navSpy).not.toHaveBeenCalledWith({ kind: "task", taskId: 77 });
+    resetRoomSidebar();
   });
 
   it("isolates a failing briefings slot inside PluginErrorBoundary", async () => {

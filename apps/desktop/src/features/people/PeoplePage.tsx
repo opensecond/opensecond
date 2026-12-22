@@ -3,6 +3,7 @@ import type { Fact, Issue } from "@/api/types.ts";
 import { CastTile, EmptyState, Icon, Input, Textarea, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmLabel, WarmPage, WarmSearchField, WarmSwitch } from "@/design-system/warm/Warm.tsx";
 import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "@/features/goals/w3Demo.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
@@ -388,7 +389,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
                                   key={task.id}
                                   type="button"
                                   className="wk-lnk ink"
-                                  onClick={() => store.getState().navigate({ kind: "task", taskId: task.id })}
+                                  onClick={() => openThreadInPane(store, { kind: "task", taskId: task.id })}
                                 >
                                   {task.title}
                                 </button>

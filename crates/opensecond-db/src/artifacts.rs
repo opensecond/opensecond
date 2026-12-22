@@ -12,7 +12,7 @@ use sea_orm::{
     EntityTrait, IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::artifact;
+use crate::entity::{artifact, thread_work};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -94,7 +94,9 @@ impl ArtifactStore {
         caption: Option<&str>,
         now: Timestamp,
     ) -> Result<StoredArtifact, DbError> {
+        let thread_id = thread_room_of(&self.conn, task).await?;
         let row = artifact::ActiveModel {
+            thread_id: Set(thread_id),
             issue: Set(task.get()),
             reference: Set(reference.to_owned()),
             kind: Set(kind.to_owned()),
@@ -104,7 +106,7 @@ impl ArtifactStore {
             ..Default::default()
         };
         artifact::Entity::insert(row)
-            .on_conflict_do_nothing_on([artifact::Column::Issue, artifact::Column::Reference])
+            .on_conflict_do_nothing_on([artifact::Column::ThreadId, artifact::Column::Reference])
             .exec(&self.conn)
             .await?;
         let found = self.find(task, reference).await?.ok_or(DbError::Query(
@@ -192,9 +194,11 @@ impl ArtifactStore {
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(str::to_owned);
+        let thread_id = thread_room_of(&txn, task).await?;
         let mut added = Vec::with_capacity(fresh.len());
         for (place, item) in (start..).zip(fresh) {
             let row = artifact::ActiveModel {
+                thread_id: Set(thread_id),
                 issue: Set(task.get()),
                 reference: Set(item.reference.clone()),
                 kind: Set(item.kind.clone()),
@@ -227,7 +231,9 @@ impl ArtifactStore {
         data: &str,
         now: Timestamp,
     ) -> Result<StoredArtifact, DbError> {
+        let thread_id = thread_room_of(&self.conn, task).await?;
         let row = artifact::ActiveModel {
+            thread_id: Set(thread_id),
             issue: Set(task.get()),
             reference: Set(post_url.to_owned()),
             kind: Set(X_REPLY.to_owned()),
@@ -238,7 +244,7 @@ impl ArtifactStore {
         };
         artifact::Entity::insert(row)
             .on_conflict(
-                OnConflict::columns([artifact::Column::Issue, artifact::Column::Reference])
+                OnConflict::columns([artifact::Column::ThreadId, artifact::Column::Reference])
                     .update_column(artifact::Column::Data)
                     .to_owned(),
             )
@@ -341,6 +347,22 @@ async fn next_round(conn: &impl ConnectionTrait, task: TaskId) -> Result<i64, Db
         .await?
         .flatten();
     Ok(highest.unwrap_or(0) + 1)
+}
+
+async fn thread_room_of(conn: &impl ConnectionTrait, task: TaskId) -> Result<i64, DbError> {
+    let found: Option<i64> = thread_work::Entity::find()
+        .select_only()
+        .column(thread_work::Column::RoomId)
+        .filter(thread_work::Column::TaskId.eq(task.get()))
+        .into_tuple()
+        .one(conn)
+        .await?;
+    found.ok_or_else(|| {
+        DbError::Query(sea_orm::DbErr::RecordNotFound(format!(
+            "no thread_work for task {}",
+            task.get()
+        )))
+    })
 }
 
 /// The kind of an X post's suggestions.

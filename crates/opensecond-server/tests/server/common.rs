@@ -187,6 +187,26 @@ impl TestApp {
         Self::with_mode(AuthMode::Enforce).await
     }
 
+    /// A new app in `dir` (reusing an existing database file inside it, if present).
+    pub(crate) async fn in_dir(dir: TempDir) -> Self {
+        Self::build_in(dir, AuthMode::Enforce, PushSenders::default(), None, None).await
+    }
+
+    /// A new app in `dir` whose dependencies `change` customizes (reusing an existing database).
+    pub(crate) async fn in_dir_with_dependencies(
+        dir: TempDir,
+        change: impl FnOnce(Dependencies, &std::path::Path) -> Dependencies,
+    ) -> Self {
+        Self::build_in(
+            dir,
+            AuthMode::Enforce,
+            PushSenders::default(),
+            None,
+            Some(Box::new(change)),
+        )
+        .await
+    }
+
     /// A new app in `mode`.
     pub(crate) async fn with_mode(mode: AuthMode) -> Self {
         Self::with_push(mode, PushSenders::default()).await

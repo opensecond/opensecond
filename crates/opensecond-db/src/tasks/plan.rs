@@ -23,8 +23,8 @@ use sea_orm::{
     QueryOrder, QuerySelect,
 };
 
-use super::{TaskStore, TaskStoreError, note};
-use crate::entity::{issue, plan_step};
+use super::{TaskStore, TaskStoreError, note, thread_room_of};
+use crate::entity::{plan_step, thread_work};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -149,7 +149,11 @@ impl TaskStore {
     /// [`DbError`].
     pub async fn turn_unplanned(&self, id: TaskId, now: Timestamp) -> Result<bool, DbError> {
         let txn = begin_write(&self.conn).await?;
-        let Some(row) = issue::Entity::find_by_id(id.get()).one(&txn).await? else {
+        let Some(row) = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(id.get()))
+            .one(&txn)
+            .await?
+        else {
             return Ok(false);
         };
         let steps = plan_step::Entity::find()
@@ -159,9 +163,9 @@ impl TaskStore {
         if steps > 0 {
             return Ok(false);
         }
-        issue::Entity::update_many()
-            .col_expr(issue::Column::UnplannedTurn, Expr::value(millis(now)))
-            .filter(issue::Column::Id.eq(id.get()))
+        thread_work::Entity::update_many()
+            .col_expr(thread_work::Column::UnplannedTurn, Expr::value(millis(now)))
+            .filter(thread_work::Column::TaskId.eq(id.get()))
             .exec(&txn)
             .await?;
         let first = row.unplanned_turn.is_none();
@@ -392,10 +396,10 @@ async fn write_reconciled(
             .exec(conn)
             .await?;
     }
-    issue::Entity::update_many()
-        .col_expr(issue::Column::PlanUpdated, Expr::value(millis(now)))
-        .col_expr(issue::Column::Updated, Expr::value(millis(now)))
-        .filter(issue::Column::Id.eq(id.get()))
+    thread_work::Entity::update_many()
+        .col_expr(thread_work::Column::PlanUpdated, Expr::value(millis(now)))
+        .col_expr(thread_work::Column::Updated, Expr::value(millis(now)))
+        .filter(thread_work::Column::TaskId.eq(id.get()))
         .exec(conn)
         .await?;
     Ok(())
@@ -424,8 +428,9 @@ async fn write(
     by: Who,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    let thread_id = thread_room_of(conn, id).await?;
     plan_step::Entity::delete_many()
-        .filter(plan_step::Column::Issue.eq(id.get()))
+        .filter(plan_step::Column::ThreadId.eq(thread_id))
         .exec(conn)
         .await?;
     let rows: Vec<plan_step::ActiveModel> = outcome
@@ -433,6 +438,7 @@ async fn write(
         .iter()
         .enumerate()
         .map(|(position, step)| plan_step::ActiveModel {
+            thread_id: Set(thread_id),
             issue: Set(id.get()),
             step: Set(to_column(step.id)),
             parent: Set(step.parent.map(to_column)),
@@ -454,21 +460,21 @@ async fn write(
     if !rows.is_empty() {
         plan_step::Entity::insert_many(rows).exec(conn).await?;
     }
-    let mut update = issue::Entity::update_many()
-        .col_expr(issue::Column::PlanUpdated, Expr::value(millis(now)))
+    let mut update = thread_work::Entity::update_many()
+        .col_expr(thread_work::Column::PlanUpdated, Expr::value(millis(now)))
         .col_expr(
-            issue::Column::PlanLastStep,
+            thread_work::Column::PlanLastStep,
             Expr::value(to_column(outcome.last_id)),
         )
         .col_expr(
-            issue::Column::UnplannedTurn,
+            thread_work::Column::UnplannedTurn,
             Expr::value(Option::<i64>::None),
         );
     if let Some(eta) = eta {
-        update = update.col_expr(issue::Column::Eta, Expr::value(eta));
+        update = update.col_expr(thread_work::Column::Eta, Expr::value(eta));
     }
     update
-        .filter(issue::Column::Id.eq(id.get()))
+        .filter(thread_work::Column::TaskId.eq(id.get()))
         .exec(conn)
         .await?;
     note(conn, id, by, &outcome.line, now).await?;
@@ -493,14 +499,14 @@ async fn plans(
         return Ok(BTreeMap::new());
     }
     let numbers: Vec<i64> = ids.iter().map(|id| id.get()).collect();
-    let tasks: Vec<PlanColumns> = issue::Entity::find()
+    let tasks: Vec<PlanColumns> = thread_work::Entity::find()
         .select_only()
-        .column(issue::Column::Id)
-        .column(issue::Column::Eta)
-        .column(issue::Column::PlanUpdated)
-        .column(issue::Column::PlanLastStep)
-        .column(issue::Column::UnplannedTurn)
-        .filter(issue::Column::Id.is_in(numbers.clone()))
+        .column(thread_work::Column::TaskId)
+        .column(thread_work::Column::Eta)
+        .column(thread_work::Column::PlanUpdated)
+        .column(thread_work::Column::PlanLastStep)
+        .column(thread_work::Column::UnplannedTurn)
+        .filter(thread_work::Column::TaskId.is_in(numbers.clone()))
         .into_tuple()
         .all(conn)
         .await?;

@@ -3,6 +3,7 @@ import type { ScheduledItem, ScheduledPage } from "@/api/types.ts";
 import { Button, Card, CardBody, EmptyState, Select, cn, useToast, Icon } from "@/design-system/index.ts";
 import { PREVIEW_SCHEDULED } from "@/features/phase4PreviewData.ts";
 import { loadQuietHours, type QuietHoursConfig } from "@/state/quietHours.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const KIND_LABELS: Record<string, string> = {
@@ -373,7 +374,7 @@ export function ScheduledPage({ embedded = false }: ScheduledPageProps = {}) {
                                     <button
                                       key={t.id}
                                       type="button"
-                                      onClick={() => store.getState().navigate({ kind: "task", taskId: t.id })}
+                                      onClick={() => openThreadInPane(store, { kind: "task", taskId: t.id })}
                                       className="rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
                                     >
                                       {t.key} · {t.title}

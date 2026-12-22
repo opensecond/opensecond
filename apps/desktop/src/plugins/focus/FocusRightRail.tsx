@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { FocusExtractionStatusView, FocusFrameActionRequest, FocusRoomStateResponse, FocusStepView } from "@/api/types.ts";
 import { Badge, Button, Chip, Icon, IconButton, Input, ProgressBar, cn, type IconName } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { latestRoomEventKey, previewFocusState, publishRoomFocusState } from "./roomFocusState.ts";
@@ -304,7 +305,7 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
                     <Chip
                       label={`T-${taskId}`}
                       leading={<Icon name="list-checks" className="h-3 w-3" />}
-                      onClick={() => store.getState().navigate({ kind: "task", taskId })}
+                      onClick={() => openThreadInPane(store, { kind: "task", taskId })}
                     />
                   )}
                 </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Badge, Icon, ListRow, Section } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useBriefingsSummary } from "./briefingsSummaryCache.ts";
@@ -49,7 +50,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
             }
             onClick={() => {
               if (prep.taskId) {
-                store.getState().navigate({ kind: "task", taskId: prep.taskId });
+                openThreadInPane(store, { kind: "task", taskId: prep.taskId });
               } else {
                 store.getState().navigate({ kind: "settings", pane: "connections" });
               }

@@ -16,7 +16,7 @@ use sea_orm::{
     EntityName, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{import_row, import_table, run};
+use crate::entity::{import_row, import_table, run, thread, thread_work};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -293,14 +293,51 @@ impl RunStore {
     ///
     /// [`DbError`].
     pub async fn move_to(&self, id: RunId, task: TaskId) -> Result<bool, DbError> {
-        Ok(run::Entity::update_many()
-            .col_expr(run::Column::Task, Expr::value(task.get()))
-            .filter(run::Column::Id.eq(id.get()))
+        let thread_id = thread_work::Entity::find()
+            .select_only()
+            .column(thread_work::Column::RoomId)
+            .filter(thread_work::Column::TaskId.eq(task.get()))
+            .into_tuple::<i64>()
+            .one(&self.conn)
+            .await?;
+        let mut q = run::Entity::update_many().col_expr(run::Column::Task, Expr::value(task.get()));
+        if let Some(tid) = thread_id {
+            q = q.col_expr(run::Column::ThreadId, Expr::value(tid));
+        }
+        Ok(q.filter(run::Column::Id.eq(id.get()))
             .filter(run::Column::Ended.is_null())
             .exec(&self.conn)
             .await?
             .rows_affected
             > 0)
+    }
+
+    /// A Thread's runs, newest first, `limit` at most.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn of_thread(
+        &self,
+        thread_room: opensecond_core::RoomId,
+        limit: u64,
+    ) -> Result<Vec<Run>, DbError> {
+        let mut runs = run::Entity::find()
+            .filter(run::Column::ThreadId.eq(thread_room.get()))
+            .order_by_desc(run::Column::Id)
+            .all(&self.conn)
+            .await?
+            .into_iter()
+            .map(from_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        runs.sort_by(|a, b| {
+            b.started
+                .or(b.requested)
+                .cmp(&a.started.or(a.requested))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        runs.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(runs)
     }
 
     /// A task's runs, newest first, `limit` at most.
@@ -382,7 +419,27 @@ async fn insert(conn: &impl ConnectionTrait, new: NewRun, now: Timestamp) -> Res
         .map(|asked| asked.split_whitespace().collect::<Vec<_>>().join(" "))
         .map(|asked| asked.chars().take(ASKED).collect::<String>())
         .filter(|asked| !asked.is_empty());
+    let thread_id = match thread_work::Entity::find()
+        .select_only()
+        .column(thread_work::Column::RoomId)
+        .filter(thread_work::Column::TaskId.eq(new.task.get()))
+        .into_tuple::<i64>()
+        .one(conn)
+        .await?
+    {
+        Some(tid) => Some(tid),
+        None => thread::Entity::find()
+            .select_only()
+            .column(thread::Column::ThreadId)
+            .filter(thread::Column::Machine.eq(new.machine.as_str()))
+            .filter(thread::Column::Id.eq(new.thread.as_str()))
+            .into_tuple::<Option<i64>>()
+            .one(conn)
+            .await?
+            .flatten(),
+    };
     let row = run::ActiveModel {
+        thread_id: Set(thread_id),
         task: Set(Some(new.task.get())),
         machine: Set(new.machine),
         thread: Set(new.thread),

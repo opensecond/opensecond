@@ -2377,15 +2377,13 @@ impl TaskService {
         // A key or token in it is masked: the history is shown in the apps and read by the
         // assistant.
         let text = &opensecond_core::guard::key_mask::mask(text, &[], None);
-        if !self
+        let msg = self
             .tasks
-            .note_as(id, who, text, kind, None, self.now())
+            .note_as_returning_message(id, who, text, kind, None, self.now())
             .await?
-        {
-            return Err(TaskRefusal::NoTask(id).into());
-        }
+            .ok_or(TaskRefusal::NoTask(id))?;
         if kind == LineKind::Checkpoint {
-            self.mirror_checkpoint_to_thread(id, who, text).await;
+            self.broadcast_message_to_live(&msg);
         }
         self.scan(id, text, files, None).await
     }
@@ -2410,70 +2408,23 @@ impl TaskService {
         let text = &opensecond_core::guard::key_mask::mask(text, &[], None);
         self.task(id).await?;
         let (round, off) = self.attach_round(id, files, None, round_label).await?;
-        if !self
+        let msg = self
             .tasks
-            .note_as(id, who, text, kind, round, self.now())
+            .note_as_returning_message(id, who, text, kind, round, self.now())
             .await?
-        {
-            return Err(TaskRefusal::NoTask(id).into());
-        }
+            .ok_or(TaskRefusal::NoTask(id))?;
         if kind == LineKind::Checkpoint {
-            self.mirror_checkpoint_to_thread(id, who, text).await;
+            self.broadcast_message_to_live(&msg);
         }
         self.scan(id, text, true, round).await?;
         Ok(off)
     }
 
-    async fn mirror_checkpoint_to_thread(&self, id: TaskId, who: Who, text: &str) {
-        let Ok(Some(room)) = self.rooms.of_task(id).await else {
-            return;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let author = match who {
-            Who::Person => opensecond_core::message::Author::User,
-            Who::Assistant | Who::Worker => opensecond_core::message::Author::Assistant,
-        };
-        let already = self
-            .messages
-            .page(room.id, opensecond_core::message::HistoryQuery::default())
-            .await
-            .ok()
-            .and_then(|page| {
-                page.into_iter()
-                    .rfind(|m| m.author == author)
-                    .map(|m| m.text.trim() == trimmed)
-            })
-            .unwrap_or(false);
-        if already {
-            return;
-        }
-        let now = self.now();
-        match self
-            .messages
-            .append(
-                opensecond_core::message::NewMessage {
-                    room: room.id,
-                    author,
-                    text: trimmed.to_owned(),
-                    reply_to: None,
-                },
-                now,
-            )
-            .await
-        {
-            Ok(msg) => {
-                if let Some(live) = self.room_live.get() {
-                    let chat_msg =
-                        crate::services::runners::chat_message_from_stored(&msg, now, Vec::new());
-                    live.push_message(room.id, None, chat_msg);
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, task = id.get(), "checkpoint could not be mirrored to thread");
-            }
+    fn broadcast_message_to_live(&self, msg: &opensecond_core::message::Message) {
+        if let Some(live) = self.room_live.get() {
+            let chat_msg =
+                crate::services::runners::chat_message_from_stored(msg, msg.created_at, Vec::new());
+            live.push_message(msg.room, None, chat_msg);
         }
     }
 
