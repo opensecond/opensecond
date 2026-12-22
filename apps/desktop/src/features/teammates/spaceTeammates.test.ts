@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent, OpenSecondState, Policy, RoomRow, SpaceView } from "@/api/types.ts";
 import {
+  adjustTeammateContext,
   adjustTeammatePrompt,
   approvalsSummary,
   calmStatusOf,
@@ -9,9 +10,15 @@ import {
   groupAgentsBySpace,
   humanRoleSummary,
   monthlyLimitSummary,
+  newTeammateContext,
   newTeammatePrompt,
+  openChiefWithDraft,
   resolveAgentSpaceId,
+  waitingSummaryOf,
 } from "./spaceTeammates.ts";
+import { clearTeammateChatContext, resetTeammateChatContexts, setTeammateChatContext } from "./teammateChatContext.ts";
+
+afterEach(() => resetTeammateChatContexts());
 
 function makeAgent(id: string, patch: Partial<Agent> = {}): Agent {
   return {
@@ -85,5 +92,38 @@ describe("desktop spaceTeammates helpers", () => {
     ];
     expect(approvalsSummary(makeAgent("scout"), autoAll)).toBe("Only asks before spending, passwords, or acting as you");
     expect(approvalsSummary(makeAgent("scout"), [])).toBe("Asks before posting, messaging, or spending");
+  });
+
+  it("builds W11 teammate chat contexts, waiting banner copy, and prefills Chief of Staff chat", () => {
+    expect(adjustTeammateContext(makeAgent("scout", { name: "Scout" }), "Personal")).toEqual({
+      kind: "adjust",
+      agentId: "scout",
+      agentName: "Scout",
+      spaceName: "Personal",
+    });
+    expect(newTeammateContext("Northwind")).toEqual({ kind: "create", spaceName: "Northwind" });
+    expect(waitingSummaryOf(makeAgent("scout"), { needs: 0 })).toBeNull();
+    expect(waitingSummaryOf(makeAgent("scout", { pendingApprovals: 1 }), { needs: 1, ask: "Book flight for $248" })).toEqual({
+      label: "1 waiting for your OK",
+      detail: "Book flight for $248",
+    });
+
+    const setDraft = vi.fn();
+    const selectRoom = vi.fn();
+    const onAfter = vi.fn();
+    const ctx = adjustTeammateContext(makeAgent("scout", { name: "Scout" }), "Personal");
+    openChiefWithDraft(
+      { getState: () => ({ setDraft, selectRoom }) },
+      { id: "main", name: "Ember", room: 1 },
+      "Adjust Scout: ",
+      onAfter,
+      ctx,
+    );
+    expect(setDraft).toHaveBeenCalledWith(1, "Adjust Scout: ");
+    expect(selectRoom).toHaveBeenCalledWith(1);
+    expect(onAfter).toHaveBeenCalled();
+
+    setTeammateChatContext(2, newTeammateContext("Northwind"));
+    clearTeammateChatContext(2);
   });
 });

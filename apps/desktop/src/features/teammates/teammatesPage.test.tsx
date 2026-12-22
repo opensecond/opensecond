@@ -1,14 +1,17 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { Composer } from "@/features/chat/Composer.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { resetTeammateChatContexts, setTeammateChatContext, useTeammateChatContext } from "./teammateChatContext.ts";
 import { TeammatesPage } from "./TeammatesPage.tsx";
 import { DEMO_TEAMMATES, liveTeammates, teammateIdFor } from "./teammatesModel.ts";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetTeammateChatContexts();
 });
 
 function renderPage() {
@@ -46,19 +49,26 @@ describe("teammates model", () => {
   });
 });
 
-describe("Space-native Teammates page", () => {
-  it("groups teammates by Space with calm rows and zero org-chart clutter", () => {
-    renderPage();
+describe("Space-native W11.4 Teammates page", () => {
+  it("renders editorial Your teammates heading, Space groups, and dashed 1-click Ask-Chief bar", () => {
+    const store = renderPage();
     const list = screen.getByTestId("space-teammate-list");
+    expect(list).toHaveTextContent("Your teammates");
     expect(within(list).getByTestId("space-group-1")).toBeInTheDocument();
     expect(within(list).getByTestId("teammate-row-main")).toBeInTheDocument();
     expect(within(list).getByTestId("teammate-row-proof")).toBeInTheDocument();
     expect(list).toHaveTextContent("Main assistant");
     expect(list).not.toHaveTextContent("Reports to Owner");
     expect(list).not.toHaveTextContent("TEAM HIERARCHY");
+
+    fireEvent.click(screen.getByTestId("space-teammates-ask-new"));
+    expect(store.getState().drafts[1]).toBe("Create a new teammate in Personal: ");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    const { result } = renderHook(() => useTeammateChatContext(1));
+    expect(result.current).toEqual({ kind: "create", spaceName: "Personal" });
   });
 
-  it("shows a calm minimal teammate profile with Chief-of-Staff adjust composer prefill", () => {
+  it("shows calm profile with waiting banner, footer whisper, and Ask-Chief adjust context", () => {
     const store = renderPage();
     fireEvent.click(screen.getByTestId("teammate-row-proof"));
     const profile = screen.getByTestId("teammate-profile");
@@ -67,15 +77,18 @@ describe("Space-native Teammates page", () => {
     expect(within(profile).getByTestId("teammate-open-approvals")).toBeInTheDocument();
     expect(within(profile).getByTestId("teammate-open-limit")).toBeInTheDocument();
     expect(within(profile).getByTestId("teammate-open-advanced")).toBeInTheDocument();
+    expect(profile).toHaveTextContent(/Prefer plain English\? Just ask .* to change how Proof works\./);
     expect(profile).not.toHaveTextContent("System prompt");
     expect(profile).not.toHaveTextContent("Trusted senders");
 
     fireEvent.click(screen.getByTestId("teammate-adjust-btn"));
     expect(store.getState().drafts[1]).toBe("Adjust Proof: ");
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
+    const { result } = renderHook(() => useTeammateChatContext(1));
+    expect(result.current).toEqual({ kind: "adjust", agentId: "proof", agentName: "Proof", spaceName: "Personal" });
   });
 
-  it("leads + New teammate with asking the Chief of Staff and quiet manual/import links", () => {
+  it("opens NewTeammatePanel from header New teammate button for ask/manual/import", () => {
     const store = renderPage();
     fireEvent.click(screen.getByTestId("space-teammates-new"));
     expect(screen.getByTestId("new-teammate-panel")).toBeInTheDocument();
@@ -98,5 +111,27 @@ describe("Space-native Teammates page", () => {
     fireEvent.change(screen.getByPlaceholderText("What should they handle?"), { target: { value: "Watches Seattle rentals." } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(screen.getByTestId("teammate-row-nest")).toHaveTextContent("Watches Seattle rentals.");
+  });
+
+  it("shows and clears W11.3 teammate context bar and placeholder inside Composer", () => {
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    setTeammateChatContext(1, { kind: "adjust", agentId: "proof", agentName: "Proof", spaceName: "Personal" });
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <Composer roomId={1} roomName="Ember" isWorking={false} voiceSupported={false} />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Adjusting");
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Proof");
+    expect(screen.getByTestId("composer-teammate-context")).toHaveTextContent("Personal");
+    expect(screen.getByTestId("composer-input")).toHaveAttribute("placeholder", "Tell Ember what to adjust…");
+
+    fireEvent.click(screen.getByTestId("composer-teammate-context-dismiss"));
+    expect(screen.queryByTestId("composer-teammate-context")).not.toBeInTheDocument();
   });
 });

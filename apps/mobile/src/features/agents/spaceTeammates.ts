@@ -1,6 +1,8 @@
 import type { Agent, AgentRow, OpenSecondState, Policy, RoomRow, SpaceView } from "@/api";
 import { customEmberName } from "@/features/ember/name";
 import { mainRoomOf } from "@/features/chat/rooms";
+import type { ChatTeammateContext } from "@/navigation/types";
+import type { CastRole } from "@/theme";
 import { castRoleFor } from "@/ui/cast";
 import { CONFIGURABLE_KINDS, policyTarget } from "./model";
 
@@ -62,6 +64,37 @@ export function adjustTeammatePrompt(agent: Pick<AgentRow, "id" | "name">): stri
 /** Pre-filled Chief of Staff composer prompt for creating a new teammate inside a Space. */
 export function newTeammatePrompt(spaceName: string): string {
   return `Create a new teammate in ${spaceName}: `;
+}
+
+/** Conversational context banner metadata when asking the Chief of Staff to adjust an existing teammate. */
+export function adjustTeammateContext(agent: Pick<AgentRow, "id" | "name">, spaceName: string): ChatTeammateContext {
+  return { kind: "adjust", agentId: agent.id, agentName: agent.name, spaceName };
+}
+
+/** Conversational context banner metadata when asking the Chief of Staff to create a teammate in a Space. */
+export function newTeammateContext(spaceName: string): ChatTeammateContext {
+  return { kind: "create", spaceName };
+}
+
+const AVATAR_TILE_LIGHT: Readonly<Record<CastRole, string>> = {
+  lead: "#FDF0D8",
+  scout: "#ECE8FB",
+  everyday: "#FCEAE7",
+  coder: "#E6F2FC",
+  guard: "#E7F5EE",
+};
+
+const AVATAR_TILE_DARK: Readonly<Record<CastRole, string>> = {
+  lead: "rgba(244, 185, 66, 0.16)",
+  scout: "rgba(155, 135, 245, 0.16)",
+  everyday: "rgba(239, 115, 98, 0.15)",
+  coder: "rgba(92, 168, 242, 0.15)",
+  guard: "rgba(74, 186, 125, 0.14)",
+};
+
+/** Warm rounded-square tile tint behind each teammate's avatar matching W11.1/W11.2. */
+export function avatarTileBg(role: CastRole, scheme: "light" | "dark"): string {
+  return scheme === "dark" ? AVATAR_TILE_DARK[role] : AVATAR_TILE_LIGHT[role];
 }
 
 /** Generates a safe slug id from a human teammate name. */

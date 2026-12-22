@@ -156,7 +156,7 @@ describe("Calm Home filtering and Space-native TeamDrawer", () => {
     fireEvent.click(screen.getByTestId("org-takeover-qa-bot"));
     await waitFor(() => expect(agentSupervisionAction).toHaveBeenCalledWith("qa-bot", { action: "takeover" }));
 
-    fireEvent.click(screen.getByText("Back to QA Bot"));
+    fireEvent.click(screen.getByRole("button", { name: /Back to QA Bot/ }));
     fireEvent.click(screen.getByTestId("teammate-adjust-btn"));
     expect(store.getState().drafts[1]).toBe("Adjust QA Bot: ");
     expect(onOpenChange).toHaveBeenCalledWith(false);

@@ -20,7 +20,7 @@ export interface NewTeammateSheetContentProps {
   onSummaryChange: (value: string) => void;
   busy?: boolean;
   error?: string | null;
-  onAskChief: (prompt: string) => void;
+  onAskChief: (prompt: string, spaceName: string) => void;
   onCreateManual: () => void;
   onImport: () => void;
 }
@@ -69,7 +69,7 @@ export function NewTeammateSheetContent({
             label={`Ask ${chief.name}`}
             icon="chatbubble-outline"
             block
-            onPress={() => onAskChief(newTeammatePrompt(currentSpaceName))}
+            onPress={() => onAskChief(newTeammatePrompt(currentSpaceName), currentSpaceName)}
           />
         </View>
 
@@ -149,7 +149,7 @@ export function NewTeammateSheet({
   spaces: readonly SpaceView[];
   defaultSpaceId?: number;
   onClose: () => void;
-  onAskChief: (prompt: string) => void;
+  onAskChief: (prompt: string, spaceName: string) => void;
   onCreated?: (agent: { id: string; name: string }) => void;
   onImport: () => void;
 }) {
@@ -211,9 +211,9 @@ export function NewTeammateSheet({
         onSummaryChange={setSummary}
         busy={createAgent.isPending}
         error={createAgent.error?.message ?? null}
-        onAskChief={(prompt) => {
+        onAskChief={(prompt, spaceName) => {
           resetAndClose();
-          onAskChief(prompt);
+          onAskChief(prompt, spaceName);
         }}
         onCreateManual={handleCreate}
         onImport={() => {

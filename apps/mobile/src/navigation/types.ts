@@ -12,6 +12,13 @@ export type TabParamList = {
   More: undefined;
 };
 
+export interface ChatTeammateContext {
+  kind: "adjust" | "create";
+  agentId?: string;
+  agentName?: string;
+  spaceName: string;
+}
+
 export type RootStackParamList = {
   SignIn: undefined;
   /** Pairing with a server: linking Home (`server`), moving (`switch`), or adding a fallback (`fallback`). */
@@ -20,7 +27,7 @@ export type RootStackParamList = {
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
-  Chat: { room?: number; draft?: string } | undefined;
+  Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext } | undefined;
   /** The room switcher. */
   Rooms: undefined;
   /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */

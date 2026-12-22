@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Agent, Policy } from "@/api";
 import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
@@ -22,11 +23,14 @@ import {
 } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
-import { Button, ErrorState, Loading, Screen, TeammateAvatar, Text, castRoleFor, usePullRefresh } from "@/ui";
+import { ErrorState, Icon, Loading, TeammateAvatar, Text, WarmGlow, castRoleFor, usePullRefresh } from "@/ui";
 import { SettingsCard, SettingsRow, SettingsSwitch } from "@/ui/SettingsCard";
 import {
+  PERSONAL_SPACE_ID,
+  adjustTeammateContext,
   adjustTeammatePrompt,
   approvalsSummary,
+  avatarTileBg,
   chiefOfStaffOf,
   humanRoleSummary,
   monthlyLimitSummary,
@@ -39,6 +43,7 @@ import { AdvancedTeammateSheet, ApprovalsSheet, MonthlyLimitSheet } from "./Team
 export interface TeammateProfileContentProps {
   agent: Agent;
   spaceName: string;
+  isPersonalSpace?: boolean;
   chief: ChiefOfStaff;
   policies: readonly Policy[];
   busy?: boolean;
@@ -51,13 +56,14 @@ export interface TeammateProfileContentProps {
 }
 
 /**
- * Pure calm, minimal Teammate profile view: Hero Header (avatar, name, Space pill, 1-line summary,
- * Active/Paused switch), two human actions (`Message` + `Ask [Chief] to adjust`), compact 2-row
- * summary card (`Approvals` + `Monthly limit`), and one quiet `Manual & advanced settings` row.
+ * Pure calm, minimal Teammate profile sheet matching W11.2L/D: centered rounded-square hero avatar,
+ * Space pill with icon, Active switch pill, side-by-side `Message` + `Ask [Chief] to adjust` buttons,
+ * whisper caption, 2-row icon summary card, and one quiet `Manual & advanced settings` row.
  */
 export function TeammateProfileContent({
   agent,
   spaceName,
+  isPersonalSpace,
   chief,
   policies,
   busy = false,
@@ -68,31 +74,42 @@ export function TeammateProfileContent({
   onOpenLimit,
   onOpenAdvanced,
 }: TeammateProfileContentProps) {
-  const { colors, warm } = useTheme();
+  const { colors, scheme, warm } = useTheme();
   const isMain = agent.id === "main";
+  const personal = isPersonalSpace ?? (agent.id === "main" || (agent.homeSpace ?? PERSONAL_SPACE_ID) === PERSONAL_SPACE_ID);
   const summary = humanRoleSummary(agent, spaceName);
   const avatarRole = castRoleFor({ id: agent.id, name: agent.name, lead: isMain });
   const approvalsLine = approvalsSummary(agent, policies);
   const limitLine = monthlyLimitSummary(agent);
+  const surfaceBg = scheme === "dark" ? colors.surfaceL1 : colors.surface;
 
   return (
     <View testID="teammate-profile-clean" style={styles.root}>
       {/* Hero Header */}
       <View style={styles.hero}>
-        <TeammateAvatar
-          role={avatarRole}
-          name={agent.name}
-          lead={isMain}
-          state={!agent.enabled ? "sleep" : agent.pendingApprovals > 0 ? "waiting" : "idle"}
-          size={76}
-        />
+        <View
+          style={[
+            styles.heroTile,
+            {
+              backgroundColor: avatarTileBg(avatarRole, scheme),
+              borderColor: scheme === "dark" ? warm.glassEdge : "transparent",
+              opacity: agent.enabled ? 1 : 0.72,
+            },
+          ]}
+        >
+          <TeammateAvatar role={avatarRole} name={agent.name} lead={isMain} state={!agent.enabled ? "sleep" : "idle"} size={66} />
+        </View>
 
         <Text style={[styles.name, { color: colors.text }]} accessibilityRole="header">
           {agent.name}
         </Text>
 
         <View style={styles.metaRow}>
-          <View testID="teammate-space-pill" style={[styles.spacePill, { backgroundColor: colors.surfaceL2, borderColor: warm.glassEdge }]}>
+          <View
+            testID="teammate-space-pill"
+            style={[styles.spacePill, { backgroundColor: scheme === "dark" ? colors.surfaceL2 : surfaceBg, borderColor: warm.glassEdge }]}
+          >
+            <Icon name={personal ? "home" : "briefcase"} weight="regular" size={13} color={colors.textSecondary} />
             <Text style={[styles.spaceText, { color: colors.textSecondary }]}>{spaceName}</Text>
           </View>
           {isMain ? <Text style={[styles.mainCaption, { color: colors.textTertiary }]}>Main assistant</Text> : null}
@@ -102,7 +119,7 @@ export function TeammateProfileContent({
           {summary}
         </Text>
 
-        <View testID="teammate-active-toggle" style={[styles.statusPill, { backgroundColor: colors.surface, borderColor: warm.glassEdge }]}>
+        <View testID="teammate-active-toggle" style={[styles.statusPill, { backgroundColor: surfaceBg, borderColor: warm.glassEdge }]}>
           <View style={[styles.dot, { backgroundColor: agent.enabled ? warm.okDot : colors.textTertiary }]} />
           <Text style={[styles.statusLabel, { color: colors.text }]}>{agent.enabled ? "Active" : "Paused"}</Text>
           {!isMain ? (
@@ -117,32 +134,56 @@ export function TeammateProfileContent({
         </View>
       </View>
 
-      {/* Primary Human Actions */}
-      <View style={styles.actions}>
-        <View testID="teammate-message-btn">
-          <Button label="Message" icon="chatbubble-outline" block onPress={onMessage} />
-        </View>
-        <View testID="teammate-adjust-btn">
-          <Button
-            label={`Ask ${chief.name} to adjust`}
-            icon="sparkles-outline"
-            variant="secondary"
-            block
+      {/* Side-by-side Primary Actions + Whisper Caption */}
+      <View style={styles.actionsWrap}>
+        <View style={styles.actionsRow}>
+          <Pressable
+            testID="teammate-message-btn"
+            onPress={onMessage}
+            accessibilityRole="button"
+            accessibilityLabel={`Message ${agent.name}`}
+            style={({ pressed }) => [styles.messageBtn, { backgroundColor: colors.brand, opacity: pressed ? 0.85 : 1 }]}
+          >
+            <Icon name="chatbubble-outline" size={17} color={colors.onBrand} />
+            <Text numberOfLines={1} style={[styles.messageText, { color: colors.onBrand }]}>
+              Message
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="teammate-adjust-btn"
             onPress={() => onAskChiefAdjust(adjustTeammatePrompt(agent))}
-          />
+            accessibilityRole="button"
+            accessibilityLabel={`Ask ${chief.name} to adjust ${agent.name}`}
+            style={({ pressed }) => [
+              styles.adjustBtn,
+              {
+                backgroundColor: pressed ? colors.surfaceL3 : surfaceBg,
+                borderColor: warm.glassEdge,
+              },
+            ]}
+          >
+            <TeammateAvatar role="lead" name={chief.name} size={22} />
+            <Text numberOfLines={1} style={[styles.adjustText, { color: colors.text }]}>
+              {`Ask ${chief.name} to adjust`}
+            </Text>
+          </Pressable>
         </View>
+
+        <Text style={[styles.whisper, { color: colors.textTertiary }]}>{`Tell ${chief.name} what to change — no forms or prompts.`}</Text>
       </View>
 
-      {/* Compact 2-Row Human Summary Card (zero toggles on main surface) */}
-      <SettingsCard testID="teammate-summary-card" inset={16}>
+      {/* Compact 2-Row Human Summary Card with Icons & Chevrons */}
+      <SettingsCard testID="teammate-summary-card" inset={64}>
         <SettingsRow
           testID="teammate-row-approvals"
+          icon="shield-checkmark-outline"
           title="Approvals"
           subtitle={approvalsLine}
           meta={agent.pendingApprovals > 0 ? <View style={[styles.sunDot, { backgroundColor: warm.sun }]} /> : undefined}
           onPress={onOpenApprovals}
         />
-        <SettingsRow testID="teammate-row-limit" title="Monthly limit" subtitle={limitLine} onPress={onOpenLimit} />
+        <SettingsRow testID="teammate-row-limit" icon="card-outline" title="Monthly limit" subtitle={limitLine} onPress={onOpenLimit} />
       </SettingsCard>
 
       {/* One Quiet Bottom Row for Power Users */}
@@ -154,22 +195,26 @@ export function TeammateProfileContent({
         style={({ pressed }) => [
           styles.advancedRow,
           {
-            backgroundColor: pressed ? colors.surfaceL3 : colors.surface,
-            borderColor: colors.borderDefault,
+            backgroundColor: pressed ? colors.surfaceL3 : surfaceBg,
+            borderColor: warm.glassEdge,
           },
         ]}
       >
-        <Text style={[styles.advancedLabel, { color: colors.textSecondary }]}>Manual &amp; advanced settings</Text>
-        <Text style={[styles.chevron, { color: colors.textTertiary }]}>›</Text>
+        <View style={styles.advancedLeft}>
+          <Icon name="options-outline" size={18} color={colors.textSecondary} />
+          <Text style={[styles.advancedLabel, { color: colors.textSecondary }]}>Manual &amp; advanced settings</Text>
+        </View>
+        <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
       </Pressable>
     </View>
   );
 }
 
-/** Connected Teammate profile screen keeping the main surface calm and offloading power controls to secondary sheets. */
+/** Connected Teammate profile sheet keeping the main surface calm and offloading power controls to secondary sheets. */
 export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentDetail">) {
   const { id } = route.params;
-  const { spacing } = useTheme();
+  const { colors, scheme, spacing } = useTheme();
+  const insets = useSafeAreaInsets();
   const stateQuery = useOpenSecondState();
   const agentQuery = useAgent(id);
   const agentsQuery = useAgents();
@@ -205,6 +250,7 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
   const spaces = spacesQuery.data?.spaces ?? [];
   const spaceId = resolveAgentSpaceId(page.agent, rooms);
   const spaceName = spaceNameOf(spaceId, spaces);
+  const isPersonal = spaceId === PERSONAL_SPACE_ID || spaces.find((s) => s.id === spaceId)?.personal === true;
   const approvers = approversQuery.data ?? [];
   const allRequesters = requestersQuery.data?.requesters ?? [];
   const busy =
@@ -228,22 +274,54 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
     null;
 
   return (
-    <Screen scroll {...pull}>
-      <View style={{ paddingBottom: spacing.xl }}>
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <WarmGlow height={260} />
+      {Platform.OS !== "ios" ? <View style={[styles.grabber, { backgroundColor: colors.borderDefault }]} /> : null}
+      <Pressable
+        testID="teammate-profile-close"
+        onPress={() => navigation.goBack()}
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+        hitSlop={8}
+        style={({ pressed }) => [
+          styles.closeBtn,
+          {
+            backgroundColor: scheme === "dark" ? colors.surfaceL3 : colors.controlFill,
+            opacity: pressed ? 0.7 : 1,
+          },
+        ]}
+      >
+        <Icon name="close" size={16} color={colors.textSecondary} />
+      </Pressable>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: spacing.lg, paddingBottom: Math.max(insets.bottom, 16) + spacing.lg },
+        ]}
+        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={colors.accent} />}
+      >
         <TeammateProfileContent
           agent={page.agent}
           spaceName={spaceName}
+          isPersonalSpace={isPersonal}
           chief={chief}
           policies={page.policies}
           busy={busy}
           onToggleEnabled={(enabled) => updateAgent.mutate({ enabled })}
           onMessage={() => openChat(navigation, { room: page.agent.room })}
-          onAskChiefAdjust={(prompt) => openChat(navigation, { room: chief.room, draft: prompt })}
+          onAskChiefAdjust={(prompt) =>
+            openChat(navigation, {
+              room: chief.room,
+              draft: prompt,
+              teammateContext: adjustTeammateContext(page.agent, spaceName),
+            })
+          }
           onOpenApprovals={() => setSheet("approvals")}
           onOpenLimit={() => setSheet("limit")}
           onOpenAdvanced={() => setSheet("advanced")}
         />
-      </View>
+      </ScrollView>
 
       <ApprovalsSheet
         visible={sheet === "approvals"}
@@ -291,44 +369,99 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
         }
         onClose={() => setSheet("none")}
       />
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { gap: 22, paddingTop: 10 },
+  screen: { flex: 1 },
+  grabber: { alignSelf: "center", width: 38, height: 4.5, borderRadius: 3, marginTop: 10 },
+  closeBtn: {
+    position: "absolute",
+    top: 16,
+    right: 16,
+    zIndex: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scrollContent: { paddingTop: 38 },
+  root: { gap: 22 },
   hero: { alignItems: "center", gap: 10, paddingHorizontal: 12 },
-  name: { fontSize: 26, lineHeight: 31, fontWeight: "700", letterSpacing: -0.55, marginTop: 4 },
+  heroTile: {
+    width: 88,
+    height: 88,
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  name: { fontSize: 28, lineHeight: 33, fontWeight: "700", letterSpacing: -0.6, marginTop: 4 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  spacePill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 3.5 },
-  spaceText: { fontSize: 12.5, lineHeight: 16, fontWeight: "600" },
+  spacePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 4.5,
+  },
+  spaceText: { fontSize: 13, lineHeight: 16, fontWeight: "600" },
   mainCaption: { fontSize: 12.5, lineHeight: 16, fontWeight: "500" },
-  summary: { fontSize: 15, lineHeight: 21, textAlign: "center", maxWidth: 310 },
+  summary: { fontSize: 15, lineHeight: 21, textAlign: "center", maxWidth: 300, marginTop: 2 },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginTop: 4,
+    marginTop: 6,
     paddingLeft: 14,
     paddingRight: 10,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
-    minHeight: 42,
+    minHeight: 44,
   },
   dot: { width: 7, height: 7, borderRadius: 3.5 },
-  statusLabel: { fontSize: 14, lineHeight: 18, fontWeight: "600" },
-  actions: { gap: 10 },
+  statusLabel: { fontSize: 14.5, lineHeight: 19, fontWeight: "600" },
+  actionsWrap: { gap: 10 },
+  actionsRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  messageBtn: {
+    flex: 0.9,
+    height: 48,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  messageText: { fontSize: 15, lineHeight: 19, fontWeight: "600" },
+  adjustBtn: {
+    flex: 1.4,
+    height: 48,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  adjustText: { fontSize: 15, lineHeight: 19, fontWeight: "600", flexShrink: 1 },
+  whisper: { fontSize: 13, lineHeight: 18, textAlign: "center" },
   sunDot: { width: 8, height: 8, borderRadius: 4 },
   advancedRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 48,
+    minHeight: 50,
     paddingHorizontal: 16,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
   },
+  advancedLeft: { flexDirection: "row", alignItems: "center", gap: 11 },
   advancedLabel: { fontSize: 14.5, lineHeight: 19, fontWeight: "500" },
-  chevron: { fontSize: 22, lineHeight: 22, fontWeight: "400", marginTop: -1 },
 });

@@ -1,15 +1,102 @@
-/* Space-native Teammates master/detail grid. Uses W1 tokens only. */
-
+.tm-w {
+  --wk-raise: var(--eh-card-bg);
+  --wk-card: var(--eh-surface-raised);
+  --wk-card2: var(--eh-selected-bg);
+  --wk-line: var(--eh-border-subtle);
+  --wk-line2: var(--eh-border);
+  --wk-line3: var(--eh-border-heavy);
+}
 .tm-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
-  gap: 24px;
-  margin-top: 20px;
+  grid-template-columns: 1fr minmax(320px, 420px);
+  gap: 20px;
   align-items: start;
 }
-
-@media (max-width: 900px) {
-  .tm-grid {
-    grid-template-columns: minmax(0, 1fr);
+.tm-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(340px, 410px) 1fr;
+}
+.tm-left,
+.tm-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.tm-left {
+  border-right: 1px solid var(--wk-line);
+  background: var(--eh-sidebar-bg);
+}
+.tm-right {
+  position: relative;
+  overflow-y: auto;
+  align-items: center;
+  padding: 44px 28px 36px;
+}
+.tm-right::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 360px;
+  pointer-events: none;
+}
+:root[data-scheme="light"] .tm-right::before {
+  background: radial-gradient(75% 58% at 50% 0, #ffd6924d, #ffeccc14 54%, transparent 80%);
+}
+:root[data-scheme="dark"] .tm-right::before {
+  background: radial-gradient(72% 54% at 50% 0, #a88a6024, #6e60960f 52%, transparent 80%);
+}
+.tm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.tm-row:hover {
+  background: var(--eh-hover);
+}
+.tm-row.on {
+  background: var(--eh-card-bg);
+  border-color: var(--eh-border);
+  box-shadow: var(--eh-shadow-xs);
+}
+.tm-star {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: var(--eh-text);
+  border: 2px solid var(--eh-sidebar-bg);
+  display: grid;
+  place-items: center;
+  color: var(--eh-sun);
+}
+.tm-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--eh-border);
+  background: var(--eh-surface-raised);
+  padding: 16px;
+}
+.tm-sw [aria-checked="true"] {
+  background: var(--eh-success);
+  border-color: var(--eh-success);
+}
+@media (max-width: 860px) {
+  .tm-split {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .tm-left {
+    border: 0;
+    border-bottom: 1px solid var(--wk-line);
   }
 }

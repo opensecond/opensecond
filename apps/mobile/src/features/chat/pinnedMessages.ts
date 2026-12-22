@@ -44,6 +44,8 @@ export function formatPinnedClock(at?: string | null): string {
 
 export interface ChatTopInsetParams {
   barsTop: number;
+  hasTeammateContext?: boolean;
+  teammateContextHeight?: number;
   hasConnectionPill?: boolean;
   connectionPillHeight?: number;
   hasThreadPills?: boolean;
@@ -58,6 +60,8 @@ export interface ChatTopInsetLayout {
   effectiveConnectionHeight: number;
   effectiveThreadPillsHeight: number;
   effectivePinnedHeight: number;
+  teammateContextTop: number;
+  connectionPillTop: number;
   threadPillsTop: number;
   pinnedBarTop: number;
   /** Where the last of the floating bars ends: the veil holds down to here. */
@@ -68,16 +72,21 @@ export interface ChatTopInsetLayout {
 
 /** Computes floating bar positions and cumulative list `topInset` without overlapping messages. */
 export function computeChatTopInset(params: ChatTopInsetParams): ChatTopInsetLayout {
+  const effectiveTeammateHeight = params.hasTeammateContext ? Math.max(params.teammateContextHeight || 34, 30) : 0;
   const effectiveConnectionHeight = params.hasConnectionPill ? Math.max(params.connectionPillHeight || 36, 32) : 0;
   const effectiveThreadPillsHeight = params.hasThreadPills ? Math.max(params.threadPillsHeight || 38, 34) : 0;
   const effectivePinnedHeight = params.pinnedCount > 0 ? Math.max(params.pinnedBarHeight || 36, 36) : 0;
-  const threadPillsTop = params.barsTop + effectiveConnectionHeight;
+  const teammateContextTop = params.barsTop;
+  const connectionPillTop = teammateContextTop + effectiveTeammateHeight;
+  const threadPillsTop = connectionPillTop + effectiveConnectionHeight;
   const pinnedBarTop = threadPillsTop + effectiveThreadPillsHeight;
   const barsBottom = pinnedBarTop + effectivePinnedHeight;
   return {
     effectiveConnectionHeight,
     effectiveThreadPillsHeight,
     effectivePinnedHeight,
+    teammateContextTop,
+    connectionPillTop,
     threadPillsTop,
     pinnedBarTop,
     barsBottom,

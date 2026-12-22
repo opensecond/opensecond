@@ -1,11 +1,13 @@
 import type { Agent, AgentRow, OpenSecondState, Policy, RoomRow, SpaceView } from "@/api/types.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
+import { setTeammateChatContext, type TeammateChatContext } from "./teammateChatContext.ts";
 
 interface DraftStore {
   getState(): { setDraft(roomId: number, text: string): void; selectRoom(roomId: number): void };
 }
 
 export const PERSONAL_SPACE_ID = 1;
+export const EXT_PERSONAL_MSG = "External-principal agents cannot belong to the Personal Space. Select a Shared or External Space.";
 
 export interface ChiefOfStaff {
   id: string;
@@ -72,8 +74,23 @@ export function newTeammatePrompt(spaceName: string): string {
   return `Create a new teammate in ${spaceName}: `;
 }
 
+export function adjustTeammateContext(agent: Pick<AgentRow, "id" | "name">, spaceName: string): TeammateChatContext {
+  return { kind: "adjust", agentId: agent.id, agentName: agent.name, spaceName };
+}
+
+export function newTeammateContext(spaceName: string): TeammateChatContext {
+  return { kind: "create", spaceName };
+}
+
 /** Prefills the Chief of Staff's chat composer and navigates to their room without auto-sending. */
-export function openChiefWithDraft(store: DraftStore, chief: ChiefOfStaff, prompt: string, onAfter?: () => void): void {
+export function openChiefWithDraft(
+  store: DraftStore,
+  chief: ChiefOfStaff,
+  prompt: string,
+  onAfter?: () => void,
+  context?: TeammateChatContext,
+): void {
+  if (context) setTeammateChatContext(chief.room, context);
   store.getState().setDraft(chief.room, prompt);
   store.getState().selectRoom(chief.room);
   onAfter?.();
@@ -171,6 +188,19 @@ export function humanRoleSummary(agent: Pick<Agent, "id" | "name" | "persona">, 
   return ROLE_SUMMARIES[role] ?? `Helps in ${spaceName ?? "this Space"}`;
 }
 
+const waitingCount = (a: Pick<AgentRow, "pendingApprovals">, r?: Pick<RoomRow, "needs">) => Math.max(a.pendingApprovals, r?.needs ?? 0);
+const waitingLabel = (n: number) => `${n} waiting for your OK`;
+
+/** Amber waiting banner copy for the teammate profile when something awaits the owner's OK. */
+export function waitingSummaryOf(
+  agent: Pick<AgentRow, "pendingApprovals">,
+  room?: Pick<RoomRow, "needs" | "ask">,
+): { label: string; detail: string | null } | null {
+  const n = waitingCount(agent, room);
+  if (n <= 0) return null;
+  return { label: waitingLabel(n), detail: room?.ask?.trim() ? shortLine(room.ask, 44) : null };
+}
+
 /** Subtle calm status indicator — null when active and quiet. */
 export function calmStatusOf(
   agent: Pick<AgentRow, "enabled" | "pendingApprovals" | "escalationNote" | "budget">,
@@ -179,9 +209,8 @@ export function calmStatusOf(
   if (!agent.enabled) return { tone: "paused", label: "Paused" };
   if (agent.budget?.brake === "hard_brake") return { tone: "needs", label: "Monthly limit reached" };
   if (agent.escalationNote?.trim()) return { tone: "needs", label: shortLine(agent.escalationNote, 48) };
-  const waiting = Math.max(agent.pendingApprovals, room?.needs ?? 0);
-  if (waiting > 0) return { tone: "needs", label: waiting === 1 ? "1 waiting for your OK" : `${waiting} waiting for your OK` };
-  return null;
+  const n = waitingCount(agent, room);
+  return n > 0 ? { tone: "needs", label: waitingLabel(n) } : null;
 }
 
 /** Formats integer USD cents concisely (`$25`, `$12.50`). */

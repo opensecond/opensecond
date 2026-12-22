@@ -11,7 +11,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { Alert, Linking, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
+import { Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -30,7 +30,7 @@ import { mainRoom } from "@/config";
 import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
 import { resolveChatBack } from "@/navigation/openChat";
-import type { RootScreenProps } from "@/navigation/types";
+import type { ChatTeammateContext, RootScreenProps } from "@/navigation/types";
 import { api, chatStore, liteStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import {
@@ -65,7 +65,19 @@ import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
-import { ErrorState, Loading, Screen, VEIL_FADE, floatingBarBottom, useBarInsets, useSeeThrough } from "@/ui";
+import {
+  ErrorState,
+  Icon,
+  Loading,
+  Screen,
+  TeammateAvatar,
+  Text,
+  VEIL_FADE,
+  castRoleFor,
+  floatingBarBottom,
+  useBarInsets,
+  useSeeThrough,
+} from "@/ui";
 import { isDefaultRoomNotificationPrefs, isRoomMuted } from "@/features/notifications/model";
 import { ConnectionPill, useConnectionStatus } from "@/features/connection/ConnectionPill";
 import { isUnreachable } from "@/features/connection/connectionStatus";
@@ -464,6 +476,28 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   useEffect(() => {
     if (draft !== undefined) navigation.setParams({ draft: undefined });
   }, [draft, navigation]);
+  // A teammate adjustment/creation context chip carried from Teammates into the Chief of Staff's chat (W11.3).
+  const [teammateContexts, setTeammateContexts] = useState<Record<number, ChatTeammateContext | undefined>>({});
+  const activeTeammateContext = teammateContexts[room] ?? null;
+  const teammateCtxParam = route.params?.teammateContext;
+  const [takenCtx, setTakenCtx] = useState<ChatTeammateContext | undefined>(undefined);
+  if (teammateCtxParam !== takenCtx) {
+    setTakenCtx(teammateCtxParam);
+    if (teammateCtxParam !== undefined) {
+      setTeammateContexts((all) => ({ ...all, [room]: teammateCtxParam }));
+    }
+  }
+  useEffect(() => {
+    if (teammateCtxParam !== undefined) navigation.setParams({ teammateContext: undefined });
+  }, [teammateCtxParam, navigation]);
+  const clearTeammateContext = useCallback(() => {
+    setTeammateContexts((all) => {
+      if (!(room in all)) return all;
+      const next = { ...all };
+      delete next[room];
+      return next;
+    });
+  }, [room]);
   // Quotes belong to the room you picked them in: another room starts with none.
   const [quotedByRoom, setQuotedByRoom] = useState<Record<number, ChatQuote[]>>({});
   const activeQuotes = quotedByRoom[room] ?? EMPTY_QUOTES;
@@ -591,8 +625,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const keyboardLift = footGap;
   const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
   const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
-  const { threadPillsTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
+  const { teammateContextTop, connectionPillTop, threadPillsTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
     barsTop: bars.top + topBar,
+    hasTeammateContext: Boolean(activeTeammateContext),
     hasConnectionPill: unreachable,
     connectionPillHeight,
     hasThreadPills: thread !== null && pillSummary !== null,
@@ -740,8 +775,44 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onMenu={onMenu}
           below={barsBottom - barBottom}
         />
+        {activeTeammateContext ? (
+          <View pointerEvents="box-none" style={[styles.contextStrip, { top: teammateContextTop }]}>
+            <View testID="chat-teammate-context" style={styles.contextPill}>
+              {activeTeammateContext.kind === "adjust" ? (
+                <>
+                  <Text style={[styles.contextMuted, { color: colors.textTertiary }]}>Adjusting</Text>
+                  <TeammateAvatar
+                    role={castRoleFor({ id: activeTeammateContext.agentId ?? "", name: activeTeammateContext.agentName ?? "" })}
+                    name={activeTeammateContext.agentName ?? "Teammate"}
+                    size={18}
+                  />
+                  <Text numberOfLines={1} style={[styles.contextName, { color: colors.text }]}>
+                    {activeTeammateContext.agentName ?? "Teammate"}
+                  </Text>
+                </>
+              ) : (
+                <Text numberOfLines={1} style={[styles.contextName, { color: colors.text }]}>
+                  New teammate
+                </Text>
+              )}
+              <Text numberOfLines={1} style={[styles.contextMuted, { color: colors.textTertiary }]}>
+                {`· ${activeTeammateContext.spaceName}`}
+              </Text>
+              <Pressable
+                testID="chat-teammate-context-dismiss"
+                onPress={clearTeammateContext}
+                accessibilityRole="button"
+                accessibilityLabel="Clear teammate context"
+                hitSlop={8}
+                style={styles.contextClose}
+              >
+                <Icon name="close" size={12} color={colors.textTertiary} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
         {unreachable ? (
-          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: bars.top + topBar }}>
+          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: connectionPillTop }}>
             <ConnectionPill
               targetOfflineName={targetOfflineName}
               targetWaiting={target?.waiting === true}
@@ -840,7 +911,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             text={text}
             setText={setText}
             inputRef={composerInputRef}
-            placeholder={emberLiteActive ? "Message Ember Lite…" : prompt}
+            placeholder={
+              emberLiteActive
+                ? "Message Ember Lite…"
+                : activeTeammateContext
+                  ? activeTeammateContext.kind === "adjust"
+                    ? `Tell ${noticer} what to adjust…`
+                    : `Tell ${noticer} who you need…`
+                  : prompt
+            }
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}
             onClearQuotes={clearQuotes}
@@ -1023,4 +1102,9 @@ const styles = StyleSheet.create({
   dock: { position: "absolute", zIndex: 32, left: 0, right: 0 },
   hidden: { opacity: 0 },
   accessory: { gap: 8, paddingHorizontal: 16 },
+  contextStrip: { position: "absolute", zIndex: 31, left: 16, right: 16, alignItems: "center" },
+  contextPill: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 5, maxWidth: "100%" },
+  contextMuted: { fontSize: 13, lineHeight: 17, fontWeight: "500" },
+  contextName: { fontSize: 13, lineHeight: 17, fontWeight: "600", flexShrink: 1 },
+  contextClose: { marginLeft: 2, padding: 2 },
 });

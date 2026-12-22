@@ -321,7 +321,7 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
           </Button>
         </div>
       </div>
-      <TeammateWorkspace initialAgentId={initialAgentId} />
+      <TeammateWorkspace initialAgentId={initialAgentId} showSpacePills />
     </div>
   );
 }

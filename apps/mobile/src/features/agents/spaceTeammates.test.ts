@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, OpenSecondState, Policy, RoomRow, SpaceView } from "@/api";
+import { computeChatTopInset } from "@/features/chat/pinnedMessages";
 import {
+  adjustTeammateContext,
   adjustTeammatePrompt,
   approvalsSummary,
+  avatarTileBg,
   calmStatus,
   chiefOfStaffOf,
   formatCompactUsd,
   groupTeammatesBySpace,
   humanRoleSummary,
   monthlyLimitSummary,
+  newTeammateContext,
   newTeammatePrompt,
   resolveAgentSpaceId,
 } from "./spaceTeammates";
@@ -126,5 +130,34 @@ describe("spaceTeammates helpers", () => {
       { kind: "other", approver: "none" },
     ];
     expect(approvalsSummary(makeAgent("scout"), autoAll)).toBe("Only asks before spending, passwords, or acting as you");
+  });
+
+  it("builds W11 teammate contexts, warm avatar tile tints, and chat top inset clearance", () => {
+    expect(adjustTeammateContext(makeAgent("scout", { name: "Scout" }), "Personal")).toEqual({
+      kind: "adjust",
+      agentId: "scout",
+      agentName: "Scout",
+      spaceName: "Personal",
+    });
+    expect(newTeammateContext("Northwind")).toEqual({ kind: "create", spaceName: "Northwind" });
+
+    expect(avatarTileBg("lead", "light")).toBe("#FDF0D8");
+    expect(avatarTileBg("scout", "dark")).toContain("rgba(");
+
+    const layout = computeChatTopInset({
+      barsTop: 96,
+      hasTeammateContext: true,
+      hasConnectionPill: true,
+      connectionPillHeight: 40,
+      pinnedCount: 1,
+      pinnedBarHeight: 36,
+      veilFade: 20,
+    });
+    expect(layout.teammateContextTop).toBe(96);
+    expect(layout.connectionPillTop).toBe(130);
+    expect(layout.threadPillsTop).toBe(170);
+    expect(layout.pinnedBarTop).toBe(170);
+    expect(layout.barsBottom).toBe(206);
+    expect(layout.topInset).toBe(226);
   });
 });

@@ -224,7 +224,15 @@ export function RootStack() {
           <Stack.Screen
             name="AgentDetail"
             component={AgentDetailScreen}
-            options={({ route }) => ({ title: route.params.name ?? route.params.id })}
+            options={({ route }) => ({
+              title: route.params.name ?? route.params.id,
+              presentation: "formSheet",
+              headerShown: false,
+              sheetAllowedDetents: [0.92, 1],
+              sheetGrabberVisible: true,
+              sheetCornerRadius: 28,
+              contentStyle: { backgroundColor: colors.background },
+            })}
           />
           <Stack.Screen name="Providers" component={ProvidersScreen} options={{ title: "Providers" }} />
           <Stack.Screen

@@ -64,21 +64,25 @@ describe("opening a room on the root stack", () => {
     expect(withChat?.routes[1]).toMatchObject({ key: "Chat-1", params: { room: 3, draft: "About" } });
   });
 
-  it("closes AgentDetail and delivers the draft to Chat when asking Chief of Staff to adjust", () => {
+  it("closes AgentDetail and delivers the draft and teammateContext to Chat when asking Chief of Staff to adjust", () => {
+    const ctx = { kind: "adjust" as const, agentId: "scout", agentName: "Scout", spaceName: "Personal" };
     const withoutChat = router.getStateForAction(
       stack("Tabs", "TeamDrawer", "AgentDetail"),
-      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: " })),
+      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: ", teammateContext: ctx })),
       options,
     );
-    expect(withoutChat?.routes.at(-1)).toMatchObject({ name: "Chat", params: { room: 1, draft: "Adjust Scout: " } });
+    expect(withoutChat?.routes.at(-1)).toMatchObject({
+      name: "Chat",
+      params: { room: 1, draft: "Adjust Scout: ", teammateContext: ctx },
+    });
 
     const withChat = router.getStateForAction(
       stack("Tabs", { name: "Chat", params: { room: 2 } }, "TeamDrawer", "AgentDetail"),
-      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: " })),
+      StackActions.popTo(...chatTarget({ room: 1, draft: "Adjust Scout: ", teammateContext: ctx })),
       options,
     );
     expect(withChat?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
-    expect(withChat?.routes[1]).toMatchObject({ key: "Chat-1", params: { room: 1, draft: "Adjust Scout: " } });
+    expect(withChat?.routes[1]).toMatchObject({ key: "Chat-1", params: { room: 1, draft: "Adjust Scout: ", teammateContext: ctx } });
   });
 
   it("pushes a thread Chat above its parent Chat and pops back step by step", () => {
