@@ -361,7 +361,13 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
                       <WarmSettingRow
                         key={ag.id}
                         testId={`space-teammate-${ag.id}`}
-                        lead={<TeammateAvatar role={ag.id === "main" ? "lead" : castRoleFor(ag)} size={32} decorative />}
+                        lead={
+                          <TeammateAvatar
+                            role={ag.id === "main" ? "lead" : castRoleFor({ id: ag.id, name: ag.name })}
+                            size={32}
+                            decorative
+                          />
+                        }
                         title={ag.id === "main" ? `${ag.name} · Main assistant` : ag.name}
                         detail={humanRoleSummary(ag, model.name)}
                         control={

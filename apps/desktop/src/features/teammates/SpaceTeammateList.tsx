@@ -48,9 +48,10 @@ export function SpaceTeammateList({
                 className={cn(
                   "rounded-full border px-3 py-1 text-caption font-semibold transition-colors",
                   active
-                    ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
+                    ? "border-[var(--eh-text)] bg-[var(--eh-text)]"
                     : "border-[var(--eh-border)] bg-[var(--eh-surface-raised)] text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
                 )}
+                style={active ? { color: "var(--eh-cta-fg)" } : undefined}
               >
                 {chip.name}
               </button>
@@ -95,7 +96,7 @@ export function SpaceTeammateList({
                     )}
                   >
                     <CastTile
-                      role={isMain ? "lead" : castRoleFor(agent)}
+                      role={isMain ? "lead" : castRoleFor({ id: agent.id, name: agent.name })}
                       size={40}
                       radius={12}
                       state={!agent.enabled ? "resting" : status?.tone === "needs" ? "waiting" : "idle"}

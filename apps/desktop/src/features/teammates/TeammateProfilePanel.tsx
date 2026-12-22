@@ -230,9 +230,10 @@ export function TeammateProfilePanel(props: TeammateProfilePanelProps) {
                 className={cn(
                   "rounded-full border px-3.5 py-1.5 text-caption font-semibold transition-colors",
                   picked
-                    ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
+                    ? "border-[var(--eh-text)] bg-[var(--eh-text)]"
                     : "border-[var(--eh-border)] bg-[var(--eh-surface)] text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
                 )}
+                style={picked ? { color: "var(--eh-cta-fg)" } : undefined}
               >
                 {preset.label}
               </button>
@@ -245,9 +246,10 @@ export function TeammateProfilePanel(props: TeammateProfilePanelProps) {
             className={cn(
               "rounded-full border px-3.5 py-1.5 text-caption font-semibold transition-colors",
               customMode
-                ? "border-[var(--eh-text)] bg-[var(--eh-text)] text-[var(--eh-bg)]"
+                ? "border-[var(--eh-text)] bg-[var(--eh-text)]"
                 : "border-[var(--eh-border)] bg-[var(--eh-surface)] text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
             )}
+            style={customMode ? { color: "var(--eh-cta-fg)" } : undefined}
           >
             Custom
           </button>
@@ -265,7 +267,14 @@ export function TeammateProfilePanel(props: TeammateProfilePanelProps) {
 
         <p className="text-caption text-[var(--eh-text-muted)]">Pauses automatically and asks you if the monthly limit is reached.</p>
 
-        <Button size="sm" variant="primary" data-testid="teammate-limit-save" disabled={busy} onClick={save}>
+        <Button
+          size="sm"
+          variant="primary"
+          style={{ color: "var(--eh-cta-fg)" }}
+          data-testid="teammate-limit-save"
+          disabled={busy}
+          onClick={save}
+        >
           Save limit
         </Button>
       </div>
@@ -280,7 +289,7 @@ export function TeammateProfilePanel(props: TeammateProfilePanelProps) {
       {/* Clean Hero Header */}
       <div className="flex flex-col items-center gap-2.5 text-center">
         <CastTile
-          role={isMain ? "lead" : castRoleFor(agent)}
+          role={isMain ? "lead" : castRoleFor({ id: agent.id, name: agent.name })}
           size={64}
           radius={18}
           state={!agent.enabled ? "resting" : agent.pendingApprovals > 0 ? "waiting" : "idle"}
@@ -319,6 +328,7 @@ export function TeammateProfilePanel(props: TeammateProfilePanelProps) {
           size="md"
           variant="primary"
           className="w-full"
+          style={{ color: "var(--eh-cta-fg)" }}
           data-testid="teammate-message-btn"
           iconLeft={<Icon name="message" className="h-4 w-4" aria-hidden="true" />}
           onClick={props.onMessage}

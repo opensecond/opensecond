@@ -81,6 +81,7 @@ export function NewTeammatePanel({
             size="md"
             variant="primary"
             className="w-full max-w-[320px]"
+            style={{ color: "var(--eh-cta-fg)" }}
             data-testid="new-teammate-ask-chief"
             iconLeft={<Icon name="message" className="h-4 w-4" aria-hidden="true" />}
             onClick={() => onAskChief(newTeammatePrompt(activeSpaceName))}
@@ -169,6 +170,7 @@ export function NewTeammatePanel({
             <Button
               size="sm"
               variant="primary"
+              style={{ color: "var(--eh-cta-fg)" }}
               loading={busy}
               disabled={!name.trim() || blockedExternal}
               onClick={() =>

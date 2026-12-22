@@ -167,7 +167,7 @@ export function humanRoleSummary(agent: Pick<Agent, "id" | "name" | "persona">, 
     if (firstSentence) return shortLine(firstSentence, 78);
   }
   if (agent.id === "main") return "Coordinates your spaces, schedules, and teammates";
-  const role = castRoleFor(agent);
+  const role = castRoleFor({ id: agent.id, name: agent.name });
   return ROLE_SUMMARIES[role] ?? `Helps in ${spaceName ?? "this Space"}`;
 }
 

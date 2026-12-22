@@ -130,7 +130,13 @@ export default function TeammateAdvancedView({
           />
           {dirty && (
             <div className="flex justify-end">
-              <Button size="sm" variant="primary" disabled={busy} onClick={() => onSavePersona(personaDraft.trim() || null)}>
+              <Button
+                size="sm"
+                variant="primary"
+                style={{ color: "var(--eh-cta-fg)" }}
+                disabled={busy}
+                onClick={() => onSavePersona(personaDraft.trim() || null)}
+              >
                 Save instructions
               </Button>
             </div>
@@ -194,6 +200,7 @@ export default function TeammateAdvancedView({
                 key={mode}
                 size="sm"
                 variant={vis === mode ? "primary" : "ghost"}
+                style={vis === mode ? { color: "var(--eh-cta-fg)" } : undefined}
                 data-testid={`org-vis-${agent.id}-${mode}`}
                 disabled={busy || (isMain && mode === "team_drawer")}
                 onClick={() => onSaveSupervision({ visibilityMode: mode })}
