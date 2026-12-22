@@ -138,6 +138,7 @@ mod tests {
             last: None,
             last_at: None,
             last_mine: false,
+            last_id: None,
             parent: None,
             task: None,
             anchor: None,

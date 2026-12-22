@@ -99,6 +99,8 @@ export interface MessageListProps {
   onPin?: (m: ChatMsg) => void;
   onUnpin?: (m: ChatMsg) => void;
   jumpTarget?: { id: number; seq: number } | null;
+  /** Monotonically bumped when a notification or unread row opens this room so the newest message is revealed. */
+  revealNewestSeq?: number;
   onStarter: (text: string) => void;
   /** Sends a one-tap answer offered under the newest reply. */
   onQuickReply?: (text: string) => void;
@@ -149,6 +151,7 @@ export function MessageList(props: MessageListProps) {
     onPin,
     onUnpin,
     jumpTarget,
+    revealNewestSeq = 0,
     keyboardOffset,
     insets,
   } = props;
@@ -268,8 +271,15 @@ export function MessageList(props: MessageListProps) {
     if (isNewSend(sentFor, pending)) goNewest(true);
   }
   const [shownRoom, setShownRoom] = useState(room);
+  const [handledRevealSeq, setHandledRevealSeq] = useState(revealNewestSeq);
   if (room !== shownRoom) {
     setShownRoom(room);
+    setHandledRevealSeq(revealNewestSeq);
+    setPendingJump(null);
+    setHighlightedId(null);
+    goNewest(false, true);
+  } else if (revealNewestSeq !== handledRevealSeq) {
+    setHandledRevealSeq(revealNewestSeq);
     setPendingJump(null);
     setHighlightedId(null);
     goNewest(false, true);
@@ -392,6 +402,7 @@ export function MessageList(props: MessageListProps) {
         quickReplyMessageId: quickId,
         latestProposalCount: latestMsg && !latestMsg.mine ? (latestMsg.proposals?.length ?? 0) : 0,
         hasStreamText,
+        latestFileCount: latestMsg?.files?.length ?? 0,
       }),
     [opening, items, latestRow?.key, latestMsg, quickId, hasStreamText],
   );
@@ -598,7 +609,7 @@ export function MessageList(props: MessageListProps) {
       ]
     : [];
 
-  const listExtra = useMemo(() => ({ pinnedIds, highlightedId, quickId }), [pinnedIds, highlightedId, quickId]);
+  const listExtra = useMemo(() => ({ pinnedIds, highlightedId, quickId, liveSplit }), [pinnedIds, highlightedId, quickId, liveSplit]);
 
   return (
     <View style={styles.fill}>

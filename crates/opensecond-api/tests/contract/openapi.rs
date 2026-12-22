@@ -321,6 +321,7 @@ fn properties<'a>(document: &'a Value, schema: &str) -> &'a serde_json::Map<Stri
 fn schemas_use_the_wire_names() {
     let document = document();
     assert!(properties(&document, "RoomRow").contains_key("lastMine"));
+    assert!(properties(&document, "RoomRow").contains_key("lastId"));
     assert!(properties(&document, "RoomRow").contains_key("notifications"));
     assert!(properties(&document, "State").contains_key("roomNotifications"));
     assert!(properties(&document, "State").contains_key("roomContext"));

@@ -572,6 +572,8 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
   let hasBaselineState = false;
   let connectGeneration = 0;
   let liveStateArrived = false;
+  const roomRefreshSeq = new Map<number, number>();
+  const reconciledRoomWatermarks = new Map<number, string>();
   let lastThemeSyncCallback: ((page: ThemePage) => void) | null = options.onThemeSync ?? null;
   let lastSeenThemeAt: string | null = null;
   let initialThemeFetchInFlight = false;
@@ -758,9 +760,31 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     }
 
     const nextRoomNotifications = extractRoomNotificationsMap(reconciled);
+    const matchesActiveRoom = room === prev.activeRoom;
+    const nextState: OpenSecondState =
+      !matchesActiveRoom && prev.state && prev.state.room === prev.activeRoom
+        ? {
+            ...reconciled,
+            room: prev.state.room,
+            busy: prev.state.busy,
+            live: prev.state.live,
+            unread: prev.state.unread,
+            chat: prev.state.chat,
+            earlier: prev.state.earlier,
+            roomTarget: prev.state.roomTarget,
+            roomNotifications: prev.state.roomNotifications,
+            roomContext: prev.state.roomContext,
+            thread: prev.state.thread,
+            nodeCard: prev.state.nodeCard,
+            nodeLinks: prev.state.nodeLinks,
+            pinned: prev.state.pinned,
+            queued: prev.state.queued,
+            t3Running: prev.state.t3Running,
+          }
+        : reconciled;
 
     store.setState({
-      state: reconciled,
+      state: nextState,
       busySendMode: busyMode,
       showContextIndicator,
       roomContextByRoom: { ...prev.roomContextByRoom, [room]: roomContext },
@@ -776,8 +800,34 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     });
 
     if (prev.connectionMode !== "preview" && prev.primaryUrl) {
-      persistWorkspaceSnapshot(prev.primaryUrl, room, reconciled);
+      if (matchesActiveRoom) persistWorkspaceSnapshot(prev.primaryUrl, room, nextState);
       persistRoomSnapshot(prev.primaryUrl, room, syncedChat, serverPinned);
+    }
+
+    if (!matchesActiveRoom && client && prev.connectionMode !== "preview") {
+      const activeRow = reconciled.rooms?.find((r) => r.id === prev.activeRoom);
+      if (activeRow) {
+        const activeMsgs = store.getState().roomMessages[prev.activeRoom] ?? [];
+        let latestSaid: ChatMsg | undefined;
+        for (let i = activeMsgs.length - 1; i >= 0; i -= 1) {
+          if (!activeMsgs[i]?.event) {
+            latestSaid = activeMsgs[i];
+            break;
+          }
+        }
+        const activeStale =
+          activeRow.lastId != null
+            ? latestSaid === undefined || activeRow.lastId > latestSaid.id
+            : activeRow.lastAt != null && (latestSaid?.at == null || Date.parse(activeRow.lastAt) > Date.parse(latestSaid.at));
+        const watermark = `${prev.activeRoom}:${activeRow.lastId ?? ""}:${activeRow.lastAt ?? ""}:${activeRow.last ?? ""}`;
+        if (activeStale && reconciledRoomWatermarks.get(prev.activeRoom) !== watermark) {
+          reconciledRoomWatermarks.set(prev.activeRoom, watermark);
+          store
+            .getState()
+            .refreshRoomState(prev.activeRoom)
+            .catch(() => undefined);
+        }
+      }
     }
 
     const nextThemeAt = reconciled.theme?.at ?? null;
@@ -1100,7 +1150,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         if (sameRoute(cur, nextRoute)) return;
         const nextHistory = [...get().history.filter((h) => routeKey(h) !== routeKey(nextRoute)), cur].slice(-25);
         if (nextRoute.kind === "room") {
-          set({ route: nextRoute, history: nextHistory, activeRoom: nextRoute.roomId });
+          set({ history: nextHistory });
           get().selectRoom(nextRoute.roomId);
         } else {
           set({ route: nextRoute, history: nextHistory });
@@ -1118,7 +1168,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         const prev = history[history.length - 1]!;
         const rest = history.slice(0, -1);
         if (prev.kind === "room") {
-          set({ route: prev, history: rest, activeRoom: prev.roomId });
+          set({ history: rest });
           get().selectRoom(prev.roomId);
         } else {
           set({ route: prev, history: rest });
@@ -1133,7 +1183,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
         const prev = idx >= 0 ? history[idx]! : ({ kind: "room", roomId: activeRoom } as const);
         const rest = idx >= 0 ? history.slice(0, idx) : history.filter((h) => h.kind !== "settings");
         if (prev.kind === "room") {
-          set({ route: prev, history: rest, activeRoom: prev.roomId });
+          set({ history: rest });
           get().selectRoom(prev.roomId);
         } else {
           set({ route: prev, history: rest });
@@ -1149,7 +1199,13 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
           get().openTeammateImport(teammateImportCode(parsed.importTeammate));
           return true;
         }
-        get().navigate(parsed.route);
+        if (parsed.route.kind === "room" && sameRoute(get().route, parsed.route)) {
+          get()
+            .refreshRoomState(parsed.route.roomId)
+            .catch(() => undefined);
+        } else {
+          get().navigate(parsed.route);
+        }
         if (parsed.route.kind === "room" && parsed.draftText) {
           get().setDraft(parsed.route.roomId, parsed.draftText);
         }
@@ -1496,8 +1552,11 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       refreshRoomState: async (targetRoom) => {
         if (!client || get().connectionMode === "signed_out") return;
         const room = targetRoom ?? get().activeRoom;
+        const seq = (roomRefreshSeq.get(room) ?? 0) + 1;
+        roomRefreshSeq.set(room, seq);
         try {
           const fresh = await client.getStateCached(room, true);
+          if (roomRefreshSeq.get(room) !== seq) return;
           applyServerState(store, fresh);
           set({ lastError: null });
         } catch (err) {

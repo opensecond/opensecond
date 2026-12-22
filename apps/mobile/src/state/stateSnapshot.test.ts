@@ -56,8 +56,57 @@ describe("the state snapshot", () => {
       [2, "Hello from 2"],
       [1, "Hello from 1"],
     ]);
-    expect(next.seed(2)).toMatchObject({ at: 1_000, state: { room: 2, chat: [{ text: "Hello from 2" }] } });
+    expect(next.seed(2)).toMatchObject({ at: 1_000, stale: true, state: { room: 2, chat: [{ text: "Hello from 2" }] } });
     expect(next.seed(3)).toBeUndefined();
+  });
+
+  it("marks restored and preview-lagging rooms stale until refreshed by note()", async () => {
+    const { storage } = memory();
+    const snapshot = createStateSnapshot({ storage, now: () => 5_000 });
+    snapshot.note(
+      home,
+      2,
+      state(2, {
+        rooms: [
+          { id: 1, name: "Main", busy: false, lastId: 10 },
+          { id: 2, name: "Garden", busy: false, lastId: 200 },
+        ] as never,
+      }),
+      null,
+    );
+    expect(snapshot.seed(2)?.stale).toBe(false);
+
+    // Room 1's state reports a newer lastId for Room 2 than Room 2's cached chat (id 200).
+    snapshot.note(
+      home,
+      1,
+      state(1, {
+        rooms: [
+          { id: 1, name: "Main", busy: false, lastId: 100 },
+          { id: 2, name: "Garden", busy: false, lastId: 201 },
+        ] as never,
+      }),
+      null,
+    );
+    expect(snapshot.seed(2)?.stale).toBe(true);
+
+    // Explicit markStale forces revalidation until the room is noted fresh again (including 304 same-object confirmation).
+    const same = state(1);
+    snapshot.note(home, 1, same, null);
+    snapshot.markStale(1);
+    expect(snapshot.seed(1)?.stale).toBe(true);
+    snapshot.note(home, 1, same, null);
+    expect(snapshot.seed(1)?.stale).toBe(false);
+
+    snapshot.markStale();
+    expect(snapshot.seed(1)?.stale).toBe(true);
+    expect(snapshot.seed(2)?.stale).toBe(true);
+
+    await snapshot.flush();
+    const restored = createStateSnapshot({ storage });
+    await restored.restore(home);
+    expect(restored.seed(1)?.stale).toBe(true);
+    expect(restored.seed(2)?.stale).toBe(true);
   });
 
   it("switches to a room shown before with its own chat and everyone's newest lists", () => {

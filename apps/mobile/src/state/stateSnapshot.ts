@@ -1,6 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import type { ChatMsg, OpenSecondState } from "@/api";
 import { inBackground } from "@/log";
+import { isRoomChatStale } from "./roomSync";
 
 /** Rooms whose own part of the state is kept: the ones most recently on screen. */
 export const keptRooms = 8;
@@ -94,6 +95,7 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
   let server: string | null = null;
   let latest: { state: OpenSecondState; raw: OpenSecondState; etag: string | null; at: number } | null = null;
   const rooms = new Map<number, KeptRoom>();
+  const staleRooms = new Set<number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
   // One write or removal at a time, in order: a removal never loses to a write begun before it.
@@ -110,6 +112,7 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
     server = null;
     latest = null;
     rooms.clear();
+    staleRooms.clear();
   };
 
   const text = (): string | null => {
@@ -149,7 +152,11 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
         }
         server = asked;
         latest = { state: atRest(snapshot.state), raw: snapshot.state, etag: snapshot.etag, at: snapshot.at };
-        for (const [room, part] of snapshot.rooms) rooms.set(room, part);
+        for (const [room, part] of snapshot.rooms) {
+          rooms.set(room, part);
+          // Restored snapshots render instantly on cold start, then always revalidate on the network.
+          staleRooms.add(room);
+        }
         return {
           state: snapshot.state,
           etag: snapshot.etag,
@@ -167,12 +174,17 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
     /** Keeps a state `from` answered for its `room`, with its tag. */
     note(from: string, room: number, state: OpenSecondState, etag: string | null): void {
       if (from !== server) forget();
-      if (latest?.raw === state) return;
+      if (latest?.raw === state) {
+        // A 304 Not Modified confirms the held snapshot is current again.
+        staleRooms.delete(room);
+        return;
+      }
       server = from;
       const at = now();
       latest = { state, raw: state, etag, at };
       rooms.delete(room);
       rooms.set(room, { at, part: partOf(state) });
+      staleRooms.delete(room);
       for (const oldest of rooms.keys()) {
         if (rooms.size <= keptRooms) break;
         rooms.delete(oldest);
@@ -181,10 +193,22 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
       timer ??= timers.setTimeout(() => inBackground(flush(), "stateSnapshot: write"), writeAfterMs);
     },
 
-    /** The state to open `room` on, and when it was the server's: undefined for a room not kept. */
-    seed(room: number): { state: OpenSecondState; at: number } | undefined {
+    /** Marks one kept room (or all kept rooms when omitted) stale so the next seed triggers an immediate refetch. */
+    markStale(room?: number): void {
+      if (room === undefined) {
+        for (const id of rooms.keys()) staleRooms.add(id);
+      } else {
+        staleRooms.add(room);
+      }
+    },
+
+    /** The state to open `room` on, when it was the server's, and whether it must revalidate immediately. */
+    seed(room: number): { state: OpenSecondState; at: number; stale: boolean } | undefined {
       const kept = rooms.get(room);
-      return latest && kept ? { state: { ...latest.state, ...kept.part }, at: kept.at } : undefined;
+      if (!latest || !kept) return undefined;
+      const row = latest.state.rooms?.find((r) => r.id === room);
+      const stale = staleRooms.has(room) || isRoomChatStale(row, kept.part.chat);
+      return { state: { ...latest.state, ...kept.part }, at: kept.at, stale };
     },
 
     /**
@@ -236,7 +260,10 @@ export function createStateSnapshot({ storage, now = Date.now, timers = globalTh
           }
         }
       }
-      for (const id of removed) rooms.delete(id);
+      for (const id of removed) {
+        rooms.delete(id);
+        staleRooms.delete(id);
+      }
       if (latest) {
         const filterRooms = (list: OpenSecondState["rooms"]) =>
           list?.filter((r) => !removed.has(r.id) && (r.parent == null || !removed.has(r.parent)));

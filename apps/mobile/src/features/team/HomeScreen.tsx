@@ -6,7 +6,7 @@ import { UpdateNotice } from "@/features/connection/UpdateNotice";
 import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { inBackground } from "@/log";
-import { prefsStore } from "@/services";
+import { prefsStore, roomSyncStore } from "@/services";
 import { selectActionGone } from "@/state/actions";
 import { offlineReason } from "@/state/connection";
 import { useActions, useConnection, usePrefs, useSession } from "@/state/hooks";
@@ -98,7 +98,15 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           testID="home-list"
           data={shown}
           keyExtractor={(row) => row.key}
-          renderItem={({ item }) => <HomeRowView row={item} onPress={() => navigation.navigate("Chat", { room: item.room })} />}
+          renderItem={({ item }) => (
+            <HomeRowView
+              row={item}
+              onPress={() => {
+                if (item.unread > 0) roomSyncStore.getState().bumpRevealNewest(item.room);
+                navigation.navigate("Chat", { room: item.room });
+              }}
+            />
+          )}
           ListHeaderComponent={header}
           ListEmptyComponent={
             query !== "" ? (

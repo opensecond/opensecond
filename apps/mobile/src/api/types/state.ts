@@ -52,6 +52,7 @@ export interface RoomRow {
   last?: string | null;
   lastAt?: Instant | null;
   lastMine?: boolean | null;
+  lastId?: number | null;
   active: boolean;
   /** Its project's status: active, paused, archived, done. */
   status?: string | null;

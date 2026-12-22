@@ -16,17 +16,20 @@ import { foregroundEvery } from "@/health/sharing";
 import {
   actionsStore,
   fallbackStore,
+  forceRefreshRoom,
   healthStore,
   liveActivities,
   mobileTransport,
   pushStore,
   refreshConnectRoutes,
+  roomSyncStore,
   sessionStore,
   stateSnapshot,
 } from "@/services";
 import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
 import { queryClient } from "@/state/query";
+import { createAppResumeHandler } from "@/state/roomSync";
 import { ThemeProvider, useTheme } from "@/theme";
 import { currentTheme, shownTheme } from "@/state/theme";
 import { reduceTransparencyStore } from "@/ui";
@@ -40,19 +43,33 @@ inBackground(liveActivities.start(), "App: live activities");
 // The server's health is checked only while the app is in front (src/state/fallback.ts).
 fallbackStore.getState().foreground(AppState.currentState === "active");
 mobileTransport.foreground(AppState.currentState === "active");
-// Leaving the app sends a held action at once instead of after its undo window; coming back registers push if it wasn't,
-// and sends Health's days when they last went up a while ago.
+roomSyncStore.getState().setSsePaused(AppState.currentState === "background");
+const handleAppResume = createAppResumeHandler({
+  initiallyBackgrounded: AppState.currentState === "background",
+  onBackground: () => {
+    roomSyncStore.getState().setSsePaused(true);
+  },
+  onResumeFromBackground: () => {
+    roomSyncStore.getState().setSsePaused(false);
+    roomSyncStore.getState().bumpReconnectAll();
+    forceRefreshRoom(undefined, { reconnectLive: false });
+  },
+  onActive: () => {
+    if (!pushStore.getState().registered) inBackground(pushStore.getState().sync(), "App: sync");
+    inBackground(healthStore.getState().sync(foregroundEvery), "App: health sync");
+    inBackground(refreshConnectRoutes(), "App: refreshConnectRoutes");
+  },
+});
+// Leaving the app sends a held action at once instead of after its undo window; backgrounding pauses SSE so iOS never
+// leaves a half-open socket pretending to be connected; coming back reconnects SSE and refreshes active room state.
 AppState.addEventListener("change", (state) => {
   const active = state === "active";
   fallbackStore.getState().foreground(active);
   mobileTransport.foreground(active);
   if (!active) {
     actionsStore.getState().flush();
-    return;
   }
-  if (!pushStore.getState().registered) inBackground(pushStore.getState().sync(), "App: sync");
-  inBackground(healthStore.getState().sync(foregroundEvery), "App: health sync");
-  inBackground(refreshConnectRoutes(), "App: refreshConnectRoutes");
+  handleAppResume(state);
 });
 
 function Navigation() {

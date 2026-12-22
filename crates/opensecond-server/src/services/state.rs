@@ -707,6 +707,9 @@ impl StateService {
             last_mine: last
                 .as_ref()
                 .is_some_and(|message| message.author == Author::User),
+            last_id: last
+                .as_ref()
+                .map(|message| crate::convert::message_to_api(message.id)),
             parent: room.parent.map(room_to_api),
             task: room.task.map(crate::convert::task_to_api),
             anchor: room.anchor.map(crate::convert::message_to_api),
@@ -912,6 +915,7 @@ mod tests {
             last: None,
             last_at: last_at.map(api::time::Timestamp::from),
             last_mine: false,
+            last_id: None,
             parent: None,
             task: None,
             anchor: None,

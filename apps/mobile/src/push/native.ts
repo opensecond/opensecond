@@ -6,6 +6,7 @@ import { AndroidImportance } from "expo-notifications";
 import { Linking, Platform } from "react-native";
 import type { ApnsEnv, OpenSecondState, RoomRow } from "@/api";
 import { isSsoCallbackUrl } from "@/navigation/opensecondLink";
+import { roomIdFromAppLink } from "@/state/roomSync";
 import { syncBaseAndroidChannels, syncRoomAndroidChannels, type AndroidChannelImportanceLevel, type AndroidChannelSpec } from "./channels";
 import { tappedLink } from "./link";
 import { parsePushMetadata, roomLinkFromMetadata } from "./metadata";
@@ -109,31 +110,54 @@ export const expoPush: PushPlatform = {
   },
 };
 
-/** The link a tapped notification carries, wherever its platform put the server's data (push/link.ts & push/metadata.ts). */
-function responseLink(response: Notifications.NotificationResponse | null): string | null {
+export interface NotificationOpenEvent {
+  link: string;
+  roomId: number | null;
+}
+
+/** The link and optional room id a tapped notification carries, wherever its platform put the server's data. */
+function responseOpenEvent(response: Notifications.NotificationResponse | null): NotificationOpenEvent | null {
   if (!response) return null;
   const { content, trigger } = response.notification.request;
-  return tappedLink(content.data, trigger) ?? roomLinkFromMetadata(parsePushMetadata(content.data, trigger));
+  const metadata = parsePushMetadata(content.data, trigger);
+  const link = tappedLink(content.data, trigger) ?? roomLinkFromMetadata(metadata);
+  if (!link) return null;
+  return { link, roomId: metadata?.roomId ?? roomIdFromAppLink(link) };
 }
 
 /** React Navigation's links, with the ones a tapped notification opens (cold start and while running). */
-export const notificationLinking: Pick<LinkingOptions<object>, "getInitialURL" | "subscribe"> = {
-  async getInitialURL() {
-    const initial = await Linking.getInitialURL();
-    if (initial && !isSsoCallbackUrl(initial)) return initial;
-    return responseLink(Notifications.getLastNotificationResponse());
-  },
-  subscribe(listener) {
-    const links = Linking.addEventListener("url", ({ url }) => {
-      if (!isSsoCallbackUrl(url)) listener(url);
-    });
-    const taps = Notifications.addNotificationResponseReceivedListener((response) => {
-      const link = responseLink(response);
-      if (link) listener(link);
-    });
-    return () => {
-      links.remove();
-      taps.remove();
-    };
-  },
-};
+export function createNotificationLinking(
+  onOpen?: (event: NotificationOpenEvent) => void,
+): Pick<LinkingOptions<object>, "getInitialURL" | "subscribe"> {
+  return {
+    async getInitialURL() {
+      const initial = await Linking.getInitialURL();
+      if (initial && !isSsoCallbackUrl(initial)) return initial;
+      const opened = responseOpenEvent(Notifications.getLastNotificationResponse());
+      if (opened) {
+        onOpen?.(opened);
+        return opened.link;
+      }
+      return null;
+    },
+    subscribe(listener) {
+      const links = Linking.addEventListener("url", ({ url }) => {
+        if (!isSsoCallbackUrl(url)) listener(url);
+      });
+      const taps = Notifications.addNotificationResponseReceivedListener((response) => {
+        const opened = responseOpenEvent(response);
+        if (opened) {
+          onOpen?.(opened);
+          listener(opened.link);
+        }
+      });
+      return () => {
+        links.remove();
+        taps.remove();
+      };
+    },
+  };
+}
+
+/** Default linking hooks without side-effect callbacks. */
+export const notificationLinking = createNotificationLinking();

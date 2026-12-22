@@ -18,6 +18,7 @@ import {
   prefsStore,
   pushStore,
   roomNotificationsStore,
+  roomSyncStore,
   sessionStore,
   syncQueueStore,
   talkStore,
@@ -31,6 +32,7 @@ import type { LiteState } from "./lite";
 import { liveAgentKey, liveLine, type LiveState } from "./live";
 import type { PrefsState } from "./prefs";
 import type { RoomNotificationsState } from "./roomNotifications";
+import type { RoomSyncState } from "./roomSync";
 import type { SessionState } from "./session";
 import type { SyncQueueState } from "./syncQueue";
 import type { TalkState } from "./talk";
@@ -69,6 +71,7 @@ export const useActions = <T>(select: (s: ActionsState) => T): T => useStore(act
 export const useHealth = <T>(select: (s: HealthState) => T): T => useStore(healthStore, select);
 export const usePush = <T>(select: (s: PushState) => T): T => useStore(pushStore, select);
 export const useRoomNotificationsStore = <T>(select: (s: RoomNotificationsState) => T): T => useStore(roomNotificationsStore, select);
+export const useRoomSync = <T>(select: (s: RoomSyncState) => T): T => useStore(roomSyncStore, select);
 export const useTalk = <T>(select: (s: TalkState) => T): T => useStore(talkStore, select);
 export const useThemeStore = <T>(select: (s: ThemeState) => T): T => useStore(themeStore, select);
 export const useDiary = <T>(select: (s: DiaryState) => T): T => useStore(diaryStore, select);

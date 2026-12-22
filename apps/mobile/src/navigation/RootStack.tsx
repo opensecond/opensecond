@@ -45,8 +45,10 @@ import { TaskScreen } from "@/features/tasks/TaskScreen";
 import { TasksScreen } from "@/features/tasks/TasksScreen";
 import { TodayScreen } from "@/features/tasks/TodayScreen";
 import { shouldShowSignIn } from "@/features/account/onboardingGate";
-import { notificationLinking } from "@/push/native";
+import { createNotificationLinking } from "@/push/native";
+import { forceRefreshRoom } from "@/services";
 import { useLite, useSession } from "@/state/hooks";
+import { handleNotificationOpen } from "@/state/roomSync";
 import { useTheme } from "@/theme";
 import { Tabs } from "./Tabs";
 import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
@@ -72,7 +74,11 @@ const AccountScreen = process.env.EXPO_PUBLIC_OPENSECOND_CLERK_PUBLISHABLE_KEY
  */
 export const linking: LinkingOptions<RootStackParamList> = {
   prefixes: [...linkSchemes],
-  ...notificationLinking,
+  ...createNotificationLinking((event) => {
+    handleNotificationOpen(event, {
+      refreshRoom: (room, options) => forceRefreshRoom(room, options),
+    });
+  }),
   config: {
     screens: {
       Tabs: { screens: { Home: "home", Chat: { path: "chat", parse: { room: Number } } } },

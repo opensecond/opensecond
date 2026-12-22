@@ -33,6 +33,7 @@ vi.mock("react-native-svg", () => {
   const none = () => null;
   return { default: none, Defs: none, LinearGradient: none, Rect: none, Stop: none };
 });
+vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -68,6 +69,7 @@ vi.mock("@/state/hooks", async () => {
     useLive: (select: (s: unknown) => unknown) => select(live.getState()),
     usePrefs: holding({ room: 40, look: "warm", homeDeviceName: null }),
     useRoomNotificationsStore: () => ({}),
+    useRoomSync: (select: (s: unknown) => unknown) => select({ revealNewestSeq: {} }),
     useSession: holding({ serverUrl: "https://opensecond.example" }),
     useTalk: holding({ pending: {} }),
   };
@@ -87,6 +89,7 @@ vi.mock("@/state/queries", () => {
     usePools: nothing,
     useProviders: nothing,
     useRoomLive: vi.fn(),
+    useRoomOpenRefresh: vi.fn(),
     useSetRoomTarget: change,
   };
 });
