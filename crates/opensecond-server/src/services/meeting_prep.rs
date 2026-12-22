@@ -17,7 +17,7 @@ use opensecond_plugin_briefings::meeting_prep::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::services::calendar::CalendarService;
+use crate::services::calendar::{CalendarService, CalendarStorageError};
 use crate::services::tasks::{TaskError, TaskService};
 
 /// Whether meetings get a prep task; on unless set to `false`.
@@ -34,6 +34,9 @@ pub enum PrepError {
     /// The database failed.
     #[error("database error")]
     Database(#[from] DbError),
+    /// Calendar storage failed.
+    #[error("calendar storage error: {0}")]
+    Calendar(#[from] CalendarStorageError),
     /// The task couldn't be made.
     #[error("the prep task couldn't be made")]
     Task(#[from] TaskError),

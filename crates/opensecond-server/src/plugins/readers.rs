@@ -20,7 +20,7 @@ use opensecond_core::memory::recall::{Filter, Found};
 use opensecond_core::message::{Author, HistoryQuery};
 use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
-use opensecond_core::{RoomId, SpaceId, is_mobile_platform};
+use opensecond_core::{MessageId, RoomId, SpaceId, is_mobile_platform};
 use opensecond_db::{
     Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, ProjectStore,
     RoomStore, ScopeStore, SqlValue, TaskStore, WORKSPACE_ROLE,
@@ -263,6 +263,40 @@ impl TurnReader for KernelTurnReader {
                     page.messages
                 }
             };
+            Ok(messages
+                .into_iter()
+                .map(|m| TurnMessageSummary {
+                    id: m.id,
+                    room: m.room,
+                    author: match m.author {
+                        Author::User => "owner".to_owned(),
+                        Author::Assistant => "assistant".to_owned(),
+                        Author::Event => "event".to_owned(),
+                    },
+                    text: m.text,
+                    created_at: m.created_at,
+                })
+                .collect())
+        })
+    }
+
+    fn messages_after(
+        &self,
+        room: RoomId,
+        after: MessageId,
+    ) -> BoxFuture<'_, Result<Vec<TurnMessageSummary>, PluginError>> {
+        Box::pin(async move {
+            let messages = self
+                .messages
+                .page(
+                    room,
+                    HistoryQuery {
+                        before: None,
+                        after: Some(after),
+                    },
+                )
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
             Ok(messages
                 .into_iter()
                 .map(|m| TurnMessageSummary {

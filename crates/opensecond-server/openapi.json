@@ -14690,332 +14690,6 @@
         ]
       }
     },
-    "/api/voice/session": {
-      "post": {
-        "tags": [
-          "voice"
-        ],
-        "summary": "A key for one voice call (10 minutes), with the realtime session set up.",
-        "operationId": "session",
-        "responses": {
-          "200": {
-            "description": "The call's key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceSession"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The voice provider isn't set up or refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/voice/ask": {
-      "post": {
-        "tags": [
-          "voice"
-        ],
-        "summary": "The call asks the assistant: the request is said in the room's chat (marked as voice) and\nthe assistant's answer comes back (two minutes at most; then a line saying it will be in\nthe chat).",
-        "operationId": "ask",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceAsk"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The assistant's answer",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceAnswer"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A body the route refuses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The request could not be said",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/voice/done": {
-      "post": {
-        "tags": [
-          "voice"
-        ],
-        "summary": "The voice call ended: the phone's report is kept, and what was said goes to the room's\nassistant to follow up.",
-        "operationId": "done",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceDone"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Taken",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OkReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A body the route refuses",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/transcribe": {
-      "post": {
-        "tags": [
-          "voice"
-        ],
-        "summary": "Dictation: what the recording (the body) says. `words` are names it may have, so they are\nspelled right.",
-        "operationId": "transcribe",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "query",
-            "description": "The recording's file name; its extension tells the service the format\n(`dictation.m4a`, `dictation.wav`).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "words",
-            "in": "query",
-            "description": "The words to expect, joined with `, ` (names, products, terms).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The recording, raw",
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "What was said",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TranscribeReply"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The recording is over 25 MiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The speech provider isn't set up or failed, or the recording didn't arrive whole",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/calendar": {
-      "get": {
-        "tags": [
-          "calendar"
-        ],
-        "summary": "The events of `from..=to` (at most 62 days) and what there is to work on, each on its day;\n`note` says when the Mac didn't answer and the events are what was last seen.",
-        "operationId": "calendar",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "description": "The first day.",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Day"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "description": "The last day, on or after `from`.",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Day"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The days' events and items",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CalendarPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`from` and `to` aren't two days in order, or are over 62 days apart",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/health": {
       "post": {
         "tags": [
@@ -22728,6 +22402,332 @@
           },
           "401": {
             "description": "Not a signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/calendar": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "The events of `from..=to` (at most 62 days) and what there is to work on, each on its day;\n`note` says when the Mac didn't answer and the events are what was last seen.",
+        "operationId": "calendar",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Day"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, on or after `from`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The days' events and items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`from` and `to` aren't two days in order, or are over 62 days apart",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/voice/session": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "A key for one voice call (10 minutes), with the realtime session set up.",
+        "operationId": "session",
+        "responses": {
+          "200": {
+            "description": "The call's key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The voice provider isn't set up or refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/voice/ask": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "The call asks the assistant: the request is said in the room's chat (marked as voice) and\nthe assistant's answer comes back (two minutes at most; then a line saying it will be in\nthe chat).",
+        "operationId": "ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The assistant's answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body the route refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The request could not be said",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/voice/done": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "The voice call ended: the phone's report is kept, and what was said goes to the room's\nassistant to follow up.",
+        "operationId": "done",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceDone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body the route refuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/transcribe": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Dictation: what the recording (the body) says. `words` are names it may have, so they are\nspelled right.",
+        "operationId": "transcribe",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The recording's file name; its extension tells the service the format\n(`dictation.m4a`, `dictation.wav`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "words",
+            "in": "query",
+            "description": "The words to expect, joined with `, ` (names, products, terms).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The recording, raw",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was said",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscribeReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The recording is over 25 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The speech provider isn't set up or failed, or the recording didn't arrive whole",
             "content": {
               "application/json": {
                 "schema": {

@@ -96,6 +96,7 @@ opensecond-db = { workspace = true }
 opensecond-plugin-beliefs = { workspace = true }
 opensecond-plugin-wake = { workspace = true }
 opensecond-plugin-briefings = { workspace = true }
+opensecond-plugin-calendar = { workspace = true }
 opensecond-plugin-compact = { workspace = true }
 opensecond-plugin-dark = { workspace = true }
 opensecond-plugin-focus = { workspace = true }
@@ -105,6 +106,7 @@ opensecond-plugin-memory = { workspace = true }
 opensecond-plugin-onboarding = { workspace = true }
 opensecond-plugin-perceive = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
+opensecond-plugin-voice = { workspace = true }
 opensecond-sealed = { workspace = true }
 opensecond-identity = { workspace = true }
 # Reads EMBERHUT_* variables of installs from before the rename as OPENSECOND_*.

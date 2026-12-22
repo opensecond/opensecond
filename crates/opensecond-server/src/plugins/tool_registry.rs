@@ -199,16 +199,15 @@ impl ToolRegistry {
         set
     }
 
-    /// Projects a configured agent worker `ToolSet` (core agent worker tools +
-    /// [`ToolScope::Worker`] plugin tools).
+    /// Projects a configured agent worker `ToolSet` (owner-scoped [`ToolScope::Worker`] plugin
+    /// tools are intentionally excluded so agent workers never read owner state).
+    #[expect(
+        clippy::unused_self,
+        reason = "keeps projection method signature consistent with sibling ToolRegistry methods"
+    )]
     #[must_use]
     pub(crate) fn agent_worker_tools(&self, ultra: bool) -> ToolSet {
-        let mut set = agent_worker_tools(ultra);
-        let extra = self.tools_for_scope(ToolScope::Worker);
-        if !extra.is_empty() {
-            set.extend(extra);
-        }
-        set
+        agent_worker_tools(ultra)
     }
 }
 

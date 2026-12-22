@@ -35,7 +35,7 @@ use opensecond_core::calls::{
 use opensecond_core::event::NewEvent;
 use opensecond_core::{Clock, RandomError, RandomSource, RoomId};
 use opensecond_db::{CallStore, DbError, EventStore, RoomStore};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -1060,15 +1060,6 @@ async fn remove_dir(dir: &Path) {
     }
 }
 
-/// The parts of a tool's arguments that were given, as the Mac helper is sent them.
-#[must_use]
-pub(crate) fn pick(fields: &[(&str, Option<&str>)]) -> Map<String, Value> {
-    fields
-        .iter()
-        .filter_map(|(key, value)| Some(((*key).to_owned(), Value::from((*value)?))))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1252,11 +1243,5 @@ mod tests {
     fn the_last_line_is_the_reason() {
         assert_eq!(last_line("loading\nError: no model\n"), "Error: no model");
         assert_eq!(last_line(""), "");
-    }
-
-    #[test]
-    fn only_given_fields_are_picked() {
-        let picked = pick(&[("title", Some("Lunch")), ("notes", None)]);
-        assert_eq!(Value::Object(picked), json!({ "title": "Lunch" }));
     }
 }
