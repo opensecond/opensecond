@@ -67,15 +67,18 @@ export interface FollowSignatureInput {
   quickReplyMessageId: number | null;
   latestProposalCount: number;
   hasStreamText: boolean;
+  latestFileCount?: number;
 }
 
 /**
  * Key describing what sits at the newest edge of the conversation. Changes whenever a new message arrives (even
- * behind the live working row), a quick-reply bar or proposal card appears, or streamed text begins.
+ * behind the live working row), a quick-reply bar or proposal card appears, attachments arrive, or streamed text begins.
  */
 export function newestFollowSignature(input: FollowSignatureInput): string | null {
   if (input.topItemKey === undefined) return null;
-  return `${input.topItemKey}|${input.latestRowKey ?? ""}|${input.latestMessageId ?? ""}|${input.quickReplyMessageId ?? ""}|${input.latestProposalCount}|${input.hasStreamText ? 1 : 0}`;
+  const base = `${input.topItemKey}|${input.latestRowKey ?? ""}|${input.latestMessageId ?? ""}|${input.quickReplyMessageId ?? ""}|${input.latestProposalCount}|${input.hasStreamText ? 1 : 0}`;
+  const files = input.latestFileCount ?? 0;
+  return files > 0 ? `${base}|f${files}` : base;
 }
 
 export type ScrollPhase = "scroll" | "endDrag" | "momentumEnd";

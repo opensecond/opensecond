@@ -98,6 +98,10 @@ pub struct RoomRow {
     /// The person said it (a sidebar shows "You: ").
     #[serde(default)]
     pub last_mine: bool,
+    /// The id of the last message said there (events left out); absent when nothing has been
+    /// said or on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_id: Option<MessageId>,
     /// Parent room or parent task thread in the conversation tree; absent on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<RoomId>,
@@ -218,6 +222,7 @@ mod tests {
             last: None,
             last_at: None,
             last_mine: false,
+            last_id: None,
             parent: (id != 1).then_some(RoomId::MAIN),
             task: None,
             anchor: None,

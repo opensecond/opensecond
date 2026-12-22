@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LOOKING_HEADER, type OpenSecondState } from "@/api";
 import { fakeApi, json } from "@/test/fakes";
 
@@ -120,5 +120,40 @@ describe("GET /api/state", () => {
     const updated = await api.settings.apply({ showContextIndicator: true });
     expect(updated.showContextIndicator).toBe(true);
     expect(server.to("/api/settings")[0]?.body).toEqual({ showContextIndicator: true });
+  });
+
+  it("ignores out-of-order responses so an older ETag never overwrites a newer one", async () => {
+    const { server, api } = fakeApi();
+    const resolvers: ((res: Response) => void)[] = [];
+    server.on(
+      "GET",
+      "/api/state",
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    const firstReq = api.state.get({ room: 2, looking: true });
+    const secondReq = api.state.get({ room: 2, looking: true });
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+
+    // Newer request settles first with the fresh reply.
+    resolvers[1]!(json(200, state(2, "fresh"), { ETag: '"fresh"' }));
+    await secondReq;
+    expect(api.state.tagOf(2)).toBe('"fresh"');
+
+    // Older request settles late with stale content; ETag must stay "fresh".
+    resolvers[0]!(json(200, state(2, "stale"), { ETag: '"stale"' }));
+    await firstReq;
+    expect(api.state.tagOf(2)).toBe('"fresh"');
+
+    // Subsequent fetch sends "fresh", never "stale".
+    const thirdReq = api.state.get({ room: 2, looking: true });
+    await vi.waitFor(() => expect(resolvers).toHaveLength(3));
+    resolvers[2]!(json(304, null, { ETag: '"fresh"' }));
+    const res = await thirdReq;
+    expect(res.chat[0]?.text).toBe("fresh");
+    expect(server.to("/api/state")[2]?.headers["if-none-match"]).toBe('"fresh"');
   });
 });

@@ -48,6 +48,7 @@ import { createLiveStore } from "@/state/live";
 import { createPrefsStore } from "@/state/prefs";
 import { queryClient, queryKeys } from "@/state/query";
 import { createRoomNotificationsStore } from "@/state/roomNotifications";
+import { createRoomSyncStore, type RefreshRoomOptions } from "@/state/roomSync";
 import { createLiveActivitySync, type LiveActivityKept } from "@/services/liveActivity";
 import { activityKit } from "@/services/liveActivityNative";
 import { createSessionStore } from "@/state/session";
@@ -164,6 +165,7 @@ export const themeStore = createThemeStore(api, prefsStore);
 export const chatStore = createChatStore(api);
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
+export const roomSyncStore = createRoomSyncStore();
 export const needsUiStore = createNeedsUiStore();
 
 // The last state the server answered, to open on (src/state/stateSnapshot.ts). In the cache folder: it is only a copy, is
@@ -201,6 +203,22 @@ async function restoreState(): Promise<void> {
   for (const [room, chat] of kept.chats) chatStore.getState().hold(room, chat);
 }
 
+/** Marks cached state stale, optionally reconnects SSE and reveals the newest message, then forces an active refetch. */
+export function forceRefreshRoom(room?: number, options: RefreshRoomOptions = {}): void {
+  stateSnapshot.markStale(room);
+  if (options.revealNewest && room !== undefined) {
+    roomSyncStore.getState().bumpRevealNewest(room);
+  }
+  if (options.reconnectLive) {
+    if (room !== undefined) roomSyncStore.getState().bumpRoomReconnect(room);
+    else roomSyncStore.getState().bumpReconnectAll();
+  }
+  inBackground(
+    queryClient.invalidateQueries({ queryKey: room !== undefined ? queryKeys.state(room) : queryKeys.allStates }),
+    "services: forceRefreshRoom",
+  );
+}
+
 /** What was fetched from one server says nothing about the other's: dropped, and fetched again from the one in use. */
 function serverChanged(): void {
   api.state.reset();
@@ -208,6 +226,7 @@ function serverChanged(): void {
   chatStore.setState({ chats: {}, complete: {} });
   liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
   roomNotificationsStore.getState().reset();
+  roomSyncStore.getState().reset();
   needsUiStore.getState().reset();
   inBackground(queryClient.resetQueries(), "services: resetQueries");
 }
@@ -371,6 +390,7 @@ sessionStore.subscribe((now, before) => {
   if (before.status === "signedIn" && now.status === "signedOut") {
     liveStore.setState({ byRoom: {}, following: {}, doingSeq: {}, thinkingHeading: {}, handedOffId: {}, lastEndedTurn: {} });
     roomNotificationsStore.getState().reset();
+    roomSyncStore.getState().reset();
     needsUiStore.getState().reset();
     chatStore.setState({ chats: {}, complete: {} });
     queryClient.clear();

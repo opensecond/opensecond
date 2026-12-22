@@ -121,6 +121,7 @@ describe("newestFollowSignature", () => {
     expect(newestFollowSignature({ ...base, quickReplyMessageId: 10 })).not.toBe(initial);
     expect(newestFollowSignature({ ...base, latestProposalCount: 1 })).not.toBe(initial);
     expect(newestFollowSignature({ ...base, hasStreamText: true })).not.toBe(initial);
+    expect(newestFollowSignature({ ...base, latestFileCount: 2 })).not.toBe(initial);
   });
 });
 

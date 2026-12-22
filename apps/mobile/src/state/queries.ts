@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import {
   ApiError,
@@ -33,6 +33,7 @@ import {
   type RoomContextUsage,
   type RoomNotificationPage,
   type RoomNotificationPatch,
+  type RoomRow,
   type RoomTargetChange,
   type OpenSecondState,
   type NewTaskView,
@@ -65,13 +66,16 @@ import {
 } from "@/services";
 import { delivered } from "./talk";
 import { clearPolledRoomLive, reconcilePolledState } from "./live";
-import { usePrefs, useServerInUse, useSession } from "./hooks";
-import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryKeys } from "./query";
+import { usePrefs, useRoomSync, useServerInUse, useSession } from "./hooks";
+import { normalizeAcpRegistryQuery, normalizeFailoverHistoryQuery, queryClient, queryKeys } from "./query";
+import { isRoomChatStale, staleRoomIdsFromState, type RoomPreviewLike } from "./roomSync";
 import { coalesced, statePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 
 /** When the server last answered with each room's state. */
 const answeredAt = new Map<number, number>();
+/** Per-room monotonic request sequence to ignore superseded in-flight responses. */
+const stateRequestSeq = new Map<number, number>();
 
 /**
  * A room's state, polled while the app is in front (every 3 s, or 15 s while the room's live stream is connected:
@@ -89,7 +93,10 @@ export function useOpenSecondState(asked?: number) {
     enabled: ready,
     retry: false,
     initialData: () => stateSnapshot.seed(room)?.state,
-    initialDataUpdatedAt: () => stateSnapshot.seed(room)?.at,
+    initialDataUpdatedAt: () => {
+      const seed = stateSnapshot.seed(room);
+      return !seed || seed.stale ? 0 : seed.at;
+    },
     placeholderData: () => stateSnapshot.around(),
     refetchInterval: (query) => {
       const answered = answeredAt.get(room);
@@ -100,18 +107,38 @@ export function useOpenSecondState(asked?: number) {
       });
     },
     queryFn: async ({ signal }): Promise<OpenSecondState> => {
+      const seq = (stateRequestSeq.get(room) ?? 0) + 1;
+      stateRequestSeq.set(room, seq);
       try {
         const from = serverKey();
         const raw = await api.state.get({ room, looking: AppState.currentState === "active", signal });
+        const state = reconcilePolledState(liveStore.getState(), room, raw);
+        // Superseded by a newer request for this room: never roll back timestamps, snapshot, or chat state.
+        if (signal.aborted || stateRequestSeq.get(room) !== seq) {
+          return state;
+        }
         answeredAt.set(room, Date.now());
         if (from !== null && from === serverKey()) stateSnapshot.note(from, room, raw, api.state.tagOf(room));
-        const state = reconcilePolledState(liveStore.getState(), room, raw);
         connectionStore.getState().noteSuccess();
         chatStore.getState().hold(room, state.chat);
         chatStore.getState().syncPinned(room, new Set((state.pinned ?? []).map((entry) => entry.id)));
         themeStore.getState().noteState(state.theme);
         roomNotificationsStore.getState().hydrateFromState(state);
         inBackground(syncRoomNotificationChannelsFromState(state), "queries: syncAndroidChannels");
+        const chats = chatStore.getState().chats;
+        const knownChats: Record<number, readonly ChatMsg[] | undefined> = { ...chats };
+        for (const row of state.rooms ?? []) {
+          if (knownChats[row.id] === undefined) {
+            knownChats[row.id] = queryClient.getQueryData<OpenSecondState>(queryKeys.state(row.id))?.chat;
+          }
+        }
+        for (const staleId of staleRoomIdsFromState(state, knownChats)) {
+          stateSnapshot.markStale(staleId);
+          inBackground(
+            queryClient.invalidateQueries({ queryKey: queryKeys.state(staleId), refetchType: "active" }),
+            "queries: staleRoomPreview",
+          );
+        }
         return state;
       } catch (cause) {
         if (!signal.aborted)
@@ -122,6 +149,53 @@ export function useOpenSecondState(asked?: number) {
       }
     },
   });
+}
+
+/**
+ * Forces a fresh fetch whenever a chat room opens or regains focus, and reconciles immediately if the
+ * room's preview row in `rooms[]` is strictly newer than the messages currently held locally.
+ */
+export function useRoomOpenRefresh(
+  room: number,
+  focused: boolean,
+  currentRow: RoomPreviewLike | Pick<RoomRow, "id" | "last" | "lastAt" | "lastMine" | "lastId" | "unread"> | undefined,
+  chat: readonly ChatMsg[] | undefined,
+) {
+  const client = useQueryClient();
+  const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
+  const lastOpenKey = useRef<string | null>(null);
+  const reconciledWatermark = useRef<string | null>(null);
+  const stale = isRoomChatStale(currentRow, chat);
+  const watermark =
+    currentRow != null
+      ? `${room}:${currentRow.lastId ?? ""}:${currentRow.lastAt ?? ""}:${currentRow.last ?? ""}:${currentRow.unread}`
+      : null;
+
+  useEffect(() => {
+    if (!ready || !focused) {
+      if (!focused) lastOpenKey.current = null;
+      return;
+    }
+    const openKey = String(room);
+    if (lastOpenKey.current === openKey) return;
+    lastOpenKey.current = openKey;
+    stateSnapshot.markStale(room);
+    const queryState = client.getQueryState<OpenSecondState>(queryKeys.state(room));
+    const cachedRow = client.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms?.find((r) => r.id === room) ?? currentRow;
+    const held = chatStore.getState().chats[room];
+    const previewAhead = isRoomChatStale(cachedRow, held);
+    if (previewAhead || queryState?.fetchStatus !== "fetching") {
+      inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: roomOpenRefresh");
+    }
+  }, [client, ready, focused, room, currentRow]);
+
+  useEffect(() => {
+    if (!ready || !focused || !stale || watermark === null) return;
+    if (reconciledWatermark.current === watermark) return;
+    reconciledWatermark.current = watermark;
+    stateSnapshot.markStale(room);
+    inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: roomPreviewAhead");
+  }, [client, ready, focused, room, stale, watermark]);
 }
 
 /** One task's page; a live one asks again every 4 s. */
@@ -753,6 +827,7 @@ export function evictDeletedRoom(client: ReturnType<typeof useQueryClient>, room
   });
   for (const id of removed) {
     answeredAt.delete(id);
+    stateRequestSeq.delete(id);
     chatStore.getState().forgetRoom(id);
     stateSnapshot.forgetRoom(id);
     client.removeQueries({ queryKey: queryKeys.state(id) });
@@ -1254,13 +1329,19 @@ export function useRoomLive(room: number) {
   const client = useQueryClient();
   const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
   const server = useServerInUse();
+  const ssePaused = useRoomSync((s) => s.ssePaused);
+  const reconnectSeq = useRoomSync((s) => s.reconnectSeq);
+  const roomReconnectSeq = useRoomSync((s) => s.roomReconnectSeq[room] ?? 0);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || ssePaused) {
+      liveStore.getState().setFollowing(room, false);
+      return;
+    }
     const controller = new AbortController();
     const refresh = coalesced(() =>
       inBackground(client.invalidateQueries({ queryKey: queryKeys.state(room) }), "queries: invalidateQueries"),
     );
-    let dropped = false;
+    let dropped = reconnectSeq > 0 || roomReconnectSeq > 0;
     const clearCachedLive = () => {
       client.setQueryData<OpenSecondState>(queryKeys.state(room), (prev) => clearPolledRoomLive(room, prev));
     };
@@ -1402,6 +1483,9 @@ export function useRoomLive(room: number) {
       ),
       "useRoomLive: follow",
     );
-    return () => controller.abort();
-  }, [client, room, ready, server]);
+    return () => {
+      liveStore.getState().setFollowing(room, false);
+      controller.abort();
+    };
+  }, [client, room, ready, server, ssePaused, reconnectSeq, roomReconnectSeq]);
 }

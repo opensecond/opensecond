@@ -377,3 +377,65 @@ async fn state_exposes_canonical_supervision_fields_across_issues_executions_and
     assert_eq!(anchor["surface"], "needs_you");
     assert_eq!(anchor["statusSummary"], "Decide: ready to ship?");
 }
+
+#[tokio::test]
+async fn room_rows_expose_last_id_for_the_latest_non_event_message() {
+    use opensecond_core::Clock as _;
+    use opensecond_core::message::{Author, NewMessage};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let empty = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(empty.status, 200);
+    assert!(empty.json()["rooms"][0].get("lastId").is_none());
+
+    let db = opensecond_db::Database::open_existing(&app.url)
+        .await
+        .unwrap();
+    let said = db
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "hello".to_owned(),
+                reply_to: None,
+            },
+            app.clock.now(),
+        )
+        .await
+        .unwrap();
+    db.messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::Event,
+                text: "internal event".to_owned(),
+                reply_to: None,
+            },
+            app.clock.now(),
+        )
+        .await
+        .unwrap();
+
+    let after = app.call(Call::get("/api/state").token(&session)).await;
+    assert_eq!(after.status, 200);
+    assert_eq!(after.json()["rooms"][0]["lastId"], json!(said.id.get()));
+    let state: State = after.read_as();
+    assert_eq!(
+        state.rooms[0]
+            .last_id
+            .map(opensecond_api::ids::MessageId::get),
+        Some(said.id.get())
+    );
+    assert_eq!(
+        state
+            .chat
+            .iter()
+            .rev()
+            .find(|m| !m.event)
+            .map(|m| m.id.get()),
+        Some(said.id.get())
+    );
+}

@@ -16,8 +16,11 @@ export interface StateRequest {
  */
 export function stateEndpoints(http: OpenSecondHttp) {
   const held = new Map<number, { etag: string; state: OpenSecondState }>();
+  const latestSeq = new Map<number, number>();
   return {
     async get({ room, looking, signal }: StateRequest): Promise<OpenSecondState> {
+      const seq = (latestSeq.get(room) ?? 0) + 1;
+      latestSeq.set(room, seq);
       const last = held.get(room);
       const headers: Record<string, string> = {};
       if (last) headers["If-None-Match"] = last.etag;
@@ -29,8 +32,11 @@ export function stateEndpoints(http: OpenSecondHttp) {
       if (!response.ok || body === undefined) throw new ApiError(response.status, reasonOf(body) ?? `HTTP ${response.status}`, body);
       const state = body as OpenSecondState;
       const etag = response.headers.get("ETag");
-      if (etag) held.set(room, { etag, state });
-      else held.delete(room);
+      // Ignore late responses from superseded requests so an older ETag/state never overwrites a newer one.
+      if (latestSeq.get(room) === seq) {
+        if (etag) held.set(room, { etag, state });
+        else held.delete(room);
+      }
       return state;
     },
     /** The tag of the state held for `room`, when the server gave one. */
@@ -44,6 +50,7 @@ export function stateEndpoints(http: OpenSecondHttp) {
     /** Forgets the tags, so the next answer is whole (after signing in again). */
     reset(): void {
       held.clear();
+      latestSeq.clear();
     },
   };
 }

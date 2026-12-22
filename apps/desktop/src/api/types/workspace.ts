@@ -24,6 +24,7 @@ export interface RoomRow {
   last?: string | null;
   lastAt?: Instant | null;
   lastMine?: boolean | null;
+  lastId?: number | null;
   active: boolean;
   status?: string | null;
   pausedUntil?: Day | null;

@@ -148,4 +148,15 @@ describe("MessageList scroll wiring", () => {
     const data = flatList.data as ListItem[];
     expect(data.map((item) => item.key)).toEqual(["working", "3", "2", "1"]);
   });
+
+  it("includes liveSplit in FlatList extraData so streaming updates re-render the working row", () => {
+    const first = renderList({ working: true, doing: "Thinking", liveText: "Hello" }).flatList.extraData as {
+      liveSplit: unknown;
+    };
+    const second = renderList({ working: true, doing: "Thinking", liveText: "Hello world" }).flatList.extraData as {
+      liveSplit: unknown;
+    };
+    expect(first.liveSplit).toBeDefined();
+    expect(second.liveSplit).not.toEqual(first.liveSplit);
+  });
 });

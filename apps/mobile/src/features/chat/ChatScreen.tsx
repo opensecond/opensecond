@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
@@ -42,6 +43,7 @@ import {
   useLive,
   usePrefs,
   useRoomNotificationsStore,
+  useRoomSync,
   useSession,
   useTalk,
 } from "@/state/hooks";
@@ -55,6 +57,7 @@ import {
   usePools,
   useProviders,
   useRoomLive,
+  useRoomOpenRefresh,
   useSetRoomTarget,
 } from "@/state/queries";
 import { queryKeys } from "@/state/query";
@@ -146,9 +149,12 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const pending = useTalk((s) => s.pending[room]);
   const sent = pending !== undefined && chat !== undefined && delivered(pending, chat);
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
+  const focused = useIsFocused();
   useSeen(room, here && data?.unread === true, latest);
 
   const current = data?.rooms?.find((r) => r.id === room);
+  useRoomOpenRefresh(room, focused, current, chat);
+  const revealNewestSeq = useRoomSync((s) => s.revealNewestSeq[room] ?? 0);
   const agent = useMemo(() => agentsByRoom(data?.agents).get(room), [data?.agents, room]);
   // The request waiting on you that asks in this room, inline above the composer (task threads keep theirs).
   const inlineAsk = useMemo(
@@ -615,6 +621,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             onPin={(m) => pin.mutate(m)}
             onUnpin={(m) => unpin.mutate(m.id)}
             jumpTarget={jumpTarget}
+            revealNewestSeq={revealNewestSeq}
             onStarter={setText}
             onQuickReply={(words) => send(words, [])}
             taskStatus={taskStatus}

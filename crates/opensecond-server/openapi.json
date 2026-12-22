@@ -52265,6 +52265,17 @@
             "type": "boolean",
             "description": "The person said it (a sidebar shows \"You: \")."
           },
+          "lastId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "The id of the last message said there (events left out); absent when nothing has been\nsaid or on older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "parent": {
             "oneOf": [
               {
