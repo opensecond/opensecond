@@ -36,8 +36,8 @@
       toolchainFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
       # Only what the Rust build reads, so a change to the apps, the site or the docs doesn't
-      # rebuild anything. apps/hands and xtask are workspace members; apps/hands reads the
-      # extension's manifest.
+      # rebuild anything. apps/hands, plugins/* and xtask are workspace members; apps/hands reads
+      # the extension's manifest.
       src = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
@@ -45,6 +45,7 @@
           ./Cargo.lock
           ./.cargo
           ./crates
+          ./plugins
           ./xtask
           ./apps/hands
           ./apps/extension/manifest.json

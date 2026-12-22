@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/hands", "crates/*", "xtask"]
+members = ["apps/hands", "crates/*", "plugins/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,18 +22,18 @@ opensecond-core = { path = "crates/opensecond-core" }
 opensecond-db = { path = "crates/opensecond-db" }
 opensecond-env = { path = "crates/opensecond-env" }
 opensecond-identity = { path = "crates/opensecond-identity" }
-opensecond-plugin-beliefs = { path = "crates/opensecond-plugin-beliefs" }
-opensecond-plugin-briefings = { path = "crates/opensecond-plugin-briefings" }
-opensecond-plugin-compact = { path = "crates/opensecond-plugin-compact" }
-opensecond-plugin-connectors = { path = "crates/opensecond-plugin-connectors" }
-opensecond-plugin-dark = { path = "crates/opensecond-plugin-dark" }
-opensecond-plugin-focus = { path = "crates/opensecond-plugin-focus" }
-opensecond-plugin-health = { path = "crates/opensecond-plugin-health" }
-opensecond-plugin-memory = { path = "crates/opensecond-plugin-memory" }
-opensecond-plugin-onboarding = { path = "crates/opensecond-plugin-onboarding" }
-opensecond-plugin-perceive = { path = "crates/opensecond-plugin-perceive" }
+opensecond-plugin-beliefs = { path = "plugins/beliefs" }
+opensecond-plugin-briefings = { path = "plugins/briefings" }
+opensecond-plugin-compact = { path = "plugins/compact" }
+opensecond-plugin-connectors = { path = "plugins/connectors" }
+opensecond-plugin-dark = { path = "plugins/dark" }
+opensecond-plugin-focus = { path = "plugins/focus" }
+opensecond-plugin-health = { path = "plugins/health" }
+opensecond-plugin-memory = { path = "plugins/memory" }
+opensecond-plugin-onboarding = { path = "plugins/onboarding" }
+opensecond-plugin-perceive = { path = "plugins/perceive" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
-opensecond-plugin-wake = { path = "crates/opensecond-plugin-wake" }
+opensecond-plugin-wake = { path = "plugins/wake" }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
 opensecond-server = { path = "crates/opensecond-server" }
 

@@ -41,16 +41,16 @@ We adopt a **two-layer VS Code-style Microkernel + Built-in Plugin Architecture*
          | In-process Rust traits (Phase 1)                  | MCP + IPC (Phase 2)
          v                                                   v
 +--------------------------------------+   +------------------------------+
-| Built-in Plugins (crates/opensecond-   |   | ExternalPluginAdapter        |
-| plugin-*) implementing OpenSecondPlugin|   | (local MCP + loopback HTTP)  |
+| Built-in Plugins (plugins/*)         |   | ExternalPluginAdapter        |
+| implementing OpenSecondPlugin        |   | (local MCP + loopback HTTP)  |
 |   - opensecond-plugin-focus (first)    |   |   - Third-party / remote     |
 |   - opensecond-plugin-memory           |   |     extensions               |
 |   - opensecond-plugin-briefings        |   +------------------------------+
 +--------------------------------------+
 ```
 
-1. **Phase 1 (Immediate): Compile-time built-in Rust workspace crates (`crates/opensecond-plugin-*`).**
-   - Every built-in domain plugin lives in its own workspace crate matching `Cargo.toml`'s `members = ["apps/hands", "crates/*", "xtask"]` glob and depends only on a narrow new `crates/opensecond-plugin-sdk` crate plus shared wire/domain DTOs (`opensecond-core`, `opensecond-api`). Plugins never import `opensecond-server` internals or raw core database entities.
+1. **Phase 1 (Immediate): Compile-time built-in Rust workspace crates (`plugins/*`, package names `opensecond-plugin-*`).**
+   - Every built-in domain plugin lives in its own workspace crate at `plugins/<short-name>` matching `Cargo.toml`'s `members = ["apps/hands", "crates/*", "plugins/*", "xtask"]` glob and depends only on `crates/opensecond-plugin-sdk` plus shared wire/domain DTOs (`opensecond-core`, `opensecond-api`). Plugins never depend (directly or transitively) on `opensecond-server`, `opensecond-db`, or sibling plugins, enforced by `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`.
    - Built-in plugins execute in-process with **zero IPC or JSON serialization overhead** on hot turn paths (`before_turn_context` passes typed Rust structs by value/reference) while honoring strict trait, storage, timeout, and UI boundaries from day one.
    - Single-binary sidecar distribution (`opensecond-server`, [ADR 0030](0030-the-hut-inside-the-app.md)) stays intact: no extra runtime daemons are required to boot a hut, and built-in plugins can still be enabled, disabled, and inspected per hut under the `Connections` plane ([ADR 0041](0041-three-plane-infrastructure-ux.md)).
 2. **Phase 2 (Evolution Path): Out-of-process / third-party plugins over local MCP + HTTP/IPC.**
@@ -240,7 +240,7 @@ UI surfaces in `apps/desktop` and `apps/mobile` expose explicit, error-isolated 
 flowchart TD
     Core["Microkernel Core (opensecond-server)"]
     SDK["crates/opensecond-plugin-sdk (OpenSecondPlugin, HookBus, PluginStore, ToolRegistry, KernelEventBus)"]
-    Adapter["crates/opensecond-plugin-focus (OpenSecond I/O Adapter)"]
+    Adapter["plugins/focus (opensecond-plugin-focus I/O Adapter)"]
     Engine["opensecond-focus in opensecond/cognition (Zero-I/O Focus Stack, Task-Plan DAG, TurnScorer)"]
     Store["SQLite PluginStore (plugin_focus_stacks, plugin_focus_dag_edges, plugin_focus_turn_scores)"]
     Hooks["HookBus: before_turn_context, after_turn, on_task_event, on_signal_event, wake_gate"]
@@ -259,7 +259,7 @@ flowchart TD
 #### Layer Separation & Rust Interface Sketch
 
 - **Pure domain engine (`opensecond-focus`):** Implements the Focus Stack state machine (push/pop/interrupt/resume depth rules), Task-Plan DAG dependency resolution, coherence/drift scoring math, and pure hexagonal traits (`FocusStore`, `TurnScorer`) with zero database, network, or async runtime dependencies.
-- **OpenSecond adapter (`crates/opensecond-plugin-focus`):** Implements `OpenSecondPlugin` plus `FocusStore` (backed by `PluginStore` tables `plugin_focus_stacks`, `plugin_focus_dag_edges`, `plugin_focus_turn_scores`) and `OpenSecondTurnScorer` (reading turns/tasks through `TurnReader` and `TaskReader`):
+- **OpenSecond adapter (`plugins/focus`, package `opensecond-plugin-focus`):** Implements `OpenSecondPlugin` plus `FocusStore` (backed by `PluginStore` tables `plugin_focus_stacks`, `plugin_focus_dag_edges`, `plugin_focus_turn_scores`) and `OpenSecondTurnScorer` (reading turns/tasks through `TurnReader` and `TaskReader`):
 
 ```rust
 pub struct FocusPlugin {
@@ -336,7 +336,7 @@ Rather than pausing product delivery for a big-bang rewrite, OpenSecond adopts t
   - Introduce `crates/opensecond-plugin-sdk`, `PluginRegistry`, `HookBus`, `PluginStore` + `plugin_migrations`, `KernelEventBus`, dynamic `ToolRegistry` (wrapping existing hardcoded tools first), `/api/plugins/<id>/*` sub-router host + `GET /api/plugins`, and `<PluginSlot>` + `ErrorBoundary` hosts in `apps/desktop` and `apps/mobile`.
   - Existing routes, `AppState` fields, and `room_tools()` entries keep running unchanged alongside the new host.
 - **Phase 1 — `opensecond-plugin-focus` Vertical Proof:**
-  - Ship `crates/opensecond-plugin-focus` wrapping `opensecond-focus` as the inaugural built-in plugin exercising all 6 primitives end-to-end.
+  - Ship `plugins/focus` (`opensecond-plugin-focus`) wrapping `opensecond-focus` as the inaugural built-in plugin exercising all 6 primitives end-to-end.
   - Measure `before_turn_context` p50/p99 latency, token budget compliance, SSE update latency, and UI slot isolation under real workloads before extracting existing services.
 - **Phase 2 — Incremental Feature Extraction:**
   - Selectively extract loosely coupled features from `crates/opensecond-server/src/services/` into built-in plugins without disrupting live releases:
@@ -354,7 +354,7 @@ Rather than pausing product delivery for a big-bang rewrite, OpenSecond adopts t
 
 ### Positive
 
-- **Bounded blast radius and parallel development.** New domain modules ship in isolated `crates/opensecond-plugin-*` crates with their own migrations, tools, routes, and UI slot entries instead of editing `app.rs`, `mcp/tools/mod.rs`, `routes/mod.rs`, `settings/mod.rs`, and `WorkspaceShell.tsx` on every feature.
+- **Bounded blast radius and parallel development.** New domain modules ship in isolated `plugins/*` (`opensecond-plugin-*`) crates with their own migrations, tools, routes, and UI slot entries instead of editing `app.rs`, `mcp/tools/mod.rs`, `routes/mod.rs`, `settings/mod.rs`, and `WorkspaceShell.tsx` on every feature.
 - **Zero-overhead hot path now, clean extensibility later.** Built-in plugins pay zero IPC cost on `before_turn_context` while establishing the exact manifest and hook boundaries needed for out-of-process plugins in Phase 3.
 - **Unified health and operations UX.** Every plugin reports structured `PluginHealth` directly into `Connections` and `System Health` ([ADR 0041](0041-three-plane-infrastructure-ux.md)).
 
