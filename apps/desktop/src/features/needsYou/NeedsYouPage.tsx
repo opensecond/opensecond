@@ -15,6 +15,8 @@ import {
 } from "@/features/phase3Data.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { listSidebarRooms, roomAgent } from "@/features/shell/sidebarRooms.ts";
+import { openThreadInPane, resolveTaskHostRoomId, resolveTaskThreadRoomId } from "@/features/chat/sidebar/openThread.ts";
+import { sendToThread } from "@/features/chat/sidebar/sendToThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { DecisionCard } from "./DecisionCard.tsx";
 import {
@@ -604,7 +606,10 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
   const handleRequestTweak = useCallback(
     async (item: NeedsItem, note: string) => {
       if (client && item.taskId) {
-        await client.messageTask(item.taskId, { text: note, files: [] });
+        const s = store.getState().state;
+        const threadRoomId = resolveTaskThreadRoomId(s, item.taskId);
+        const parentRoomId = resolveTaskHostRoomId(s, item.taskId, 1);
+        await sendToThread(client, { threadRoomId, parentRoomId, taskId: item.taskId, isWorking: false }, { text: note, files: [] });
         await store.getState().refreshRoomState();
       }
       pushToast({
@@ -862,7 +867,7 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
         }
         selectedChoiceIndex={selectedIdx}
         onSelectedChoiceIndexChange={(idx) => setSelectedChoiceByItem((prev) => ({ ...prev, [item.id]: idx }))}
-        onOpenTask={taskId > 0 ? () => store.getState().navigate({ kind: "task", taskId }) : undefined}
+        onOpenTask={taskId > 0 ? () => openThreadInPane(store, { kind: "task", taskId }) : undefined}
         onOpenApprovals={
           item.approval ? () => store.getState().navigate({ kind: "approval", approvalId: item.approval!.id, agentId }) : undefined
         }
@@ -985,8 +990,9 @@ export function NeedsYouPage({ agentId, onOpenExternal }: NeedsYouPageProps) {
 
   const openAsker = useCallback(
     (asker: WaitingAsker, item: NeedsItem) => {
-      if (asker.roomId != null) store.getState().navigate({ kind: "room", roomId: asker.roomId });
-      else if (item.taskId) store.getState().navigate({ kind: "task", taskId: item.taskId });
+      if (item.taskId)
+        openThreadInPane(store, { kind: "task", taskId: item.taskId, ...(asker.roomId != null ? { roomId: asker.roomId } : {}) });
+      else if (asker.roomId != null) store.getState().navigate({ kind: "room", roomId: asker.roomId });
     },
     [store],
   );

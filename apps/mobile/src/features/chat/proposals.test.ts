@@ -10,15 +10,15 @@ describe("proposal cards", () => {
     expect(proposalLine(base)).toBe("Group the fixes.");
   });
 
-  it("say whether they would start a task or a routine", () => {
-    expect(proposalLabel(base)).toBe("PROPOSED TASK");
+  it("say whether they would start a thread or a routine", () => {
+    expect(proposalLabel(base)).toBe("PROPOSED THREAD");
     expect(proposalLabel({ ...base, kind: "routine" })).toBe("PROPOSED ROUTINE");
   });
 });
 
 describe("proposalSubtitle", () => {
   it("says what starting it makes, in sentence case, with when it would be done", () => {
-    expect(proposalSubtitle(base)).toBe("Proposed task");
+    expect(proposalSubtitle(base)).toBe("Proposed thread");
     expect(proposalSubtitle({ ...base, kind: "routine", eta: "about 10 minutes" })).toBe("Proposed routine · about 10 minutes");
   });
 });

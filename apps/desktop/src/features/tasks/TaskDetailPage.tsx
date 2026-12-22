@@ -73,6 +73,12 @@ import {
 } from "./taskHierarchy.ts";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
+const RAIL_BOX_CLS = "flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5";
+const MUTED_COPY_CLS = "text-list leading-[1.55] text-[var(--eh-text-muted)]";
+const HEAD_COPY_CLS = "text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]";
+const MICRO_HEAD_CLS = "text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase";
+const TH_CLS = "border-b border-[var(--eh-border)] px-3.5 py-2";
+const FIELD_LBL_CLS = "text-caption font-medium text-[var(--eh-text)]";
 const EMPTY_PROJECTS: readonly Project[] = [];
 const EMPTY_SESSIONS: readonly RunnerSession[] = [];
 const EMPTY_ROOMS: readonly RoomRow[] = [];
@@ -109,8 +115,6 @@ export interface TaskDetailPageProps {
   taskId: number;
   isMac: boolean;
   onOpenExternal: (url: string) => void;
-  /** Docked beside the room's chat (Chat ◫ Task): a compact header whose × closes only the split. */
-  docked?: { onClose: () => void; onExpand: () => void };
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -137,10 +141,13 @@ function landedTone(landed?: string | null): "success" | "warn" | "danger" | "ne
  * timeline of its conversation, its runs on devices, its files and pull requests and its subtasks, and one composer. There
  * is no thread/session switch: a run opens in place, and its Reply points the composer at it.
  */
-export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDetailPageProps) {
+export function TaskDetailPage({ taskId, isMac, onOpenExternal }: TaskDetailPageProps) {
   const store = useWorkspaceStoreApi();
   const client = usePhase3Client();
   const { pushToast } = useToast();
+  const toastErr = (title: string, err: unknown, fallback = "Error") =>
+    pushToast({ tone: "danger", title, description: err instanceof Error ? err.message : fallback });
+  const toastKey = (title: string, tone: "success" | "info" = "success") => pushToast({ tone, title, description: task?.key });
 
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const emberName = useWorkspace((s) => assistantName(s.state));
@@ -440,9 +447,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         await client.applySettings({ todoDone: task.id, done: nextDone });
         await store.getState().refreshRoomState();
       }
-      pushToast({ tone: "success", title: nextDone ? "Task completed" : "Task reopened", description: task.key });
+      toastKey(nextDone ? "Task completed" : "Task reopened");
     } catch (err: unknown) {
-      pushToast({ tone: "danger", title: "Update failed", description: err instanceof Error ? err.message : "Error" });
+      toastErr("Update failed", err);
     }
   };
 
@@ -455,9 +462,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         await client.applySettings({ todoPark: task.id, until });
         await store.getState().refreshRoomState();
       }
-      pushToast({ tone: "info", title: "Parked for 3 days", description: task.key });
+      toastKey("Parked for 3 days", "info");
     } catch (err: unknown) {
-      pushToast({ tone: "danger", title: "Could not park task", description: err instanceof Error ? err.message : "Error" });
+      toastErr("Could not park task", err);
     }
   };
 
@@ -469,9 +476,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         await client.applySettings({ taskArchive: task.id });
         await store.getState().refreshRoomState();
       }
-      pushToast({ tone: "info", title: "Task archived", description: task.key });
+      toastKey("Task archived", "info");
     } catch (err: unknown) {
-      pushToast({ tone: "danger", title: "Could not archive task", description: err instanceof Error ? err.message : "Error" });
+      toastErr("Could not archive task", err);
     }
   };
 
@@ -580,7 +587,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     if (client) {
       await client.renameTask(task.id, next).catch(() => undefined);
     }
-    pushToast({ tone: "success", title: "Title updated", description: task.key });
+    toastKey("Title updated");
   };
 
   const handleSaveBody = async () => {
@@ -628,13 +635,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         const fresh = await client.getTask(task.id).catch(() => null);
         if (fresh) setFetchedPage(fresh);
         await store.getState().refreshRoomState();
-        pushToast({ tone: "success", title: "Task ownership updated", description: task.key });
+        toastKey("Task ownership updated");
       } catch (err: unknown) {
-        pushToast({
-          tone: "danger",
-          title: "Could not move task",
-          description: err instanceof Error ? err.message : "Server refused the update.",
-        });
+        toastErr("Could not move task", err, "Server refused the update.");
       }
     }
   };
@@ -665,11 +668,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         });
       }
     } catch (err: unknown) {
-      pushToast({
-        tone: "danger",
-        title: "Could not resume connection",
-        description: err instanceof Error ? err.message : "Open Connections to finish reconnecting.",
-      });
+      toastErr("Could not resume connection", err, "Open Connections to finish reconnecting.");
       store.getState().navigate({ kind: "connections" });
     } finally {
       setResumingConnId(null);
@@ -690,17 +689,13 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         if (fresh) setFetchedPage(fresh);
         await store.getState().refreshRoomState();
       }
-      pushToast({ tone: "success", title: "Worker started", description: task.key });
+      toastKey("Worker started");
     } catch (err: unknown) {
       if (client) {
         const fresh = await client.getTask(task.id).catch(() => null);
         if (fresh) setFetchedPage(fresh);
       }
-      pushToast({
-        tone: "danger",
-        title: "Could not start worker",
-        description: err instanceof Error ? err.message : "Worker could not start.",
-      });
+      toastErr("Could not start worker", err, "Worker could not start.");
     }
   };
 
@@ -735,7 +730,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
     if (client) {
       await client.applySettings({ taskStop: task.id }).catch(() => undefined);
     }
-    pushToast({ tone: "info", title: "Stopped active worker", description: task.key });
+    toastKey("Stopped active worker", "info");
   };
 
   const handleSubmitDecision = async (choice: string) => {
@@ -753,9 +748,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
           history: [...(task.history ?? []), { at: new Date().toISOString(), who: "owner", text: `Decided: ${choice}` }],
         });
       }
-      pushToast({ tone: "success", title: "Decision sent", description: task.key });
+      toastKey("Decision sent");
     } catch (err: unknown) {
-      pushToast({ tone: "danger", title: "Failed to decide", description: err instanceof Error ? err.message : "Error" });
+      toastErr("Failed to decide", err);
     } finally {
       setSubmittingDecision(false);
     }
@@ -835,7 +830,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
       // Not sent: take the bubble back and give the words back to the composer.
       setLocalThreadMsgs((prev) => prev.filter((m) => m.id !== localId));
       setReplyText(text);
-      pushToast({ tone: "danger", title: "Could not send", description: err instanceof Error ? err.message : "Error" });
+      toastErr("Could not send", err);
     } finally {
       setSendingReply(false);
     }
@@ -1148,9 +1143,9 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             <table className="w-full border-collapse text-left text-caption">
               <thead className="bg-[var(--eh-surface-raised)] text-caption font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-muted)]">
                 <tr>
-                  <th className="border-b border-[var(--eh-border)] px-3.5 py-2">Finding</th>
-                  <th className="border-b border-[var(--eh-border)] px-3.5 py-2">Status</th>
-                  <th className="border-b border-[var(--eh-border)] px-3.5 py-2">Fix</th>
+                  <th className={TH_CLS}>Finding</th>
+                  <th className={TH_CLS}>Status</th>
+                  <th className={TH_CLS}>Fix</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--eh-border-subtle)] bg-[var(--eh-bg)]">
@@ -1231,22 +1226,15 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   {roundsAsk && !task.decideBy ? ` · ${clockWhen(latestRound!.at).replace(/^today /, "")}` : ""}
                   {task.decideBy ? ` · ${task.decideBy === todayIsoDay() ? "today" : `by ${shortDay(task.decideBy)}`}` : ""}
                 </span>
-                <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+                <p className={HEAD_COPY_CLS}>
                   {task.action ?? task.decision?.question ?? task.plan?.blocker ?? stepTitle ?? "Your word is needed"}
                 </p>
-                {task.decision?.context && <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">{task.decision.context}</p>}
+                {task.decision?.context && <p className={MUTED_COPY_CLS}>{task.decision.context}</p>}
                 {roundsAsk && !task.decision && (
                   <>
-                    <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">
-                      Older rounds stay in the round list above the media.
-                    </p>
-                    <div
-                      data-testid="task-staged"
-                      className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5"
-                    >
-                      <span className="text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
-                        Already staged
-                      </span>
+                    <p className={MUTED_COPY_CLS}>Older rounds stay in the round list above the media.</p>
+                    <div data-testid="task-staged" className={RAIL_BOX_CLS}>
+                      <span className={MICRO_HEAD_CLS}>Already staged</span>
                       <span className="flex gap-2.5 text-caption leading-[1.5] text-[var(--eh-text)]">
                         <Icon name="check" className="mt-0.5 h-[15px] w-[15px] shrink-0" aria-hidden="true" />
                         {latestRound!.frames.length} {latestRound!.frames.length === 1 ? "screen" : "screens"} ready:{" "}
@@ -1256,15 +1244,10 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   </>
                 )}
                 {(Boolean(task.decision?.brief?.length) || task.decision?.kind === "do") && (
-                  <div
-                    data-testid="task-staged"
-                    className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-3.5"
-                  >
+                  <div data-testid="task-staged" className={RAIL_BOX_CLS}>
                     {Boolean(task.decision?.brief?.length) && (
                       <>
-                        <span className="text-micro font-semibold tracking-[0.06em] text-[var(--eh-text-faint)] uppercase">
-                          Already staged
-                        </span>
+                        <span className={MICRO_HEAD_CLS}>Already staged</span>
                         {task.decision!.brief!.map((line) => (
                           <span key={line} className="flex gap-2.5 text-caption leading-[1.5] text-[var(--eh-text)]">
                             <Icon name="check" className="mt-0.5 h-[15px] w-[15px] shrink-0" aria-hidden="true" />
@@ -1343,12 +1326,10 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               <span className="text-caption font-semibold text-[var(--eh-text)]">
                 {status.state === "done" ? `Done · ${clockWhen(finishedAt)}` : "Ready for review"}
               </span>
-              <p className="text-body-lg leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
+              <p className={HEAD_COPY_CLS}>
                 {status.state === "done" ? "Finished. Nothing left for you to do." : "Look it over, then mark it done."}
               </p>
-              {status.state === "done" && (
-                <p className="text-list leading-[1.55] text-[var(--eh-text-muted)]">If anything changes, I will flag it in Needs you.</p>
-              )}
+              {status.state === "done" && <p className={MUTED_COPY_CLS}>If anything changes, I will flag it in Needs you.</p>}
               <div className="flex flex-wrap justify-end gap-2">
                 {status.state === "done" ? (
                   <>
@@ -1558,7 +1539,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             {editingDetails && (
               <>
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-caption font-medium text-[var(--eh-text)]">Assigned to</span>
+                  <span className={FIELD_LBL_CLS}>Assigned to</span>
                   <SegmentedControl
                     size="sm"
                     fullWidth
@@ -1603,7 +1584,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   options={[{ value: "none", label: "No project" }, ...storeProjects.map((p) => ({ value: String(p.id), label: p.name }))]}
                 />
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-caption font-medium text-[var(--eh-text)]">Size</span>
+                  <span className={FIELD_LBL_CLS}>Size</span>
                   <SegmentedControl
                     size="sm"
                     fullWidth
@@ -1619,7 +1600,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor="task-deadline-input" className="text-caption font-medium text-[var(--eh-text)]">
+                  <label htmlFor="task-deadline-input" className={FIELD_LBL_CLS}>
                     Deadline {task.deadline ? `(${formatDayLabel(task.deadline)})` : ""}
                   </label>
                   <input
@@ -1693,42 +1674,34 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         data-testid="task-header"
         className="flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-8 py-4"
       >
-        {docked ? (
-          <span data-testid="task-split-title" className="flex min-w-0 shrink items-center gap-1.5 text-caption">
-            <Icon name="columns" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-[var(--eh-text-muted)]">{task.key}</span>
-            <span className="truncate font-semibold text-[var(--eh-text)]">{task.title}</span>
-          </span>
-        ) : (
-          <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-list">
-            <button
-              type="button"
-              data-testid="task-back-home"
-              onClick={goBackToHome}
-              className="inline-flex min-w-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
-            >
-              <Icon name="chevron-left" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{backLabel}</span>
-            </button>
-            {crumbs.map((crumb, idx) => (
-              <span key={`${crumb.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
-                <Icon name="chevron-right" className="mx-1 h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
-                {crumb.room != null || crumb.task != null ? (
-                  <button
-                    type="button"
-                    data-testid={crumb.room != null ? "task-breadcrumb-room" : `task-breadcrumb-task-${crumb.task}`}
-                    onClick={() => openCrumb(idx)}
-                    className="truncate rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
-                  >
-                    {crumb.label}
-                  </button>
-                ) : (
-                  <span className="font-semibold text-[var(--eh-text)]">{crumb.label}</span>
-                )}
-              </span>
-            ))}
-          </nav>
-        )}
+        <nav aria-label="Task location" data-testid="task-breadcrumb" className="flex min-w-0 shrink items-center gap-1 text-list">
+          <button
+            type="button"
+            data-testid="task-back-home"
+            onClick={goBackToHome}
+            className="inline-flex min-w-0 items-center gap-2.5 rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+          >
+            <Icon name="chevron-left" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{backLabel}</span>
+          </button>
+          {crumbs.map((crumb, idx) => (
+            <span key={`${crumb.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1">
+              <Icon name="chevron-right" className="mx-1 h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
+              {crumb.room != null || crumb.task != null ? (
+                <button
+                  type="button"
+                  data-testid={crumb.room != null ? "task-breadcrumb-room" : `task-breadcrumb-task-${crumb.task}`}
+                  onClick={() => openCrumb(idx)}
+                  className="truncate rounded-[var(--eh-radius-sm)] py-0.5 text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                >
+                  {crumb.label}
+                </button>
+              ) : (
+                <span className="font-semibold text-[var(--eh-text)]">{crumb.label}</span>
+              )}
+            </span>
+          ))}
+        </nav>
 
         <span
           data-testid="task-status-badge"
@@ -1754,11 +1727,11 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
         )}
         <PluginSlot slot="task.badge" inline context={{ taskId: task.id, task }} />
         <span data-testid="task-meta" className="ml-1 min-w-0 flex-1 truncate text-caption text-[var(--eh-text-faint)]">
-          {docked ? null : metaBits.join(" · ")}
+          {metaBits.join(" · ")}
         </span>
 
         <div className="flex shrink-0 items-center gap-2">
-          {isPreview && !docked && status.state === "running" && (
+          {isPreview && status.state === "running" && (
             <Button
               size="lg"
               variant="secondary"
@@ -1771,7 +1744,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             </Button>
           )}
           {/* One click docks this task beside its room's chat; the strip's ◫ and ⌥-click do the same. */}
-          {!docked && backRoomId != null && (
+          {backRoomId != null && (
             <Button
               size="lg"
               variant="secondary"
@@ -1787,7 +1760,7 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
             </Button>
           )}
 
-          {!docked && isPersonal && status.state !== "done" && (
+          {isPersonal && status.state !== "done" && (
             <Button size="lg" variant="secondary" data-testid="task-handoff" onClick={() => setHandoffOpen(true)}>
               Hand off to {emberName}
             </Button>
@@ -1869,28 +1842,6 @@ export function TaskDetailPage({ taskId, isMac, onOpenExternal, docked }: TaskDe
               />
             )}
           />
-          {docked && (
-            <>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                data-testid="task-split-expand"
-                aria-label="Open the task full"
-                tooltip="Open full"
-                icon={<Icon name="maximize" className="h-3.5 w-3.5" />}
-                onClick={docked.onExpand}
-              />
-              <IconButton
-                size="sm"
-                variant="ghost"
-                data-testid="task-split-close"
-                aria-label="Close the split"
-                tooltip="Close the split (keeps the task)"
-                icon={<Icon name="x" className="h-3.5 w-3.5" />}
-                onClick={docked.onClose}
-              />
-            </>
-          )}
         </div>
       </div>
 

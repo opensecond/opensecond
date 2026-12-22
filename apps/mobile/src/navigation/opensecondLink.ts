@@ -6,6 +6,7 @@ import { teammateImportSlug } from "./teammateLink";
  * the pending approvals or one request, the diary or a quick note, what waits on you, your apps, or a shared teammate.
  */
 export type OpenSecondLink =
+  | { screen: "Thread"; room: number }
   | { screen: "Task" | "Project" | "Approval"; id: number }
   | { screen: "Session"; id: string }
   | { screen: "Browser" }
@@ -39,7 +40,9 @@ export function opensecondLink(url: string): OpenSecondLink | null {
   const plain = /^(waiting|apps)\/?(?=$|[?#])/.exec(url.slice(scheme.length));
   if (plain) return { screen: plain[1] === "apps" ? "Apps" : "Waiting" };
   // The kind ends at the path's end, a slash, a query or a fragment: `approvalsfoo` is no kind.
-  const match = /^(task|project|session|browser|approvals|approval|diary|note)(?=$|[/?#])(?:\/([^?#]+))?/.exec(url.slice(scheme.length));
+  const match = /^(thread|task|project|session|browser|approvals|approval|diary|note)(?=$|[/?#])(?:\/([^?#]+))?/.exec(
+    url.slice(scheme.length),
+  );
   if (!match) return null;
   const [, kind, rest] = match;
   if (kind === "browser") return { screen: "Browser" };
@@ -49,5 +52,6 @@ export function opensecondLink(url: string): OpenSecondLink | null {
   if (!rest) return null;
   if (kind === "session") return { screen: "Session", id: decodeURIComponent(rest) };
   const id = Number(rest);
+  if (kind === "thread") return Number.isInteger(id) && id > 0 ? { screen: "Thread", room: id } : null;
   return Number.isInteger(id) && id > 0 ? { screen: numbered[kind as keyof typeof numbered], id } : null;
 }

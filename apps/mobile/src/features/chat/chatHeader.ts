@@ -71,7 +71,19 @@ export function chatFace(input: {
 
 /** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */
 export interface ChatMenuItem {
-  id: "task" | "agent" | "runtime" | "agents" | "approvals" | "context" | "usage" | "notifications" | "node" | "device" | "delete";
+  id:
+    | "plan"
+    | "details"
+    | "agent"
+    | "runtime"
+    | "agents"
+    | "approvals"
+    | "context"
+    | "usage"
+    | "notifications"
+    | "node"
+    | "device"
+    | "delete";
   label: string;
   icon: IconName;
   destructive?: boolean;
@@ -91,8 +103,8 @@ export function chatMenuItems(input: {
   agents?: { count: number; working: number } | null;
   approvals?: { name: string; waiting: number } | null;
   /**
-   * Inside a thread: its task's page (the plan, files and any question) leads, and as it has no Threads button its pins,
-   * files and context get a row too. `asks`: the task waits on your answer.
+   * Inside a thread: in-place Plan and Outputs & details sheets lead, keeping you in the thread conversation.
+   * `asks`: the thread waits on your answer.
    */
   thread?: { asks: boolean } | null;
   muted: boolean;
@@ -104,7 +116,8 @@ export function chatMenuItems(input: {
 }): ChatMenuItem[] {
   const items: ChatMenuItem[] = [];
   if (input.thread) {
-    items.push({ id: "task", label: `Task details & plan${input.thread.asks ? " · waits on you" : ""}`, icon: "checkbox-outline" });
+    items.push({ id: "plan", label: `Plan & progress${input.thread.asks ? " · waits on you" : ""}`, icon: "list-outline" });
+    items.push({ id: "details", label: "Outputs & details", icon: "document-text-outline" });
   }
   if (input.agent) items.push({ id: "agent", label: `Agent configuration (${input.agent.name})`, icon: "options-outline" });
   if (input.agents) {

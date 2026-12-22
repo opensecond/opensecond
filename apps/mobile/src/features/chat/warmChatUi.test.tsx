@@ -89,8 +89,13 @@ vi.mock("react-native-svg", () => {
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => undefined) }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn(), push: vi.fn(), popTo: vi.fn() }) }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
-vi.mock("@/services", () => ({ api: { chat: { settleProposal: vi.fn() } } }));
+vi.mock("@/services", () => ({
+  api: { chat: { settleProposal: vi.fn() } },
+  prefsStore: { getState: () => ({ room: 1, setRoom: vi.fn() }) },
+}));
+vi.mock("@/state/queries", () => ({ useOpenSecondState: () => ({ data: undefined }) }));
 vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["states"] } }));
 
 vi.mock("@/theme", () => ({
@@ -334,7 +339,7 @@ describe("the in-chat choice card", () => {
     const html = renderToStaticMarkup(<ProposalCards room={1} proposals={[proposal]} />);
     expect(html).toContain('data-testid="proposal-waiting-5"');
     expect(html).toContain("Waiting");
-    expect(html).toContain("Proposed task");
+    expect(html).toContain("Proposed thread");
     expect(html).toContain("Ask to move the Toronto kickoff");
     expect(html).toContain('data-testid="proposal-dismiss-5"');
     expect(html).toContain('data-testid="proposal-start-5"');

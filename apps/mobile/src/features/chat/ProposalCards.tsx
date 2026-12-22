@@ -1,9 +1,12 @@
+import { useNavigation } from "@react-navigation/native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import type { TaskProposal } from "@/api";
 import { inBackground } from "@/log";
-import { api } from "@/services";
+import { openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { api, prefsStore } from "@/services";
+import { useOpenSecondState } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
@@ -28,6 +31,8 @@ export function ProposalCards({ room, proposals, onOpenThread }: ProposalCardsPr
   const { colors, warm } = theme;
   const ink = chatInk(theme);
   const client = useQueryClient();
+  const navigation = useNavigation();
+  const state = useOpenSecondState();
   const [settled, setSettled] = useState<Record<number, TaskProposal>>({});
   const [busy, setBusy] = useState<{ id: number; action: Action } | null>(null);
 
@@ -67,7 +72,7 @@ export function ProposalCards({ room, proposals, onOpenThread }: ProposalCardsPr
           >
             <View style={styles.head}>
               <View style={[styles.tile, { backgroundColor: ink.card, borderColor: ink.line }]}>
-                <Icon name={p.kind === "routine" ? "time-outline" : "checkbox-outline"} size={19} color={colors.text} />
+                <Icon name={p.kind === "routine" ? "time-outline" : "chatbubbles-outline"} size={19} color={colors.text} />
               </View>
               <View style={styles.headText}>
                 <Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>
@@ -97,15 +102,33 @@ export function ProposalCards({ room, proposals, onOpenThread }: ProposalCardsPr
             {p.state === "started" ? (
               <Pressable
                 testID={`proposal-view-${p.id}`}
-                disabled={typeof thread !== "number" || !onOpenThread}
-                onPress={() => typeof thread === "number" && onOpenThread?.(thread)}
+                disabled={typeof thread !== "number" && typeof p.taskId !== "number"}
+                onPress={() => {
+                  if (typeof thread === "number" && onOpenThread) {
+                    onOpenThread(thread);
+                    return;
+                  }
+                  if (typeof p.taskId === "number") {
+                    const currentRoom = prefsStore.getState().room;
+                    const resolved = typeof thread === "number" ? thread : resolveThreadRoom(state.data, p.taskId);
+                    openTask(
+                      navigation,
+                      prefsStore.getState().setRoom,
+                      p.taskId,
+                      resolved,
+                      resolved !== currentRoom ? { push: true } : undefined,
+                    );
+                  } else if (typeof thread === "number") {
+                    onOpenThread?.(thread);
+                  }
+                }}
                 accessibilityRole="button"
-                accessibilityHint="Opens the task's thread"
+                accessibilityHint="Opens this thread"
                 style={({ pressed }) => [styles.row, styles.started, { opacity: pressed ? 0.7 : 1 }]}
               >
                 <Icon name="checkmark" size={14} color={colors.done} />
                 <Text variant="footnote" tone="secondary">
-                  {`Started${p.taskKey ? ` · ${p.taskKey}` : ""} ·`}
+                  Started ·
                 </Text>
                 <Text variant="footnote" weight="600">
                   View thread

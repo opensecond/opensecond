@@ -12,7 +12,7 @@ import { ActionSheet, Icon, Text, type IconName, type SheetAction } from "@/ui";
 import { refTarget, refText, shownRefs } from "./refs";
 
 const icons: Record<MessageRef["kind"], IconName> = {
-  task: "checkbox-outline",
+  task: "git-branch-outline",
   pr: "git-pull-request-outline",
   ticket: "ticket-outline",
   card: "albums-outline",
@@ -21,7 +21,7 @@ const icons: Record<MessageRef["kind"], IconName> = {
   thread: "git-branch-outline",
 };
 
-/** What one of OpenSecond's answers is about: small chips under it. A task's opens its page, a report the viewer, a PR its link. */
+/** What one of OpenSecond's answers is about: small chips under it. A thread chip opens its unified thread, a report the viewer, a PR its link. */
 export function RefChips({ refs, taskStatus }: { refs: readonly MessageRef[]; taskStatus: (id: number) => TaskStatus | undefined }) {
   const { colors, radius, spacing } = useTheme();
   const [expanded, setExpanded] = useState(false);

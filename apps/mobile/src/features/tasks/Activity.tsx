@@ -5,7 +5,7 @@ import { OWNER, type Issue, type RunInfo, type RunnerSession, type TaskArtifact,
 import { useMoveToTask, useSessionMenu, type MoveTo } from "@/features/sessions/SessionMenu";
 import { shortTitle } from "@/features/sessions/sessionList";
 import { daysFromToday, weekday } from "@/format/time";
-import { openTask, resolveThreadRoom } from "@/navigation/openTask";
+import { openSessionThread, openTask, resolveSessionThread, resolveThreadRoom } from "@/navigation/openTask";
 import { prefsStore } from "@/services";
 import { useOpenSecondState } from "@/state/queries";
 import { useTheme, type Palette } from "@/theme";
@@ -55,7 +55,7 @@ export function Activity({
     <>
       <View style={{ gap: spacing.sm }}>
         <Section
-          title="Task Thread"
+          title="Activity"
           action={turns > 0 ? <Text variant="footnote" tone="secondary">{`${turns} ${turns === 1 ? "turn" : "turns"}`}</Text> : undefined}
         >
           <View key="filter" style={{ padding: spacing.sm }}>
@@ -160,50 +160,65 @@ function Turn({ item, time, move }: { item: ActivityItem; time: string; move: Mo
   );
 }
 
-/** The transcript of a turn whose session the page doesn't list (a worker's), one tap away. */
+/** The transcript or linked thread of a turn whose session the page doesn't list (a worker's), one tap away. */
 function TurnViewer({ id, name }: { id: string; name: string }) {
   const { colors, spacing } = useTheme();
   const navigation = useNavigation();
+  const state = useOpenSecondState();
+  const hasThread = resolveSessionThread(state.data, id).threadRoom != null;
   return (
     <Pressable
-      onPress={() => navigation.navigate("Session", { id, title: name, transcript: true })}
+      onPress={() =>
+        openSessionThread(navigation, prefsStore.getState().setRoom, { id, title: name }, state.data, {
+          push: true,
+          transcript: !hasThread,
+        })
+      }
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={`Open session ${name}`}
+      accessibilityLabel={hasThread ? `Open thread ${name}` : `Open session ${name}`}
       style={[styles.line, { gap: spacing.xs, alignSelf: "flex-start" }]}
     >
-      <Icon name="terminal-outline" size={13} color={colors.textTertiary} />
+      <Icon name={hasThread ? "chatbubbles-outline" : "terminal-outline"} size={13} color={colors.textTertiary} />
       <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.shrink}>
         {name}
       </Text>
       <Text variant="footnote" tone="accent" weight="600">
-        {" · Open session ›"}
+        {hasThread ? " · Open thread ›" : " · Open session ›"}
       </Text>
     </Pressable>
   );
 }
 
-/** A turn's session, one tap away; a long press offers Move to task…. */
+/** A turn's session or linked thread, one tap away; a long press offers Move to task…. */
 function TurnSession({ session, move }: { session: RunnerSession; move: MoveTo | undefined }) {
   const { colors, spacing } = useTheme();
   const navigation = useNavigation();
+  const state = useOpenSecondState();
   const menu = useSessionMenu(session, move);
+  const title = shortTitle(session.title);
+  const hasThread = resolveSessionThread(state.data, session.id, session).threadRoom != null;
   return (
     <>
       <Pressable
         {...menu.press}
-        onPress={() => navigation.navigate("Session", { id: session.id, title: shortTitle(session.title), transcript: true })}
+        onPress={() =>
+          openSessionThread(navigation, prefsStore.getState().setRoom, { ...session, title }, state.data, {
+            push: true,
+            transcript: !hasThread,
+          })
+        }
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={`Open session ${shortTitle(session.title)}`}
+        accessibilityLabel={hasThread ? `Open thread ${title}` : `Open session ${title}`}
         style={[styles.line, { gap: spacing.xs, alignSelf: "flex-start" }]}
       >
-        <Icon name="terminal-outline" size={13} color={colors.textTertiary} />
+        <Icon name={hasThread ? "chatbubbles-outline" : "terminal-outline"} size={13} color={colors.textTertiary} />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.shrink}>
-          {`${shortTitle(session.title)} on ${session.place}`}
+          {`${title} on ${session.place}`}
         </Text>
         <Text variant="footnote" tone="accent" weight="600">
-          {" · Open session ›"}
+          {hasThread ? " · Open thread ›" : " · Open session ›"}
         </Text>
       </Pressable>
       {menu.sheet}

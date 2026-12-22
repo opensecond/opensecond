@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, MessageRef } from "@/api/types.ts";
-import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
+import type { DesktopRoute } from "@/app/routes.ts";
 import {
   Badge,
   CastTile,
@@ -27,6 +27,7 @@ import { isRollup } from "./eventRows.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
 import { ThreadChip } from "./ThreadChip.tsx";
+import { openOpensecondHref, openThreadInPane } from "./sidebar/openThread.ts";
 import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
 
@@ -116,17 +117,7 @@ export function MessageBubble({
       return;
     }
     if (href.startsWith("opensecond://")) {
-      const parsed = parseDeepLink(href);
-      if (parsed) {
-        if (parsed.importTeammate) {
-          store.getState().handleDeepLink(href);
-          return;
-        }
-        onNavigate(parsed.route);
-        if (parsed.route.kind === "room" && parsed.draftText) {
-          store.getState().setDraft(parsed.route.roomId, parsed.draftText);
-        }
-      }
+      openOpensecondHref(store, href, roomId, onNavigate);
       return;
     }
     onOpenExternal(href);
@@ -138,16 +129,16 @@ export function MessageBubble({
       return;
     }
     if (ref.kind === "task" && typeof ref.task === "number") {
-      onNavigate({ kind: "task", taskId: ref.task });
+      openThreadInPane(store, { kind: "task", taskId: ref.task, roomId });
       return;
     }
     if (ref.kind === "thread") {
       if (typeof ref.task === "number") {
-        onNavigate({ kind: "task", taskId: ref.task });
+        openThreadInPane(store, { kind: "task", taskId: ref.task, roomId });
         return;
       }
       if (typeof ref.room === "number") {
-        onNavigate({ kind: "room", roomId: ref.room });
+        openThreadInPane(store, { kind: "threadRoom", threadRoomId: ref.room, hostRoomId: roomId ?? 1 });
         return;
       }
     }
@@ -320,8 +311,8 @@ export function MessageBubble({
               onOpenThread(t);
               return;
             }
-            if (t.task > 0) onNavigate({ kind: "task", taskId: t.task });
-            else onNavigate({ kind: "room", roomId: t.room });
+            if (t.task > 0) openThreadInPane(store, { kind: "task", taskId: t.task, roomId });
+            else openThreadInPane(store, { kind: "threadRoom", threadRoomId: t.room, hostRoomId: roomId ?? 1 });
           }}
         />
       ))}

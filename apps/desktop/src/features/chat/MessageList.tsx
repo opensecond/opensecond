@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, Live } from "@/api/types.ts";
-import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
+import type { DesktopRoute } from "@/app/routes.ts";
 import { Button, EmptyState, IconButton, Icon, type TeammateRole } from "@/design-system/index.ts";
 import { EmberMark } from "@/ui/EmberMark.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -17,6 +17,7 @@ import { WorkingGroupRow } from "./WorkingGroupRow.tsx";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
 import { readDomMessageSelection, type DomMessageSelection } from "./quoteSelection.ts";
+import { openOpensecondHref } from "./sidebar/openThread.ts";
 
 export interface MessageListProps {
   roomId: number;
@@ -112,17 +113,7 @@ export function MessageList({
     if (isHtmlReportTarget(href)) {
       onOpenReport(href.split("/").pop()?.split("?")[0] ?? "HTML Report", href);
     } else if (href.startsWith("opensecond://")) {
-      const parsed = parseDeepLink(href);
-      if (parsed) {
-        if (parsed.importTeammate) {
-          store.getState().handleDeepLink(href);
-          return;
-        }
-        onNavigate(parsed.route);
-        if (parsed.route.kind === "room" && parsed.draftText) {
-          store.getState().setDraft(parsed.route.roomId, parsed.draftText);
-        }
-      }
+      openOpensecondHref(store, href, roomId, onNavigate);
     } else {
       onOpenExternal(href);
     }

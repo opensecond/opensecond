@@ -202,12 +202,13 @@ export function useRoomOpenRefresh(
   }, [client, ready, focused, room, stale, watermark]);
 }
 
-/** One task's page; a live one asks again every 4 s. */
-export function useTask(id: number, live = false) {
+/** One task's page; skipped while `id` is nullish, and a live one asks again every 4 s. */
+export function useTask(id: number | null | undefined, live = false) {
   return useQuery({
-    queryKey: queryKeys.task(id),
-    queryFn: ({ signal }) => api.tasks.get(id, signal),
-    refetchInterval: live ? 4_000 : false,
+    queryKey: queryKeys.task(id ?? -1),
+    enabled: id != null,
+    queryFn: ({ signal }) => api.tasks.get(id!, signal),
+    refetchInterval: live && id != null ? 4_000 : false,
   });
 }
 

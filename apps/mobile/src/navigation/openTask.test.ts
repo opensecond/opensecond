@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { taskKey, type OpenSecondState } from "@/api";
-import { openRoom, openRoomThread, openTask, resolveThreadRoom, type RoomNavigator, type ThreadNavigator } from "./openTask";
+import {
+  openRoom,
+  openRoomThread,
+  openSessionThread,
+  openTask,
+  resolveSessionThread,
+  resolveThreadRoom,
+  type RoomNavigator,
+  type ThreadNavigator,
+} from "./openTask";
 
 describe("resolveThreadRoom", () => {
   const baseState = {
@@ -121,5 +130,36 @@ describe("openRoomThread", () => {
     openRoomThread(nav, setRoom, { id: "session:r-1", task: null, session: "r-1", title: "Live run", threadRoom: null }, state);
     expect(setRoom).not.toHaveBeenCalled();
     expect(nav.navigate).toHaveBeenCalledWith("Session", { id: "r-1", title: "Live run" });
+  });
+});
+
+describe("resolveSessionThread and openSessionThread", () => {
+  const state = {
+    issues: [{ id: 10, threadRoom: 20, live: { run: { session: "r-issue" } } }],
+    sessions: [{ id: "r-direct", threadRoom: 55, tasks: [] }],
+    mySessions: [{ id: "r-via-task", threadRoom: null, tasks: [10] }],
+    executions: [{ id: "task:10", session: "r-exec", task: 10 }],
+    taskThreads: [],
+    rooms: [],
+  } as unknown as OpenSecondState;
+
+  it("resolves linked thread rooms from session.threadRoom, session.tasks, executions, and issues", () => {
+    expect(resolveSessionThread(state, "r-direct")).toEqual({ threadRoom: 55, taskId: null });
+    expect(resolveSessionThread(state, "r-via-task")).toEqual({ threadRoom: 20, taskId: 10 });
+    expect(resolveSessionThread(state, "r-exec")).toEqual({ threadRoom: 20, taskId: 10 });
+    expect(resolveSessionThread(state, "r-issue")).toEqual({ threadRoom: 20, taskId: 10 });
+    expect(resolveSessionThread(state, "r-unknown")).toEqual({ threadRoom: null, taskId: null });
+  });
+
+  it("opens linked Chat thread with push when available, and falls back to Session when unlinked", () => {
+    const setRoom = vi.fn();
+    const nav: ThreadNavigator = { navigate: vi.fn(), push: vi.fn() };
+    openSessionThread(nav, setRoom, { id: "r-via-task", title: "Via task" }, state, { push: true });
+    expect(setRoom).toHaveBeenCalledWith(20);
+    expect(nav.push).toHaveBeenCalledWith("Chat", { room: 20 });
+
+    setRoom.mockClear();
+    openSessionThread(nav, setRoom, { id: "r-orphan", title: "Orphan" }, state, { push: true, transcript: true });
+    expect(nav.navigate).toHaveBeenCalledWith("Session", { id: "r-orphan", title: "Orphan", transcript: true });
   });
 });

@@ -21,13 +21,50 @@ import {
   useRoomSidebar,
   useRoomSidebarRoom,
 } from "./roomSidebarStore.ts";
-import { ThreadDetailView } from "./ThreadDetailView.tsx";
+import { ThreadPane } from "./ThreadPane.tsx";
 import { TeamRoutinesPanel } from "./TeamRoutinesPanel.tsx";
 import { ThreadsListView } from "./ThreadsListView.tsx";
-import { collectChannelThreads, filterAndGroupThreads } from "./threadModel.ts";
+import { collectChannelThreads, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
 const EMPTY_SESSIONS: readonly RunnerSession[] = [];
+const TAB_BTN_CLS = "inline-flex h-7 items-center gap-1.5 rounded-[var(--eh-radius-md)] px-2.5 text-caption font-medium transition-colors";
+const tabBtnCls = (active: boolean) =>
+  cn(
+    TAB_BTN_CLS,
+    active
+      ? "border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]"
+      : "border border-transparent text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
+  );
+
+function useRoomCollectedThreads(
+  roomId: number,
+  extraTasks?: readonly Issue[],
+  extraSessions?: readonly RunnerSession[],
+  edits?: ReturnType<typeof useRoomPreviewEdits>,
+) {
+  const state = useWorkspace((s) => s.state);
+  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const roomMessages = useWorkspace((s) => s.roomMessages[roomId]);
+  const threads = useMemo(
+    () =>
+      collectChannelThreads({
+        roomId,
+        issues: state?.issues ?? EMPTY_ISSUES,
+        rooms: state?.rooms ?? [],
+        sessions: [...(state?.sessions ?? EMPTY_SESSIONS), ...(state?.mySessions ?? EMPTY_SESSIONS)],
+        executions: state?.executions ?? null,
+        taskThreads: state?.taskThreads ?? null,
+        roomMessages: roomMessages ?? [],
+        taskLiveById,
+        extraTasks,
+        extraSessions,
+        edits,
+      }),
+    [edits, extraSessions, extraTasks, roomId, roomMessages, state, taskLiveById],
+  );
+  return { state, threads };
+}
 
 export interface RoomRightSidebarSplitProps {
   roomId: number;
@@ -55,10 +92,7 @@ const TEAM_PANEL_PX = 432;
 export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, header, children }: RoomRightSidebarSplitProps) {
   const w1 = header !== undefined;
   const store = useWorkspaceStoreApi();
-  const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
-  const roomMessages = useWorkspace((s) => s.roomMessages[roomId]);
 
   const expanded = useRoomSidebar((s) => s.expanded);
   const listWidthPx = useRoomSidebar((s) => s.listWidthPx);
@@ -77,7 +111,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
-
+  const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, edits);
   const roomName = state?.rooms?.find((r) => r.id === roomId)?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
 
   useEffect(() => {
@@ -112,42 +146,15 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     };
   }, [isPreview, refreshTick, roomId, store]);
 
-  const threads = useMemo(() => {
-    if (isDemo) return demoThreadsForRoom(roomId, demoVariant, edits);
-    return collectChannelThreads({
-      roomId,
-      issues: state?.issues ?? EMPTY_ISSUES,
-      rooms: state?.rooms ?? [],
-      sessions: [...(state?.sessions ?? EMPTY_SESSIONS), ...(state?.mySessions ?? EMPTY_SESSIONS)],
-      executions: state?.executions ?? null,
-      taskThreads: state?.taskThreads ?? null,
-      roomMessages: roomMessages ?? [],
-      taskLiveById,
-      extraTasks,
-      extraSessions,
-      edits,
-    });
-  }, [
-    demoVariant,
-    edits,
-    extraSessions,
-    extraTasks,
-    isDemo,
-    roomId,
-    roomMessages,
-    state?.executions,
-    state?.issues,
-    state?.mySessions,
-    state?.rooms,
-    state?.sessions,
-    state?.taskThreads,
-    taskLiveById,
-  ]);
-
-  const activeThread = useMemo(
-    () => (roomState.activeThreadId ? (threads.find((t) => t.id === roomState.activeThreadId) ?? null) : null),
-    [roomState.activeThreadId, threads],
+  const threads = useMemo(
+    () => (isDemo ? demoThreadsForRoom(roomId, demoVariant, edits) : collectedThreads),
+    [collectedThreads, demoVariant, edits, isDemo, roomId],
   );
+
+  const activeThread = useMemo(() => {
+    if (!roomState.activeThreadId) return null;
+    return threads.find((t) => t.id === roomState.activeThreadId) ?? synthesizeActiveThread(roomState.activeThreadId, roomId, state);
+  }, [roomId, roomState.activeThreadId, state, threads]);
 
   const grouped = useMemo(() => filterAndGroupThreads(threads, "", "all"), [threads]);
 
@@ -155,7 +162,9 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const maxWidthPx = Math.max(SIDEBAR_MIN_PX, Math.min(900, containerWidth - SIDEBAR_MIN_CHAT_PX));
   const defaultWidthPx = isThreadMode ? SIDEBAR_THREAD_DEFAULT_PX : SIDEBAR_LIST_DEFAULT_PX;
   const rawTargetWidth = expanded
-    ? Math.max(SIDEBAR_THREAD_DEFAULT_PX, Math.min(820, containerWidth - SIDEBAR_MIN_CHAT_PX))
+    ? isThreadMode
+      ? containerWidth
+      : Math.max(SIDEBAR_THREAD_DEFAULT_PX, Math.min(820, containerWidth - SIDEBAR_MIN_CHAT_PX))
     : isThreadMode
       ? threadWidthPx
       : listWidthPx;
@@ -171,7 +180,10 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     [containerWidth, defaultWidthPx, maxWidthPx],
   );
 
-  const clampedWidth = clampWidth(w1 && roomState.tab === "team" && !isThreadMode ? TEAM_PANEL_PX : rawTargetWidth);
+  const clampedWidth =
+    expanded && isThreadMode
+      ? containerWidth
+      : clampWidth(w1 && roomState.tab === "team" && !isThreadMode ? TEAM_PANEL_PX : rawTargetWidth);
   const widthMode: "list" | "thread" = isThreadMode ? "thread" : "list";
 
   const widthFromPointer = (clientX: number) => {
@@ -216,7 +228,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   };
 
   const threadDetail = activeThread ? (
-    <ThreadDetailView
+    <ThreadPane
       roomId={roomId}
       parentRoomName={roomName}
       thread={activeThread}
@@ -342,45 +354,47 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && isThreadMode && "hidden")}>{children}</div>
 
       {/* Subtle draggable seam grip */}
-      <div
-        role="separator"
-        tabIndex={0}
-        data-testid="room-right-sidebar-resizer"
-        aria-label="Resize threads and context sidebar"
-        aria-orientation="vertical"
-        aria-valuemin={SIDEBAR_MIN_PX}
-        aria-valuemax={maxWidthPx}
-        aria-valuenow={clampedWidth}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onDoubleClick={() => {
-          setRoomSidebarExpanded(false);
-          setRoomSidebarWidth(widthMode, defaultWidthPx);
-        }}
-        onKeyDown={handleKeyDown}
-        className="group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none items-center justify-center focus-visible:outline-none"
-      >
+      {!(expanded && isThreadMode) && (
         <div
-          className={cn(
-            "h-full w-px transition-colors duration-150",
-            dragging
-              ? "bg-[var(--eh-border-heavy)]"
-              : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
-          )}
-        />
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute h-9 w-[3px] rounded-full transition-colors duration-150",
-            dragging ? "bg-[var(--eh-text-muted)]" : "bg-[var(--eh-border)]/80 group-hover:bg-[var(--eh-border-heavy)]",
-          )}
-        />
-      </div>
+          role="separator"
+          tabIndex={0}
+          data-testid="room-right-sidebar-resizer"
+          aria-label="Resize threads and context sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={SIDEBAR_MIN_PX}
+          aria-valuemax={maxWidthPx}
+          aria-valuenow={clampedWidth}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={() => {
+            setRoomSidebarExpanded(false);
+            setRoomSidebarWidth(widthMode, defaultWidthPx);
+          }}
+          onKeyDown={handleKeyDown}
+          className="group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none items-center justify-center focus-visible:outline-none"
+        >
+          <div
+            className={cn(
+              "h-full w-px transition-colors duration-150",
+              dragging
+                ? "bg-[var(--eh-border-heavy)]"
+                : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+            )}
+          />
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute h-9 w-[3px] rounded-full transition-colors duration-150",
+              dragging ? "bg-[var(--eh-text-muted)]" : "bg-[var(--eh-border)]/80 group-hover:bg-[var(--eh-border-heavy)]",
+            )}
+          />
+        </div>
+      )}
 
       {/* Right sidebar pane */}
       <aside
@@ -388,9 +402,10 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
         data-mode={activeThread ? "thread" : roomState.tab}
         data-width-px={clampedWidth}
         aria-label="Threads and context"
-        style={{ width: `${clampedWidth}px` }}
+        style={expanded && isThreadMode ? undefined : { width: `${clampedWidth}px` }}
         className={cn(
-          "flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
+          "flex h-full min-h-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
+          expanded && isThreadMode ? "min-w-0 flex-1 basis-0" : "shrink-0",
           !dragging && "transition-[width] duration-200 ease-[var(--eh-ease)]",
         )}
       >
@@ -405,12 +420,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
                   data-testid="sidebar-tab-threads"
                   aria-pressed={roomState.tab === "threads"}
                   onClick={() => setRoomSidebarTab(roomId, "threads")}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-[var(--eh-radius-md)] px-2.5 text-caption font-medium transition-colors",
-                    roomState.tab === "threads"
-                      ? "border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]"
-                      : "border border-transparent text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
-                  )}
+                  className={tabBtnCls(roomState.tab === "threads")}
                 >
                   <Icon name="message-text" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Threads</span>
@@ -429,12 +439,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
                     setCreatingThread(false);
                     setRoomSidebarTab(roomId, "context");
                   }}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-[var(--eh-radius-md)] px-2.5 text-caption font-medium transition-colors",
-                    roomState.tab === "context"
-                      ? "border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]"
-                      : "border border-transparent text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]",
-                  )}
+                  className={tabBtnCls(roomState.tab === "context")}
                 >
                   <Icon name="layers" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Context</span>
@@ -488,5 +493,39 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
         )}
       </aside>
     </div>
+  );
+}
+
+/** Lazy-loaded wrapper used by `TaskSplitPane` so `threadModel` and `ThreadPane` stay inside the sidebar chunk. */
+export function TaskSplitThreadPane({
+  roomId,
+  taskId,
+  onToggleExpand,
+  onClose,
+  onOpenExternal,
+}: {
+  roomId: number;
+  taskId: number;
+  onToggleExpand: () => void;
+  onClose: () => void;
+  onOpenExternal: (url: string) => void;
+}) {
+  const { state, threads } = useRoomCollectedThreads(roomId);
+  const parentRoomName = state?.rooms?.find((r) => r.id === roomId)?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
+  const thread = threads.find((t) => t.id === `task:${taskId}`) ?? synthesizeActiveThread(`task:${taskId}`, roomId, state)!;
+
+  return (
+    <ThreadPane
+      roomId={roomId}
+      parentRoomName={parentRoomName}
+      thread={thread}
+      expanded={false}
+      onToggleExpand={onToggleExpand}
+      onBack={onClose}
+      onCloseSidebar={onClose}
+      onOpenExternal={onOpenExternal}
+      closeTestId="task-split-close"
+      titleTestId="task-split-title"
+    />
   );
 }

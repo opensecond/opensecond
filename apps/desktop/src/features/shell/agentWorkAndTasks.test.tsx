@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RoomIsland } from "@/features/chat/RoomIsland.tsx";
 import { islandVisible, resetIslands } from "@/features/chat/roomIslandStore.ts";
+import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { TaskDetailPage } from "@/features/tasks/TaskDetailPage.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -16,6 +17,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   resetIslands();
+  resetRoomSidebar();
 });
 
 function renderWith(ui: ReactNode, store = createWorkspaceStore({ demoMode: null })) {
@@ -46,7 +48,9 @@ describe("Ambient live agent pill", () => {
     expect(within(popover).queryByTestId("live-work-session:r-demo01")).not.toBeInTheDocument();
 
     fireEvent.click(within(popover).getByTestId("live-work-task:301"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 301 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
 
     fireEvent.click(screen.getByTestId("live-agent-pill"));
     fireEvent.click(screen.getByTestId("live-work-all-activity"));
@@ -167,7 +171,9 @@ describe("Room-scoped agent work", () => {
 
     fireEvent.click(screen.getByTestId("room-island-pill"));
     fireEvent.click(screen.getByTestId("room-thread-review-302"));
-    expect(store.getState().route).toEqual({ kind: "task", taskId: 302 });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:302");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
   });
 
   it("hugs the pill and the card, so the Focus toggle beside it takes clicks and a click there folds the card", () => {
@@ -268,7 +274,9 @@ describe("Room-scoped agent work", () => {
     expect(within(popover).getByTestId("live-work-session:r-demo02")).toHaveTextContent("Design System");
     expect(within(popover).queryByTestId("live-work-session:r-demo03")).not.toBeInTheDocument();
     fireEvent.click(within(popover).getByTestId("live-work-session:r-demo02"));
-    expect(store.getState().route).toEqual({ kind: "session", sessionId: "r-demo02" });
+    expect(roomSidebarStore.getState().open).toBe(true);
+    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("session:r-demo02");
+    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
   });
 
   it("draws nothing in a room with no agent threads", () => {

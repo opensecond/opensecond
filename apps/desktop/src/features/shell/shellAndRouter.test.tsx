@@ -148,7 +148,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
 
     fireEvent.click(screen.getByTestId("sidebar-row-1-waiting"));
     expect(store.getState().route).toEqual({ kind: "needs" });
-    expect(screen.getByTestId("needs-you-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("needs-you-page")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });

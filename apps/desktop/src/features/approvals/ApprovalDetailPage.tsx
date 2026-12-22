@@ -3,6 +3,7 @@ import type { Approval, ApprovalDecision } from "@/api/types.ts";
 import { Badge, Button, EmptyState, useToast, Icon } from "@/design-system/index.ts";
 import { PREVIEW_APPROVALS, usePhase3Client } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { ApprovalDetailPanel } from "./ApprovalDetailPanel.tsx";
 
 const EMPTY_APPROVALS: readonly Approval[] = [];
@@ -153,7 +154,7 @@ export function ApprovalDetailPage({ approvalId }: ApprovalDetailPageProps) {
               submitting={submitting}
               onDecide={handleDecide}
               onWithdraw={handleWithdraw}
-              onOpenTask={(taskId) => store.getState().navigate({ kind: "task", taskId })}
+              onOpenTask={(taskId) => openThreadInPane(store, { kind: "task", taskId })}
               onOpenConnection={() => store.getState().navigate({ kind: "connections" })}
             />
           ) : (

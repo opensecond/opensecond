@@ -1,13 +1,16 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Skeleton, SplitPane } from "@/design-system/index.ts";
+import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { closeSplit } from "./workStripStore.ts";
 
-const TaskDetailPage = lazy(() => import("@/features/tasks/TaskDetailPage.tsx").then((m) => ({ default: m.TaskDetailPage })));
+const LazyTaskSplitThreadPane = lazy(() =>
+  import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.TaskSplitThreadPane })),
+);
 
-/** Each side keeps at least this much; the task starts at half the width. */
+/** Each side keeps at least this much; the thread starts at half the width. */
 const MIN_CHAT_PX = 380;
-const MIN_TASK_PX = 360;
+const MIN_THREAD_PX = 360;
 
 /** A callback ref and the width of the box it is set on, kept current (0 until measured). */
 function useMeasuredWidth(): [(node: HTMLDivElement | null) => void, number] {
@@ -33,10 +36,10 @@ export interface TaskSplitPaneProps {
 }
 
 /**
- * Chat ◫ Task: a task docked live beside the room's chat on a resizable hairline. Its × closes only the split; its
- * expand opens the task full; neither touches the task itself.
+ * Chat ◫ Thread: a unified ThreadPane docked live beside the room's chat on a resizable hairline.
+ * Its × closes only the split; its expand opens the ThreadPane full width; neither touches the underlying work.
  */
-export function TaskSplitPane({ roomId, taskId, isMac, onOpenExternal, children }: TaskSplitPaneProps) {
+export function TaskSplitPane({ roomId, taskId, onOpenExternal, children }: TaskSplitPaneProps) {
   const store = useWorkspaceStoreApi();
   const [boxRef, measured] = useMeasuredWidth();
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
@@ -50,11 +53,11 @@ export function TaskSplitPane({ roomId, taskId, isMac, onOpenExternal, children 
         side="right"
         widthPx={width}
         onWidthChange={setPaneWidth}
-        minPx={MIN_TASK_PX}
-        maxPx={Math.max(MIN_TASK_PX, total - MIN_CHAT_PX)}
+        minPx={MIN_THREAD_PX}
+        maxPx={Math.max(MIN_THREAD_PX, total - MIN_CHAT_PX)}
         defaultPx={Math.round(total / 2)}
         minOtherPx={MIN_CHAT_PX}
-        paneLabel="Resize the docked task"
+        paneLabel="Resize the docked thread"
         className="min-w-0 flex-1"
         pane={
           <div data-testid="task-split-pane" className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--eh-bg)]">
@@ -66,17 +69,15 @@ export function TaskSplitPane({ roomId, taskId, isMac, onOpenExternal, children 
                 </div>
               }
             >
-              <TaskDetailPage
+              <LazyTaskSplitThreadPane
+                roomId={roomId}
                 taskId={taskId}
-                isMac={isMac}
-                onOpenExternal={onOpenExternal}
-                docked={{
-                  onClose: unsplit,
-                  onExpand: () => {
-                    unsplit();
-                    store.getState().navigate({ kind: "task", taskId });
-                  },
+                onToggleExpand={() => {
+                  unsplit();
+                  openThreadInPane(store, { kind: "task", taskId, roomId, expanded: true });
                 }}
+                onClose={unsplit}
+                onOpenExternal={onOpenExternal}
               />
             </Suspense>
           </div>
