@@ -426,7 +426,13 @@ impl StateService {
             today_spaces: plan.today_spaces,
             projects: plan.projects,
             goals: plan.goals,
-            theme: Some(self.sections.theme.choice().await?),
+            theme: Some(
+                self.sections
+                    .theme
+                    .choice()
+                    .await
+                    .map_err(StateError::section)?,
+            ),
             ember_name: Some(self.sections.ember_name.name().await?),
             room_target: Some(self.sections.room_targets.badge(room).await?),
             ui: Some(self.sections.display.ui().await?),

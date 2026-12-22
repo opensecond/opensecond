@@ -728,7 +728,11 @@ impl AppState {
         .with_turn_log(db.turn_usage());
         let display = DisplayService::new(db.settings(), db.log(), Arc::clone(&clock))
             .with_task_plans(task_plans);
-        let theme = ThemeService::new(db.settings(), db.log(), Arc::clone(&clock));
+        let theme = crate::services::theme::build_theme_service(
+            db.settings(),
+            db.log(),
+            Arc::clone(&clock),
+        );
         let ember_name = EmberNameService::new(db.settings(), db.log(), Arc::clone(&clock));
         let agent_permissions = AgentPermissionsService::new(
             db.settings(),
@@ -803,14 +807,19 @@ impl AppState {
         let hands = HandsService::new(Arc::clone(&mac), kit, db.settings(), &data_dir_of(db));
         let threads = ThreadService::new(db.threads(), Arc::clone(&clock), coding_app);
         let stopping = CancellationToken::new();
-        let routines = RoutineService::new(
+        let routines = crate::services::routines::build_routine_service(
             db.settings(),
             db.events(),
             db.dependencies(),
             Arc::clone(&clock),
             zone.clone(),
         );
-        let notes = NoteService::new(db.notes(), db.settings(), Arc::clone(&clock), zone.clone());
+        let notes = crate::services::notes::build_note_service(
+            db.notes(),
+            db.settings(),
+            Arc::clone(&clock),
+            zone.clone(),
+        );
         let memory_plugin = plugins
             .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
                 opensecond_plugin_memory::MEMORY_PLUGIN_ID,
@@ -927,7 +936,7 @@ impl AppState {
         plugins.use_health_reader(Arc::new(crate::plugins::KernelHealthReader::new(
             personal.health_data.clone(),
         )));
-        routines.use_hooks(plugins.hooks().clone());
+        crate::services::routines::attach_hooks(&routines, plugins.hooks().clone());
         let briefings = plugins
             .plugin_as::<opensecond_plugin_briefings::BriefingsPlugin>(
                 opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
@@ -1397,6 +1406,42 @@ impl AppState {
             Some(plugin) => meeting_prep.with_briefings(plugin),
             None => meeting_prep,
         };
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
+            opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
+        ) {
+            plugin.bind_service(routines.clone());
+            plugin.bind_control(Arc::new(
+                crate::services::routines::KernelRoutineControl::new(
+                    routines.clone(),
+                    meeting_prep.clone(),
+                    activity.clone(),
+                ),
+            ));
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_notes::NotesPlugin>(
+            opensecond_plugin_notes::NOTES_PLUGIN_ID,
+        ) {
+            plugin.bind_service(notes.clone());
+            plugin.bind_recall(Arc::new(crate::services::notes::KernelNoteRecall::new(
+                recall.clone(),
+            )));
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_family::FamilyPlugin>(
+            opensecond_plugin_family::FAMILY_PLUGIN_ID,
+        ) {
+            plugin.bind_service(family.clone());
+            plugin.bind_host(Arc::new(crate::services::family::KernelFamilyHost::new(
+                presence.clone(),
+                live.clone(),
+                stopping.clone(),
+                talk.clone(),
+            )));
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_theme::ThemePlugin>(
+            opensecond_plugin_theme::THEME_PLUGIN_ID,
+        ) {
+            plugin.bind_service(theme.clone());
+        }
         let report_log = match briefings {
             Some(plugin) => ReportLog::with_tracker(Arc::clone(&clock), plugin.report_tracker()),
             None => ReportLog::new(Arc::clone(&clock)),
@@ -2502,7 +2547,7 @@ fn side_apps(
 ) -> (DarkService, FamilyService) {
     let folder = db.path().parent().unwrap_or_else(|| Path::new(""));
     let dark = DarkService::new(folder, Arc::clone(clock), parts.dark, stopping.clone());
-    let family = FamilyService::new(
+    let family = crate::services::family::build_family_service(
         db.family(),
         Arc::clone(clock),
         parts.family_directory,

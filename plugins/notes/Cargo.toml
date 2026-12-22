@@ -1,0 +1,32 @@
+[package]
+name = "opensecond-plugin-notes"
+description = "Built-in Notes & Diary microkernel plugin: owner quick notes, daily diary entries, /api/notes routes, notes/note_search/diary_write MCP tools, and bounded activity telemetry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json"] }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-core = { workspace = true }
+opensecond-plugin-sdk = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

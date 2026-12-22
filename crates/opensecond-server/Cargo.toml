@@ -99,13 +99,17 @@ opensecond-plugin-briefings = { workspace = true }
 opensecond-plugin-calendar = { workspace = true }
 opensecond-plugin-compact = { workspace = true }
 opensecond-plugin-dark = { workspace = true }
+opensecond-plugin-family = { workspace = true }
 opensecond-plugin-focus = { workspace = true }
 opensecond-plugin-health = { workspace = true }
 opensecond-plugin-connectors = { workspace = true }
 opensecond-plugin-memory = { workspace = true }
+opensecond-plugin-notes = { workspace = true }
 opensecond-plugin-onboarding = { workspace = true }
 opensecond-plugin-perceive = { workspace = true }
+opensecond-plugin-routines = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
+opensecond-plugin-theme = { workspace = true }
 opensecond-plugin-voice = { workspace = true }
 opensecond-sealed = { workspace = true }
 opensecond-identity = { workspace = true }

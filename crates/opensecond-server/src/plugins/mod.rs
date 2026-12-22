@@ -123,6 +123,10 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
         Arc::new(opensecond_plugin_calendar::CalendarPlugin::new()),
         Arc::new(opensecond_plugin_voice::VoicePlugin::new()),
+        Arc::new(opensecond_plugin_routines::RoutinesPlugin::new()),
+        Arc::new(opensecond_plugin_notes::NotesPlugin::new()),
+        Arc::new(opensecond_plugin_family::FamilyPlugin::new()),
+        Arc::new(opensecond_plugin_theme::ThemePlugin::new()),
     ]
 }
 
@@ -466,7 +470,8 @@ impl PluginRegistry {
                 });
             }
             if let Some(custom_prefix) = plugin.route_prefix() {
-                if !custom_prefix.starts_with("/api/") || custom_prefix.ends_with('/') {
+                let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
+                if !valid_prefix || custom_prefix.ends_with('/') {
                     return Err(PluginError::Internal(format!(
                         "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
                     )));

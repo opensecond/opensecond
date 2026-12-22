@@ -144,7 +144,8 @@ impl ConnectionService {
         let brief_routine = app
             .routines()
             .routines()
-            .await?
+            .await
+            .map_err(|err| ConnectionError::Store(err.to_string()))?
             .iter()
             .any(|r| briefs::is_morning_brief(&r.what));
         let brief_plugin = app

@@ -28,12 +28,16 @@ opensecond-plugin-calendar = { path = "plugins/calendar" }
 opensecond-plugin-compact = { path = "plugins/compact" }
 opensecond-plugin-connectors = { path = "plugins/connectors" }
 opensecond-plugin-dark = { path = "plugins/dark" }
+opensecond-plugin-family = { path = "plugins/family" }
 opensecond-plugin-focus = { path = "plugins/focus" }
 opensecond-plugin-health = { path = "plugins/health" }
 opensecond-plugin-memory = { path = "plugins/memory" }
+opensecond-plugin-notes = { path = "plugins/notes" }
 opensecond-plugin-onboarding = { path = "plugins/onboarding" }
 opensecond-plugin-perceive = { path = "plugins/perceive" }
+opensecond-plugin-routines = { path = "plugins/routines" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
+opensecond-plugin-theme = { path = "plugins/theme" }
 opensecond-plugin-voice = { path = "plugins/voice" }
 opensecond-plugin-wake = { path = "plugins/wake" }
 opensecond-sealed = { path = "crates/opensecond-sealed" }

@@ -40,7 +40,6 @@ mod document;
 mod ember_name;
 mod engine_setup;
 mod events;
-mod family;
 mod gmail;
 mod goals;
 mod health;
@@ -51,7 +50,7 @@ mod intake_privacy;
 mod jobs;
 mod lab;
 mod link;
-mod live;
+pub(crate) mod live;
 mod mac;
 mod mcp;
 mod memory;
@@ -81,7 +80,6 @@ mod talk;
 mod task_threads;
 mod task_views;
 mod tasks;
-mod theme;
 mod threads;
 mod trace;
 mod uploads;
@@ -263,8 +261,7 @@ fn api() -> OpenApiRouter<AppState> {
     let router = provider_and_compute_routes(router);
     let router = task_and_goal_routes(router);
     let router = runner_and_media_routes(router);
-    let router = agent_and_plugin_routes(router);
-    family::routes(router)
+    agent_and_plugin_routes(router)
 }
 
 #[inline(never)]
@@ -289,7 +286,6 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(threads::activity))
         .routes(routes!(document::openapi_json))
         .routes(routes!(settings::settings))
-        .routes(routes!(theme::theme, theme::set_theme))
         .routes(routes!(ember_name::name, ember_name::set_name))
         .routes(routes!(room_target::target, room_target::set_target))
         .routes(routes!(engine_setup::start))
@@ -418,7 +414,6 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(memory::facts))
         .routes(routes!(memory::forget_preview))
         .routes(routes!(memory::export))
-        .routes(routes!(memory::notes, memory::save_note))
 }
 
 #[inline(never)]
@@ -552,12 +547,19 @@ fn is_hmac_signed_plugin_webhook(plugin_id: &str, method: &Method, path: &str) -
             || path.starts_with("/api/plugins/jisr/webhooks/github/"))
 }
 
+fn is_family_plugin_route(plugin_id: &str, path: &str) -> bool {
+    plugin_id == opensecond_plugin_family::FAMILY_PLUGIN_ID
+        && (path == "/family" || path.starts_with("/family/"))
+}
+
 async fn plugin_route_auth(
     State((app, plugin_id)): State<(AppState, String)>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if is_hmac_signed_plugin_webhook(&plugin_id, request.method(), request.uri().path()) {
+    if is_hmac_signed_plugin_webhook(&plugin_id, request.method(), request.uri().path())
+        || is_family_plugin_route(&plugin_id, request.uri().path())
+    {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
@@ -659,6 +661,11 @@ pub(crate) fn openapi_json_for(state: &AppState) -> Result<String, DocumentError
             json
         })
         .map_err(|error| DocumentError(error.to_string()))
+}
+
+/// A database failure, answered as the server's fault (500).
+pub(super) fn fault(error: opensecond_db::DbError) -> ApiError {
+    ApiError::State(error.into())
 }
 
 /// Any path no route has.

@@ -4260,106 +4260,6 @@
         ]
       }
     },
-    "/api/theme": {
-      "get": {
-        "tags": [
-          "theme"
-        ],
-        "summary": "The theme choice, its colours in both appearances, its contrast, and every preset's colours.",
-        "operationId": "theme",
-        "responses": {
-          "200": {
-            "description": "The theme page",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ThemePage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "theme"
-        ],
-        "summary": "Changes the fields given and answers the page as it is now; with `preview`, as it would be,\nsaving nothing.",
-        "operationId": "set_theme",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ThemeChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Changed (or worked out, with preview)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ThemeSetReply"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A value the theme doesn't take, or a body that isn't JSON (`{ ok: false, error }`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is over the server's limit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/ember/name": {
       "get": {
         "tags": [
@@ -12142,106 +12042,6 @@
         ]
       }
     },
-    "/api/notes": {
-      "get": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "Every quick note and diary entry, newest first.",
-        "operationId": "notes",
-        "responses": {
-          "200": {
-            "description": "The notes",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotesPage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign-in is enforced and there is no session",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "memory"
-        ],
-        "summary": "Saves a quick note (new, or an edit by its `uid`); an empty `text` deletes it.",
-        "operationId": "save_note",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NoteSave"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Saved (`note`), or deleted (`note: null`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NoteSaved"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A note the diary doesn't take, or a body that isn't JSON (`{ ok: false, error }`)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No signed-in device (in either auth mode)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is over the server's limit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/runner/events": {
       "post": {
         "tags": [
@@ -18427,78 +18227,6 @@
         ]
       }
     },
-    "/family/{route}": {
-      "get": {
-        "tags": [
-          "family"
-        ],
-        "summary": "Family rooms are not available yet: any `/family/...` read is 501.",
-        "operationId": "not_available",
-        "parameters": [
-          {
-            "name": "route",
-            "in": "path",
-            "description": "A family route: state, history, live or theme",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "501": {
-            "description": "Family rooms are not available yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "family"
-        ],
-        "summary": "Family rooms are not available yet: any `/family/...` request that changes something is\n501.",
-        "operationId": "not_available_to_post",
-        "parameters": [
-          {
-            "name": "route",
-            "in": "path",
-            "description": "A family route: talk, devices, seen or theme",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "501": {
-            "description": "Family rooms are not available yet",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/plugins/focus/state": {
       "get": {
         "tags": [
@@ -22728,6 +22456,278 @@
           },
           "502": {
             "description": "The speech provider isn't set up or failed, or the recording didn't arrive whole",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/notes": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Every quick note and diary entry, newest first.",
+        "operationId": "notes",
+        "responses": {
+          "200": {
+            "description": "The notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Saves a quick note (new, or an edit by its `uid`); an empty `text` deletes it.",
+        "operationId": "save_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved (`note`), or deleted (`note: null`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A note the diary doesn't take, or a body that isn't JSON (`{ ok: false, error }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the server's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/family/{route}": {
+      "get": {
+        "tags": [
+          "family"
+        ],
+        "summary": "Family rooms are not available yet: any `/family/...` read is 501.",
+        "operationId": "not_available",
+        "parameters": [
+          {
+            "name": "route",
+            "in": "path",
+            "description": "A family route: state, history, live or theme",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "501": {
+            "description": "Family rooms are not available yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "family"
+        ],
+        "summary": "Family rooms are not available yet: any `/family/...` request that changes something is\n501.",
+        "operationId": "not_available_to_post",
+        "parameters": [
+          {
+            "name": "route",
+            "in": "path",
+            "description": "A family route: talk, devices, seen or theme",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "501": {
+            "description": "Family rooms are not available yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/theme": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "The theme choice, its colours in both appearances, its contrast, and every preset's colours.",
+        "operationId": "theme",
+        "responses": {
+          "200": {
+            "description": "The theme page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Changes the fields given and answers the page as it is now; with `preview`, as it would be,\nsaving nothing.",
+        "operationId": "set_theme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThemeChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed (or worked out, with preview)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeSetReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value the theme doesn't take, or a body that isn't JSON (`{ ok: false, error }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the server's limit",
             "content": {
               "application/json": {
                 "schema": {

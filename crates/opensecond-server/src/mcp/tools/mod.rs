@@ -45,12 +45,10 @@ mod mac;
 mod mcp_servers;
 mod messages;
 mod nodes;
-mod notes;
 mod plan;
 mod proposals;
 mod recall;
 mod rooms;
-mod routines;
 mod runner_tasks;
 mod runners;
 mod secret_links;
@@ -58,7 +56,6 @@ mod slack;
 mod suggested_replies;
 mod task_plan;
 mod tasks;
-mod theme;
 mod threads;
 mod ultra;
 mod wake;
@@ -69,7 +66,6 @@ mod workers;
 #[expect(clippy::too_many_lines, reason = "every room tool, a line each")]
 pub(crate) fn room_tools() -> ToolSet {
     let mut tools = vec![
-        tool(theme::Theme),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
         tool(threads::ThreadSend),
@@ -109,7 +105,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(files::SendFile),
         tool(proposals::ProposeTask),
         tool(suggested_replies::SuggestReplies),
-        tool(routines::SetRoutines),
         tool(alerts::TellOwner),
         tool(rooms::RoomSend),
         tool(rooms::Rooms),
@@ -127,9 +122,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(facts::PersonSetTool),
         tool(facts::Context),
         tool(recall::Recall),
-        tool(notes::Notes),
-        tool(notes::NoteSearch),
-        tool(notes::DiaryWrite),
         tool(learning::CorrectionLog),
         tool(learning::Corrections),
         tool(learning::ChatLog),
@@ -724,16 +716,16 @@ mod tests {
     #[test]
     fn a_named_type_an_argument_uses_is_in_the_schemas_own_defs() {
         let schema = room_tools()
-            .get("theme")
+            .get("mac_record")
             .map_or(Value::Null, AnyTool::input_schema);
         assert!(
-            schema["properties"]["appearance"]
+            schema["properties"]["action"]
                 .to_string()
-                .contains(r##""$ref":"#/$defs/ThemeAppearance""##),
+                .contains(r##""$ref":"#/$defs/RecordWhat""##),
             "{schema}"
         );
-        assert!(schema["$defs"]["ThemeAppearance"]["enum"].is_array());
-        assert_refs_resolve("theme", &schema, &schema);
+        assert!(schema["$defs"]["RecordWhat"]["enum"].is_array());
+        assert_refs_resolve("mac_record", &schema, &schema);
     }
 
     #[test]

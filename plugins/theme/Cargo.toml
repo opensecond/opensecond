@@ -1,0 +1,32 @@
+[package]
+name = "opensecond-plugin-theme"
+description = "Built-in Theme & Appearance microkernel plugin: cross-device theme preferences, WCAG contrast checks, /api/theme routes, theme MCP tool, and change telemetry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["json"] }
+futures-util = { workspace = true, features = ["alloc"] }
+garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std"] }
+opensecond-api = { workspace = true, features = ["openapi", "validate"] }
+opensecond-core = { workspace = true }
+opensecond-plugin-sdk = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true, features = ["macros"] }
+utoipa-axum = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

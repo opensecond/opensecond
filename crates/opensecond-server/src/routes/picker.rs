@@ -18,7 +18,7 @@ use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid};
 use crate::services::picker::PickerError;
 
-use super::theme::fault;
+use super::fault;
 
 /// The room's picker: every enabled provider instance (the server's, then each runner's) with
 /// its models, their options (effort, thinking level) and the access modes it can run with, the

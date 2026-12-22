@@ -417,7 +417,7 @@ fn stream_event(event: &RoomStreamEvent) -> Event {
 
 /// The receiver's current value, then each change, until the channel closes or `stopping` is
 /// cancelled.
-pub(super) fn events(
+pub(crate) fn events(
     receiver: watch::Receiver<Option<Live>>,
     stopping: CancellationToken,
 ) -> impl Stream<Item = Result<Event, Infallible>> {

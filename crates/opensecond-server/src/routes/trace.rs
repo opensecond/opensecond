@@ -12,7 +12,7 @@ use opensecond_core::MessageId;
 use crate::app::AppState;
 use crate::extract::Viewer;
 
-use super::theme::fault;
+use super::fault;
 
 /// An answer's full step-by-step trace: files touched, diffs rendered, and command outputs.
 #[utoipa::path(
