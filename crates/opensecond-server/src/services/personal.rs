@@ -14,6 +14,7 @@ use opensecond_db::Database;
 use crate::services::activity::ActivityLog;
 use crate::services::calendar::{
     CalendarItems, CalendarParts, CalendarProvider, CalendarService, NoCalendar,
+    build_calendar_service,
 };
 use crate::services::calls::{CallParts, CallService, CallTranscriber, CallsConfig, NoTranscriber};
 use crate::services::health_data::{HealthDataService, HealthParts, WalkTasks};
@@ -26,6 +27,7 @@ use crate::services::tasks::TaskService;
 use crate::services::uploads::UploadService;
 use crate::services::voice::{
     NoVoice, RealtimeVoice, SpeechToText, VoiceConfig, VoiceParts, VoiceService,
+    build_voice_service,
 };
 
 /// The providers the personal services are built from; a test swaps any of them.
@@ -143,7 +145,7 @@ impl PersonalServices {
             clock: Arc::clone(clock),
             dir: calls.dir().to_path_buf(),
         });
-        let voice = VoiceService::new(VoiceParts {
+        let voice = build_voice_service(VoiceParts {
             speech,
             realtime,
             messages: db.messages(),
@@ -160,7 +162,7 @@ impl PersonalServices {
             walks: walk_tasks,
             clock: Arc::clone(clock),
         });
-        let calendar = CalendarService::new(CalendarParts {
+        let calendar = build_calendar_service(CalendarParts {
             provider: calendar,
             items: calendar_items,
             days: db.calendar(),

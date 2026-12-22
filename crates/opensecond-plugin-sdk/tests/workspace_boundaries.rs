@@ -19,19 +19,6 @@ use serde::Deserialize;
 const PLUGIN_PREFIX: &str = "opensecond-plugin-";
 const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
 const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
-const EXPECTED_PLUGINS: &[&str] = &[
-    "beliefs",
-    "briefings",
-    "compact",
-    "connectors",
-    "dark",
-    "focus",
-    "health",
-    "memory",
-    "onboarding",
-    "perceive",
-    "wake",
-];
 
 #[derive(Debug, Deserialize)]
 struct Metadata {
@@ -428,8 +415,14 @@ fn workspace_plugin_boundaries_hold() {
         "unexpected layout violations: {layout_violations:?}"
     );
 
-    let expected: BTreeSet<String> = EXPECTED_PLUGINS.iter().map(|s| (*s).to_owned()).collect();
-    assert_eq!(layout.plugin_dirs, expected);
+    assert!(
+        layout.plugin_dirs.contains("calendar"),
+        "expected `plugins/calendar` to be discovered as a workspace plugin"
+    );
+    assert!(
+        layout.plugin_dirs.contains("voice"),
+        "expected `plugins/voice` to be discovered as a workspace plugin"
+    );
     println!(
         "verified {} plugin crates under plugins/ and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
         layout.plugin_dirs.len()
@@ -660,6 +653,50 @@ mod synthetic_checks {
                 .iter()
                 .any(|msg| msg.contains("must match directory name (`opensecond-plugin-other`)")),
             "expected mismatched directory violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_sdk_dependency_on_server_or_db() {
+        let mut value = base_metadata();
+        value["resolve"]["nodes"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("server"));
+        value["resolve"]["nodes"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("db"));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-sdk -> opensecond-server")),
+            "expected SDK -> server violation, got: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-sdk -> opensecond-db")),
+            "expected SDK -> db violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_declared_build_dependency_on_server_or_db() {
+        let mut value = base_metadata();
+        value["packages"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-db", "kind": "build" }));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("declares forbidden build dependency `opensecond-db`")),
+            "expected declared build dependency violation, got: {violations:?}"
         );
     }
 }

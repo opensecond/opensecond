@@ -121,6 +121,8 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
         Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
+        Arc::new(opensecond_plugin_calendar::CalendarPlugin::new()),
+        Arc::new(opensecond_plugin_voice::VoicePlugin::new()),
     ]
 }
 

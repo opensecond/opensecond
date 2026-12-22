@@ -24,6 +24,7 @@ opensecond-env = { path = "crates/opensecond-env" }
 opensecond-identity = { path = "crates/opensecond-identity" }
 opensecond-plugin-beliefs = { path = "plugins/beliefs" }
 opensecond-plugin-briefings = { path = "plugins/briefings" }
+opensecond-plugin-calendar = { path = "plugins/calendar" }
 opensecond-plugin-compact = { path = "plugins/compact" }
 opensecond-plugin-connectors = { path = "plugins/connectors" }
 opensecond-plugin-dark = { path = "plugins/dark" }
@@ -33,6 +34,7 @@ opensecond-plugin-memory = { path = "plugins/memory" }
 opensecond-plugin-onboarding = { path = "plugins/onboarding" }
 opensecond-plugin-perceive = { path = "plugins/perceive" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
+opensecond-plugin-voice = { path = "plugins/voice" }
 opensecond-plugin-wake = { path = "plugins/wake" }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
 opensecond-server = { path = "crates/opensecond-server" }

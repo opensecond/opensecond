@@ -47,6 +47,7 @@ opensecond/
 ├── plugins/                    built-in microkernel plugins (opensecond-plugin-*, workspace glob plugins/*)
 │   ├── beliefs/                grounding and belief revision plugin
 │   ├── briefings/              meeting prep, nightly rollups, and report digests
+│   ├── calendar/               calendar day/week/month view, reminders, and cloud/Mac bridge
 │   ├── compact/                observation masking and session compaction trigger
 │   ├── connectors/             inbound external connector bridge
 │   ├── dark/                   off-the-record room orchestration and routing policy
@@ -55,6 +56,7 @@ opensecond/
 │   ├── memory/                 retrieval, profile synthesis, and learning observations
 │   ├── onboarding/             guided First Steps checklist and cards
 │   ├── perceive/               local/hosted relevance perception gate
+│   ├── voice/                  realtime voice calls, voice asks, and dictation transcription
 │   └── wake/                   Value of Computation gate on event wakes
 ├── packages/             TypeScript packages, one pnpm workspace
 │   ├── api-client/       TS client generated from the server's OpenAPI document
@@ -174,6 +176,69 @@ area's logic lives in its service (`services/<area>.rs`), tested on its own; the
   key read from it in `StateService::state`'s `State`, in place of its stand-in
   (`issues: self.sections.tasks.issues().await?,`; a service error that is not a
   `DbError` goes through `.map_err(StateError::section)?`).
+
+## Microkernel vs. Built-in Plugins
+
+OpenSecond splits `opensecond-server` into a narrow microkernel host and isolated built-in plugins
+under `plugins/*` ([ADR 0042](adr/0042-microkernel-plugin-architecture.md)), enforced by
+`crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`. Every `plugins/<short-name>` crate
+must be named `opensecond-plugin-<short-name>`, and neither the SDK nor any plugin may depend
+directly, transitively, in dev-dependencies, or in build-dependencies on `opensecond-server`,
+`opensecond-db`, or sibling plugins.
+
+### Microkernel Core (`crates/opensecond-server`)
+
+- **Context Nodes, Rooms, and Scopes:** room lifecycle, conversation tree, Space ownership, pins,
+  uploads, and per-room context tracking.
+- **Actors, Auth, ReBAC, and Guardrails:** device pairing, sessions, agent permissions, approval
+  gates, outward-action guardrails, and secret links.
+- **Work Contracts, Tasks, Threads, Runners, and Workers:** task board/plans, task threads, runner
+  pairing/links, worker orchestration, and coding-agent session transport.
+- **Compute, Providers, and Pools:** provider instances, failover pools, routing policies, and
+  built-in AI switching.
+- **Event Bus, Live, and State:** `LiveHub` SSE, `GET /api/state`, `POST /api/settings`, activity
+  log, and durable scheduling seams.
+- **Plugin Host:** `PluginRegistry`, `HookBus`, `ToolRegistry`, `KernelEventBus`, isolated
+  `plugin_<id>_*` SQLite storage handles, and external plugin adapter.
+- **Sealed Relay Uplink & Connections Gate:** `uplink/`, `sealed/`, OAuth/vault token handling,
+  Space-scoped connection routing, and dependency outage tracking.
+
+### Built-in Plugins (`plugins/*`, 13 crates)
+
+| Plugin | Crate | Owned Domain | Route Prefix / Surface |
+| --- | --- | --- | --- |
+| `beliefs` | `opensecond-plugin-beliefs` | Grounding and belief revision | `/api/plugins/beliefs` |
+| `briefings` | `opensecond-plugin-briefings` | Meeting prep, nightly rollups, report digests | `/api/plugins/briefings`, hooks, MCP tools |
+| `calendar` | `opensecond-plugin-calendar` | Calendar day/week/month view, reminders, focus blocks, cloud/Mac bridge | `/api/calendar`, MCP tools (`calendar`, `reminders`, `add_event`, `add_reminder`) |
+| `compact` | `opensecond-plugin-compact` | Observation masking and session compaction trigger | `/api/plugins/compact`, `before_turn_compact` |
+| `connectors` | `opensecond-plugin-connectors` | Inbound external connector bridge | `/api/plugins/jisr`, webhooks, MCP tools |
+| `dark` | `opensecond-plugin-dark` | Off-the-record room orchestration and routing policy | `/api/plugins/dark` (zero tools/hooks) |
+| `focus` | `opensecond-plugin-focus` | Attention stack, turn routing, task-plan DAG | `/api/plugins/focus`, hooks, MCP tools |
+| `health` | `opensecond-plugin-health` | Health and screen-time ingestion and cues | `/api/plugins/health`, hooks, MCP tools |
+| `memory` | `opensecond-plugin-memory` | Retrieval, profile synthesis, learning observations | `/api/plugins/memory`, hooks, MCP tools |
+| `onboarding` | `opensecond-plugin-onboarding` | Guided First Steps checklist and chat cards | `/api/onboarding`, hooks, `show_onboarding_card` |
+| `perceive` | `opensecond-plugin-perceive` | Local/hosted relevance perception gate | `/api/plugins/perceive`, hooks, MCP tools |
+| `voice` | `opensecond-plugin-voice` | Realtime voice calls, voice asks, streaming dictation transcription | `/api/voice` (`/api/voice/*`, `/api/transcribe`) |
+| `wake` | `opensecond-plugin-wake` | Value of Computation gate on event wakes | `/api/plugins/wake`, `wake_gate` |
+
+### Remaining Extraction Roadmap
+
+Verticals still embedded in `crates/opensecond-server` and slated for future `plugins/*`
+extraction:
+
+1. **Calls & Live Transcription** (`calls`, `live_call`, `transcripts`): recorded-call pipelines,
+   live rolling transcripts, copilot hints, and `mac_record` / `call_transcribe` tools.
+2. **Routines & Quiet Hours** (`routines`, `schedule_sources`): daily/weekly routine schedules,
+   quiet-hours policy, and `set_routines` tool.
+3. **Browser & Desktop Hands Automation** (`browser/*`, `hands`, `mac`, `chrome`): CDP/desk
+   automation, Chrome profile discovery, Mac helper integration, and `browser_*` / `mac_*` tools.
+4. **Notes & Diary** (`notes`): owner quick notes, daily diary entries, and `notes` /
+   `note_search` / `diary_write` tools.
+5. **Messaging Channels** (`messaging/*`): Slack, Gmail, IMAP, WhatsApp, and voice-note channel
+   adapters behind the kernel event and guardrail seams.
+6. **Family Rooms** (`family`): shared-home member directory, room reminders, and family endpoints.
+7. **Theme & Appearance** (`theme`): cross-device colour/typography theme preferences and `theme`
+   tool.
 
 ## Status
 

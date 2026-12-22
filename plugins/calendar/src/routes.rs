@@ -7,16 +7,16 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::calendar::{CalendarPage, CalendarQuery};
 use opensecond_api::error::ErrorBody;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-use crate::app::AppState;
-use crate::error::ApiError;
-use crate::extract::Viewer;
-use crate::services::calendar::CalendarViewError;
+use crate::CalendarPluginState;
+use crate::service::CalendarViewError;
 
 /// The range as read: leniently, so a missing day is the range's refusal with its words (the
 /// contract's typed form is [`CalendarQuery`]).
 #[derive(Debug, Clone, Default, serde::Deserialize)]
-pub(super) struct RangeQuery {
+pub(crate) struct RangeQuery {
     /// The first day.
     #[serde(default)]
     from: Option<String>,
@@ -47,15 +47,22 @@ pub(super) struct RangeQuery {
         ),
     )
 )]
-pub(super) async fn calendar(
-    State(app): State<AppState>,
-    _viewer: Viewer,
+async fn calendar(
+    State(state): State<CalendarPluginState>,
     query: Result<Query<RangeQuery>, QueryRejection>,
 ) -> Response {
+    let Some(service) = state.service() else {
+        tracing::error!("calendar plugin route called before service binding");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorBody::new("Something went wrong on the server.")),
+        )
+            .into_response();
+    };
     let query = query.map_or_default(|Query(query)| query);
     let from = query.from.unwrap_or_default();
     let to = query.to.unwrap_or_default();
-    match app.calendar().view(&from, &to).await {
+    match service.view(&from, &to).await {
         Ok(view) => Json(view).into_response(),
         Err(CalendarViewError::Range(error)) => (
             StatusCode::BAD_REQUEST,
@@ -64,7 +71,17 @@ pub(super) async fn calendar(
             .into_response(),
         Err(error) => {
             tracing::error!(%error, "the calendar could not be read");
-            ApiError::Internal.into_response()
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorBody::new("Something went wrong on the server.")),
+            )
+                .into_response()
         }
     }
+}
+
+pub(crate) fn router(state: CalendarPluginState) -> OpenApiRouter<()> {
+    OpenApiRouter::new()
+        .routes(routes!(calendar))
+        .with_state(state)
 }

@@ -411,7 +411,12 @@ impl StateService {
             usage: self.sections.accounts.usage_card().await?,
             assistant_account: Some(self.sections.accounts.assistant().await?),
             voice: self.sections.voice.ready().await,
-            last_call: self.sections.voice.last_call().await?,
+            last_call: self
+                .sections
+                .voice
+                .last_call()
+                .await
+                .map_err(StateError::section)?,
             recording: self.sections.calls.recording().await?,
             health_at: self.sections.health_data.health_at().await?,
             health: Some(self.health_now().await?),

@@ -30,7 +30,6 @@ mod auth;
 mod backup;
 mod browser;
 mod builtin_ai;
-mod calendar;
 mod calls;
 mod compute;
 mod connect;
@@ -86,7 +85,6 @@ mod theme;
 mod threads;
 mod trace;
 mod uploads;
-mod voice;
 mod waitlist;
 mod whatsapp;
 mod workers;
@@ -462,11 +460,6 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(calls::calls))
         .routes(routes!(calls::transcript))
         .routes(routes!(calls::live))
-        .routes(routes!(voice::session))
-        .routes(routes!(voice::ask))
-        .routes(routes!(voice::done))
-        .routes(routes!(voice::transcribe))
-        .routes(routes!(calendar::calendar))
         .routes(routes!(health_data::health))
         .routes(routes!(health_data::screentime))
         .routes(routes!(whatsapp::state, whatsapp::change))

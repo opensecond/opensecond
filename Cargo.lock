@@ -3720,6 +3720,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-plugin-calendar"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
 name = "opensecond-plugin-compact"
 version = "0.1.0"
 dependencies = [
@@ -3906,6 +3927,27 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
+name = "opensecond-plugin-voice"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "garde",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-plugin-sdk",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
  "utoipa",
  "utoipa-axum",
 ]
@@ -4141,6 +4183,7 @@ dependencies = [
  "opensecond-identity",
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
+ "opensecond-plugin-calendar",
  "opensecond-plugin-compact",
  "opensecond-plugin-connectors",
  "opensecond-plugin-dark",
@@ -4150,6 +4193,7 @@ dependencies = [
  "opensecond-plugin-onboarding",
  "opensecond-plugin-perceive",
  "opensecond-plugin-sdk",
+ "opensecond-plugin-voice",
  "opensecond-plugin-wake",
  "opensecond-provisioner",
  "opensecond-rebac",

@@ -134,6 +134,15 @@ pub trait TurnReader: Send + Sync + fmt::Debug {
         room: RoomId,
         limit: usize,
     ) -> BoxFuture<'_, Result<Vec<TurnMessageSummary>, PluginError>>;
+
+    /// Fetches messages in `room` created strictly after `after` in chronological order.
+    fn messages_after(
+        &self,
+        _room: RoomId,
+        _after: MessageId,
+    ) -> BoxFuture<'_, Result<Vec<TurnMessageSummary>, PluginError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Read-only upcoming calendar event summary exposed to plugins holding `Capability::ReadCalendar`.

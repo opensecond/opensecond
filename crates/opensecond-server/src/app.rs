@@ -1371,6 +1371,22 @@ impl AppState {
         plugins.use_dark_status_reader(Arc::new(crate::plugins::KernelDarkStatusReader::new(
             dark.clone(),
         )));
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
+            opensecond_plugin_calendar::CALENDAR_PLUGIN_ID,
+        ) {
+            plugin.bind_service(personal.calendar.clone());
+            plugin.bind_cloud(Arc::new(
+                crate::services::calendar::KernelCloudCalendar::new(connections.clone()),
+            ));
+        }
+        if let Some(plugin) = plugins.plugin_as::<opensecond_plugin_voice::VoicePlugin>(
+            opensecond_plugin_voice::VOICE_PLUGIN_ID,
+        ) {
+            plugin.bind_service(personal.voice.clone());
+            plugin.bind_talk(Arc::new(
+                crate::services::voice::KernelVoiceTalkBridge::new(talk.clone()),
+            ));
+        }
         let meeting_prep = crate::services::meeting_prep::MeetingPrep::new(
             personal.calendar.clone(),
             tasks.clone(),

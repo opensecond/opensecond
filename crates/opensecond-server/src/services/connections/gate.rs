@@ -518,17 +518,28 @@ mod tests {
 
     #[test]
     fn every_gated_tool_is_a_tool_the_sessions_get() {
-        let tools = crate::mcp::tools::room_tools();
-        for name in GATED {
-            if name.starts_with("jisr_") {
-                // The connector bridge's own tools, registered by its plugin.
-                continue;
+        let mut names = std::collections::BTreeSet::new();
+        for tool in crate::mcp::tools::room_tools().iter() {
+            names.insert(tool.name().to_owned());
+        }
+        for plugin in crate::plugins::builtin_plugins() {
+            let mut registrar = opensecond_plugin_sdk::PluginToolRegistrar::new(plugin.manifest());
+            plugin.register_tools(&mut registrar).unwrap();
+            for entry in registrar.into_tools() {
+                if entry
+                    .scopes
+                    .contains(&opensecond_plugin_sdk::ToolScope::Room)
+                {
+                    names.insert(entry.tool.name().to_owned());
+                }
             }
+        }
+        for name in GATED {
             match name.strip_suffix('*') {
                 Some(prefix) => {
-                    assert!(tools.iter().any(|t| t.name().starts_with(prefix)), "{name}");
+                    assert!(names.iter().any(|t| t.starts_with(prefix)), "{name}");
                 }
-                None => assert!(tools.get(name).is_some(), "{name}"),
+                None => assert!(names.contains(name), "{name}"),
             }
         }
     }

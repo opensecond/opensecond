@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 11);
+    assert_eq!(page.plugins.len(), 13);
     for id in [
         "focus",
         "briefings",
@@ -374,6 +374,8 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "wake",
         "compact",
         "onboarding",
+        "calendar",
+        "voice",
     ] {
         let p = page
             .plugins
@@ -406,11 +408,19 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     assert_eq!(dark.ui_slots.len(), 1);
     assert_eq!(dark.hooks, Vec::<String>::new());
 
+    let calendar = page.plugins.iter().find(|p| p.id == "calendar").unwrap();
+    assert_eq!(calendar.route_prefix.as_deref(), Some("/api/calendar"));
+    assert_eq!(calendar.ui_slots.len(), 1);
+
+    let voice = page.plugins.iter().find(|p| p.id == "voice").unwrap();
+    assert_eq!(voice.route_prefix.as_deref(), Some("/api/voice"));
+    assert_eq!(voice.ui_slots.len(), 1);
+
     h.state.plugins().shutdown(Duration::from_secs(2)).await;
 
-    // Disabling each Phase 2c plugin independently disables only that plugin while leaving
+    // Disabling each vertical plugin independently disables only that plugin while leaving
     // sibling plugins and legacy endpoints operational.
-    for disabled_id in [HEALTH_PLUGIN_ID, DARK_PLUGIN_ID] {
+    for disabled_id in [HEALTH_PLUGIN_ID, DARK_PLUGIN_ID, "calendar", "voice"] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;
         let r = opensecond_server::app::router(disabled.state.clone(), Duration::from_secs(10));
@@ -428,12 +438,29 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             }
         }
 
-        let (summary_st, _) =
-            get_json(&r, &format!("/api/plugins/{disabled_id}/summary"), &tok).await;
-        assert_eq!(
-            summary_st, 404,
-            "disabled plugin {disabled_id} route must not mount"
-        );
+        if matches!(disabled_id, HEALTH_PLUGIN_ID | DARK_PLUGIN_ID) {
+            let (summary_st, _) =
+                get_json(&r, &format!("/api/plugins/{disabled_id}/summary"), &tok).await;
+            assert_eq!(
+                summary_st, 404,
+                "disabled plugin {disabled_id} route must not mount"
+            );
+        } else if disabled_id == "calendar" {
+            let (cal_st, _) =
+                get_json(&r, "/api/calendar?from=2026-10-21&to=2026-10-21", &tok).await;
+            assert_eq!(cal_st, 404, "disabled calendar route must not mount");
+        } else if disabled_id == "voice" {
+            let (session_st, _) = post_json(&r, paths::VOICE_SESSION, &tok, json!({})).await;
+            assert_eq!(
+                session_st, 404,
+                "disabled voice session route must not mount"
+            );
+            let (transcribe_st, _) = post_json(&r, paths::TRANSCRIBE, &tok, json!({})).await;
+            assert_eq!(
+                transcribe_st, 404,
+                "disabled voice transcribe route must not mount"
+            );
+        }
 
         let room_tok = disabled
             .state
@@ -456,6 +483,18 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             assert!(!names.contains(&"health_plugin_summary"));
         } else {
             assert!(names.contains(&"health_plugin_summary"));
+        }
+        if disabled_id == "calendar" {
+            for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
+                assert!(
+                    !names.contains(&tool),
+                    "{tool} must not mount when calendar disabled"
+                );
+            }
+        } else {
+            for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
+                assert!(names.contains(&tool), "{tool} must stay mounted");
+            }
         }
 
         let (legacy_health_st, _) = get_json(&r, paths::HEALTH, &tok).await;

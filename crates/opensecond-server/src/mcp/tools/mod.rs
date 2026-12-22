@@ -32,7 +32,6 @@ mod agents;
 mod alerts;
 mod approvals;
 mod browser;
-mod calendar;
 mod calls;
 mod external_memory;
 mod facts;
@@ -148,10 +147,6 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(runners::AssistantAccount),
         tool(calls::MacRecord),
         tool(calls::CallTranscribe),
-        tool(calendar::Calendar),
-        tool(calendar::Reminders),
-        tool(calendar::AddReminder),
-        tool(calendar::AddEvent),
         tool(health_data::Health),
         tool(health_data::ScreenTime),
         tool(messages::MessagesChats),
@@ -196,9 +191,9 @@ pub(crate) fn room_tools() -> ToolSet {
     ToolSet::new(tools)
 }
 
-/// The room tools a worker reads with: what the owner's messages, calendar, facts, plan and
-/// tasks say, nothing that acts.
-const WORKER_READS: [&str; 19] = [
+/// The room tools a worker reads with: what the owner's messages, facts, plan and tasks say,
+/// nothing that acts.
+const WORKER_READS: [&str; 17] = [
     "threads",
     "machines",
     "health",
@@ -216,8 +211,6 @@ const WORKER_READS: [&str; 19] = [
     "plan",
     "tasks",
     "projects",
-    "calendar",
-    "reminders",
 ];
 
 /// The tools a worker's session gets, in order: the room's read tools, its own task's tools,
@@ -257,10 +250,9 @@ pub(crate) fn worker_tools(ultra: bool) -> ToolSet {
 }
 
 /// The tools a family member's room gets (a short list): their reminders
-/// (check-ins in their room), what the assistant knows and keeps about the home, the owner's
-/// calendar when they ask whether the owner is free, and passing something on. Nothing that
-/// acts as the owner (their messages, tasks, browser, Mac).
-const FAMILY_TOOLS: [&str; 10] = [
+/// (check-ins in their room), what the assistant knows and keeps about the home, and passing
+/// something on. Nothing that acts as the owner (their messages, tasks, browser, Mac).
+const FAMILY_TOOLS: [&str; 9] = [
     "wake_me_at",
     "list_checkins",
     "cancel_checkin",
@@ -268,7 +260,6 @@ const FAMILY_TOOLS: [&str; 10] = [
     "fact_set",
     "fact_drop",
     "recall",
-    "calendar",
     "room_send",
     alerts::TELL_OWNER,
 ];
