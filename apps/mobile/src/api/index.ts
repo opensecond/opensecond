@@ -24,6 +24,7 @@ import { stateEndpoints } from "./endpoints/state";
 import { taskEndpoints } from "./endpoints/tasks";
 import { taskViewEndpoints } from "./endpoints/taskViews";
 import { themeEndpoints } from "./endpoints/theme";
+import { threadEndpoints } from "./endpoints/threads";
 import type { OpenSecondHttp } from "./http";
 
 export interface ApiOptions {
@@ -40,6 +41,7 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     chat: chatEndpoints(http, options.liteToken),
     files: fileEndpoints(http),
     tasks: taskEndpoints(http),
+    threads: threadEndpoints(http),
     taskViews: taskViewEndpoints(http),
     settings: settingsEndpoints(http),
     sessions: sessionEndpoints(http),
@@ -98,6 +100,7 @@ export {
 export { ApiError, StorageError } from "./errors";
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
+export { isUnsupportedThreadRoute } from "./endpoints/threads";
 export { isServerPath, type Fetch, type UploadFile } from "./fetch";
 export {
   contractWords,

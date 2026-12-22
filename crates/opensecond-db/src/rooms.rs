@@ -468,6 +468,24 @@ impl RoomStore {
         self.update_owner(id, None, None, Some(archived_at)).await
     }
 
+    /// Renames room `id` to `name` without changing its tree placement, project, or archive state.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] when `id` does not exist, or [`RoomStoreError::Db`] on
+    /// storage failures.
+    pub async fn rename(&self, id: RoomId, name: &str) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(existing) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let mut active: room::ActiveModel = existing.into();
+        active.name = Set(name.to_owned());
+        let saved = active.update(&txn).await?;
+        txn.commit().await?;
+        Ok(from_row(saved)?)
+    }
+
     /// Validates that `id` is a deletable channel without mutating anything and returns all room
     /// ids that would be removed (`[id, ...bounded_descendants]`).
     ///

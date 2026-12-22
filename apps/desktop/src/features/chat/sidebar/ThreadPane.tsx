@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ChatFile, ChatMsg, CloudVmSnapshot, Issue, SessionStep, TaskPage } from "@/api/types.ts";
+import type { ChatFile, ChatMsg, CloudVmSnapshot, Issue, SessionStep, TaskPage, ThreadDetail } from "@/api/types.ts";
 import {
   Button,
   CastTile,
@@ -25,7 +25,7 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { roleForWho } from "./castWho.ts";
 import "./sidebarW1.css";
 import { openRoomSidebarThread, patchRoomPreviewEdits, useRoomPreviewEdits } from "./roomSidebarStore.ts";
-import { sendToThread } from "./sendToThread.ts";
+import { canonicalThreadRef, sendToThread, tryThreadRoute } from "./sendToThread.ts";
 import {
   planStepsToViews,
   type ChannelThreadItem,
@@ -413,6 +413,58 @@ function sessionStepsToTools(steps: readonly SessionStep[]): ThreadToolStepView[
   return out;
 }
 
+function threadDetailToTaskPage(d: ThreadDetail): TaskPage | null {
+  const w = d.work;
+  if (!w) return null;
+  const x = d.execution;
+  return {
+    ...w,
+    id: w.taskId,
+    title: d.title,
+    body: w.brief ?? null,
+    status: w.taskStatus,
+    pid: w.project ?? null,
+    project: null,
+    today: !!w.today,
+    updated: d.updatedAt,
+    threadRoom: d.id,
+    channelId: d.channelId,
+    artifacts: d.artifacts ?? [],
+    links: d.links ?? [],
+    runs: d.runs ?? [],
+    history: d.history ?? [],
+    fullPlan: d.plan ?? undefined,
+    subtasks: [],
+    live: x
+      ? {
+          state: d.threadState,
+          alarm: false,
+          doing: x.doing ?? null,
+          runner: x.runner ?? null,
+          since: x.since ?? null,
+          run: x.machine
+            ? {
+                machine: x.machine,
+                place: x.place ?? null,
+                thread: x.sessionId ?? d.handle,
+                worker: !!x.worker,
+                session: x.sessionId ?? null,
+              }
+            : null,
+          workState: d.workState ?? null,
+          threadState: d.threadState,
+          threadGroup: d.threadGroup,
+          surface: d.surface,
+          drawerLead: d.drawerLead ?? null,
+          statusLabel: d.statusLabel,
+          statusSummary: d.statusSummary,
+          threadStatus: d.status,
+          executionActivity: d.activity,
+        }
+      : null,
+  };
+}
+
 function ThreadDetailsPanel({
   roomId,
   thread,
@@ -458,7 +510,13 @@ function ThreadDetailsPanel({
     setSaving(true);
     try {
       const client = connectionMode === "preview" ? null : store.getState().getClient();
-      if (client) await client.applySettings({ taskSet: { id: taskId, body: draft.trim() } });
+      if (client) {
+        const ref = canonicalThreadRef({ threadRoomId: thread.roomId, taskId, sessionId: thread.sessionId });
+        const body = draft.trim();
+        await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { brief: body })), () =>
+          client.applySettings({ taskSet: { id: taskId, body } }),
+        );
+      }
       setEditing(false);
       onTaskUpdated?.();
       pushToast({ title: "Brief updated", tone: "success" });
@@ -639,32 +697,50 @@ export function ThreadPane({
     setLiveScreenOpen(false);
   }, [thread.id]);
 
-  // Hydrate task details and bounded room messages when live.
+  // Hydrate canonical ThreadDetail (falling back to getTask + history on older servers).
   useEffect(() => {
     const client = store.getState().getClient();
     if (!client || connectionMode === "preview") return undefined;
     let cancelled = false;
-    if (thread.taskId != null) {
-      client
-        .getTask(thread.taskId)
-        .then((page) => {
-          if (!cancelled) setFetchedTask(page);
-        })
-        .catch(() => undefined);
-    }
-    const targetRoom = thread.roomId;
-    if (targetRoom != null && targetRoom !== roomId) {
-      client
-        .history(targetRoom, { before: 0 })
-        .then((page) => {
-          if (!cancelled && Array.isArray(page.chat)) setFetchedMsgs(page.chat);
-        })
-        .catch(() => undefined);
-    }
+    const loadLegacy = () => {
+      if (thread.taskId != null) {
+        client
+          .getTask(thread.taskId)
+          .then((page) => {
+            if (!cancelled) setFetchedTask(page);
+          })
+          .catch(() => undefined);
+      }
+      const targetRoom = thread.roomId;
+      if (targetRoom != null && targetRoom !== roomId) {
+        client
+          .history(targetRoom, { before: 0 })
+          .then((page) => {
+            if (!cancelled && Array.isArray(page.chat)) setFetchedMsgs(page.chat);
+          })
+          .catch(() => undefined);
+      }
+    };
+    const ref = canonicalThreadRef({ threadRoomId: thread.roomId, taskId: thread.taskId, sessionId: thread.sessionId });
+    tryThreadRoute(
+      ref,
+      client.getThread &&
+        ((r) =>
+          client.getThread(r).then((detail) => {
+            if (cancelled) return;
+            const page = threadDetailToTaskPage(detail);
+            if (page) setFetchedTask(page);
+            if (Array.isArray(detail.messages)) setFetchedMsgs(detail.messages);
+          })),
+      () => {
+        loadLegacy();
+        return Promise.resolve();
+      },
+    ).catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [connectionMode, roomId, store, taskReloadTick, thread.roomId, thread.taskId]);
+  }, [connectionMode, roomId, store, taskReloadTick, thread.roomId, thread.sessionId, thread.taskId]);
 
   // Hydrate runner session transcript and subscribe to live SSE stream directly inside ThreadPane.
   useEffect(() => {
@@ -847,8 +923,11 @@ export function ThreadPane({
       if (!client) {
         patchRoomPreviewEdits(roomId, (prev) => ({ ...prev, stoppedThreadIds: [...prev.stoppedThreadIds, thread.id] }));
       } else {
-        if (thread.taskId != null) await client.applySettings({ taskStop: thread.taskId });
-        else if (activeSessionId) await client.stopSession(activeSessionId);
+        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+        await tryThreadRoute(ref, client.updateThread && ((r) => client.updateThread(r, { stop: true })), async () => {
+          if (thread.taskId != null) await client.applySettings({ taskStop: thread.taskId });
+          else if (activeSessionId) await client.stopSession(activeSessionId);
+        });
         onRefreshThreads?.();
       }
       pushToast({ title: "Stopped worker", description: effectiveTitle, tone: "info" });
@@ -863,7 +942,12 @@ export function ThreadPane({
     if (thread.taskId == null) return;
     try {
       const client = liveClient();
-      if (client) await client.applySettings({ taskStart: thread.taskId });
+      if (client) {
+        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+        await tryThreadRoute(ref, client.updateThread && ((r) => client.updateThread(r, { start: true })), () =>
+          client.applySettings({ taskStart: thread.taskId! }),
+        );
+      }
       onRefreshThreads?.();
       pushToast({ title: "Started", description: effectiveTitle, tone: "success" });
     } catch (err) {
@@ -902,7 +986,10 @@ export function ThreadPane({
           { text: choice, files: [] },
         );
       } else if (thread.taskId != null) {
-        await client.applySettings({ taskDecide: thread.taskId, choice });
+        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+        await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { decideChoice: choice })), () =>
+          client.applySettings({ taskDecide: thread.taskId!, choice }),
+        );
       }
       if (postSummary) {
         await client.postTalk({ room: roomId, text: summaryText, files: [] });

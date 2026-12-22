@@ -1,5 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
-import type { AcpRegistryQuery, ApprovalsQuery, FailoverHistoryQuery, RunnerMachine, TaskQueryRequest, TasksQuery } from "@/api";
+import type {
+  AcpRegistryQuery,
+  ApprovalsQuery,
+  FailoverHistoryQuery,
+  RunnerMachine,
+  TaskQueryRequest,
+  TasksQuery,
+  ThreadListQuery,
+} from "@/api";
 
 /** Server data: one cache for the app, importable outside React. */
 export const queryClient = new QueryClient({
@@ -39,6 +47,10 @@ export const queryKeys = {
   allTasks: ["task"] as const,
   task: (id: number) => ["task", id] as const,
   tasks: (query: TasksQuery) => ["tasks", query] as const,
+  /** Every canonical thread list and detail query. */
+  allThreads: ["threads"] as const,
+  threads: (query: ThreadListQuery = {}) => ["threads", "list", query] as const,
+  thread: (id: string | number) => ["threads", "one", String(id)] as const,
   /** Every filtered Tasks list: what saving a view or a state change refreshes. */
   allTaskQueries: ["taskQuery"] as const,
   taskQuery: (request: TaskQueryRequest) => ["taskQuery", request] as const,

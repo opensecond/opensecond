@@ -54,7 +54,36 @@ describe("resolveThreadSendTarget", () => {
 describe("sendToThread", () => {
   const payload = { text: "Keep going", files: [] };
 
-  it("dispatches cleanly to the exact matching client method for all 5 paths", async () => {
+  it("prefers canonical POST /api/threads/{id}/messages when available", async () => {
+    const base = makeClient();
+    const sendThreadMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      threadId: 40,
+      delivery: "worker",
+      queued: false,
+      started: true,
+      status: "active",
+      activity: "thinking",
+    });
+    const client: ThreadSendClient = { ...base.client, sendThreadMessage };
+    await expect(sendToThread(client, { threadRoomId: 40, parentRoomId: 1, taskId: 12 }, payload)).resolves.toEqual({
+      transport: "thread_messages",
+    });
+    expect(sendThreadMessage).toHaveBeenCalledWith("40", payload);
+    expect(base.steerThread).not.toHaveBeenCalled();
+  });
+
+  it("falls back cleanly to legacy routes on 404/405/501 from older servers", async () => {
+    const base = makeClient();
+    const sendThreadMessage = vi.fn().mockRejectedValue({ status: 404 });
+    const client: ThreadSendClient = { ...base.client, sendThreadMessage };
+    await expect(sendToThread(client, { threadRoomId: 40, parentRoomId: 1, taskId: 12 }, payload)).resolves.toEqual({
+      transport: "steer_thread",
+    });
+    expect(base.steerThread).toHaveBeenCalledWith(40, payload);
+  });
+
+  it("dispatches cleanly to the exact matching legacy client method for all 5 paths", async () => {
     const c1 = makeClient();
     await expect(sendToThread(c1.client, { threadRoomId: 40, parentRoomId: 1, taskId: 12 }, payload)).resolves.toEqual({
       transport: "steer_thread",

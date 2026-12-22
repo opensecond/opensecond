@@ -1,6 +1,14 @@
 import type { ChatFile } from "./chat";
 import type { Day, Instant } from "./common";
-import type { AttentionSurface, CanonicalThreadGroup, CanonicalThreadState, RunnerSession, SuperviseWorkState } from "./sessions";
+import type {
+  AttentionSurface,
+  CanonicalThreadGroup,
+  CanonicalThreadState,
+  ExecutionActivity,
+  RunnerSession,
+  SuperviseWorkState,
+  ThreadStatus,
+} from "./sessions";
 import type { TaskState } from "./taskFilters";
 import type { ThreadMeta } from "./taskThread";
 import type { ASSISTANT, Author, StepState } from "../wire";
@@ -102,6 +110,10 @@ export interface TaskLive {
   statusLabel?: string | null;
   /** Canonical single-line status summary. Absent on older servers. */
   statusSummary?: string | null;
+  /** Canonical unified thread lifecycle status. Absent on older servers. */
+  threadStatus?: ThreadStatus | null;
+  /** Canonical runtime execution activity. Absent on older servers. */
+  executionActivity?: ExecutionActivity | null;
 }
 
 /** An option shown as a card: `label` is the answer sent; the rest describes it. */

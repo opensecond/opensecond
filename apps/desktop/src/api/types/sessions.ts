@@ -1,3 +1,4 @@
+import type { ExecutionActivity, ThreadStatus } from "./threads.ts";
 import type { ChatFile } from "./chat.ts";
 import type { Instant } from "./common.ts";
 
@@ -96,6 +97,12 @@ export interface Execution {
   statusLabel?: string | null;
   /** Canonical single-line status summary. Absent on older servers. */
   statusSummary?: string | null;
+  /** Canonical bounded Thread room id backing this execution. Absent on older servers. */
+  threadId?: number | null;
+  /** Canonical Thread lifecycle status. Absent on older servers. */
+  threadStatus?: ThreadStatus | null;
+  /** Canonical live execution activity indicator. Absent on older servers. */
+  executionActivity?: ExecutionActivity | null;
 }
 
 export interface AgentNow {

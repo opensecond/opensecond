@@ -230,7 +230,7 @@ function fromServer(state: OpenSecondState, executions: readonly Execution[]): A
       policy: e.policy,
       state: e.state in RANK ? (e.state as WorkState) : "finished",
       room: e.room,
-      threadRoom: task ? threadRoomOf(task, state) : null,
+      threadRoom: e.threadId ?? (task ? threadRoomOf(task, state) : null),
       planDone: e.planTotal ? (e.planDone ?? 0) : null,
       planTotal: e.planTotal || null,
       step: text(e.step),

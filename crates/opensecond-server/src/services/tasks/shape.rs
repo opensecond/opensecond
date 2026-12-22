@@ -78,6 +78,8 @@ pub(crate) fn live(l: Live) -> api::task_live::TaskLive {
         drawer_lead: None,
         status_label: None,
         status_summary: None,
+        thread_status: None,
+        execution_activity: None,
     }
 }
 

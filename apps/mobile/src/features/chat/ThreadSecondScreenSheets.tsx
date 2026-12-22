@@ -1,6 +1,15 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import type { Decision, Issue, OpenSecondState, TaskArtifact, TaskLink, TaskPage } from "@/api";
+import {
+  isUnsupportedThreadRoute,
+  type Decision,
+  type Issue,
+  type OpenSecondState,
+  type TaskArtifact,
+  type TaskLink,
+  type TaskPage,
+} from "@/api";
 import { answerLabel } from "@/features/needsYou/model";
 import { copyDraftFor } from "@/features/tasks/copyDraft";
 import { DecisionPanel } from "@/features/tasks/Decision";
@@ -11,8 +20,10 @@ import { taskModelLine } from "@/features/tasks/taskModelChoices";
 import { ResultCard } from "@/features/tasks/ThreadHero";
 import { planComplete } from "@/features/tasks/threadState";
 import { parseDay, shortDate } from "@/format/time";
-import { actionsStore } from "@/services";
+import { actionsStore, api } from "@/services";
+import { inBackground } from "@/log";
 import { useApplySettings, usePicker, useProviderPreferences } from "@/state/queries";
+import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Button, Collapsible, ListRow, Loading, Section, SectionHeading, Sheet, Text, TextField } from "@/ui";
 import { chatInk } from "./chatCard";
@@ -88,10 +99,33 @@ export function ThreadOutputsDetailsSheet({
   onRunOnDevice,
 }: ThreadOutputsDetailsSheetProps) {
   const { spacing } = useTheme();
+  const queryClient = useQueryClient();
   const apply = useApplySettings();
   const [editingBrief, setEditingBrief] = useState(false);
   const [briefDraft, setBriefDraft] = useState("");
+  const [savingBrief, setSavingBrief] = useState(false);
   const [pickingModel, setPickingModel] = useState(false);
+
+  const invalidateThread = () => {
+    inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }), "ThreadSheets: thread");
+    inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allThreads }), "ThreadSheets: threads");
+    inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ThreadSheets: states");
+    inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }), "ThreadSheets: task");
+  };
+
+  const runCanonicalOrFallback = async (call: () => Promise<unknown>, fallback: () => void, onSuccess?: () => void) => {
+    try {
+      await call();
+      invalidateThread();
+      onSuccess?.();
+    } catch (err) {
+      if (isUnsupportedThreadRoute(err)) {
+        fallback();
+        return;
+      }
+      Alert.alert("Couldn't update thread", err instanceof Error ? err.message : "Try again.");
+    }
+  };
 
   const task = issue ? { ...issue, body: issue.body ?? fullTask?.body, artifacts: issue.artifacts ?? fullTask?.artifacts } : fullTask;
   const picker = usePicker(room, visible && Boolean(task && !isMine(task)));
@@ -117,8 +151,14 @@ export function ThreadOutputsDetailsSheet({
         text: "Stop",
         style: "destructive",
         onPress: () => {
-          apply.mutate({ taskStop: taskId });
           onClose();
+          inBackground(
+            runCanonicalOrFallback(
+              () => api.threads.update(room, { stop: true }),
+              () => apply.mutate({ taskStop: taskId }),
+            ),
+            "ThreadSheets: stop",
+          );
         },
       },
     ]);
@@ -165,10 +205,19 @@ export function ThreadOutputsDetailsSheet({
                 <View style={styles.row}>
                   <Button
                     label="Save"
-                    loading={apply.isPending}
-                    onPress={() =>
-                      apply.mutate({ taskSet: { id: taskId, body: briefDraft.trim() } }, { onSuccess: () => setEditingBrief(false) })
-                    }
+                    loading={savingBrief || apply.isPending}
+                    onPress={() => {
+                      const trimmed = briefDraft.trim();
+                      setSavingBrief(true);
+                      inBackground(
+                        runCanonicalOrFallback(
+                          () => api.threads.updateWork(room, { brief: trimmed || null }),
+                          () => apply.mutate({ taskSet: { id: taskId, body: trimmed } }, { onSuccess: () => setEditingBrief(false) }),
+                          () => setEditingBrief(false),
+                        ).finally(() => setSavingBrief(false)),
+                        "ThreadSheets: saveBrief",
+                      );
+                    }}
                   />
                   <Button label="Cancel" variant="plain" onPress={() => setEditingBrief(false)} />
                 </View>
@@ -240,8 +289,14 @@ export function ThreadOutputsDetailsSheet({
                 label="Start now"
                 icon="play-circle-outline"
                 onPress={() => {
-                  apply.mutate({ taskStart: taskId });
                   onClose();
+                  inBackground(
+                    runCanonicalOrFallback(
+                      () => api.threads.update(room, { start: true }),
+                      () => apply.mutate({ taskStart: taskId }),
+                    ),
+                    "ThreadSheets: start",
+                  );
                 }}
                 block
               />
@@ -252,8 +307,14 @@ export function ThreadOutputsDetailsSheet({
                 icon="archive-outline"
                 variant="secondary"
                 onPress={() => {
-                  actionsStore.getState().archive(taskId);
                   onClose();
+                  inBackground(
+                    runCanonicalOrFallback(
+                      () => api.threads.update(room, { status: "archived" }),
+                      () => actionsStore.getState().archive(taskId),
+                    ),
+                    "ThreadSheets: archive",
+                  );
                 }}
                 block
               />
@@ -280,6 +341,7 @@ function ExternalLinkRow({ link }: { link: TaskLink }) {
 }
 
 export interface ThreadDecisionInlineProps {
+  room: number;
   taskId: number;
   decision: Decision;
   decideBy?: string | null;
@@ -294,6 +356,7 @@ export interface ThreadDecisionInlineProps {
  * Quick answers apply directly in place without navigating away; "Details" opens the full DecisionPanel sheet.
  */
 export function ThreadDecisionInline({
+  room,
   taskId,
   decision,
   decideBy,
@@ -303,13 +366,31 @@ export function ThreadDecisionInline({
   onExpandedChange,
 }: ThreadDecisionInlineProps) {
   const theme = useTheme();
+  const queryClient = useQueryClient();
   const { colors, warm, spacing } = theme;
   const ink = chatInk(theme);
 
   const answer = (choice: string) => {
     copyDraftFor(choice, decision);
-    actionsStore.getState().decide(taskId, choice);
     onExpandedChange(false);
+    inBackground(
+      (async () => {
+        try {
+          await api.threads.updateWork(room, { decideChoice: choice });
+          inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }), "ThreadDecision: thread");
+          inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allThreads }), "ThreadDecision: threads");
+          inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ThreadDecision: states");
+          inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }), "ThreadDecision: task");
+        } catch (err) {
+          if (isUnsupportedThreadRoute(err)) {
+            actionsStore.getState().decide(taskId, choice);
+            return;
+          }
+          Alert.alert("Couldn't send decision", err instanceof Error ? err.message : "Try again.");
+        }
+      })(),
+      "ThreadDecision: answer",
+    );
   };
 
   return (

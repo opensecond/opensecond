@@ -71,6 +71,7 @@ mod fake_workers;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
 
+mod canonical_threads;
 mod dark;
 mod goals;
 mod message_queue;

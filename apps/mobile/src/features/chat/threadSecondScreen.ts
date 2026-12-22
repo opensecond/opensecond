@@ -1,4 +1,16 @@
-import type { AgentRow, Approval, Decision, Issue, OpenSecondState, Plan, TaskArtifact, TaskLink, TaskPage, ThreadMeta } from "@/api";
+import type {
+  AgentRow,
+  Approval,
+  Decision,
+  Issue,
+  OpenSecondState,
+  Plan,
+  TaskArtifact,
+  TaskLink,
+  TaskPage,
+  ThreadDetail,
+  ThreadMeta,
+} from "@/api";
 import { waitsOnYou } from "@/features/approvals/model";
 import { pagePlan, stepLink } from "@/features/tasks/plan";
 import { planCounts, stepResults } from "@/features/tasks/planView";
@@ -99,15 +111,92 @@ export function collectThreadOutputArtifacts(
   return { outputs, media, logs, prLinks };
 }
 
+/** Projects a canonical `ThreadDetail` response into the legacy `TaskPage` shape during the compat window. */
+export function threadDetailToTaskPage(detail: ThreadDetail): TaskPage {
+  const work = detail.work;
+  const subThreads: Issue[] = (detail.subThreads ?? []).map((sub) => ({
+    id: sub.work?.taskId ?? sub.id,
+    key: sub.work?.key ?? sub.handle,
+    title: sub.title,
+    owner: sub.work?.owner ?? "assistant",
+    status: sub.work?.taskStatus ?? (sub.status === "done" ? "done" : sub.status === "needs_you" ? "waiting" : "working"),
+    priority: sub.work?.priority ?? 0,
+    today: sub.work?.today ?? false,
+    updated: sub.updatedAt,
+    plan: sub.work?.plan ?? null,
+    threadRoom: sub.id,
+    channelId: sub.channelId,
+  }));
+  return {
+    id: work?.taskId ?? detail.id,
+    key: work?.key ?? detail.handle,
+    title: detail.title,
+    body: work?.brief ?? null,
+    owner: work?.owner ?? "assistant",
+    status: work?.taskStatus ?? (detail.status === "done" ? "done" : detail.status === "needs_you" ? "waiting" : "working"),
+    priority: work?.priority ?? 0,
+    size: work?.size ?? null,
+    due: work?.due ?? null,
+    hard: work?.hard ?? false,
+    deadline: work?.deadline ?? null,
+    goal: work?.goal ?? null,
+    pid: work?.project ?? null,
+    today: work?.today ?? false,
+    model: work?.model ?? null,
+    progress: work?.progress ?? null,
+    total: work?.total ?? null,
+    unit: work?.unit ?? null,
+    action: work?.action ?? null,
+    decision: work?.decision ?? null,
+    plan: work?.plan ?? detail.plan?.summary ?? null,
+    updated: detail.updatedAt,
+    threadRoom: detail.id,
+    channelId: detail.channelId,
+    artifacts: detail.artifacts ?? [],
+    links: detail.links ?? [],
+    runs: detail.runs ?? [],
+    history: detail.history ?? [],
+    fullPlan: detail.plan ?? undefined,
+    subtasks: subThreads,
+    live: {
+      state: detail.threadState,
+      alarm: detail.activity === "error",
+      doing: detail.execution?.doing ?? null,
+      runner: detail.execution?.runner ?? null,
+      since: detail.execution?.since ?? null,
+      workState: detail.workState ?? null,
+      threadState: detail.threadState,
+      threadGroup: detail.threadGroup,
+      surface: detail.surface,
+      drawerLead: detail.drawerLead ?? null,
+      statusLabel: detail.statusLabel,
+      statusSummary: detail.statusSummary,
+      threadStatus: detail.status,
+      executionActivity: detail.activity,
+    },
+    thread: {
+      room: detail.id,
+      parent: detail.parentThreadId ?? detail.channelId,
+      parentName: "",
+      task: work?.taskId ?? detail.id,
+      anchor: detail.anchorMessageId ?? null,
+      anchorPreview: detail.anchorPreview ?? null,
+      running: detail.activity === "thinking" || detail.activity === "running_tools",
+    },
+  };
+}
+
 /** Builds all compact pill bar and inline card state for Mobile `ChatScreen` thread mode. */
 export function buildThreadPillSummary(input: {
   thread: ThreadMeta;
   issue?: Issue;
+  detail?: ThreadDetail | null;
   fullTask?: TaskPage;
   data?: OpenSecondState;
   handoff: string | null;
 }): ThreadPillSummary {
-  const { thread, issue, fullTask, data, handoff } = input;
+  const { thread, issue, detail, data, handoff } = input;
+  const fullTask = input.fullTask ?? (detail ? threadDetailToTaskPage(detail) : undefined);
   const merged: Issue | undefined = issue
     ? {
         ...issue,
@@ -125,7 +214,7 @@ export function buildThreadPillSummary(input: {
   const state: ThreadState = merged ? threadState({ ...merged, plan: summary ?? merged.plan }) : thread.running ? "running" : "ready";
   const label = merged ? threadStateLabel({ ...merged, plan: summary ?? merged.plan }) : thread.running ? "Working" : "Ready";
   const waitingDecision = merged?.status === "waiting" ? (merged.decision ?? null) : null;
-  const waitingApproval = threadWaitingApproval(data?.approvals, thread, data?.agents);
+  const waitingApproval = threadWaitingApproval(detail?.approvals ?? data?.approvals, thread, data?.agents);
   const { outputs, media, logs, prLinks } = collectThreadOutputArtifacts(issue, fullTask, plan, waitingDecision);
   const liveScreen = resolveThreadLiveScreen(data, handoff);
   const outputsCount = outputs.length + media.length + prLinks.length;

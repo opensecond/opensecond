@@ -2205,6 +2205,12 @@ impl AppState {
         &self.inner.task_threads
     }
 
+    /// Canonical unified Thread HTTP service (`/api/threads/*`).
+    #[must_use]
+    pub fn canonical_threads(&self) -> crate::services::canonical_threads::CanonicalThreadService {
+        crate::services::canonical_threads::CanonicalThreadService::new(self.clone())
+    }
+
     /// The tasks the assistant proposed in the chat: starting and setting them aside.
     #[must_use]
     pub fn proposals(&self) -> &crate::services::proposals::ProposalService {

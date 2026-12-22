@@ -12,7 +12,14 @@ const UNSTATED_API_VERSION = 1;
 
 /** The capabilities this app asks about. */
 export type Feature =
-  "scope_rosters" | "intake_privacy" | "browser_handback_unclaimed" | "agent_brain_roles" | "live_activities" | "cloud_vm" | "live_screen";
+  | "scope_rosters"
+  | "intake_privacy"
+  | "browser_handback_unclaimed"
+  | "agent_brain_roles"
+  | "live_activities"
+  | "cloud_vm"
+  | "live_screen"
+  | "canonical_threads";
 
 /** What the server says of itself in the state (`GET /api/state`); an older server says none of it. */
 export interface ServerHandshake {

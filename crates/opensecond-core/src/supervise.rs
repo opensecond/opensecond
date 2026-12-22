@@ -12,6 +12,7 @@
 //! All evaluation is pure, deterministic, and parameterized by an explicit `now: Timestamp`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::LazyLock;
 
 use jiff::Timestamp;
@@ -29,6 +30,7 @@ pub use opensecond_supervise::{
 use regex::Regex;
 use sha2::{Digest as _, Sha256};
 
+use crate::RoomId;
 use crate::agents::{Agent, EscalationPolicy, VisibilityMode};
 use crate::execution::{Execution, ExecutionPolicy, ExecutionState, FINISHED_SHOWN};
 use crate::task::TaskId;
@@ -42,6 +44,205 @@ pub const DEFAULT_AGENT_ID: &str = "main";
 
 /// Default lease duration in seconds used when constructing projected [`WorkContract`]s.
 pub const DEFAULT_LEASE_TTL_SECS: u64 = 1_800;
+
+/// Canonical top-level lifecycle status of a unified Thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThreadStatus {
+    /// Open and active (running or ready for the next turn).
+    Active,
+    /// Waiting on a human decision, approval, or reply.
+    NeedsYou,
+    /// Completed successfully.
+    Done,
+    /// Snoozed or deferred until a future date.
+    Parked,
+    /// Closed, canceled, or archived out of the active workspace.
+    Archived,
+}
+
+impl ThreadStatus {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::NeedsYou => "needs_you",
+            Self::Done => "done",
+            Self::Parked => "parked",
+            Self::Archived => "archived",
+        }
+    }
+
+    /// Parses a canonical wire word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "active" => Some(Self::Active),
+            "needs_you" => Some(Self::NeedsYou),
+            "done" => Some(Self::Done),
+            "parked" => Some(Self::Parked),
+            "archived" => Some(Self::Archived),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ThreadStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Canonical live execution activity indicator for a unified Thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExecutionActivity {
+    /// No active turn, runner, or pending prompt.
+    Idle,
+    /// Active turn or model generation without an explicit tool step.
+    Thinking,
+    /// Actively executing tool calls, shell commands, watches, or detached runners.
+    RunningTools,
+    /// Blocked waiting for user input, decision, or approval.
+    WaitingInput,
+    /// Most recent live execution attempt failed or crashed.
+    Error,
+}
+
+impl ExecutionActivity {
+    /// Its canonical snake-case wire word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Thinking => "thinking",
+            Self::RunningTools => "running_tools",
+            Self::WaitingInput => "waiting_input",
+            Self::Error => "error",
+        }
+    }
+
+    /// Parses a canonical wire word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "idle" => Some(Self::Idle),
+            "thinking" => Some(Self::Thinking),
+            "running_tools" => Some(Self::RunningTools),
+            "waiting_input" => Some(Self::WaitingInput),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ExecutionActivity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+const TOOL_DOING_PREFIXES: &[&str] = &[
+    "running:",
+    "tool:",
+    "unit:",
+    "watching:",
+    "reading ",
+    "editing ",
+    "writing ",
+    "searching ",
+    "fetching ",
+    "browsing ",
+    "calling ",
+    "executing ",
+    "shell:",
+    "bash:",
+    "command:",
+];
+
+fn is_tool_doing_line(doing: Option<&str>) -> bool {
+    let Some(trimmed) = doing.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let lower = trimmed.to_ascii_lowercase();
+    TOOL_DOING_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+/// Derives the canonical [`ThreadStatus`] from task/thread/work-contract facts.
+#[must_use]
+pub fn derive_thread_status(
+    status: &str,
+    live_state: Option<&str>,
+    archived: bool,
+    parked: bool,
+    has_decision_or_approval: bool,
+    work_state: &WorkState,
+    surface: AttentionSurface,
+) -> ThreadStatus {
+    if archived || status == "canceled" {
+        return ThreadStatus::Archived;
+    }
+    if status == "done" || matches!(work_state, WorkState::Done { .. }) {
+        return ThreadStatus::Done;
+    }
+    if status == "waiting"
+        || live_state == Some("waiting")
+        || has_decision_or_approval
+        || matches!(work_state, WorkState::Escalated { .. })
+        || surface == AttentionSurface::NeedsYou
+    {
+        return ThreadStatus::NeedsYou;
+    }
+    if parked {
+        return ThreadStatus::Parked;
+    }
+    ThreadStatus::Active
+}
+
+/// Derives the canonical [`ExecutionActivity`] from status, state, contract, and live clues.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure projection over independent status, contract, and live-step facts"
+)]
+pub fn derive_execution_activity(
+    thread_status: ThreadStatus,
+    thread_state: ThreadState,
+    work_state: &WorkState,
+    live_state: Option<&str>,
+    has_active_turn: bool,
+    active_runner: bool,
+    has_tool_step: bool,
+    doing: Option<&str>,
+) -> ExecutionActivity {
+    if thread_status == ThreadStatus::NeedsYou
+        || live_state == Some("waiting")
+        || matches!(work_state, WorkState::Escalated { .. })
+    {
+        return ExecutionActivity::WaitingInput;
+    }
+    if thread_state == ThreadState::Failed
+        || matches!(live_state, Some("failed" | "error"))
+        || matches!(work_state, WorkState::Failed { .. })
+    {
+        return ExecutionActivity::Error;
+    }
+    if thread_state == ThreadState::Running
+        || has_active_turn
+        || active_runner
+        || matches!(
+            work_state,
+            WorkState::Working { .. } | WorkState::Leased { .. } | WorkState::WaitingChild { .. }
+        )
+    {
+        if has_tool_step || active_runner || is_tool_doing_line(doing) {
+            return ExecutionActivity::RunningTools;
+        }
+        return ExecutionActivity::Thinking;
+    }
+    ExecutionActivity::Idle
+}
 
 /// Canonical section of a room's Threads list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -850,6 +1051,10 @@ pub struct LiveWorkProjection {
     pub work_state: WorkState,
     /// Unified execution list state, or `None` when not shown as live/recent work.
     pub execution_state: Option<ExecutionState>,
+    /// Canonical Thread lifecycle status.
+    pub thread_status: ThreadStatus,
+    /// Canonical live execution activity indicator.
+    pub execution_activity: ExecutionActivity,
     /// Canonical task-thread badge state.
     pub thread_state: ThreadState,
     /// Canonical room-threads list group.
@@ -883,6 +1088,14 @@ pub struct TaskProjectionInput<'a> {
     pub live_state: Option<&'a str>,
     /// Whether the task is archived.
     pub archived: bool,
+    /// Whether the task is parked/snoozed until a future day.
+    pub parked: bool,
+    /// Whether a pending owner approval is attached to this task/thread.
+    pub has_pending_approval: bool,
+    /// Whether the backing thread room currently has an active turn running.
+    pub room_busy: bool,
+    /// Whether an active tool step is currently running in the live stream.
+    pub has_tool_step: bool,
     /// Whether the task belongs to the assistant rather than the human owner.
     pub assistant: bool,
     /// Configured agent identifier owning this task (`None` for default `"main"` or owner tasks).
@@ -919,6 +1132,42 @@ pub struct TaskProjectionInput<'a> {
     pub done_at: Option<Timestamp>,
     /// When the current live state started.
     pub since: Option<Timestamp>,
+    /// Last modification timestamp.
+    pub updated: Timestamp,
+}
+
+/// Inputs describing a bounded Thread room (with optional Work facet and/or execution lease)
+/// when calling [`project_thread`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag represents an independent bounded-thread fact for pure projection"
+)]
+pub struct ThreadProjectionInput<'a> {
+    /// Bounded thread room identifier.
+    pub room_id: RoomId,
+    /// Optional attached Work facet input.
+    pub task: Option<TaskProjectionInput<'a>>,
+    /// Optional active execution lease (runner or direct session).
+    pub session: Option<SessionProjectionInput<'a>>,
+    /// Configured agent identifier owning this thread (`None` for `"main"`).
+    pub agent_id: Option<&'a str>,
+    /// Whether the bounded room or attached work is archived.
+    pub archived: bool,
+    /// Whether the thread is parked/snoozed until a future day.
+    pub parked: bool,
+    /// Whether a pending owner approval targets this thread.
+    pub has_pending_approval: bool,
+    /// Whether the bounded room currently has an active conversation turn.
+    pub room_busy: bool,
+    /// Whether an active tool step is currently running in the live stream.
+    pub has_tool_step: bool,
+    /// Live activity line for the room or turn, when known.
+    pub doing: Option<&'a str>,
+    /// Preview of the newest message in the thread room, when known.
+    pub last_message: Option<&'a str>,
+    /// Number of replies in the thread room.
+    pub replies: u32,
     /// Last modification timestamp.
     pub updated: Timestamp,
 }
@@ -1248,9 +1497,9 @@ fn apply_task_transition(
             .done_at
             .map_or(updated_secs, timestamp_secs)
             .max(base_secs);
-        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, done_secs)
         {
-            drop(contract.start_work(holder, lease.fence, base_secs));
+            drop(contract.start_work(holder, lease.fence, done_secs));
             drop(contract.complete(holder, lease.fence, true, done_secs));
         }
         let recent = input
@@ -1295,9 +1544,10 @@ fn apply_task_transition(
         let reason = clean_line(input.doing)
             .or_else(|| clean_line(input.last))
             .unwrap_or_else(|| "task run failed".to_owned());
-        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        let fail_secs = updated_secs.max(base_secs);
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, fail_secs)
         {
-            drop(contract.fail(holder, lease.fence, reason, updated_secs.max(base_secs)));
+            drop(contract.fail(holder, lease.fence, reason, fail_secs));
         }
         return (
             (plan_complete && input.assistant).then_some(ExecutionState::Finished),
@@ -1400,6 +1650,28 @@ pub fn project_task(
         (base_secs, since_secs, updated_secs),
     );
     let visibility = evaluate_contract_surface(tree, &contract);
+    let surface = AttentionSurface::from(visibility.surface);
+    let has_decision_or_approval = input.has_pending_approval || input.decision_question.is_some();
+    let thread_status = derive_thread_status(
+        input.status,
+        input.live_state,
+        input.archived,
+        input.parked,
+        has_decision_or_approval,
+        &contract.state,
+        surface,
+    );
+    let has_active_turn = input.room_busy || live_running || live_queued;
+    let execution_activity = derive_execution_activity(
+        thread_status,
+        thread_state,
+        &contract.state,
+        input.live_state,
+        has_active_turn,
+        active_runner,
+        input.has_tool_step,
+        input.doing,
+    );
     let status_summary = format_task_summary(
         input,
         thread_group,
@@ -1411,9 +1683,11 @@ pub fn project_task(
     LiveWorkProjection {
         work_state: contract.state,
         execution_state,
+        thread_status,
+        execution_activity,
         thread_state,
         thread_group,
-        surface: AttentionSurface::from(visibility.surface),
+        surface,
         visibility_reason: visibility.reason,
         drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
         status_label: status_label.to_owned(),
@@ -1486,10 +1760,11 @@ fn apply_session_transition(
         );
     }
     if matches!(status, "done" | "completed" | "stopped" | "finished") {
-        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        let done_secs = updated_secs.max(base_secs);
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, done_secs)
         {
-            drop(contract.start_work(holder, lease.fence, base_secs));
-            drop(contract.complete(holder, lease.fence, true, updated_secs.max(base_secs)));
+            drop(contract.start_work(holder, lease.fence, done_secs));
+            drop(contract.complete(holder, lease.fence, true, done_secs));
         }
         return (
             None,
@@ -1501,9 +1776,10 @@ fn apply_session_transition(
     }
     if matches!(status, "failed" | "error") {
         let reason = clean_line(input.doing).unwrap_or_else(|| "Failed".to_owned());
-        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, base_secs)
+        let fail_secs = updated_secs.max(base_secs);
+        if let Ok(lease) = contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, fail_secs)
         {
-            drop(contract.fail(holder, lease.fence, reason, updated_secs.max(base_secs)));
+            drop(contract.fail(holder, lease.fence, reason, fail_secs));
         }
         return (
             None,
@@ -1565,13 +1841,305 @@ pub fn project_session(
             (base_secs, since_secs, updated_secs),
         );
     let visibility = evaluate_contract_surface(tree, &contract);
+    let surface = AttentionSurface::from(visibility.surface);
+    let has_question = input.question.is_some();
+    let thread_status = derive_thread_status(
+        &status,
+        Some(&status),
+        false,
+        false,
+        has_question,
+        &contract.state,
+        surface,
+    );
+    let has_active_turn = matches!(status.as_str(), "running" | "working" | "busy" | "queued");
+    let execution_activity = derive_execution_activity(
+        thread_status,
+        thread_state,
+        &contract.state,
+        Some(&status),
+        has_active_turn,
+        false,
+        false,
+        input.doing,
+    );
 
     LiveWorkProjection {
         work_state: contract.state,
         execution_state,
+        thread_status,
+        execution_activity,
         thread_state,
         thread_group,
-        surface: AttentionSurface::from(visibility.surface),
+        surface,
+        visibility_reason: visibility.reason,
+        drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
+        status_label: status_label.to_owned(),
+        status_summary,
+    }
+}
+
+fn resolve_thread_principals(
+    tree: &SupervisionTree,
+    agent_id: Option<&str>,
+) -> (Principal, Principal, SuperviseAgentId) {
+    let owner_agent = match agent_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => supervise_agent_id(raw).unwrap_or_else(|_| default_agent_id()),
+        None => default_agent_id(),
+    };
+    let supervisor = tree
+        .get(&owner_agent)
+        .map_or_else(owner_principal, |node| node.reports_to.clone());
+    (
+        Principal::Agent(owner_agent.clone()),
+        supervisor,
+        owner_agent,
+    )
+}
+
+fn merge_thread_with_session(
+    base: LiveWorkProjection,
+    session_proj: LiveWorkProjection,
+    input: &ThreadProjectionInput<'_>,
+) -> LiveWorkProjection {
+    let session_live = session_proj
+        .execution_state
+        .is_some_and(ExecutionState::is_live);
+    let session_waiting = session_proj.thread_status == ThreadStatus::NeedsYou;
+    if base.thread_status == ThreadStatus::Archived || base.thread_status == ThreadStatus::Done {
+        return base;
+    }
+    if base.thread_status == ThreadStatus::NeedsYou {
+        return base;
+    }
+    if session_waiting {
+        return LiveWorkProjection {
+            work_state: session_proj.work_state,
+            execution_state: Some(ExecutionState::Waiting),
+            thread_status: ThreadStatus::NeedsYou,
+            execution_activity: ExecutionActivity::WaitingInput,
+            thread_state: ThreadState::Waiting,
+            thread_group: ThreadGroup::Waiting,
+            surface: session_proj.surface,
+            visibility_reason: session_proj.visibility_reason,
+            drawer_lead: session_proj.drawer_lead.or(base.drawer_lead),
+            status_label: session_proj.status_label,
+            status_summary: session_proj.status_summary,
+        };
+    }
+    if session_live && base.thread_state != ThreadState::Running {
+        let doing = input.session.as_ref().and_then(|s| s.doing).or(input.doing);
+        let execution_activity = derive_execution_activity(
+            ThreadStatus::Active,
+            ThreadState::Running,
+            &session_proj.work_state,
+            Some("running"),
+            true,
+            false,
+            input.has_tool_step,
+            doing,
+        );
+        return LiveWorkProjection {
+            work_state: session_proj.work_state,
+            execution_state: session_proj.execution_state,
+            thread_status: ThreadStatus::Active,
+            execution_activity,
+            thread_state: ThreadState::Running,
+            thread_group: ThreadGroup::Working,
+            surface: base.surface,
+            visibility_reason: base.visibility_reason,
+            drawer_lead: base.drawer_lead,
+            status_label: session_proj.status_label,
+            status_summary: session_proj.status_summary,
+        };
+    }
+    if base.thread_state == ThreadState::Running
+        && session_proj.execution_activity == ExecutionActivity::RunningTools
+    {
+        return LiveWorkProjection {
+            execution_activity: ExecutionActivity::RunningTools,
+            ..base
+        };
+    }
+    base
+}
+
+/// Projects a bounded Thread room (work-backed, session-leased, or discussion-only) onto one
+/// canonical [`LiveWorkProjection`] using [`WorkContract`] and [`contract_surface`] against `tree`.
+///
+/// # Panics
+///
+/// Never in practice; uses a constant fallback [`WorkId`] if the formatted room id is rejected.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single cohesive projection dispatch across task, session, and discussion threads"
+)]
+pub fn project_thread(
+    tree: &SupervisionTree,
+    input: &ThreadProjectionInput<'_>,
+    now: Timestamp,
+) -> LiveWorkProjection {
+    if let Some(mut task_input) = input.task.clone() {
+        task_input.archived = task_input.archived || input.archived;
+        task_input.parked = task_input.parked || input.parked;
+        task_input.has_pending_approval =
+            task_input.has_pending_approval || input.has_pending_approval;
+        task_input.room_busy = task_input.room_busy || input.room_busy;
+        task_input.has_tool_step = task_input.has_tool_step || input.has_tool_step;
+        if task_input.doing.is_none() {
+            task_input.doing = input.doing;
+        }
+        if task_input.agent_id.is_none() {
+            task_input.agent_id = input.agent_id;
+        }
+        if task_input.replies.is_none() {
+            task_input.replies = Some(input.replies);
+        }
+        let base = project_task(tree, &task_input, now);
+        if let Some(session_input) = input.session.as_ref() {
+            let sess_proj = project_session(tree, session_input, now);
+            return merge_thread_with_session(base, sess_proj, input);
+        }
+        return base;
+    }
+
+    if let Some(session_input) = input.session.as_ref() {
+        let mut sess_proj = project_session(tree, session_input, now);
+        if input.archived {
+            sess_proj.thread_status = ThreadStatus::Archived;
+            sess_proj.thread_state = ThreadState::Done;
+            sess_proj.thread_group = ThreadGroup::Resolved;
+            sess_proj.execution_activity = ExecutionActivity::Idle;
+            ThreadState::Done
+                .label(false, true)
+                .clone_into(&mut sess_proj.status_label);
+        } else if input.has_pending_approval {
+            sess_proj.thread_status = ThreadStatus::NeedsYou;
+            sess_proj.thread_state = ThreadState::Waiting;
+            sess_proj.thread_group = ThreadGroup::Waiting;
+            sess_proj.execution_activity = ExecutionActivity::WaitingInput;
+            sess_proj.surface = AttentionSurface::NeedsYou;
+            ThreadState::Waiting
+                .label(false, false)
+                .clone_into(&mut sess_proj.status_label);
+        } else if input.parked && sess_proj.thread_status == ThreadStatus::Active {
+            sess_proj.thread_status = ThreadStatus::Parked;
+            sess_proj.execution_activity = ExecutionActivity::Idle;
+        } else if input.room_busy && sess_proj.thread_status == ThreadStatus::Active {
+            sess_proj.thread_state = ThreadState::Running;
+            sess_proj.thread_group = ThreadGroup::Working;
+            sess_proj.execution_activity = derive_execution_activity(
+                ThreadStatus::Active,
+                ThreadState::Running,
+                &sess_proj.work_state,
+                Some("running"),
+                true,
+                false,
+                input.has_tool_step,
+                input.doing.or(session_input.doing),
+            );
+            ThreadState::Running
+                .label(false, false)
+                .clone_into(&mut sess_proj.status_label);
+        } else if input.has_tool_step && sess_proj.thread_state == ThreadState::Running {
+            sess_proj.execution_activity = ExecutionActivity::RunningTools;
+        }
+        return sess_proj;
+    }
+
+    let updated_secs = timestamp_secs(input.updated);
+    let (owner, supervisor, holder) = resolve_thread_principals(tree, input.agent_id);
+    let work_id =
+        supervise_work_id(&format!("thread:{}", input.room_id.get())).unwrap_or_else(|_| {
+            #[expect(
+                clippy::expect_used,
+                reason = "fallback constant work id is always valid"
+            )]
+            WorkId::new("thread:0").expect("valid fallback thread work id")
+        });
+    let mut contract = WorkContract::new(work_id, owner, supervisor, updated_secs);
+    let (execution_state, thread_state, thread_group, status_label, status_summary) = if input
+        .archived
+    {
+        drop(contract.cancel_unleased("archived", updated_secs));
+        (
+            None,
+            ThreadState::Done,
+            ThreadGroup::Resolved,
+            ThreadState::Done.label(false, true),
+            "Archived".to_owned(),
+        )
+    } else if input.has_pending_approval {
+        drop(contract.escalate_unleased(owner_principal(), "waiting for approval", updated_secs));
+        (
+            Some(ExecutionState::Waiting),
+            ThreadState::Waiting,
+            ThreadGroup::Waiting,
+            ThreadState::Waiting.label(false, false),
+            "Waiting for approval".to_owned(),
+        )
+    } else if input.room_busy {
+        if let Ok(lease) =
+            contract.acquire_lease(holder.clone(), DEFAULT_LEASE_TTL_SECS, updated_secs)
+        {
+            drop(contract.start_work(&holder, lease.fence, updated_secs));
+        }
+        (
+            Some(ExecutionState::Running),
+            ThreadState::Running,
+            ThreadGroup::Working,
+            ThreadState::Running.label(false, false),
+            clean_line(input.doing).unwrap_or_else(|| "Working".to_owned()),
+        )
+    } else {
+        let summary = clean_line(input.last_message).unwrap_or_else(|| {
+            if input.replies == 0 {
+                "New thread".to_owned()
+            } else if input.replies == 1 {
+                "1 reply".to_owned()
+            } else {
+                format!("{} replies", input.replies)
+            }
+        });
+        (
+            None,
+            ThreadState::Ready,
+            ThreadGroup::Idle,
+            ThreadState::Ready.label(false, false),
+            summary,
+        )
+    };
+    let visibility = evaluate_contract_surface(tree, &contract);
+    let surface = AttentionSurface::from(visibility.surface);
+    let thread_status = derive_thread_status(
+        if input.archived { "canceled" } else { "todo" },
+        input.room_busy.then_some("running"),
+        input.archived,
+        input.parked,
+        input.has_pending_approval,
+        &contract.state,
+        surface,
+    );
+    let execution_activity = derive_execution_activity(
+        thread_status,
+        thread_state,
+        &contract.state,
+        input.room_busy.then_some("running"),
+        input.room_busy,
+        false,
+        input.has_tool_step,
+        input.doing,
+    );
+
+    LiveWorkProjection {
+        work_state: contract.state,
+        execution_state,
+        thread_status,
+        execution_activity,
+        thread_state,
+        thread_group,
+        surface,
         visibility_reason: visibility.reason,
         drawer_lead: visibility.drawer_lead.map(|lead| lead.as_str().to_owned()),
         status_label: status_label.to_owned(),
@@ -1649,6 +2217,10 @@ pub fn project_execution(
             status,
             live_state,
             archived: false,
+            parked: false,
+            has_pending_approval: false,
+            room_busy: false,
+            has_tool_step: false,
             assistant,
             agent_id: ctx.agent_id,
             plan: exec.plan,
@@ -1725,6 +2297,10 @@ mod tests {
             status,
             live_state,
             archived: false,
+            parked: false,
+            has_pending_approval: false,
+            room_busy: false,
+            has_tool_step: false,
             assistant: true,
             agent_id: None,
             plan: None,
@@ -2153,6 +2729,10 @@ mod tests {
                                             status,
                                             live_state,
                                             archived: false,
+                                            parked: false,
+                                            has_pending_approval: false,
+                                            room_busy: false,
+                                            has_tool_step: false,
                                             assistant,
                                             agent_id,
                                             plan,
@@ -2530,5 +3110,197 @@ mod tests {
                 descendants: 0,
             }
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises all canonical ThreadStatus and ExecutionActivity projection branches"
+    )]
+    fn thread_status_and_execution_activity_cover_all_canonical_variants() {
+        for status in [
+            ThreadStatus::Active,
+            ThreadStatus::NeedsYou,
+            ThreadStatus::Done,
+            ThreadStatus::Parked,
+            ThreadStatus::Archived,
+        ] {
+            assert_eq!(ThreadStatus::parse(status.as_str()), Some(status));
+            assert_eq!(status.to_string(), status.as_str());
+        }
+        assert_eq!(ThreadStatus::parse("unknown"), None);
+
+        for activity in [
+            ExecutionActivity::Idle,
+            ExecutionActivity::Thinking,
+            ExecutionActivity::RunningTools,
+            ExecutionActivity::WaitingInput,
+            ExecutionActivity::Error,
+        ] {
+            assert_eq!(ExecutionActivity::parse(activity.as_str()), Some(activity));
+            assert_eq!(activity.to_string(), activity.as_str());
+        }
+        assert_eq!(ExecutionActivity::parse("unknown"), None);
+
+        let tree = sample_tree();
+        let now = at(120);
+
+        // Discussion thread: idle, parked, busy thinking, busy running tools, waiting approval, archived.
+        let discussion = |room_busy: bool,
+                          has_tool_step: bool,
+                          parked: bool,
+                          archived: bool,
+                          has_pending_approval: bool,
+                          doing: Option<&'static str>,
+                          agent_id: Option<&'static str>| {
+            project_thread(
+                &tree,
+                &ThreadProjectionInput {
+                    room_id: RoomId::new(77),
+                    task: None,
+                    session: None,
+                    agent_id,
+                    archived,
+                    parked,
+                    has_pending_approval,
+                    room_busy,
+                    has_tool_step,
+                    doing,
+                    last_message: Some("Checking status"),
+                    replies: 2,
+                    updated: at(115),
+                },
+                now,
+            )
+        };
+
+        let idle = discussion(false, false, false, false, false, None, None);
+        assert_eq!(idle.thread_status, ThreadStatus::Active);
+        assert_eq!(idle.execution_activity, ExecutionActivity::Idle);
+        assert_eq!(idle.surface, AttentionSurface::HomeDirect);
+
+        let parked = discussion(false, false, true, false, false, None, None);
+        assert_eq!(parked.thread_status, ThreadStatus::Parked);
+        assert_eq!(parked.execution_activity, ExecutionActivity::Idle);
+
+        let thinking = discussion(
+            true,
+            false,
+            false,
+            false,
+            false,
+            Some("Drafting reply"),
+            None,
+        );
+        assert_eq!(thinking.thread_status, ThreadStatus::Active);
+        assert_eq!(thinking.execution_activity, ExecutionActivity::Thinking);
+
+        let running_tools = discussion(
+            true,
+            false,
+            false,
+            false,
+            false,
+            Some("Running: cargo nextest"),
+            Some("qa-bot"),
+        );
+        assert_eq!(running_tools.thread_status, ThreadStatus::Active);
+        assert_eq!(
+            running_tools.execution_activity,
+            ExecutionActivity::RunningTools
+        );
+        assert_eq!(running_tools.surface, AttentionSurface::TeamDrawer);
+        assert_eq!(running_tools.drawer_lead.as_deref(), Some("eng-lead"));
+
+        let waiting = discussion(false, false, false, false, true, None, Some("qa-bot"));
+        assert_eq!(waiting.thread_status, ThreadStatus::NeedsYou);
+        assert_eq!(waiting.execution_activity, ExecutionActivity::WaitingInput);
+        assert_eq!(waiting.surface, AttentionSurface::NeedsYou);
+
+        let archived = discussion(false, false, true, true, true, None, None);
+        assert_eq!(archived.thread_status, ThreadStatus::Archived);
+        assert_eq!(archived.execution_activity, ExecutionActivity::Idle);
+
+        // Work-backed thread: failed, done, waiting approval, and active runner session folding.
+        let mut failed_task = base_task_input("working", Some("crashed"));
+        failed_task.doing = Some("Process exited");
+        let failed = project_thread(
+            &tree,
+            &ThreadProjectionInput {
+                room_id: RoomId::new(88),
+                task: Some(failed_task),
+                session: None,
+                agent_id: None,
+                archived: false,
+                parked: false,
+                has_pending_approval: false,
+                room_busy: false,
+                has_tool_step: false,
+                doing: None,
+                last_message: None,
+                replies: 0,
+                updated: at(115),
+            },
+            now,
+        );
+        assert_eq!(failed.thread_status, ThreadStatus::Active);
+        assert_eq!(failed.execution_activity, ExecutionActivity::Error);
+
+        let mut done_task = base_task_input("done", Some("done"));
+        done_task.done_at = Some(at(110));
+        let done = project_thread(
+            &tree,
+            &ThreadProjectionInput {
+                room_id: RoomId::new(89),
+                task: Some(done_task),
+                session: None,
+                agent_id: None,
+                archived: false,
+                parked: false,
+                has_pending_approval: false,
+                room_busy: false,
+                has_tool_step: false,
+                doing: None,
+                last_message: None,
+                replies: 1,
+                updated: at(115),
+            },
+            now,
+        );
+        assert_eq!(done.thread_status, ThreadStatus::Done);
+        assert_eq!(done.execution_activity, ExecutionActivity::Idle);
+
+        let active_session = SessionProjectionInput {
+            session_id: "r-abc123",
+            status: "running",
+            question: None,
+            direct: false,
+            doing: Some("Reading lib.rs"),
+            place: Some("Linux PC"),
+            since: Some(at(112)),
+            updated: at(118),
+        };
+        let folded = project_thread(
+            &tree,
+            &ThreadProjectionInput {
+                room_id: RoomId::new(90),
+                task: Some(base_task_input("todo", None)),
+                session: Some(active_session),
+                agent_id: None,
+                archived: false,
+                parked: false,
+                has_pending_approval: false,
+                room_busy: false,
+                has_tool_step: false,
+                doing: None,
+                last_message: None,
+                replies: 0,
+                updated: at(118),
+            },
+            now,
+        );
+        assert_eq!(folded.thread_status, ThreadStatus::Active);
+        assert_eq!(folded.execution_activity, ExecutionActivity::RunningTools);
+        assert_eq!(folded.thread_state, ThreadState::Running);
     }
 }

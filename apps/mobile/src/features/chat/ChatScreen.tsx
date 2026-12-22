@@ -59,7 +59,7 @@ import {
   useRoomLive,
   useRoomOpenRefresh,
   useSetRoomTarget,
-  useTask,
+  useThread,
 } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
@@ -139,7 +139,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const complete = useChat((s) => s.complete[room] ?? false);
   const thread = here ? (data?.thread ?? null) : null;
   const threadIssue = thread ? data?.issues?.find((t) => t.id === thread.task) : undefined;
-  const threadTaskPage = useTask(thread?.task ?? null, thread?.running === true);
+  const threadData = useThread(thread?.room ?? null, thread?.task ?? null, thread?.running === true);
+  const threadDetail = threadData.data?.detail ?? null;
+  const threadTaskPage = threadData.data?.taskPage;
   const live = useLive((s) => liveLine(s, room, here ? data?.live : null));
   const doingSeq = useLive((s) => s.doingSeq[room] ?? 1);
   const thinkingHeading = useLive((s) => s.thinkingHeading[room] ?? null);
@@ -171,12 +173,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         ? buildThreadPillSummary({
             thread,
             issue: threadIssue,
-            fullTask: threadTaskPage.data,
+            detail: threadDetail,
+            fullTask: threadTaskPage,
             data: here ? data : undefined,
             handoff,
           })
         : null,
-    [thread, threadIssue, threadTaskPage.data, here, data, handoff],
+    [thread, threadIssue, threadDetail, threadTaskPage, here, data, handoff],
   );
   // The request waiting on you that asks in this room (including inside a thread), inline above the composer.
   const inlineAsk = useMemo(
@@ -184,7 +187,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     [thread, pillSummary?.waitingApproval, data?.approvals, data?.agents, room],
   );
   const name = thread
-    ? (threadIssue?.title ?? threadTaskPage.data?.title ?? current?.name ?? "Thread")
+    ? (threadDetail?.title ?? threadIssue?.title ?? threadTaskPage?.title ?? current?.name ?? "Thread")
     : chatTitle({ main: room === mainRoom, name: current?.name }, agent ? visible(agent.name) : undefined, customEmberName(data));
   // Who notices the room's events and whom the message box writes to: the room's agent, else the ember by its name.
   const noticer = agent ? visible(agent.name) : emberName(data);
@@ -805,11 +808,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             {emberLiteActive && chat !== undefined ? <LiteRepliesTray onOpenAccount={() => navigation.navigate("Account")} /> : null}
             {thread && pillSummary?.waitingDecision ? (
               <ThreadDecisionInline
+                room={room}
                 taskId={thread.task}
                 decision={pillSummary.waitingDecision}
-                decideBy={threadIssue?.decideBy ?? threadTaskPage.data?.decideBy}
-                updated={threadIssue?.updated ?? threadTaskPage.data?.updated ?? ""}
-                artifacts={threadIssue?.artifacts ?? threadTaskPage.data?.artifacts ?? []}
+                decideBy={threadIssue?.decideBy ?? threadTaskPage?.decideBy}
+                updated={threadIssue?.updated ?? threadTaskPage?.updated ?? ""}
+                artifacts={threadIssue?.artifacts ?? threadTaskPage?.artifacts ?? []}
                 expanded={decisionSheetOpen}
                 onExpandedChange={setDecisionSheetOpen}
               />
@@ -973,7 +977,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               visible={planSheetOpen}
               onClose={() => setPlanSheetOpen(false)}
               summary={pillSummary}
-              loading={threadTaskPage.isLoading}
+              loading={threadData.isLoading}
               onAnswer={pillSummary.waitingDecision ? () => setDecisionSheetOpen(true) : undefined}
             />
             <ThreadOutputsDetailsSheet
@@ -982,7 +986,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               room={room}
               taskId={thread.task}
               issue={threadIssue}
-              fullTask={threadTaskPage.data}
+              fullTask={threadTaskPage}
               data={here ? data : undefined}
               summary={pillSummary}
               onOpenFile={openThreadOutputFile}

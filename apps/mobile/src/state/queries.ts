@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 import {
   ApiError,
   followRoomLive,
+  isUnsupportedThreadRoute,
   type AcpRegistryQuery,
   type AgentBrainWrite,
   type AgentChange,
@@ -45,8 +46,12 @@ import {
   type TaskQueryRequest,
   type TasksQuery,
   type TaskViewPatch,
+  type ThreadDetail,
+  type ThreadListQuery,
+  type TaskPage,
   type TrustedRequestersPage,
 } from "@/api";
+import { threadDetailToTaskPage } from "@/features/chat/threadSecondScreen";
 import { isOlderServer } from "@/features/diary/store";
 import { renameEmber, type RenameOutcome } from "@/features/ember/name";
 import { applyChange } from "@/features/ember/picker";
@@ -209,6 +214,45 @@ export function useTask(id: number | null | undefined, live = false) {
     enabled: id != null,
     queryFn: ({ signal }) => api.tasks.get(id!, signal),
     refetchInterval: live && id != null ? 4_000 : false,
+  });
+}
+
+export interface ThreadQueryResult {
+  detail: ThreadDetail | null;
+  taskPage: TaskPage | undefined;
+}
+
+/** Lists canonical unified Threads (`GET /api/threads`). */
+export function useThreads(query: ThreadListQuery = {}, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.threads(query),
+    enabled,
+    queryFn: ({ signal }) => api.threads.list(query, signal),
+  });
+}
+
+/** Fetches a canonical unified Thread via `GET /api/threads/{roomId}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
+export function useThread(roomId: number | null | undefined, taskId: number | null | undefined, live = false) {
+  const keyId = roomId ?? (taskId != null ? `task:${taskId}` : -1);
+  return useQuery<ThreadQueryResult>({
+    queryKey: queryKeys.thread(keyId),
+    enabled: roomId != null || taskId != null,
+    queryFn: async ({ signal }): Promise<ThreadQueryResult> => {
+      if (roomId != null) {
+        try {
+          const detail = await api.threads.get(roomId, signal);
+          return { detail, taskPage: threadDetailToTaskPage(detail) };
+        } catch (err) {
+          if (!isUnsupportedThreadRoute(err) || taskId == null) throw err;
+        }
+      }
+      if (taskId != null) {
+        const taskPage = await api.tasks.get(taskId, signal);
+        return { detail: null, taskPage };
+      }
+      return { detail: null, taskPage: undefined };
+    },
+    refetchInterval: live && (roomId != null || taskId != null) ? 4_000 : false,
   });
 }
 

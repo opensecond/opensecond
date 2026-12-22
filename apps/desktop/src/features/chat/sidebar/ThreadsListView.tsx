@@ -3,6 +3,7 @@ import { Button, CastTile, Icon, IconButton, Input, Textarea, cn, useToast } fro
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { roleForWho } from "./castWho.ts";
 import { patchRoomPreviewEdits, setRoomSidebarFilter, setRoomSidebarSearch, type ThreadFilterMode } from "./roomSidebarStore.ts";
+import { tryThreadRoute } from "./sendToThread.ts";
 import { filterAndGroupThreads, type ChannelThreadItem, type ThreadGroupKey } from "./threadModel.ts";
 
 export interface ThreadsListViewProps {
@@ -126,11 +127,15 @@ export function ThreadsListView({
         pushToast({ title: "Thread started", description: title, tone: "success" });
         return;
       }
-      const created = await client.createTask({
-        title,
-        ...(body ? { body } : {}),
-        channelId: roomId,
-      });
+      const openId = await tryThreadRoute(
+        "create",
+        client.createThread &&
+          (() =>
+            client
+              .createThread({ title, ...(body ? { brief: body } : {}), channelId: roomId, start: true })
+              .then((d) => (d.work?.taskId != null ? `task:${d.work.taskId}` : `room:${d.id}`))),
+        () => client.createTask({ title, ...(body ? { body } : {}), channelId: roomId }).then((c) => `task:${c.id}`),
+      );
       setNewTitle("");
       setNewBody("");
       onCancelCreate();
@@ -139,7 +144,7 @@ export function ThreadsListView({
         .getState()
         .refreshRoomState()
         .catch(() => undefined);
-      onOpenThread(`task:${created.id}`);
+      onOpenThread(openId);
       pushToast({ title: "Thread started", description: title, tone: "success" });
     } catch (err) {
       pushToast({

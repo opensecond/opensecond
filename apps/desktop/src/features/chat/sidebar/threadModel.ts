@@ -11,6 +11,7 @@ import type {
   RoomRow,
   RunnerSession,
   TaskLiveEvent,
+  ThreadSummary,
 } from "@/api/types.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
@@ -131,8 +132,51 @@ export interface CollectThreadsInput {
   taskLiveById?: Record<number, TaskLiveEvent>;
   extraTasks?: readonly Issue[];
   extraSessions?: readonly RunnerSession[];
+  canonicalThreads?: readonly ThreadSummary[] | null;
   edits?: RoomPreviewEdits;
   nowMs?: number;
+}
+
+/** Maps a canonical `ThreadSummary` DTO from `/api/threads` directly onto `ChannelThreadItem`. */
+export function threadSummaryToChannelItem(summary: ThreadSummary, nowMs = Date.now()): ChannelThreadItem {
+  const work = summary.work ?? null;
+  const exec = summary.execution ?? null;
+  const kind: ChannelThreadItem["kind"] = work ? "task" : exec?.sessionId ? "session" : "discussion";
+  const group = canonicalGroup(summary.threadGroup) ?? statusToGroup(summary.status);
+  const planDone = work?.plan?.done ?? work?.progress ?? null;
+  const planTotal = work?.plan?.total ?? work?.total ?? null;
+  const id = work ? `task:${work.taskId}` : `room:${summary.id}`;
+  return {
+    id,
+    kind,
+    group,
+    title: summary.title,
+    subtitle: summary.statusSummary || summary.lastMessage || summary.statusLabel,
+    taskId: work?.taskId ?? null,
+    roomId: summary.id,
+    sessionId: exec?.sessionId ?? null,
+    parentRoomId: summary.channelId,
+    prNumber: extractPrNumber(summary.title, summary.statusSummary),
+    planDone,
+    planTotal,
+    progressFraction: planTotal && planTotal > 0 ? Math.min(1, (planDone ?? 0) / planTotal) : null,
+    unread: summary.unread > 0 || summary.status === "needs_you",
+    updatedAt: summary.updatedAt,
+    timeLabel: formatRelativeShort(summary.updatedAt, nowMs),
+    repliesCount: summary.replies,
+    workerName: exec?.worker ? "Coding Worker" : null,
+    workerPlace: exec?.place ?? exec?.machine ?? null,
+    surface: summary.surface ?? null,
+    drawerLead: summary.drawerLead ?? null,
+    teammate: summary.agentId ?? null,
+    decision: work?.decision
+      ? {
+          question: work.decision.question,
+          context: work.decision.context ?? null,
+          options: work.decision.options.length > 0 ? work.decision.options : ["Approve", "Request changes"],
+        }
+      : null,
+  };
 }
 
 const PR_PATTERN = /\b(?:PR\s*)?#(\d{1,6})\b/i;
@@ -272,6 +316,16 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
   for (const exec of input.executions ?? []) {
     if (exec.task != null && !execByTaskId.has(exec.task)) execByTaskId.set(exec.task, exec);
     if (exec.session && !execBySessionId.has(exec.session)) execBySessionId.set(exec.session, exec);
+  }
+
+  // 0. Canonical threads hydrated from `/api/threads`.
+  for (const summary of input.canonicalThreads ?? []) {
+    if (summary.channelId !== input.roomId) continue;
+    const item = threadSummaryToChannelItem(summary, nowMs);
+    if (item.taskId != null) coveredTaskIds.add(item.taskId);
+    coveredRoomIds.add(summary.id);
+    if (item.sessionId) execBySessionId.delete(item.sessionId);
+    byId.set(item.id, item);
   }
 
   // 1. Issues / tasks attached to this channel.
@@ -666,8 +720,9 @@ export function synthesizeActiveThread(
       workerPlace: session?.place ?? session?.machine ?? null,
     };
   }
-  if (threadId.startsWith("room:")) {
-    const roomId = Number.parseInt(threadId.slice(5), 10);
+  if (threadId.startsWith("room:") || threadId.startsWith("thread-")) {
+    const raw = threadId.startsWith("room:") ? threadId.slice(5) : threadId.slice(7);
+    const roomId = Number.parseInt(raw, 10);
     if (!Number.isFinite(roomId) || roomId <= 0) return null;
     const room = state?.rooms?.find((r) => r.id === roomId);
     return {

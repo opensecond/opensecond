@@ -29,6 +29,7 @@ mod approve;
 mod auth;
 mod backup;
 mod builtin_ai;
+mod canonical_threads;
 mod cloud_vm;
 mod compute;
 mod connect;
@@ -408,6 +409,13 @@ fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter
 #[inline(never)]
 fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
+        .routes(routes!(canonical_threads::list, canonical_threads::create))
+        .routes(routes!(
+            canonical_threads::detail,
+            canonical_threads::update
+        ))
+        .routes(routes!(canonical_threads::send_message))
+        .routes(routes!(canonical_threads::update_work))
         .routes(routes!(tasks::list, tasks::create))
         .routes(routes!(tasks::detail, tasks::rename))
         .routes(routes!(tasks::message))

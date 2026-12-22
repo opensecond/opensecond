@@ -60,16 +60,18 @@ describe("talk store", () => {
       quotes: [{ messageId: 5, excerpt: "exact highlighted phrase" }],
     });
 
+    server.on("POST", "/api/threads/9/messages", () =>
+      json(200, { ok: true, delivery: "worker", queued: false, started: true, status: "active", activity: "thinking" }),
+    );
     await store.getState().send(9, {
       text: "steer excerpt",
       files: [],
       reply: { id: 5, mine: false, text: "highlighted line", quoted: true },
       isThread: true,
     });
-    expect(server.to("/api/talk")[2]?.body).toEqual({
+    expect(server.to("/api/threads/9/messages")[0]?.body).toEqual({
       text: "steer excerpt",
       files: [],
-      room: 9,
       replyTo: 5,
       replyQuote: "highlighted line",
       quotes: [{ messageId: 5, excerpt: "highlighted line" }],
@@ -116,19 +118,20 @@ describe("talk store", () => {
       ...expectedWire,
     });
 
-    server.on("POST", "/api/talk", () => json(500, { error: "busy" }));
+    server.on("POST", "/api/threads/11/messages", () => json(500, { error: "busy" }));
     await store.getState().send(11, {
       text: "steer multi",
       files: [],
       quotes,
       isThread: true,
     });
-    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 200 }));
+    server.on("POST", "/api/threads/11/messages", () =>
+      json(200, { ok: true, delivery: "worker", queued: false, started: true, status: "active", activity: "thinking" }),
+    );
     await store.getState().retry(11);
-    expect(server.to("/api/talk")[3]?.body).toEqual({
+    expect(server.to("/api/threads/11/messages")[1]?.body).toEqual({
       text: "steer multi",
       files: [],
-      room: 11,
       ...expectedWire,
     });
   });
@@ -184,34 +187,53 @@ describe("talk store", () => {
     expect(store.getState().pending[1]).toBeUndefined();
   });
 
-  it("sends a Task's Scope through /api/talk like any Channel, clears when queued, and retries the same way", async () => {
+  it("sends a Task's Scope through /api/threads/{id}/messages, clears when queued, and retries the same way", async () => {
     const { server, store, sent } = setup();
-    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 101 }));
+    server.on("POST", "/api/threads/9/messages", () =>
+      json(200, { ok: true, delivery: "worker", queued: false, started: true, status: "active", activity: "thinking" }),
+    );
     await store.getState().send(9, { text: "steer it", files: [], reply: { id: 5, mine: true, text: "earlier" }, isThread: true });
     expect(server.to("/api/rooms/9/steer")).toHaveLength(0);
-    expect(server.to("/api/talk")[0]?.body).toEqual({
+    expect(server.to("/api/talk")).toHaveLength(0);
+    expect(server.to("/api/threads/9/messages")[0]?.body).toEqual({
       text: "steer it",
       files: [],
-      room: 9,
       replyTo: 5,
       quotes: [{ messageId: 5 }],
     });
     expect(store.getState().pending[9]).toMatchObject({ text: "steer it", after: 5, failed: false, isThread: true });
     expect(sent).toEqual([9]);
 
-    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, queued: 7 }));
+    server.on("POST", "/api/threads/9/messages", () =>
+      json(200, { ok: true, delivery: "queued", queued: true, started: false, status: "active", activity: "thinking" }),
+    );
     await store.getState().send(9, { text: "queued steer", files: [], isThread: true });
     expect(store.getState().pending[9]).toBeUndefined();
 
-    server.on("POST", "/api/talk", () => json(500, { error: "worker busy" }));
+    server.on("POST", "/api/threads/9/messages", () => json(500, { error: "worker busy" }));
     await store.getState().send(9, { text: "retry me", files: [], isThread: true });
     expect(store.getState().pending[9]).toMatchObject({ note: "Not sent: worker busy", failed: true, isThread: true });
 
-    server.on("POST", "/api/talk", () => json(200, { ok: true, started: true, id: 103 }));
+    server.on("POST", "/api/threads/9/messages", () =>
+      json(200, { ok: true, delivery: "worker", queued: false, started: true, status: "active", activity: "thinking" }),
+    );
     await store.getState().retry(9);
     expect(server.to("/api/rooms/9/steer")).toHaveLength(0);
-    expect(server.to("/api/talk")).toHaveLength(4);
+    expect(server.to("/api/talk")).toHaveLength(0);
+    expect(server.to("/api/threads/9/messages")).toHaveLength(4);
     expect(store.getState().pending[9]).toMatchObject({ text: "retry me", failed: false, note: null });
+  });
+
+  it("falls back to /api/talk on older servers without /api/threads/{id}/messages (404, 405, 501)", async () => {
+    for (const status of [404, 405, 501]) {
+      const { server, store } = setup();
+      server.on("POST", "/api/threads/9/messages", () => json(status, { error: "not available" }));
+      server.on("POST", "/api/talk", () => json(200, { ok: true, started: true }));
+      await store.getState().send(9, { text: `fallback-${status}`, files: [], isThread: true });
+      expect(server.to("/api/threads/9/messages")).toHaveLength(1);
+      expect(server.to("/api/talk")[0]?.body).toEqual({ text: `fallback-${status}`, files: [], room: 9 });
+      expect(store.getState().pending[9]).toMatchObject({ text: `fallback-${status}`, failed: false, note: null });
+    }
   });
 });
 

@@ -29,5 +29,6 @@ export type * from "./taskFilters";
 export type * from "./taskThread";
 export type * from "./tasks";
 export type * from "./theme";
+export type * from "./threads";
 export type * from "./trace";
 export type * from "./spaces";
