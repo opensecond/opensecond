@@ -10,7 +10,10 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/serve
 type Props = Record<string, unknown>;
 type ListItem = { kind: string; key: string; msg?: ChatMsg };
 
-const captured = vi.hoisted(() => ({ flatListProps: null as Props | null }));
+const captured = vi.hoisted(() => ({
+  flatListProps: null as Props | null,
+  scrollToOffset: vi.fn(),
+}));
 
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => undefined) }));
 
@@ -21,6 +24,9 @@ vi.mock("react-native", () => ({
   Pressable: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
   FlatList: (props: Props & { data: ListItem[]; renderItem: (info: { item: ListItem }) => ReactNode }) => {
     captured.flatListProps = props;
+    if (props.ref && typeof props.ref === "object" && "current" in props.ref) {
+      (props.ref as { current: unknown }).current = { scrollToOffset: captured.scrollToOffset };
+    }
     return (
       <div data-testid="flat-list">
         {props.data.map((item) => (
@@ -122,12 +128,14 @@ function renderList(overrides: Partial<Parameters<typeof MessageList>[0]> = {}) 
 describe("MessageList scroll wiring", () => {
   beforeEach(() => {
     captured.flatListProps = null;
+    captured.scrollToOffset.mockClear();
   });
 
-  it("wires all scroll, drag, momentum, and content-size handlers on the inverted FlatList without MVCP while pinned", () => {
+  it("keeps maintainVisibleContentPosition always mounted with frame-accurate scroll throttling", () => {
     const { flatList } = renderList();
     expect(flatList.inverted).toBe(true);
-    expect(flatList.maintainVisibleContentPosition).toBeUndefined();
+    expect(flatList.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+    expect(flatList.scrollEventThrottle).toBe(16);
     expect(typeof flatList.onScroll).toBe("function");
     expect(typeof flatList.onScrollBeginDrag).toBe("function");
     expect(typeof flatList.onScrollEndDrag).toBe("function");
@@ -143,10 +151,51 @@ describe("MessageList scroll wiring", () => {
     expect(html).toContain('data-testid="quick-replies">Sounds good</div>');
   });
 
-  it("keeps the newest assistant message directly behind the live working row while working", () => {
+  it("keeps index 0 anchored while working and pinned so streaming updates do not jitter", () => {
     const { flatList } = renderList({ working: true, doing: "Checking" });
     const data = flatList.data as ListItem[];
     expect(data.map((item) => item.key)).toEqual(["working", "3", "2", "1"]);
+    expect(flatList.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+  });
+
+  it("does not scroll back to newest during the endDrag-to-momentumBegin gap on an upward flick", () => {
+    const { flatList } = renderList();
+    const onScrollBeginDrag = flatList.onScrollBeginDrag as () => void;
+    const onScrollEndDrag = flatList.onScrollEndDrag as (e: unknown) => void;
+    const onContentSizeChange = flatList.onContentSizeChange as (w: number, h: number) => void;
+
+    onScrollBeginDrag();
+    onScrollEndDrag({
+      nativeEvent: {
+        contentOffset: { x: 0, y: 70 },
+        contentInset: { top: 0, bottom: 0, left: 0, right: 0 },
+        velocity: { x: 0, y: 1.8 },
+        targetContentOffset: { x: 0, y: 480 },
+      },
+    });
+    onContentSizeChange(390, 1400);
+
+    expect(captured.scrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it("does not scroll back to newest when content grows after a small upward drag within NEAR_NEWEST", () => {
+    const { flatList } = renderList();
+    const onScrollBeginDrag = flatList.onScrollBeginDrag as () => void;
+    const onScrollEndDrag = flatList.onScrollEndDrag as (e: unknown) => void;
+    const onContentSizeChange = flatList.onContentSizeChange as (w: number, h: number) => void;
+
+    onScrollBeginDrag();
+    onScrollEndDrag({
+      nativeEvent: {
+        contentOffset: { x: 0, y: 80 },
+        contentInset: { top: 0, bottom: 0, left: 0, right: 0 },
+        velocity: { x: 0, y: 0 },
+        targetContentOffset: { x: 0, y: 80 },
+      },
+    });
+    onContentSizeChange(390, 1400);
+
+    expect(captured.scrollToOffset).not.toHaveBeenCalled();
   });
 
   it("includes liveSplit in FlatList extraData so streaming updates re-render the working row", () => {

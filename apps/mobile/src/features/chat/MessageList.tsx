@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FlatList,
   Platform,
@@ -23,7 +23,15 @@ import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
 import { EventBatch } from "./EventBatch";
 import { isMessagePinned } from "./pinnedMessages";
-import { createPinController, isNewSend, newestFollowSignature, newestOffset, type PinAction, type ScrollPhase } from "./pinning";
+import {
+  createPinController,
+  isNewSend,
+  newestFollowSignature,
+  newestOffset,
+  visibleContentAnchor,
+  type PinAction,
+  type ScrollPhase,
+} from "./pinning";
 import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
@@ -44,6 +52,7 @@ const NO_LANES: readonly Live[] = [];
 const NO_STEPS: readonly LiveStep[] = [];
 const NO_GROUPS: readonly LiveActivityGroup[] = [];
 const NO_SUBAGENTS: readonly LiveSubagent[] = [];
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface MessageListProps {
   /** The room on screen: another one opens at its newest message. */
@@ -160,6 +169,7 @@ export function MessageList(props: MessageListProps) {
   const warmLook = useWarmChat();
   const list = useRef<FlatList<Item>>(null);
   const [away, setAway] = useState(false);
+  const [holdingPosition, setHoldingPosition] = useState(false);
   const [unseen, setUnseen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [menu, setMenu] = useState<ChatMsg | null>(null);
@@ -208,6 +218,7 @@ export function MessageList(props: MessageListProps) {
     function apply(action: PinAction) {
       if (action.syncedInset !== undefined) keyboardInset.current = action.syncedInset;
       setAway(action.away);
+      setHoldingPosition(action.holdingPosition);
       if (action.clearUnseen) setUnseen(false);
       if (action.pinTimerMs === null) {
         clearTimeout(pinTimer.current);
@@ -230,7 +241,19 @@ export function MessageList(props: MessageListProps) {
   const handleScroll = useCallback(
     (phase: ScrollPhase) => (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       applyAction(
-        getPin().onScroll(Platform.OS, e.nativeEvent.contentOffset.y, keyboardInset.current, phase, e.nativeEvent.contentInset?.top),
+        getPin().onScroll(
+          Platform.OS,
+          e.nativeEvent.contentOffset.y,
+          keyboardInset.current,
+          phase,
+          e.nativeEvent.contentInset?.top,
+          phase === "endDrag"
+            ? {
+                velocityY: e.nativeEvent.velocity?.y,
+                targetOffsetY: e.nativeEvent.targetContentOffset?.y,
+              }
+            : undefined,
+        ),
       );
     },
     [applyAction, getPin],
@@ -262,6 +285,7 @@ export function MessageList(props: MessageListProps) {
   const [toGo, setToGo] = useState<{ animated: boolean; roomReset?: boolean } | null>(null);
   const goNewest = (animated: boolean, roomReset = false) => {
     setAway(false);
+    setHoldingPosition(false);
     setUnseen(false);
     setToGo({ animated, roomReset });
   };
@@ -368,12 +392,12 @@ export function MessageList(props: MessageListProps) {
     startedAt,
     liveText,
   ]);
-  const items = useMemo<Item[]>(() => {
+  const { items, ephemeralHeadCount } = useMemo<{ items: Item[]; ephemeralHeadCount: number }>(() => {
     const top: Item[] = [];
     if (working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed))
       top.push({ kind: "working", key: "working" });
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
-    return [...top, ...[...rows].reverse()];
+    return { items: [...top, ...[...rows].reverse()], ephemeralHeadCount: top.length };
   }, [rows, pending, delivered, working, hasStreamText, lanes.length]);
 
   // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
@@ -386,9 +410,9 @@ export function MessageList(props: MessageListProps) {
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
   const seenLatest = useRef(latest);
   useEffect(() => {
-    if (latest !== seenLatest.current && away) setUnseen(true);
+    if (latest !== seenLatest.current && (away || holdingPosition)) setUnseen(true);
     seenLatest.current = latest;
-  }, [latest, away]);
+  }, [latest, away, holdingPosition]);
   // At the newest, what arrives (a reply, even behind the working row, or quick replies/proposals) keeps the newest in
   // view; away, it doesn't move.
   const latestMsg = chat?.at(-1);
@@ -408,7 +432,7 @@ export function MessageList(props: MessageListProps) {
   );
   const handledToGo = useRef(toGo);
   const followed = useRef<string | null>(followSignature);
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (toGo && toGo !== handledToGo.current) {
       handledToGo.current = toGo;
       followed.current = followSignature;
@@ -610,6 +634,8 @@ export function MessageList(props: MessageListProps) {
     : [];
 
   const listExtra = useMemo(() => ({ pinnedIds, highlightedId, quickId, liveSplit }), [pinnedIds, highlightedId, quickId, liveSplit]);
+  const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
+  const maintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
 
   return (
     <View style={styles.fill}>
@@ -642,7 +668,7 @@ export function MessageList(props: MessageListProps) {
         onMomentumScrollBegin={onMomentumScrollBegin}
         onMomentumScrollEnd={onMomentumScrollEnd}
         onContentSizeChange={onContentSizeChange}
-        scrollEventThrottle={100}
+        scrollEventThrottle={16}
         onScrollToIndexFailed={(info) => {
           list.current?.scrollToOffset({
             offset: info.averageItemLength * info.index,
@@ -657,8 +683,10 @@ export function MessageList(props: MessageListProps) {
             });
           }, 120);
         }}
-        // Held in place only while you read further up; at the newest, what arrives pushes the rest up, above the keyboard.
-        maintainVisibleContentPosition={away ? { minIndexForVisible: 1 } : undefined}
+        // Always mounted so Fabric never toggles `collapsableChildren` mid-scroll and there is zero lag window when
+        // scrolling up. While holding position above the newest edge, skips ephemeral head rows (`working`/`pending`)
+        // so handoff unmounts cannot break anchoring; while pinned at newest, keeps index 0 for smooth streaming.
+        maintainVisibleContentPosition={maintainVisibleContentPosition}
         ListEmptyComponent={
           // One View: the inverted list flips it back upright through its style; a bare element, a Fragment or a component
           // that takes no style (Welcome) would show upside down.

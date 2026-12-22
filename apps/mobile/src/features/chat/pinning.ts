@@ -9,6 +9,12 @@ export const NEAR_NEWEST = 120;
 /** Distance from the newest offset that counts as landed cleanly at the bottom of the latest message. */
 export const PIN_LANDED_EPSILON = 4;
 
+/** Minimum distance above newest for a deliberate upward drag to detach auto-follow before reaching `NEAR_NEWEST`. */
+export const USER_DETACH_DISTANCE = 24;
+
+/** Minimum upward travel during a drag to treat it as intentional scroll-up rather than settling downward. */
+export const USER_DETACH_DELTA = 8;
+
 /** Maximum corrective non-animated snaps when a programmatic scroll stops short of the newest message. */
 export const MAX_PIN_RETRIES = 2;
 
@@ -83,8 +89,36 @@ export function newestFollowSignature(input: FollowSignatureInput): string | nul
 
 export type ScrollPhase = "scroll" | "endDrag" | "momentumEnd";
 
+export interface ScrollEndMetrics {
+  velocityY?: number | null;
+  targetOffsetY?: number | null;
+}
+
+export interface MaintainVisibleContentPositionConfig {
+  minIndexForVisible: number;
+}
+
+/**
+ * Keeps native `maintainVisibleContentPosition` permanently mounted so Fabric never flips `collapsableChildren`
+ * mid-scroll and there is zero lag window when a user starts scrolling up. While holding a scroll position above
+ * the newest edge, advances past ephemeral head rows (`working`/`pending`) so unmounting or resizing them on
+ * handoff cannot cause native MVCP to bail out; while pinned at the newest edge, anchors at index 0 so streamed
+ * lines and quick-reply expansions grow without jitter.
+ */
+export function visibleContentAnchor(
+  holdingPosition: boolean,
+  ephemeralHeadCount: number,
+  itemCount: number,
+): MaintainVisibleContentPositionConfig {
+  if (!holdingPosition || ephemeralHeadCount <= 0 || itemCount <= 1) {
+    return { minIndexForVisible: 0 };
+  }
+  return { minIndexForVisible: Math.min(ephemeralHeadCount, itemCount - 1) };
+}
+
 export interface PinAction {
   away: boolean;
+  holdingPosition: boolean;
   clearUnseen: boolean;
   scroll: { animated: boolean } | null;
   /** Number: (re)arm timer; null: clear timer; undefined: leave unchanged. */
@@ -102,32 +136,39 @@ export interface PinAction {
  */
 export function createPinController() {
   let away = false;
+  let detached = false;
   let distance = 0;
   let observedDistance = 0;
+  let dragStartDistance = 0;
   let dragging = false;
   let momentum = false;
   let keyboardMoving = false;
   let pinning = false;
   let pinAnimated = false;
   let pinRetries = 0;
+  let mvcpRepins = 0;
   let hasScrollSampleSincePin = false;
   let needsPinScroll = false;
   let contentHeight = 0;
 
   const userScrolling = () => dragging || momentum;
+  const holdingPosition = () => away || detached || userScrolling();
 
   const beginPin = (animated: boolean): PinAction => {
     away = false;
+    detached = false;
     distance = 0;
     dragging = false;
     momentum = false;
     pinning = true;
     pinAnimated = animated;
     pinRetries = 0;
+    mvcpRepins = 0;
     hasScrollSampleSincePin = false;
     needsPinScroll = false;
     return {
       away: false,
+      holdingPosition: false,
       clearUnseen: true,
       scroll: { animated },
       pinTimerMs: animated ? PIN_ANIMATED_SETTLE_MS : PIN_SNAP_SETTLE_MS,
@@ -140,37 +181,43 @@ export function createPinController() {
     resetForRoom(): PinAction {
       contentHeight = 0;
       observedDistance = 0;
+      dragStartDistance = 0;
       keyboardMoving = false;
       return { ...beginPin(false), keyboardTimerMs: null };
     },
 
     onArrival(animated: boolean): PinAction {
-      if (away || userScrolling()) return { away, clearUnseen: false, scroll: null };
+      if (holdingPosition()) return { away, holdingPosition: true, clearUnseen: false, scroll: null };
       if (keyboardMoving) {
         needsPinScroll = true;
-        return { away: false, clearUnseen: false, scroll: null };
+        return { away: false, holdingPosition: false, clearUnseen: false, scroll: null };
       }
       if (pinning) {
         const nextAnimated = pinAnimated && animated;
         pinAnimated = nextAnimated;
         pinRetries = 0;
+        mvcpRepins = 0;
         hasScrollSampleSincePin = false;
         needsPinScroll = false;
         return {
           away: false,
+          holdingPosition: false,
           clearUnseen: true,
           scroll: { animated: nextAnimated },
           pinTimerMs: nextAnimated ? PIN_ANIMATED_SETTLE_MS : PIN_SNAP_SETTLE_MS,
         };
       }
+      observedDistance = Math.max(0, distance);
       distance = 0;
       pinning = true;
       pinAnimated = animated;
       pinRetries = 0;
+      mvcpRepins = 0;
       hasScrollSampleSincePin = false;
       needsPinScroll = false;
       return {
         away: false,
+        holdingPosition: false,
         clearUnseen: true,
         scroll: { animated },
         pinTimerMs: animated ? PIN_ANIMATED_SETTLE_MS : PIN_SNAP_SETTLE_MS,
@@ -180,53 +227,66 @@ export function createPinController() {
     onContentSizeChange(height: number): PinAction {
       const prev = contentHeight;
       contentHeight = height;
-      if (height <= 0 || height === prev) return { away, clearUnseen: false, scroll: null };
-      if (away || userScrolling()) return { away, clearUnseen: false, scroll: null };
+      if (height <= 0 || height === prev) return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null };
+      if (holdingPosition()) return { away, holdingPosition: true, clearUnseen: false, scroll: null };
       if (keyboardMoving) {
         if (pinning || distance > PIN_LANDED_EPSILON) needsPinScroll = true;
-        return { away: false, clearUnseen: false, scroll: null };
+        return { away: false, holdingPosition: false, clearUnseen: false, scroll: null };
       }
       if (pinning) {
         const keepSmooth = pinAnimated && observedDistance > NEAR_NEWEST;
         hasScrollSampleSincePin = false;
         return {
           away: false,
+          holdingPosition: false,
           clearUnseen: true,
           scroll: { animated: keepSmooth },
           pinTimerMs: keepSmooth ? PIN_ANIMATED_SETTLE_MS : PIN_SNAP_SETTLE_MS,
         };
       }
       if (prev > 0 && height > prev && distance > PIN_LANDED_EPSILON) {
+        observedDistance = Math.max(0, distance);
         distance = 0;
         pinning = true;
         pinAnimated = false;
         pinRetries = 0;
+        mvcpRepins = 0;
         hasScrollSampleSincePin = false;
         return {
           away: false,
+          holdingPosition: false,
           clearUnseen: true,
           scroll: { animated: false },
           pinTimerMs: PIN_SNAP_SETTLE_MS,
         };
       }
-      return { away: false, clearUnseen: false, scroll: null };
+      return { away: false, holdingPosition: false, clearUnseen: false, scroll: null };
     },
 
     onBeginDrag(): PinAction {
       dragging = true;
       momentum = false;
+      dragStartDistance = Math.max(0, observedDistance);
       pinning = false;
       needsPinScroll = false;
       pinRetries = 0;
-      return { away, clearUnseen: false, scroll: null, pinTimerMs: null };
+      mvcpRepins = 0;
+      return { away, holdingPosition: true, clearUnseen: false, scroll: null, pinTimerMs: null };
     },
 
     onMomentumBegin(): PinAction {
       if (!pinning) momentum = true;
-      return { away, clearUnseen: false, scroll: null };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null };
     },
 
-    onScroll(os: string, offsetY: number, trackedInset: number, phase: ScrollPhase, eventContentInsetTop?: number | null): PinAction {
+    onScroll(
+      os: string,
+      offsetY: number,
+      trackedInset: number,
+      phase: ScrollPhase,
+      eventContentInsetTop?: number | null,
+      dragMetrics?: ScrollEndMetrics,
+    ): PinAction {
       const inset = effectiveKeyboardInset(os, trackedInset, eventContentInsetTop);
       const syncedInset =
         os === "ios" && typeof eventContentInsetTop === "number" && Number.isFinite(eventContentInsetTop)
@@ -234,7 +294,7 @@ export function createPinController() {
           : undefined;
       const nextDistance = fromNewest(os, offsetY, inset);
       if (keyboardMoving && !userScrolling()) {
-        return { away, clearUnseen: false, scroll: null, syncedInset };
+        return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null, syncedInset };
       }
       if (pinning && !userScrolling()) {
         const prevObserved = observedDistance;
@@ -244,77 +304,138 @@ export function createPinController() {
           if (nextDistance <= PIN_LANDED_EPSILON) {
             distance = Math.max(0, nextDistance);
             away = false;
+            detached = false;
             pinning = false;
             pinRetries = 0;
-            return { away: false, clearUnseen: true, scroll: null, pinTimerMs: null, syncedInset };
+            mvcpRepins = 0;
+            return { away: false, holdingPosition: false, clearUnseen: true, scroll: null, pinTimerMs: null, syncedInset };
           }
           if (pinRetries < MAX_PIN_RETRIES) {
             pinRetries += 1;
             pinAnimated = false;
             hasScrollSampleSincePin = false;
-            return { away: false, clearUnseen: true, scroll: { animated: false }, pinTimerMs: PIN_SNAP_SETTLE_MS, syncedInset };
+            return {
+              away: false,
+              holdingPosition: false,
+              clearUnseen: true,
+              scroll: { animated: false },
+              pinTimerMs: PIN_SNAP_SETTLE_MS,
+              syncedInset,
+            };
           }
           pinning = false;
+          mvcpRepins = 0;
           distance = nextDistance;
           away = isAway(nextDistance);
-          return { away, clearUnseen: !away, scroll: null, pinTimerMs: null, syncedInset };
+          detached = away;
+          return { away, holdingPosition: holdingPosition(), clearUnseen: !away, scroll: null, pinTimerMs: null, syncedInset };
         }
         if (nextDistance <= PIN_LANDED_EPSILON) {
           distance = 0;
-          return { away: false, clearUnseen: true, scroll: null, syncedInset };
+          return { away: false, holdingPosition: false, clearUnseen: true, scroll: null, syncedInset };
         }
         if (nextDistance < prevObserved - 1) {
-          return { away: false, clearUnseen: false, scroll: null, pinTimerMs: PIN_ANIMATED_SETTLE_MS, syncedInset };
+          return { away: false, holdingPosition: false, clearUnseen: false, scroll: null, pinTimerMs: PIN_ANIMATED_SETTLE_MS, syncedInset };
         }
-        return { away: false, clearUnseen: false, scroll: null, syncedInset };
+        if (nextDistance > Math.max(prevObserved, PIN_LANDED_EPSILON) + 1 && mvcpRepins < MAX_PIN_RETRIES) {
+          mvcpRepins += 1;
+          return {
+            away: false,
+            holdingPosition: false,
+            clearUnseen: true,
+            scroll: { animated: pinAnimated },
+            pinTimerMs: pinAnimated ? PIN_ANIMATED_SETTLE_MS : PIN_SNAP_SETTLE_MS,
+            syncedInset,
+          };
+        }
+        return { away: false, holdingPosition: false, clearUnseen: false, scroll: null, syncedInset };
       }
       observedDistance = nextDistance;
       distance = nextDistance;
       away = isAway(nextDistance);
-      if (phase === "endDrag") dragging = false;
-      if (phase === "momentumEnd") {
+      if (phase === "scroll" && dragging) {
+        if (nextDistance > USER_DETACH_DISTANCE && nextDistance >= dragStartDistance + USER_DETACH_DELTA) {
+          detached = true;
+        } else if (nextDistance <= USER_DETACH_DISTANCE && nextDistance < dragStartDistance) {
+          detached = false;
+        }
+      } else if (phase === "endDrag") {
+        const hasTarget = typeof dragMetrics?.targetOffsetY === "number" && Number.isFinite(dragMetrics.targetOffsetY);
+        const targetDistance = hasTarget ? fromNewest(os, dragMetrics!.targetOffsetY!, inset) : null;
+        const velocityY = typeof dragMetrics?.velocityY === "number" && Number.isFinite(dragMetrics.velocityY) ? dragMetrics.velocityY : 0;
+        const willDecelerate = (targetDistance !== null && Math.abs(targetDistance - nextDistance) > 1) || Math.abs(velocityY) > 0.1;
+        const scrollingUp = (targetDistance !== null && targetDistance > nextDistance + 1) || velocityY > 0.1;
+        dragging = false;
+        if (willDecelerate) {
+          momentum = true;
+        }
+        if (scrollingUp && (targetDistance ?? nextDistance) > USER_DETACH_DISTANCE) {
+          detached = true;
+        } else if (nextDistance > USER_DETACH_DISTANCE && nextDistance >= dragStartDistance + USER_DETACH_DELTA) {
+          detached = true;
+        } else if (!willDecelerate && (nextDistance <= USER_DETACH_DISTANCE || (dragStartDistance > NEAR_NEWEST && !away))) {
+          detached = false;
+        }
+      } else if (phase === "momentumEnd") {
         dragging = false;
         momentum = false;
+        if (nextDistance <= USER_DETACH_DISTANCE || (dragStartDistance > NEAR_NEWEST && !away)) {
+          detached = false;
+        } else if (away) {
+          detached = true;
+        }
+      } else if (!userScrolling()) {
+        if (nextDistance <= USER_DETACH_DISTANCE) {
+          detached = false;
+        } else if (away) {
+          detached = true;
+        }
       }
-      return { away, clearUnseen: !away, scroll: null, syncedInset };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: !holdingPosition(), scroll: null, syncedInset };
     },
 
     onPinTimeout(): PinAction {
-      if (!pinning) return { away, clearUnseen: false, scroll: null };
+      if (!pinning) return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null };
       if (hasScrollSampleSincePin && observedDistance > PIN_LANDED_EPSILON && pinRetries < MAX_PIN_RETRIES) {
         pinRetries += 1;
         pinAnimated = false;
         hasScrollSampleSincePin = false;
-        return { away: false, clearUnseen: true, scroll: { animated: false }, pinTimerMs: PIN_SNAP_SETTLE_MS };
+        return { away: false, holdingPosition: false, clearUnseen: true, scroll: { animated: false }, pinTimerMs: PIN_SNAP_SETTLE_MS };
       }
       pinning = false;
       pinRetries = 0;
+      mvcpRepins = 0;
       if (hasScrollSampleSincePin) {
         distance = Math.max(0, observedDistance);
         away = isAway(distance);
+        detached = away;
       } else {
         distance = 0;
         away = false;
+        detached = false;
       }
-      return { away, clearUnseen: !away, scroll: null, pinTimerMs: null };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: !holdingPosition(), scroll: null, pinTimerMs: null };
     },
 
     onKeyboardMoving(): PinAction {
       keyboardMoving = true;
-      return { away, clearUnseen: false, scroll: null, keyboardTimerMs: KEYBOARD_HOLD_MS };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null, keyboardTimerMs: KEYBOARD_HOLD_MS };
     },
 
     onKeyboardSettled(): PinAction {
       keyboardMoving = false;
-      if (needsPinScroll && !away && !userScrolling()) {
+      if (needsPinScroll && !holdingPosition()) {
         needsPinScroll = false;
+        observedDistance = Math.max(0, distance);
         distance = 0;
         pinning = true;
         pinAnimated = true;
         pinRetries = 0;
+        mvcpRepins = 0;
         hasScrollSampleSincePin = false;
         return {
           away: false,
+          holdingPosition: false,
           clearUnseen: true,
           scroll: { animated: true },
           pinTimerMs: PIN_ANIMATED_SETTLE_MS,
@@ -322,22 +443,23 @@ export function createPinController() {
         };
       }
       away = isAway(distance);
-      return { away, clearUnseen: !away, scroll: null, keyboardTimerMs: null };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: !holdingPosition(), scroll: null, keyboardTimerMs: null };
     },
 
     onContentInsetChange(os: string, prevInset: number, nextInset: number): PinAction {
       if (os === "ios" && pinning && !keyboardMoving && !userScrolling() && nextInset !== prevInset) {
         hasScrollSampleSincePin = false;
-        return { away: false, clearUnseen: true, scroll: { animated: false }, pinTimerMs: PIN_SNAP_SETTLE_MS };
+        return { away: false, holdingPosition: false, clearUnseen: true, scroll: { animated: false }, pinTimerMs: PIN_SNAP_SETTLE_MS };
       }
-      return { away, clearUnseen: false, scroll: null };
+      return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null };
     },
 
     cancelPin(): PinAction {
       pinning = false;
       needsPinScroll = false;
       pinRetries = 0;
-      return { away, clearUnseen: false, scroll: null, pinTimerMs: null };
+      mvcpRepins = 0;
+      return { away, holdingPosition: holdingPosition(), clearUnseen: false, scroll: null, pinTimerMs: null };
     },
   };
 }
