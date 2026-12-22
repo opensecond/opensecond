@@ -466,7 +466,7 @@ describe("the Threads page", () => {
     const setRoom = vi.fn();
     openRoomThread(navigation, setRoom, threads[1]!, undefined);
     expect(setRoom).toHaveBeenCalledWith(32);
-    expect(navigation.popTo).toHaveBeenCalledWith("Tabs", { screen: "Chat", params: { room: 32 } });
+    expect(navigation.popTo).toHaveBeenCalledWith("Chat", { room: 32 });
     expect(navigation.navigate).not.toHaveBeenCalled();
   });
 

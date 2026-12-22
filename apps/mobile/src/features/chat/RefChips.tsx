@@ -78,9 +78,13 @@ function RefChip({ item: ref, status }: { item: MessageRef; status: TaskStatus |
   const [menu, setMenu] = useState(false);
   const target = refTarget(ref);
   const open = () => {
-    if (target.open === "task") openTask(navigation, prefsStore.getState().setRoom, target.id, resolveThreadRoom(state.data, target.id));
-    else if (target.open === "thread") openRoom(navigation, prefsStore.getState().setRoom, target.room);
-    else if (target.open === "file") navigation.navigate("File", { path: target.path, name: target.name, kind: "file" });
+    const currentRoom = prefsStore.getState().room;
+    if (target.open === "task") {
+      const threadRoom = resolveThreadRoom(state.data, target.id);
+      openTask(navigation, prefsStore.getState().setRoom, target.id, threadRoom, threadRoom !== currentRoom ? { push: true } : undefined);
+    } else if (target.open === "thread") {
+      openRoom(navigation, prefsStore.getState().setRoom, target.room, target.room !== currentRoom ? { push: true } : undefined);
+    } else if (target.open === "file") navigation.navigate("File", { path: target.path, name: target.name, kind: "file" });
     else if (target.open === "link") inBackground(Linking.openURL(target.url), "RefChips: openURL");
   };
   const actions: SheetAction[] = [

@@ -1,5 +1,6 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { createContext, useContext } from "react";
+import { Platform } from "react-native";
 import { BottomTabBarHeightContext } from "react-native-bottom-tabs";
 import { barCover } from "./barCover";
 import { useReduceTransparency } from "./Glass";
@@ -15,9 +16,8 @@ export const SolidHeader = createContext(false);
  * Transparency is on. Where it isn't, a floating piece needs a solid background of its own, or the page shows through it.
  */
 export function useSeeThrough(): boolean {
-  const translucent = useContext(TranslucentBars);
   const reduce = useReduceTransparency();
-  return translucent && !reduce;
+  return Platform.OS === "ios" && !reduce;
 }
 
 /**

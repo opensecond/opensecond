@@ -104,8 +104,9 @@ describe("the Waiting pill", () => {
 describe("the bottom of the screen", () => {
   it("is a dock of Apps and Search, with no Needs you or Tasks tab anywhere", () => {
     expect(DOCK_ITEMS.map((d) => d.label)).toEqual(["Apps", "Search"]);
-    expect(TAB_SCREENS).toEqual(["Home", "Chat", "More"]);
+    expect(TAB_SCREENS).toEqual(["Home", "More"]);
     const names: readonly string[] = TAB_SCREENS;
+    expect(names).not.toContain("Chat");
     expect(names).not.toContain("NeedsYou");
     expect(names).not.toContain("Tasks");
   });

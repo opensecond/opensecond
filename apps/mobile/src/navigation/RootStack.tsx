@@ -1,5 +1,5 @@
 import type { LinkingOptions } from "@react-navigation/native";
-import { createNativeStackNavigator, type NativeStackHeaderProps } from "@react-navigation/native-stack";
+import { createNativeStackNavigator, type NativeStackHeaderProps, type NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { Platform } from "react-native";
 import { linkSchemes } from "@/config";
 import { accountConfig } from "@/config/account";
@@ -16,6 +16,7 @@ import { FactScreen } from "@/features/aboutYou/FactScreen";
 import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
 import { BrowserScreen } from "@/features/browser/BrowserScreen";
+import { ChatScreen } from "@/features/chat/ChatScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { DiaryScreen } from "@/features/diary/DiaryScreen";
 import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
@@ -60,6 +61,19 @@ import type { RootStackParamList } from "./types";
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 /**
+ * Chat is a pushed stack screen (never a sibling tab) so iOS left-edge swipe-back returns interactively to Home or the
+ * parent room. `fullScreenGestureEnabled: false` restricts the native pop gesture to the left edge so mid-screen
+ * rightward drags still trigger message swipe-to-reply on iOS 26 as well as earlier iOS versions. The chat list is
+ * inverted, so `scrollEdgeEffects` turns off iOS 26's scroll-edge fade over it.
+ */
+export const CHAT_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  headerShown: false,
+  gestureEnabled: true,
+  fullScreenGestureEnabled: false,
+  scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
+};
+
+/**
  * The account's screen, in builds with the account on; null in the others. Chosen on the literal env var, as
  * AccountProvider is, so that in builds without the account Clerk (which the screen uses) isn't bundled at all.
  */
@@ -82,8 +96,10 @@ export const linking: LinkingOptions<RootStackParamList> = {
     });
   }),
   config: {
+    initialRouteName: "Tabs",
     screens: {
-      Tabs: { screens: { Home: "home", Chat: { path: "chat", parse: { room: Number } } } },
+      Tabs: { screens: { Home: "home" } },
+      Chat: { path: "chat", parse: { room: Number } },
       Task: { path: "task/:id", parse: { id: Number } },
       Project: { path: "project/:id", parse: { id: Number } },
       Session: "session/:id",
@@ -131,6 +147,7 @@ export function RootStack() {
       ) : (
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+          <Stack.Screen name="Chat" component={ChatScreen} options={CHAT_SCREEN_OPTIONS} />
           <Stack.Screen
             name="Rooms"
             component={RoomsScreen}

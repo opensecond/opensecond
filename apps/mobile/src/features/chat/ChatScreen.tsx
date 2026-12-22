@@ -12,7 +12,6 @@ import {
   type SetStateAction,
 } from "react";
 import { Alert, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
-import { useBottomTabBarHeight } from "react-native-bottom-tabs";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -30,7 +29,8 @@ import { chatTitle, composerPrompt, customEmberName, emberCalled, emberName } fr
 import { mainRoom } from "@/config";
 import { inBackground } from "@/log";
 import { useOpenLink } from "@/navigation/links";
-import type { TabScreenProps } from "@/navigation/types";
+import { resolveChatBack } from "@/navigation/openChat";
+import type { RootScreenProps } from "@/navigation/types";
 import { api, chatStore, liteStore, prefsStore, talkStore } from "@/services";
 import { offlineReason } from "@/state/connection";
 import {
@@ -107,14 +107,17 @@ import { WarmChat } from "./warmChat";
 const EMPTY_QUOTES: readonly ChatQuote[] = [];
 
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
-export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
+export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const held = usePrefs((s) => s.room);
   const warmLook = usePrefs((s) => s.look) === "warm";
   const asked = route.params?.room;
   const room = asked ?? held;
+  const focused = useIsFocused();
   useEffect(() => {
-    if (asked !== undefined && asked !== prefsStore.getState().room) prefsStore.getState().setRoom(asked);
-  }, [asked]);
+    if (focused && asked !== undefined && asked !== prefsStore.getState().room) {
+      prefsStore.getState().setRoom(asked);
+    }
+  }, [asked, focused]);
 
   const state = useOpenSecondState(room);
   useRoomLive(room);
@@ -149,7 +152,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const pending = useTalk((s) => s.pending[room]);
   const sent = pending !== undefined && chat !== undefined && delivered(pending, chat);
   const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
-  const focused = useIsFocused();
   useSeen(room, here && data?.unread === true, latest);
 
   const current = data?.rooms?.find((r) => r.id === room);
@@ -226,6 +228,16 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     },
     [navigation],
   );
+  const pushThreadRoom = useCallback(
+    (targetRoom: number) => {
+      if (targetRoom === room) return;
+      if (route.params?.room === undefined) navigation.setParams({ room });
+      prefsStore.getState().setRoom(targetRoom);
+      if (typeof navigation.push === "function") navigation.push("Chat", { room: targetRoom });
+      else navigation.navigate("Chat", { room: targetRoom });
+    },
+    [navigation, room, route.params?.room],
+  );
   // This room's threads, behind the header's Threads button; a thread has none of its own.
   const threads = useMemo(() => (thread || !here ? [] : listedThreads(data, room)), [thread, here, data, room]);
   const tone = useMemo(() => threadsTone(threads), [threads]);
@@ -234,8 +246,11 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     [navigation, thread, threadIssue?.title],
   );
   const openRoomThread = useCallback(
-    (t: RoomThread) => navigateRoomThread(navigation, prefsStore.getState().setRoom, t, data),
-    [navigation, data],
+    (t: RoomThread) => {
+      if (route.params?.room === undefined) navigation.setParams({ room });
+      navigateRoomThread(navigation, prefsStore.getState().setRoom, t, data, t.threadRoom !== room ? { push: true } : undefined);
+    },
+    [navigation, data, room, route.params?.room],
   );
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -496,8 +511,6 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
     settings.mutate({ interrupt: true, room });
   }, [room, settings]);
   const taskStatus = useCallback((id: number) => data?.issues?.find((t) => t.id === id)?.status, [data?.issues]);
-  // The keyboard rises over the tab bar: the message box and the newest messages move up by its height less the bar's.
-  const tabBar = useBottomTabBarHeight();
   const bars = useBarInsets();
   const seeThrough = useSeeThrough();
   const { colors, warm } = useTheme();
@@ -547,7 +560,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
   const targetOfflineName = here && isTargetOffline(target) && target ? target.label : null;
   const unreachable = isUnreachable(useConnectionStatus(targetOfflineName, target?.waiting === true));
   // With the keyboard up the box sits right on it (its own 6 above), as before: the lift off the bottom edge gives way.
-  const keyboardLift = tabBar + footGap;
+  const keyboardLift = footGap;
   const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
   const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
   const { pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
@@ -570,6 +583,24 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
         <Loading label="Reaching OpenSecond" />
       )
     ) : undefined;
+
+  const onBack = useCallback(() => {
+    const navState = typeof navigation.getState === "function" ? navigation.getState() : undefined;
+    const previousRoute = navState && navState.index > 0 ? navState.routes[navState.index - 1] : undefined;
+    const action = resolveChatBack({
+      threadParent: thread?.parent ?? null,
+      canGoBack: typeof navigation.canGoBack === "function" ? navigation.canGoBack() : false,
+      previousRoute,
+    });
+    if (action.kind === "goBack") {
+      if (action.parentRoom !== undefined) prefsStore.getState().setRoom(action.parentRoom);
+      navigation.goBack();
+    } else if (action.kind === "openRoom") {
+      openRoom(action.room);
+    } else {
+      navigation.navigate("Tabs", { screen: "Home" });
+    }
+  }, [navigation, openRoom, thread?.parent]);
 
   return (
     <WarmChat.Provider value={warmLook}>
@@ -616,7 +647,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             onLink={openLink}
             onExplain={explain}
             onBranch={setBranchMsg}
-            onOpenThread={openRoom}
+            onOpenThread={pushThreadRoom}
             pinnedIds={pinnedIds}
             onPin={(m) => pin.mutate(m)}
             onUnpin={(m) => unpin.mutate(m.id)}
@@ -635,7 +666,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
             out of reach, pins) stack above its veil (31). */}
         <ChatTopBar
           left={leftState}
-          onBack={thread ? () => openRoom(thread.parent) : () => navigation.navigate("Home")}
+          onBack={onBack}
           onBackLong={() => navigation.navigate("Rooms")}
           title={
             <ChatTitle
@@ -842,7 +873,7 @@ export function ChatScreen({ route, navigation }: TabScreenProps<"Chat">) {
           onClose={() => setNodeDetailsOpen(false)}
           onOpenRoom={openRoom}
         />
-        <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={openRoom} />
+        <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={pushThreadRoom} />
         <QuoteSelectionSheet
           message={quoteMsg}
           onClose={() => setQuoteMsg(null)}

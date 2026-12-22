@@ -8,6 +8,7 @@ import { Icon } from "@/ui";
 import {
   finishSwipeReply,
   INITIAL_SWIPE_REPLY_STATE,
+  resolveSwipeStartX,
   shouldActivateReplySwipe,
   stepSwipeReply,
   SWIPE_MAX_TRANSLATE,
@@ -34,7 +35,7 @@ function triggerReplyHaptic(): void {
   }
 }
 
-function createSwipeController(callbacks: {
+export function createSwipeController(callbacks: {
   onGrant: () => void;
   onOffset: (value: number, spring: boolean, reducedMotion: boolean) => void;
   onArmedChange: (armed: boolean) => void;
@@ -42,8 +43,10 @@ function createSwipeController(callbacks: {
 }) {
   let config: SwipeControllerConfig = { enabled: false, onReply: () => {}, reducedMotion: false };
   let swipeState: SwipeReplyState = INITIAL_SWIPE_REPLY_STATE;
+  let touchStartX: number | null = null;
 
   const reset = () => {
+    touchStartX = null;
     swipeState = INITIAL_SWIPE_REPLY_STATE;
     callbacks.onArmedChange(false);
     callbacks.onOffset(0, true, config.reducedMotion);
@@ -51,8 +54,17 @@ function createSwipeController(callbacks: {
 
   const panResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onStartShouldSetPanResponderCapture: () => false,
-    onMoveShouldSetPanResponder: (_evt, gesture) => config.enabled && shouldActivateReplySwipe(gesture.dx, gesture.dy),
+    onStartShouldSetPanResponderCapture: (evt) => {
+      // PanResponder leaves gesture.x0 at 0 until grant, so record touch-down pageX here to guard the left screen edge.
+      const pageX = evt.nativeEvent?.pageX;
+      touchStartX = typeof pageX === "number" && Number.isFinite(pageX) ? pageX : null;
+      return false;
+    },
+    onMoveShouldSetPanResponder: (evt, gesture) => {
+      if (!config.enabled) return false;
+      const startX = resolveSwipeStartX(touchStartX, evt.nativeEvent?.pageX, gesture.moveX, gesture.dx);
+      return shouldActivateReplySwipe(gesture.dx, gesture.dy, startX);
+    },
     onMoveShouldSetPanResponderCapture: () => false,
     onPanResponderTerminationRequest: () => false,
     onShouldBlockNativeResponder: () => true,
@@ -70,6 +82,7 @@ function createSwipeController(callbacks: {
       if (step.shouldFireHaptic) callbacks.onHaptic();
     },
     onPanResponderRelease: () => {
+      touchStartX = null;
       const { shouldReply, next } = finishSwipeReply(swipeState);
       swipeState = next;
       callbacks.onArmedChange(false);

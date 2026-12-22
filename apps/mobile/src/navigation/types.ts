@@ -8,8 +8,6 @@ import type { PairRole } from "@/state/session";
 export type TabParamList = {
   /** Your team: the Spaces switcher, the Waiting pill while something waits, your teammates and channels, the dock. */
   Home: undefined;
-  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
-  Chat: { room?: number; draft?: string } | undefined;
   /** What your ember knows about you, settings, the browser. */
   More: undefined;
 };
@@ -21,6 +19,8 @@ export type RootStackParamList = {
   /** The opensecond.ai account: sign in, start Ember Lite, or list devices (only in builds with the account on). */
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
+  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task). */
+  Chat: { room?: number; draft?: string } | undefined;
   /** The room switcher. */
   Rooms: undefined;
   /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */

@@ -2,6 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { inBackground } from "@/log";
+import { openChat } from "@/navigation/openChat";
 import { teammateImportSlug, teammateSlug } from "@/navigation/teammateLink";
 import type { RootScreenProps } from "@/navigation/types";
 import { useImportTeammate } from "@/state/spaces";
@@ -39,7 +40,7 @@ export function ImportTeammateScreen({ route, navigation }: RootScreenProps<"Imp
       { slug },
       {
         onSuccess: (teammate) => {
-          if (teammate.room != null) navigation.popTo("Tabs", { screen: "Chat", params: { room: teammate.room } });
+          if (teammate.room != null) openChat(navigation, { room: teammate.room });
           else navigation.popTo("Tabs", { screen: "Home" });
         },
         onError: (error) => setProblem(error instanceof Error ? error.message : "Couldn't add the teammate."),

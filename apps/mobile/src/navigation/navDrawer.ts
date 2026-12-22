@@ -6,7 +6,7 @@ export type DrawerTarget =
   | { kind: "tab"; tab: keyof TabParamList }
   | {
       kind: "screen";
-      screen: Extract<keyof RootStackParamList, "Rooms" | "Waiting" | "Apps" | "Diary" | "Browser" | "Settings">;
+      screen: Extract<keyof RootStackParamList, "Chat" | "Rooms" | "Waiting" | "Apps" | "Diary" | "Browser" | "Settings">;
     };
 
 export interface DrawerItem {
@@ -35,7 +35,7 @@ export function navDrawerGroups(): { groups: DrawerGroup[]; footer: DrawerItem }
         id: "primary",
         items: [
           { id: "home", label: "Home", icon: "people-outline", target: { kind: "tab", tab: "Home" } },
-          { id: "chat", label: "Chat", icon: "chatbubble-outline", target: { kind: "tab", tab: "Chat" } },
+          { id: "chat", label: "Chat", icon: "chatbubble-outline", target: { kind: "screen", screen: "Chat" } },
           { id: "waiting", label: "Waiting", icon: "hand-left-outline", target: { kind: "screen", screen: "Waiting" } },
           { id: "rooms", label: "Channels", icon: "chatbubbles-outline", target: { kind: "screen", screen: "Rooms" } },
           { id: "apps", label: "Apps", icon: "grid-outline", target: { kind: "screen", screen: "Apps" } },

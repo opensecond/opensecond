@@ -75,6 +75,7 @@ function NavDrawer({ visible, onClose }: { visible: boolean; onClose: () => void
   const go = (item: DrawerItem) => {
     onClose();
     if (item.target.kind === "tab") navigation.navigate("Tabs", { screen: item.target.tab });
+    else if (item.target.screen === "Chat") navigation.navigate("Chat");
     else navigation.navigate(item.target.screen);
   };
 
