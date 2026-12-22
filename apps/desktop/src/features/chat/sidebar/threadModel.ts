@@ -3,14 +3,17 @@ import type {
   AttentionSurface,
   ChatFile,
   ChatMsg,
+  DelegationState,
   Execution,
   Issue,
+  MessageBlock,
   OpenSecondState,
   PinnedMessage,
   PlanStep,
   RoomRow,
   RunnerSession,
   TaskLiveEvent,
+  ThreadAssigneeKind,
   ThreadSummary,
 } from "@/api/types.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
@@ -68,11 +71,13 @@ export interface ThreadMessageView {
   id: string;
   mine: boolean;
   author: string;
+  authorAgentId?: string | null;
   role?: string | null;
   place?: string | null;
   time: string;
   text: string;
   refs?: ThreadMessageRef[];
+  blocks?: readonly MessageBlock[];
 }
 
 export interface ChannelThreadItem {
@@ -101,6 +106,13 @@ export interface ChannelThreadItem {
   drawerLead?: string | null;
   /** The teammate it belongs to (an Agent id or name), drawn as its character of the cast. */
   teammate?: string | null;
+  assigneeKind?: ThreadAssigneeKind | null;
+  assigneeAgentId?: string | null;
+  fenceToken?: number | null;
+  delegationState?: DelegationState | null;
+  fanoutGroupId?: string | null;
+  budgetAllocatedCents?: number | null;
+  budgetSpentCents?: number | null;
   planSteps?: ThreadPlanStepView[];
   planSummaryNote?: string | null;
   planDurationLabel?: string | null;
@@ -169,6 +181,13 @@ export function threadSummaryToChannelItem(summary: ThreadSummary, nowMs = Date.
     surface: summary.surface ?? null,
     drawerLead: summary.drawerLead ?? null,
     teammate: summary.agentId ?? null,
+    assigneeKind: summary.assigneeKind ?? null,
+    assigneeAgentId: summary.assigneeAgentId ?? null,
+    fenceToken: summary.fenceToken ?? null,
+    delegationState: summary.delegationState ?? work?.delegationState ?? null,
+    fanoutGroupId: summary.fanoutGroupId ?? work?.fanoutGroupId ?? null,
+    budgetAllocatedCents: summary.budgetAllocatedCents ?? work?.budgetAllocatedCents ?? null,
+    budgetSpentCents: summary.budgetSpentCents ?? work?.budgetSpentCents ?? null,
     decision: work?.decision
       ? {
           question: work.decision.question,

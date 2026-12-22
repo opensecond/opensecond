@@ -88,6 +88,7 @@ vi.mock("@/state/queries", () => ({
   useAgentSupervisionAction: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useReplaceAgentPolicies: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useReplaceTrustedRequesters: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  useOpenAgentDm: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
   useCreateApprover: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useUpdateApprover: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useDeleteApprover: () => ({ mutate: vi.fn(), isPending: false, error: null }),

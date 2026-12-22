@@ -67,6 +67,7 @@ describe("ThreadPillBar", () => {
       liveScreen: { kind: "cloudVm", vmId: "vm-1", hostname: "dev-box", label: "Live screen" },
       waitingDecision: null,
       waitingApproval: undefined,
+      assigneeLabel: "You",
     };
 
     const html = renderToStaticMarkup(
@@ -106,6 +107,7 @@ describe("ThreadPillBar", () => {
       liveScreen: null,
       waitingDecision: null,
       waitingApproval: undefined,
+      assigneeLabel: "You",
     };
 
     const html = renderToStaticMarkup(

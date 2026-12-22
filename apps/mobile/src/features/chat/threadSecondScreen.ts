@@ -8,6 +8,7 @@ import type {
   TaskArtifact,
   TaskLink,
   TaskPage,
+  ThreadAssigneeKind,
   ThreadDetail,
   ThreadMeta,
 } from "@/api";
@@ -34,6 +35,12 @@ export interface ThreadPillSummary {
   liveScreen: ThreadLiveScreenTarget;
   waitingDecision: Decision | null;
   waitingApproval: Approval | undefined;
+  assigneeKind?: ThreadAssigneeKind | null;
+  assigneeAgentId?: string | null;
+  assigneeLabel: string;
+  fenceToken?: number | null;
+  budgetAllocatedCents?: number | null;
+  budgetSpentCents?: number | null;
 }
 
 /** Resolves the active Live Screen target (Browser handoff / active browser, or running Cloud VM display). */
@@ -218,6 +225,12 @@ export function buildThreadPillSummary(input: {
   const { outputs, media, logs, prLinks } = collectThreadOutputArtifacts(issue, fullTask, plan, waitingDecision);
   const liveScreen = resolveThreadLiveScreen(data, handoff);
   const outputsCount = outputs.length + media.length + prLinks.length;
+  const assigneeKind: ThreadAssigneeKind = detail?.assigneeKind ?? (detail?.assigneeAgentId ? "agent" : "human");
+  const assigneeAgentId = detail?.assigneeAgentId ?? null;
+  const assigneeAgent = assigneeAgentId ? data?.agents?.find((a) => a.id === assigneeAgentId) : undefined;
+  const assigneeLabel = assigneeKind === "agent" && assigneeAgentId ? (assigneeAgent?.name ?? assigneeAgentId) : "You";
+  const budgetAllocatedCents = detail?.budgetAllocatedCents ?? detail?.work?.budgetAllocatedCents ?? null;
+  const budgetSpentCents = detail?.budgetSpentCents ?? detail?.work?.budgetSpentCents ?? null;
   return {
     state,
     label,
@@ -233,5 +246,11 @@ export function buildThreadPillSummary(input: {
     liveScreen,
     waitingDecision,
     waitingApproval,
+    assigneeKind,
+    assigneeAgentId,
+    assigneeLabel,
+    fenceToken: detail?.fenceToken ?? null,
+    budgetAllocatedCents,
+    budgetSpentCents,
   };
 }

@@ -8,14 +8,16 @@ import { plainText } from "@/ui/markdownParse";
 
 export const isMain = (r: RoomRow): boolean => r.project === null || r.project === undefined;
 export const isTaskThread = (r: RoomRow): boolean => r.task != null;
+export const isDirectRoom = (r: Pick<RoomRow, "kind">): boolean => r.kind === "direct";
 export const isArchived = (r: RoomRow): boolean => r.status === "archived";
 export const isPaused = (r: RoomRow): boolean => r.status === "paused";
 
-/** The switcher's order: Main, then the active projects' rooms by last activity, as the server sends them. */
-export const openRooms = (rooms: readonly RoomRow[]): RoomRow[] => rooms.filter((r) => !isTaskThread(r) && (r.active || isMain(r)));
-/** Folded at the bottom: paused and done projects' rooms; archived ones are out of the switcher. */
+/** The switcher's order: Main (when ongoing), then active projects' rooms by last activity, excluding direct DMs & threads. */
+export const openRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
+  rooms.filter((r) => !isTaskThread(r) && !isDirectRoom(r) && (r.active || isMain(r)));
+/** Folded at the bottom: paused and done projects' rooms; archived ones and direct DMs are out of the switcher. */
 export const foldedRooms = (rooms: readonly RoomRow[]): RoomRow[] =>
-  rooms.filter((r) => !isTaskThread(r) && !r.active && !isMain(r) && !isArchived(r));
+  rooms.filter((r) => !isTaskThread(r) && !isDirectRoom(r) && !r.active && !isMain(r) && !isArchived(r));
 
 /** An agent's room in the switcher: its room's line (or one made from the agent while the state has none) and the agent. */
 export interface AgentRoom {
@@ -109,8 +111,11 @@ export function roomNeedsTo(counts: ReadonlyMap<number, number>, total: number |
   return out;
 }
 
-/** The Main room's id among `rooms`: the one that isn't an agent's. */
+/** The Main room's id among `rooms`: the default agent's `dmRoomId`/`room` if present, else the first non-agent Main room. */
 export function mainRoomOf(rooms: readonly RoomRow[], agents: readonly AgentRow[] = []): number | undefined {
+  const mainAgent = agents.find((a) => a.id === "main");
+  const mainDm = mainAgent ? (mainAgent.dmRoomId ?? mainAgent.room) : null;
+  if (mainDm != null && rooms.some((r) => r.id === mainDm)) return mainDm;
   const agentRooms = agentsByRoom(agents);
   return rooms.find((r) => isMain(r) && !agentRooms.has(r.id))?.id;
 }

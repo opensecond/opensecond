@@ -1,7 +1,13 @@
 import { ApiError } from "../errors";
 import type { OpenSecondHttp } from "../http";
 import type {
+  AssignThreadRequest,
+  AssignThreadResponse,
+  CancelDelegationRequest,
+  CancelDelegationResponse,
   CreateThreadRequest,
+  DelegationGroupListResponse,
+  DelegationState,
   SendThreadMessageReply,
   SendThreadMessageRequest,
   ThreadDetail,
@@ -15,6 +21,11 @@ import { fileForSend } from "./chat";
 /** True when an error indicates an older server lacking the canonical `/api/threads/*` endpoint. */
 export function isUnsupportedThreadRoute(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501);
+}
+
+/** True when a delegation lifecycle state is terminal and no longer executes. */
+export function isDelegationTerminal(state: DelegationState): boolean {
+  return state === "completed" || state === "failed" || state === "canceled";
 }
 
 /** Canonical `/api/threads/*` endpoints converging rooms, work facets, and runner sessions. */
@@ -52,6 +63,15 @@ export function threadEndpoints(http: OpenSecondHttp) {
     },
     updateWork(id: string | number, request: UpdateThreadWorkRequest): Promise<ThreadDetail> {
       return http.patch<ThreadDetail>(`/api/threads/${encodeURIComponent(String(id))}/work`, request);
+    },
+    assign(id: string | number, request: AssignThreadRequest): Promise<AssignThreadResponse> {
+      return http.post<AssignThreadResponse>(`/api/threads/${encodeURIComponent(String(id))}/assign`, request);
+    },
+    delegations(id: string | number, signal?: AbortSignal): Promise<DelegationGroupListResponse> {
+      return http.get<DelegationGroupListResponse>(`/api/threads/${encodeURIComponent(String(id))}/delegations`, undefined, { signal });
+    },
+    cancelDelegation(id: string | number, request: CancelDelegationRequest = { mode: "cascade" }): Promise<CancelDelegationResponse> {
+      return http.post<CancelDelegationResponse>(`/api/threads/${encodeURIComponent(String(id))}/delegation/cancel`, request);
     },
   };
 }

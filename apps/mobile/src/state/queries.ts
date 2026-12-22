@@ -8,12 +8,15 @@ import {
   type AcpRegistryQuery,
   type AgentBrainWrite,
   type AgentChange,
+  type AgentDmRequest,
   type AgentSupervisionActionRequest,
   type AgentSupervisionChange,
   type ApprovalsQuery,
   type Approver,
   type ApproverChange,
+  type AssignThreadRequest,
   type BuiltinAiUpdate,
+  type CancelDelegationRequest,
   type ChatMsg,
   type CloudVmSleepRequest,
   type CloudVmWakeRequest,
@@ -254,6 +257,74 @@ export function useThread(roomId: number | null | undefined, taskId: number | nu
       return { detail: null, taskPage: undefined };
     },
     refetchInterval: live && (roomId != null || taskId != null) ? 4_000 : false,
+  });
+}
+
+/** Lists delegation groups for a bounded parent Thread (`GET /api/threads/{id}/delegations`). */
+export function useThreadDelegations(roomId: number | null | undefined, enabled = true, live = false) {
+  return useQuery({
+    queryKey: queryKeys.threadDelegations(roomId ?? -1),
+    enabled: enabled && roomId != null,
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.threads.delegations(roomId!, signal);
+      } catch (err) {
+        if (isUnsupportedThreadRoute(err)) return { threadId: roomId!, groups: [] };
+        throw err;
+      }
+    },
+    refetchInterval: live && roomId != null ? 4_000 : false,
+  });
+}
+
+/** Reassigns a bounded Thread's DRI (`POST /api/threads/{id}/assign`). */
+export function useAssignThread(roomId: number | null | undefined) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: AssignThreadRequest) => api.threads.assign(roomId!, request),
+    onSettled: async () => {
+      await Promise.all([
+        ...(roomId != null ? [client.invalidateQueries({ queryKey: queryKeys.thread(roomId) })] : []),
+        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+      ]);
+    },
+  });
+}
+
+/** Cancels delegated work under a Thread (`POST /api/threads/{id}/delegation/cancel`). */
+export function useCancelDelegation(parentRoomId?: number | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ threadId, request }: { threadId: string | number; request?: CancelDelegationRequest }) =>
+      api.threads.cancelDelegation(threadId, request),
+    onSettled: async (_data, _err, vars) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.threadDelegations(vars.threadId) }),
+        ...(parentRoomId != null ? [client.invalidateQueries({ queryKey: queryKeys.threadDelegations(parentRoomId) })] : []),
+        ...(parentRoomId != null ? [client.invalidateQueries({ queryKey: queryKeys.thread(parentRoomId) })] : []),
+        client.invalidateQueries({ queryKey: queryKeys.thread(vars.threadId) }),
+        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+      ]);
+    },
+  });
+}
+
+/** Lazily creates/opens an Agent's private 1:1 `direct` DM room (and optional spun-out Thread). */
+export function useOpenAgentDm() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, request }: { id: string; request?: AgentDmRequest }) => api.agents.openDm(id, request),
+    onSettled: async (_data, _err, vars) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.agents }),
+        client.invalidateQueries({ queryKey: queryKeys.agent(vars.id) }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
+      ]);
+    },
   });
 }
 

@@ -31,3 +31,12 @@ export function reasonOf(body: unknown): string | undefined {
   const error = (body as { error: unknown }).error;
   return typeof error === "string" && error !== "" ? error : undefined;
 }
+
+/** Machine-readable error code (`stale_fence`, `delegation_cycle`, ...) from an `ApiError` body. */
+export function errorCodeOf(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const body = error.body;
+  if (typeof body !== "object" || body === null || !("code" in body)) return undefined;
+  const code = (body as { code: unknown }).code;
+  return typeof code === "string" && code !== "" ? code : undefined;
+}

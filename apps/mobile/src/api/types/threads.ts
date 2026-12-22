@@ -1,6 +1,7 @@
 import type { Approval } from "./approvals";
 import type { ChatFile, ChatMsg, Live, QuoteInput } from "./chat";
 import type { Day, Instant } from "./common";
+import type { DelegationState } from "./delegation";
 import type { RoomTarget } from "./roomTarget";
 import type {
   AttentionSurface,
@@ -12,11 +13,37 @@ import type {
 } from "./sessions";
 import type { Decision, Plan, PlanSummary, RunInfo, TaskArtifact, TaskLink, TaskMoment, TaskStatus } from "./tasks";
 
+export type ThreadAssigneeKind = "human" | "agent";
+
+export interface AssignThreadRequest {
+  assigneeKind: ThreadAssigneeKind;
+  assigneeAgentId?: string | null;
+  guest?: boolean;
+  handoffNote?: string | null;
+  transferWorktree?: boolean;
+}
+
+export interface AssignThreadResponse {
+  threadId: number;
+  assigneeKind: ThreadAssigneeKind;
+  assigneeAgentId?: string | null;
+  previousAgentId?: string | null;
+  fenceToken: number;
+  withdrawnApprovals: number;
+}
+
 export interface ThreadWorkFacet {
   taskId: number;
   key: string;
   brief?: string | null;
   owner: string;
+  assigneeKind?: ThreadAssigneeKind | null;
+  assigneeAgentId?: string | null;
+  fenceToken?: number | null;
+  delegationState?: DelegationState | null;
+  fanoutGroupId?: string | null;
+  budgetAllocatedCents?: number | null;
+  budgetSpentCents?: number | null;
   priority: number;
   size?: string | null;
   due?: Day | null;
@@ -70,9 +97,13 @@ export interface ThreadSummary {
   statusLabel: string;
   statusSummary: string;
   agentId?: string | null;
-  assigneeKind?: "human" | "agent" | null;
+  assigneeKind?: ThreadAssigneeKind | null;
   assigneeAgentId?: string | null;
   fenceToken?: number | null;
+  delegationState?: DelegationState | null;
+  fanoutGroupId?: string | null;
+  budgetAllocatedCents?: number | null;
+  budgetSpentCents?: number | null;
   pinned?: boolean;
   unread: number;
   replies: number;

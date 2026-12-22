@@ -64,6 +64,7 @@ export interface SpaceTeammateListProps {
   onSelectSpace: (spaceId: number | null) => void;
   onSelectAgent: (id: string) => void;
   onOpenChat: (roomId: number) => void;
+  onOpenAgentChat?: (agent: Agent) => void;
   onNewTeammate: () => void;
   onAskChiefNew?: (prompt: string, context: TeammateChatContext) => void;
 }
@@ -81,6 +82,7 @@ export function SpaceTeammateList({
   onSelectSpace,
   onSelectAgent,
   onOpenChat,
+  onOpenAgentChat,
   onNewTeammate,
   onAskChiefNew,
 }: SpaceTeammateListProps) {
@@ -193,7 +195,11 @@ export function SpaceTeammateList({
                       data-testid={`teammate-chat-${agent.id}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (dmId != null) onOpenChat(dmId);
+                        if (onOpenAgentChat) {
+                          onOpenAgentChat(agent);
+                        } else if (dmId != null) {
+                          onOpenChat(dmId);
+                        }
                       }}
                     >
                       Chat

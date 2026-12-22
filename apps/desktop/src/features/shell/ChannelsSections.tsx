@@ -4,6 +4,7 @@ import { CastTile, ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tool
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
+import { openOrCreateAgentDm } from "@/features/teammates/openAgentDm.ts";
 import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddExternalPeopleDialog, CreateChannelDialog, DeleteChannelDialog } from "./ChannelDialogs.tsx";
@@ -318,7 +319,6 @@ export function ChannelsSections({
           <div id="section-agents" className="flex flex-col">
             {agents.map((agent) => {
               const isMainAgent = agent.id === "main";
-              const agentRoomId = agent.room ?? mainRoom?.id ?? 1;
               const room = agent.room != null ? roomsById.get(agent.room) : undefined;
               // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
               const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
@@ -357,7 +357,13 @@ export function ChannelsSections({
                   selected={direct && agent.room != null && isOpen(agent.room)}
                   waiting={waiting}
                   onReviewWaiting={reviewWaiting}
-                  onClick={() => open(agentRoomId)}
+                  onClick={() => {
+                    if (agent.room != null) {
+                      open(agent.room);
+                      return;
+                    }
+                    openOrCreateAgentDm(store, { id: agent.id, name: agent.name, dmRoomId: null, room: null }).catch(() => undefined);
+                  }}
                 />
               );
             })}

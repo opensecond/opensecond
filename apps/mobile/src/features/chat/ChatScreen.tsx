@@ -15,7 +15,7 @@ import { Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, ty
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { type ChatFile, type ChatMsg, type ChatQuote, type Live, type TaskArtifact } from "@/api";
+import { type ChatFile, type ChatMsg, type ChatQuote, type DelegationGroupBlock, type Live, type TaskArtifact } from "@/api";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@/features/browser/browser";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
@@ -50,7 +50,10 @@ import {
 import { isRoomWorking, liveLine } from "@/state/live";
 import {
   useApplySettings,
+  useAssignThread,
+  useCancelDelegation,
   useDeleteRoom,
+  useOpenAgentDm,
   useOpenSecondState,
   useMessagePin,
   usePicker,
@@ -60,18 +63,22 @@ import {
   useRoomOpenRefresh,
   useSetRoomTarget,
   useThread,
+  useThreadDelegations,
 } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
 import { useTheme } from "@/theme";
 import {
+  Button,
   ErrorState,
   Icon,
   Loading,
   Screen,
+  Sheet,
   TeammateAvatar,
   Text,
+  TextField,
   VEIL_FADE,
   castRoleFor,
   floatingBarBottom,
@@ -113,6 +120,7 @@ import { appendChatQuote, removeChatQuote } from "./quoteSelection";
 import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedThreads, threadsTone, type RoomThread } from "./roomThreads";
 import { opensecondStatus } from "./status";
+import { ThreadAssigneeSheet } from "./ThreadAssigneeSheet";
 import { ThreadPillBar } from "./ThreadPillBar";
 import { ThreadDecisionInline, ThreadOutputsDetailsSheet, ThreadPlanSheet } from "./ThreadSecondScreenSheets";
 import { buildThreadPillSummary } from "./threadSecondScreen";
@@ -154,6 +162,10 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const threadData = useThread(thread?.room ?? null, thread?.task ?? null, thread?.running === true);
   const threadDetail = threadData.data?.detail ?? null;
   const threadTaskPage = threadData.data?.taskPage;
+  const assignThread = useAssignThread(thread?.room ?? null);
+  const threadDelegations = useThreadDelegations(thread?.room ?? null, thread != null, thread?.running === true);
+  const cancelDelegation = useCancelDelegation(thread?.room ?? null);
+  const openAgentDm = useOpenAgentDm();
   const live = useLive((s) => liveLine(s, room, here ? data?.live : null));
   const doingSeq = useLive((s) => s.doingSeq[room] ?? 1);
   const thinkingHeading = useLive((s) => s.thinkingHeading[room] ?? null);
@@ -176,7 +188,40 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const current = data?.rooms?.find((r) => r.id === room);
   useRoomOpenRefresh(room, focused, current, chat);
   const revealNewestSeq = useRoomSync((s) => s.revealNewestSeq[room] ?? 0);
+  const inlineGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const msg of chat ?? []) {
+      for (const block of msg.blocks ?? []) {
+        if (block.kind === "delegation_group" && block.payload && typeof block.payload === "object" && "groupId" in block.payload) {
+          ids.add(String((block.payload as DelegationGroupBlock).groupId));
+        }
+      }
+    }
+    return ids;
+  }, [chat]);
+  const liveDelegations = useMemo<DelegationGroupBlock[]>(
+    () =>
+      (threadDelegations.data?.groups ?? [])
+        .filter((g) => !inlineGroupIds.has(g.groupId))
+        .map((g) => ({
+          groupId: g.groupId,
+          parentThreadId: g.parentThreadId,
+          summaryTitle: g.summaryTitle ?? null,
+          rollupPolicy: g.rollupPolicy,
+          completed: g.children.filter((c) => c.state === "completed").length,
+          failed: g.children.filter((c) => c.state === "failed").length,
+          canceled: g.children.filter((c) => c.state === "canceled").length,
+          total: g.expectedCount || g.children.length,
+          children: g.children,
+        })),
+    [inlineGroupIds, threadDelegations.data?.groups],
+  );
   const agent = useMemo(() => agentsByRoom(data?.agents).get(room), [data?.agents, room]);
+  const dmAgent = useMemo(
+    () => agent ?? (room === mainRoom ? data?.agents?.find((a) => a.id === "main") : undefined),
+    [agent, data?.agents, room],
+  );
+  const isDirectDm = current?.kind === "direct" || agent != null || room === mainRoom;
   const device = useBrowserDevice();
   const handoff = handoffLine(data?.browser, device);
   const pillSummary = useMemo(
@@ -239,8 +284,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const [planSheetOpen, setPlanSheetOpen] = useState(false);
   const [outputsSheetOpen, setOutputsSheetOpen] = useState(false);
   const [decisionSheetOpen, setDecisionSheetOpen] = useState(false);
+  const [assigneeSheetOpen, setAssigneeSheetOpen] = useState(false);
+  const [spinOutOpen, setSpinOutOpen] = useState(false);
+  const [spinOutTitle, setSpinOutTitle] = useState("");
   const openPlanSheet = useCallback(() => setPlanSheetOpen(true), []);
   const openOutputsSheet = useCallback(() => setOutputsSheetOpen(true), []);
+  const openAssigneeSheet = useCallback(() => setAssigneeSheetOpen(true), []);
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
@@ -411,6 +460,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         customized: roomNotifCustomized,
         links: linksCount,
         canDelete: deletable,
+        canSpinThread: !thread && isDirectDm && Boolean(dmAgent),
       }),
     [
       ownerId,
@@ -426,13 +476,18 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       roomNotifCustomized,
       linksCount,
       deletable,
+      isDirectDm,
+      dmAgent,
     ],
   );
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
       if (id === "plan") openPlanSheet();
       else if (id === "details") openOutputsSheet();
-      else if (id === "agent" && ownerId) openAgent({ id: ownerId, name: ownerName });
+      else if (id === "spin_thread") {
+        setSpinOutTitle("");
+        setSpinOutOpen(true);
+      } else if (id === "agent" && ownerId) openAgent({ id: ownerId, name: ownerName });
       else if (id === "runtime") openRuntime();
       else if (id === "usage") openContextSheet();
       else if (id === "agents") openRoster();
@@ -749,6 +804,18 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             insets={{ top: topInset, bottom: bottomInset }}
             waiting={waiting}
             mentionHandles={mentionHandles}
+            agents={data?.agents ?? undefined}
+            roomRow={current}
+            isDirectDm={isDirectDm}
+            liveDelegations={liveDelegations}
+            onCancelDelegation={(parentThreadId) => {
+              cancelDelegation.mutate(
+                { threadId: parentThreadId, request: { mode: "cascade" } },
+                {
+                  onError: (err) => Alert.alert("Couldn't cancel delegation", err instanceof Error ? err.message : "Try again."),
+                },
+              );
+            }}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -831,6 +898,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               onOpenPlan={openPlanSheet}
               onOpenOutputs={openOutputsSheet}
               onOpenLiveScreen={openLiveScreen}
+              onOpenAssignee={openAssigneeSheet}
               onHeightChange={setThreadPillsHeight}
             />
           </View>
@@ -1072,7 +1140,54 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               onOpenRelatedTask={openRelatedTask}
               onRunOnDevice={runOnDevice}
             />
+            <ThreadAssigneeSheet
+              visible={assigneeSheetOpen}
+              spaceId={threadDetail?.spaceId ?? current?.space ?? 1}
+              assigneeKind={pillSummary.assigneeKind}
+              assigneeAgentId={pillSummary.assigneeAgentId}
+              agents={data?.agents ?? []}
+              onAssign={(req) => assignThread.mutateAsync(req)}
+              onRefreshThread={() => threadData.refetch()}
+              onClose={() => setAssigneeSheetOpen(false)}
+            />
           </>
+        ) : null}
+        {!thread && isDirectDm && dmAgent ? (
+          <Sheet
+            visible={spinOutOpen}
+            title={`New thread with ${visible(dmAgent.name)}`}
+            onClose={() => setSpinOutOpen(false)}
+            footer={
+              <Button
+                label="Start thread"
+                loading={openAgentDm.isPending}
+                disabled={!spinOutTitle.trim()}
+                onPress={() => {
+                  const title = spinOutTitle.trim();
+                  if (!title) return;
+                  openAgentDm
+                    .mutateAsync({ id: dmAgent.id, request: { spinOutThread: { title, assignToSelf: true } } })
+                    .then((res) => {
+                      setSpinOutOpen(false);
+                      if (res.threadId != null) pushThreadRoom(res.threadId);
+                    })
+                    .catch((err: unknown) => {
+                      Alert.alert("Couldn't start thread", err instanceof Error ? err.message : "Try again.");
+                    });
+                }}
+              />
+            }
+          >
+            <View style={{ padding: 16 }}>
+              <TextField
+                testID="dm-spinout-title-input"
+                value={spinOutTitle}
+                onChangeText={setSpinOutTitle}
+                placeholder="e.g. Audit retry headers"
+                accessibilityLabel="Thread title"
+              />
+            </View>
+          </Sheet>
         ) : null}
       </Screen>
     </WarmChat.Provider>

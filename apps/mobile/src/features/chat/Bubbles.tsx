@@ -1,15 +1,28 @@
 import { memo, useMemo, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import type { AnchorThread, ChatFile, ChatQuote, MessageRef, RollupMeta, TaskStatus, TraceSummary } from "@/api";
+import type {
+  AgentRow,
+  AnchorThread,
+  ChatFile,
+  ChatQuote,
+  DelegationGroupBlock,
+  MessageBlock,
+  MessageRef,
+  RollupMeta,
+  TaskStatus,
+  TraceSummary,
+} from "@/api";
+import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
-import { useTheme } from "@/theme";
-import { Face, Icon, Markdown, Text } from "@/ui";
+import { useTheme, type CastRole } from "@/theme";
+import { Face, Icon, Markdown, TeammateAvatar, Text } from "@/ui";
 import { parseBlocks } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
 import { userBubbleSurface } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
+import { DelegationGroupCard } from "./DelegationGroupCard";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
@@ -187,6 +200,12 @@ export interface AssistantBubbleProps extends BubbleProps {
   workedMs?: number | null;
   /** Who answered (the ember by its name, or the room's agent) and when: the quiet landmark that starts the turn. */
   author?: string;
+  authorAgentId?: string | null;
+  authorRole?: CastRole;
+  showAuthorHeader?: boolean;
+  blocks?: readonly MessageBlock[] | null;
+  agents?: readonly AgentRow[];
+  onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   at?: string | null;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
@@ -229,11 +248,17 @@ export const AssistantBubble = memo(function AssistantBubble({
   highlighted,
   workedMs,
   author,
+  authorAgentId,
+  authorRole,
+  showAuthorHeader,
+  blocks,
+  agents,
+  onCancelDelegation,
   at,
   replyingTo,
 }: AssistantBubbleProps) {
   const theme = useTheme();
-  const { colors, radius, spacing } = theme;
+  const { colors, radius, spacing, scheme } = theme;
   const words = text.trim() !== "";
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const rich = useMemo(() => parseBlocks(text).some((block) => block.kind !== "para"), [text]);
@@ -243,18 +268,26 @@ export const AssistantBubble = memo(function AssistantBubble({
   const warmLook = useWarmChat();
   const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
   const { outer } = bubbleRadii(radius);
+  const showHead = Boolean(author) && (showAuthorHeader ?? (!warmLook || Boolean(replyingTo)));
   return (
     <View
+      testID={authorAgentId ? `assistant-msg-${authorAgentId}` : undefined}
       style={[
         surface.container,
         highlighted && { backgroundColor: colors.accentSoft, borderRadius: outer, padding: 4 },
         { gap: spacing.sm },
       ]}
     >
-      {/* The warm frames start a reply with its bubble alone; who it answers still leads it. */}
-      {author && (!warmLook || replyingTo) ? (
+      {/* The warm frames start a 1:1 reply quietly; multi-agent channels always attribute the speaking teammate. */}
+      {showHead ? (
         <View testID="assistant-turn-head" style={styles.turnHead}>
-          <Face size={16} />
+          {authorRole ? (
+            <View style={[styles.agentBadgeTile, { backgroundColor: avatarTileBg(authorRole, scheme) }]}>
+              <TeammateAvatar role={authorRole} name={author ?? ""} lead={authorAgentId === "main"} size={14} />
+            </View>
+          ) : (
+            <Face size={16} />
+          )}
           <Text variant="caption" weight="600">
             {author}
           </Text>
@@ -300,6 +333,19 @@ export const AssistantBubble = memo(function AssistantBubble({
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
+      {blocks && blocks.length > 0
+        ? blocks.map((block, idx) =>
+            block.kind === "delegation_group" ? (
+              <DelegationGroupCard
+                key={`${block.kind}-${idx}`}
+                block={block.payload as DelegationGroupBlock}
+                agents={agents}
+                onOpenThread={onOpenThread}
+                onCancelGroup={onCancelDelegation}
+              />
+            ) : null,
+          )
+        : null}
       {refs && refs.length > 0 && <RefChips refs={refs} taskStatus={taskStatus} />}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)
@@ -333,6 +379,7 @@ function dayWord(date: Date, now: Date): string {
 
 const styles = StyleSheet.create({
   turnHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  agentBadgeTile: { width: 18, height: 18, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   tabular: { fontVariant: ["tabular-nums"] },
   mine: { alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "70%" },
   // A bubble holding a list, a quote or code gets the full 70%: sized to its words, its rows would be measured at one

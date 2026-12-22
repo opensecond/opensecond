@@ -245,16 +245,21 @@ describe("the rooms' counts against the server's one count", () => {
     expect(mainRoomOf(rooms, agents)).toBe(1);
   });
 
-  it("hides task thread rooms from open, folded, and agent switcher lists", () => {
+  it("hides task thread and direct DM rooms from open, folded, and agent switcher lists while resolving direct Main", () => {
     const rooms = [
-      room(1, { project: null }),
+      room(1, { project: null, kind: "direct", visibility: "private" }),
       room(2),
       room(3, { active: false, status: "paused" }),
       room(40, { parent: 2, task: 12, anchor: 9 }),
       room(41, { active: false, status: "paused", parent: 2, task: 13 }),
+      room(50, { name: "Scout DM", kind: "direct", visibility: "private" }),
     ];
-    expect(openRooms(rooms).map((r) => r.id)).toEqual([1, 2]);
+    const agents: AgentRow[] = [
+      { id: "main", name: "OpenSecond", principal: "owner", room: 1, dmRoomId: 1, enabled: true, pendingApprovals: 0 },
+    ];
+    expect(mainRoomOf(rooms, agents)).toBe(1);
+    expect(openRooms(rooms).map((r) => r.id)).toEqual([2]);
     expect(foldedRooms(rooms).map((r) => r.id)).toEqual([3]);
-    expect(splitAgentRooms(rooms, []).rooms.map((r) => r.id)).toEqual([1, 2, 3]);
+    expect(splitAgentRooms(rooms, agents).rooms.map((r) => r.id)).toEqual([2, 3]);
   });
 });

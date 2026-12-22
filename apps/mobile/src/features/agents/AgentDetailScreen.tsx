@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Agent, Policy } from "@/api";
 import { inBackground } from "@/log";
@@ -13,6 +13,7 @@ import {
   useCreateApprover,
   useDeleteAgent,
   useDeleteApprover,
+  useOpenAgentDm,
   useOpenSecondState,
   useReplaceAgentPolicies,
   useReplaceTrustedRequesters,
@@ -230,6 +231,7 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
   const createApprover = useCreateApprover();
   const updateApprover = useUpdateApprover();
   const deleteApprover = useDeleteApprover();
+  const openAgentDm = useOpenAgentDm();
 
   const [sheet, setSheet] = useState<"none" | "approvals" | "limit" | "advanced">("none");
 
@@ -311,7 +313,18 @@ export function AgentDetailScreen({ route, navigation }: RootScreenProps<"AgentD
           onToggleEnabled={(enabled) => updateAgent.mutate({ enabled })}
           onMessage={() => {
             const target = page.agent.dmRoomId ?? page.agent.room;
-            if (target != null) openChat(navigation, { room: target });
+            if (target != null) {
+              openChat(navigation, { room: target });
+              return;
+            }
+            openAgentDm
+              .mutateAsync({ id: page.agent.id })
+              .then((res) => {
+                if (res.dmRoomId != null) openChat(navigation, { room: res.dmRoomId });
+              })
+              .catch((err: unknown) => {
+                Alert.alert("Couldn't open chat", err instanceof Error ? err.message : "Try again.");
+              });
           }}
           onAskChiefAdjust={(prompt) =>
             openChat(navigation, {

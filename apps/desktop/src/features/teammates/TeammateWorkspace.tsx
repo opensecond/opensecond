@@ -7,6 +7,7 @@ import { PREVIEW_AGENTS, PREVIEW_AGENT_POLICIES, PREVIEW_APPROVERS, PREVIEW_TRUS
 import { loadComputePolicies, useCompute } from "@/features/providers/computeStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { NewTeammatePanel } from "./NewTeammatePanel.tsx";
+import { openOrCreateAgentDm } from "./openAgentDm.ts";
 import { SpaceTeammateList } from "./SpaceTeammateList.tsx";
 import { TeammateProfilePanel, type TeammateProfileOps } from "./TeammateProfilePanel.tsx";
 import {
@@ -160,6 +161,23 @@ export function TeammateWorkspace({
     store.getState().selectRoom(roomId);
     onCloseContainer?.();
   };
+  const openAgentChat = (agent: Agent) => {
+    openOrCreateAgentDm(store, agent)
+      .then((res) => {
+        const dmId = res?.dmRoomId ?? null;
+        if (dmId != null) {
+          patchLocal(agent.id, (a) => ({ ...a, dmRoomId: dmId, room: dmId }));
+        }
+        onCloseContainer?.();
+      })
+      .catch((err) => {
+        pushToast({
+          title: `Could not open chat with ${agent.name}`,
+          description: err instanceof Error ? err.message : undefined,
+          tone: "danger",
+        });
+      });
+  };
   const askChief = (prompt: string, context?: TeammateChatContext) => openChiefWithDraft(store, chief, prompt, onCloseContainer, context);
 
   const createManual = async (input: {
@@ -220,8 +238,7 @@ export function TeammateWorkspace({
           ).catch(() => undefined);
         },
         msg: () => {
-          const dmId = selected.dmRoomId ?? selected.room;
-          if (dmId != null) openChatRoom(dmId);
+          openAgentChat(selected);
         },
         adjust: (prompt) => askChief(prompt, adjustTeammateContext(selected, selectedSpaceName)),
         history: () => {
@@ -350,6 +367,7 @@ export function TeammateWorkspace({
         setSelectedId(id);
       }}
       onOpenChat={openChatRoom}
+      onOpenAgentChat={openAgentChat}
       onNewTeammate={() => {
         setCreateError(null);
         setAdding(true);

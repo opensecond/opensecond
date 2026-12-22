@@ -755,6 +755,24 @@ export interface AgentPage {
   policies: Policy[];
 }
 
+export interface SpinOutThreadRequest {
+  title: string;
+  brief?: string | null;
+  assignToSelf?: boolean;
+}
+
+export interface AgentDmRequest {
+  message?: string | null;
+  spinOutThread?: SpinOutThreadRequest | null;
+}
+
+export interface AgentDmResponse {
+  agentId: string;
+  dmRoomId?: number | null;
+  created: boolean;
+  threadId?: number | null;
+}
+
 export interface AgentChange {
   name?: string;
   persona?: string | null;
@@ -768,6 +786,7 @@ export interface AgentChange {
   visibilityMode?: AgentVisibilityMode;
   escalationPolicy?: AgentEscalationPolicy;
   escalationNote?: string | null;
+  maxConcurrentThreads?: number;
 }
 
 export interface AgentSupervisionChange {

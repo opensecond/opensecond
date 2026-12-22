@@ -127,6 +127,20 @@ describe("Channels (ADR 0045)", () => {
     expect(canDeleteChannel(room(7, "Helper"), { mainId: 1, agents })).toBe(false);
     expect(canDeleteChannel(room(9, "Task", { task: 12 }), { mainId: 1, agents })).toBe(false);
     expect(canDeleteChannel(room(10, "Thread", { kind: "bounded" }), { mainId: 1, agents })).toBe(false);
+    expect(canDeleteChannel(room(11, "Direct DM", { kind: "direct" }), { mainId: 1, agents })).toBe(false);
     expect(canDeleteChannel(undefined, { mainId: 1, agents })).toBe(false);
+  });
+
+  it("excludes direct 1:1 DM rooms from filtered channels and preserves null room for headless configured agents", () => {
+    const rooms = [room(2, "engineering", { kind: "ongoing" }), room(3, "scout-dm", { kind: "direct" })];
+    expect(filterChannels(rooms, "", "all").map((r) => r.id)).toEqual([2]);
+    const list = sidebarAgents(
+      {
+        emberName: { name: "Ember", custom: false, at: null },
+        agents: [{ id: "coder", name: "Coder", principal: "owner", room: null, dmRoomId: null, enabled: true, pendingApprovals: 0 }],
+      },
+      [room(2, "engineering", { agents: [{ agent: "coder", name: "Coder", mode: "active", lanePolicy: "per_channel", role: "member" }] })],
+    );
+    expect(list.find((a) => a.id === "coder")?.room).toBeNull();
   });
 });

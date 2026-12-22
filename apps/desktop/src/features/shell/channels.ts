@@ -57,6 +57,7 @@ export function sortChannels(rooms: readonly RoomRow[], sort: ChannelSort): Room
 export function filterChannels(rooms: readonly RoomRow[], query: string, show: ChannelShow, openRoom?: number | null): RoomRow[] {
   const q = query.trim().toLowerCase().replace(/^#/, "");
   return rooms.filter((r) => {
+    if (isDirectScope(r)) return false;
     if (q && !r.name.toLowerCase().includes(q)) return false;
     if (show === "unread" && r.unread <= 0 && r.id !== openRoom) return false;
     return true;
@@ -178,7 +179,7 @@ export function sidebarAgents(
       out.push({
         id: entry.agent,
         name: entry.name?.trim() || agent?.name || entry.agent,
-        room: agent?.room ?? room.id,
+        room: agent ? (agent.dmRoomId ?? agent.room ?? null) : room.id,
         enabled: agent?.enabled ?? true,
       });
     }

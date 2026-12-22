@@ -51,6 +51,7 @@ export const queryKeys = {
   allThreads: ["threads"] as const,
   threads: (query: ThreadListQuery = {}) => ["threads", "list", query] as const,
   thread: (id: string | number) => ["threads", "one", String(id)] as const,
+  threadDelegations: (id: string | number) => ["threads", "delegations", String(id)] as const,
   /** Every filtered Tasks list: what saving a view or a state change refreshes. */
   allTaskQueries: ["taskQuery"] as const,
   taskQuery: (request: TaskQueryRequest) => ["taskQuery", request] as const,

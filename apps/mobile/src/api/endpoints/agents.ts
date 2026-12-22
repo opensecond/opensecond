@@ -2,6 +2,8 @@ import type { OpenSecondHttp } from "../http";
 import type {
   Agent,
   AgentChange,
+  AgentDmRequest,
+  AgentDmResponse,
   AgentPage,
   AgentSupervisionActionRequest,
   AgentSupervisionActionResponse,
@@ -27,6 +29,14 @@ export function agentEndpoints(http: OpenSecondHttp) {
     /** GET /api/agents/{id}: one agent with its channels, tools, accounts and policies. */
     get(id: string, signal?: AbortSignal): Promise<AgentPage> {
       return http.get<AgentPage>(`/api/agents/${encodeURIComponent(id)}`, undefined, { signal });
+    },
+    /** GET /api/agents/{id}/dm: returns an agent's private `direct` DM room id, or null if none yet. */
+    getDm(id: string, signal?: AbortSignal): Promise<AgentDmResponse> {
+      return http.get<AgentDmResponse>(`/api/agents/${encodeURIComponent(id)}/dm`, undefined, { signal });
+    },
+    /** POST /api/agents/{id}/dm: lazily creates/opens a `direct` DM room (and optionally spins out a bounded Thread). */
+    openDm(id: string, request: AgentDmRequest = {}): Promise<AgentDmResponse> {
+      return http.post<AgentDmResponse>(`/api/agents/${encodeURIComponent(id)}/dm`, request);
     },
     /** POST /api/agents: creates a configured agent. */
     create(request: NewAgentRequest): Promise<AgentPage> {

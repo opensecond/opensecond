@@ -47,11 +47,16 @@ const ROLE_SUMMARIES: Readonly<Record<string, string>> = {
   guard: "Privacy, logins, and spending checks",
 };
 
+/** Resolves an agent's private 1:1 DM room id, or null when headless. */
+export function agentDmRoomId(agent: Pick<AgentRow, "dmRoomId" | "room">): number | null {
+  return agent.dmRoomId ?? agent.room ?? null;
+}
+
 /** Resolves the Space's/Personal Chief of Staff name and direct room for conversational setup. */
 export function chiefOfStaffOf(state?: OpenSecondState, agents?: readonly AgentRow[]): ChiefOfStaff {
   const list = agents ?? state?.agents ?? [];
   const main = list.find((a) => a.id === "main");
-  const room = main?.room ?? mainRoomOf(state?.rooms ?? [], list);
+  const room = (main ? agentDmRoomId(main) : null) ?? mainRoomOf(state?.rooms ?? [], list);
   const name = customEmberName(state)?.trim() || main?.name?.trim() || "Ember";
   return { id: "main", name, room: room != null && room > 0 ? room : 1 };
 }

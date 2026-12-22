@@ -7,7 +7,7 @@ import { useWarmDemo } from "@/state/warmDemo.ts";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
-import { roomAgent } from "@/features/shell/sidebarRooms.ts";
+import { agentDmRoomId, isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { TaskSplitPane } from "@/features/workStrip/TaskSplitPane.tsx";
 import { useFocusAvailable } from "@/features/workStrip/workStripItems.ts";
 import { setFocusOpen, setFocusPeek, useRoomStrip, useWorkStripState } from "@/features/workStrip/workStripStore.ts";
@@ -109,7 +109,9 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
   const agent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
-  const roomName = (agent?.room === roomId ? agent.name : room?.name) ?? (roomId === 1 ? "OpenSecond" : `Room #${roomId}`);
+  const isDirectDm = isDirectDmRoom(room, state?.agents);
+  const roomName =
+    (agent && agentDmRoomId(agent) === roomId ? agent.name : room?.name) ?? (roomId === 1 ? "OpenSecond" : `Room #${roomId}`);
   const authorLabel = agent?.name ?? state?.emberName?.name ?? "OpenSecond";
   const authorRole = castRoleFor(agent ?? { id: "main" });
   // The Lead says so after its name; a teammate named for its role ("Coder") doesn't repeat it.
@@ -266,6 +268,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   authorLabel={authorLabel}
                   authorRole={authorRole}
                   authorTitle={authorTitle}
+                  isDirectDm={isDirectDm}
                   messages={messages}
                   pinnedIds={pinnedIds}
                   liveTurn={liveTurn}
